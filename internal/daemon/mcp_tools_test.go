@@ -530,7 +530,7 @@ func TestToolFilterHidesUnpermittedTools(t *testing.T) {
 	}
 
 	ctx := contextWithAgentID(context.Background(), agent.ID)
-	filterFn := toolFilter(store)
+	filterFn := toolFilter(store, NewAuthzService(store))
 	filtered := filterFn(ctx, allTools)
 
 	// With only memory:read, the agent should see list_memory and get_memory.
@@ -588,7 +588,7 @@ func TestToolFilterNoPermissions(t *testing.T) {
 	}
 
 	ctx := contextWithAgentID(context.Background(), agent.ID)
-	filterFn := toolFilter(store)
+	filterFn := toolFilter(store, NewAuthzService(store))
 	filtered := filterFn(ctx, allTools)
 
 	if len(filtered) != 0 {
@@ -613,7 +613,7 @@ func TestToolFilterMissingAgentID(t *testing.T) {
 	}
 
 	// Empty context — no agent ID
-	filterFn := toolFilter(store)
+	filterFn := toolFilter(store, NewAuthzService(store))
 	filtered := filterFn(context.Background(), allTools)
 
 	if filtered != nil {

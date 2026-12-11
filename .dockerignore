@@ -1,0 +1,9 @@
+.git
+build
+dist
+tests
+docs
+bugs
+*.db
+*.db-wal
+*.db-shm

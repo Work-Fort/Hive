@@ -5,18 +5,15 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 
-	"github.com/Work-Fort/Hive/client"
+	"github.com/Work-Fort/Hive/internal/cliclient"
 	"github.com/Work-Fort/Hive/internal/infra"
 	"github.com/Work-Fort/Hive/internal/transfer"
 )
 
 // NewCmd returns the export cobra command.
 func NewCmd() *cobra.Command {
-	var host string
-	var port int
-	var passportAPIKey string
+	var opts cliclient.Options
 	var db string
 
 	cmd := &cobra.Command{
@@ -24,15 +21,7 @@ func NewCmd() *cobra.Command {
 		Short: "Export all entities to a directory",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if !cmd.Flags().Changed("host") {
-				host = viper.GetString("bind")
-			}
-			if !cmd.Flags().Changed("port") {
-				port = viper.GetInt("port")
-			}
-			if !cmd.Flags().Changed("passport-api-key") {
-				passportAPIKey = viper.GetString("passport-api-key")
-			}
+			opts.Resolve(cmd)
 
 			dir := args[0]
 			ctx := cmd.Context()
@@ -46,8 +35,11 @@ func NewCmd() *cobra.Command {
 				defer store.Close()
 				ds = transfer.NewDBDataSource(store)
 			} else {
-				baseURL := fmt.Sprintf("http://%s:%d", host, port)
-				ds = transfer.NewRESTDataSource(client.New(baseURL, passportAPIKey))
+				c, err := opts.RESTClient()
+				if err != nil {
+					return err
+				}
+				ds = transfer.NewRESTDataSource(c)
 			}
 
 			result, err := transfer.Export(ctx, ds, dir)
@@ -62,9 +54,7 @@ func NewCmd() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&host, "host", "127.0.0.1", "Daemon host")
-	cmd.Flags().IntVar(&port, "port", 17000, "Daemon port")
-	cmd.Flags().StringVar(&passportAPIKey, "passport-api-key", "", "Passport API key (env: HIVE_PASSPORT_API_KEY)")
+	cliclient.RegisterFlags(cmd, &opts)
 	cmd.Flags().StringVar(&db, "db", "", "Database DSN for direct DB access")
 
 	return cmd

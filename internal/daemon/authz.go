@@ -3,9 +3,12 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/policy"
 )
 
 // PermCheck describes a single permission requirement for authorization.
@@ -18,22 +21,57 @@ type PermCheck struct {
 	ScopeTeamID string
 }
 
-// AuthzService provides high-level authorization methods on top of the
-// permission store. It is the single point of enforcement for MCP tool
-// handlers — every tool calls into this service before executing.
+// AuthzService provides high-level authorization methods for both REST and MCP
+// handlers. When a HuJSON policy reloader is configured, the policy file is the
+// sole authorization authority (for both REST and MCP). When no policy file is
+// configured, AuthzService falls back to the database RBAC tables for MCP tools.
 type AuthzService struct {
-	store domain.Store
+	store  domain.Store
+	policy *policy.Reloader
 }
 
-// NewAuthzService creates an AuthzService backed by the given store.
+// NewAuthzService creates an AuthzService backed by the database RBAC store.
 func NewAuthzService(store domain.Store) *AuthzService {
 	return &AuthzService{store: store}
+}
+
+// NewAuthzServiceWithPolicy creates an AuthzService using pol as the sole
+// authorization authority when pol is non-nil.
+func NewAuthzServiceWithPolicy(store domain.Store, pol *policy.Reloader) *AuthzService {
+	return &AuthzService{store: store, policy: pol}
+}
+
+// PolicyActive reports whether a HuJSON policy file governs authorization.
+func (a *AuthzService) PolicyActive() bool {
+	return a.policy != nil
 }
 
 // CheckPermission verifies that agentID holds permName, either globally
 // or scoped to scopeTeamID. Returns nil on success, domain.ErrPermissionDenied
 // on failure. Store errors are propagated unwrapped.
 func (a *AuthzService) CheckPermission(ctx context.Context, agentID, permName, scopeTeamID string) error {
+	if a.policy != nil {
+		pol := a.policy.Current()
+		if pol == nil {
+			return fmt.Errorf("%w: no active policy loaded", domain.ErrPermissionDenied)
+		}
+		subj, user, groups, callerTeamName, err := a.resolveCaller(ctx, agentID)
+		if err != nil {
+			return err
+		}
+		targetTeamName := callerTeamName
+		if scopeTeamID != "" {
+			targetTeamName, err = a.resolveTeamName(ctx, scopeTeamID)
+			if err != nil {
+				return err
+			}
+		}
+		if !pol.Can(subj, user, groups, permName, targetTeamName, callerTeamName) {
+			return fmt.Errorf("%w: principal %s lacks %s", domain.ErrPermissionDenied, user, permName)
+		}
+		return nil
+	}
+
 	ok, err := a.store.HasPermission(ctx, agentID, permName, scopeTeamID)
 	if err != nil {
 		return fmt.Errorf("check permission %s for agent %s: %w", permName, agentID, err)
@@ -84,4 +122,121 @@ func (a *AuthzService) CheckTeamPermission(ctx context.Context, agentID, permNam
 		return "", err
 	}
 	return teamID, nil
+}
+
+// AuthorizeREST enforces capability on targetTeamID (empty for global
+// operations) for REST callers when a policy file is active. Returns nil
+// immediately when no policy file is configured.
+func (a *AuthzService) AuthorizeREST(ctx context.Context, capability, targetTeamID string) error {
+	return a.AuthorizeRESTAny(ctx, targetTeamID, capability)
+}
+
+// AuthorizeRESTAny succeeds if the REST caller holds any of capabilities on
+// targetTeamID when a policy file is active.
+func (a *AuthzService) AuthorizeRESTAny(ctx context.Context, targetTeamID string, capabilities ...string) error {
+	if a.policy == nil {
+		return nil
+	}
+	pol := a.policy.Current()
+	if pol == nil {
+		return fmt.Errorf("%w: no active policy loaded", domain.ErrPermissionDenied)
+	}
+	id, ok := hiveauth.IdentityFromContext(ctx)
+	if !ok {
+		return fmt.Errorf("%w: missing authenticated identity", domain.ErrPermissionDenied)
+	}
+	subj, user, groups, callerTeamName, err := a.resolveCaller(ctx, id.CanonicalName())
+	if err != nil {
+		return err
+	}
+	targetTeamName, err := a.resolveTeamName(ctx, targetTeamID)
+	if err != nil {
+		return err
+	}
+	for _, capName := range capabilities {
+		if pol.Can(subj, user, groups, capName, targetTeamName, callerTeamName) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: principal %s lacks %v", domain.ErrPermissionDenied, user, capabilities)
+}
+
+// AuthorizeRESTReadRole authorizes reading role definitions/documents over REST.
+// If the caller is a registered agent on a team, it checks role:read against the
+// caller's own team (so team: "self" rules apply). Otherwise it checks globally.
+func (a *AuthzService) AuthorizeRESTReadRole(ctx context.Context) error {
+	if a.policy == nil {
+		return nil
+	}
+	pol := a.policy.Current()
+	if pol == nil {
+		return fmt.Errorf("%w: no active policy loaded", domain.ErrPermissionDenied)
+	}
+	id, ok := hiveauth.IdentityFromContext(ctx)
+	if !ok {
+		return fmt.Errorf("%w: missing authenticated identity", domain.ErrPermissionDenied)
+	}
+	subj, user, groups, callerTeamName, err := a.resolveCaller(ctx, id.CanonicalName())
+	if err != nil {
+		return err
+	}
+	if !pol.Can(subj, user, groups, "role:read", callerTeamName, callerTeamName) {
+		return fmt.Errorf("%w: principal %s lacks role:read", domain.ErrPermissionDenied, user)
+	}
+	return nil
+}
+
+func (a *AuthzService) resolveCaller(ctx context.Context, fallbackAgentID string) (subject, username string, groups []string, callerTeamName string, err error) {
+	if id, ok := hiveauth.IdentityFromContext(ctx); ok {
+		subject = id.Subject
+		username = id.CanonicalName()
+		groups = id.Groups
+	} else {
+		subject = fallbackAgentID
+		username = fallbackAgentID
+	}
+
+	lookupID := username
+	if lookupID == "" {
+		lookupID = fallbackAgentID
+	}
+	if lookupID == "" {
+		return subject, username, groups, "", nil
+	}
+
+	agent, err := a.store.GetAgent(ctx, lookupID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) && fallbackAgentID != "" && fallbackAgentID != lookupID {
+			agent, err = a.store.GetAgent(ctx, fallbackAgentID)
+		}
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return subject, username, groups, "", nil
+			}
+			return "", "", nil, "", fmt.Errorf("resolve caller agent %q: %w", lookupID, err)
+		}
+	}
+
+	if agent.TeamID == "" {
+		return subject, username, groups, "", nil
+	}
+	callerTeamName, err = a.resolveTeamName(ctx, agent.TeamID)
+	if err != nil {
+		return "", "", nil, "", err
+	}
+	return subject, username, groups, callerTeamName, nil
+}
+
+func (a *AuthzService) resolveTeamName(ctx context.Context, teamID string) (string, error) {
+	if teamID == "" {
+		return "", nil
+	}
+	team, err := a.store.GetTeam(ctx, teamID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return "", nil
+		}
+		return "", fmt.Errorf("resolve team %q: %w", teamID, err)
+	}
+	return team.Name, nil
 }

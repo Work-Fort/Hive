@@ -41,7 +41,7 @@ func NewMCPHandler(deps MCPDeps) http.Handler {
 		"hive",
 		"1.0",
 		server.WithToolCapabilities(false),
-		server.WithToolFilter(toolFilter(deps.Store)),
+		server.WithToolFilter(toolFilter(deps.Store, deps.Authz)),
 	)
 
 	registerTools(mcpServer, deps)
@@ -56,7 +56,10 @@ func NewMCPHandler(deps MCPDeps) http.Handler {
 
 // toolFilter returns a ToolFilterFunc that resolves the agent from context
 // and filters tools based on the agent's permissions.
-func toolFilter(store domain.Store) server.ToolFilterFunc {
+func toolFilter(store domain.Store, authz *AuthzService) server.ToolFilterFunc {
+	if authz == nil {
+		authz = NewAuthzService(store)
+	}
 	return func(ctx context.Context, tools []mcp.Tool) []mcp.Tool {
 		ctx, err := resolveAgent(ctx, store)
 		if err != nil {
@@ -75,7 +78,7 @@ func toolFilter(store domain.Store) server.ToolFilterFunc {
 			if !ok {
 				continue
 			}
-			if hasAllPermissions(ctx, store, agent.ID, agent.TeamID, perms) {
+			if hasAllPermissions(ctx, authz, agent.ID, agent.TeamID, perms) {
 				filtered = append(filtered, tool)
 			}
 		}
@@ -84,14 +87,10 @@ func toolFilter(store domain.Store) server.ToolFilterFunc {
 }
 
 // hasAllPermissions checks that the agent has ALL listed permissions.
-func hasAllPermissions(ctx context.Context, store domain.Store, agentID, teamID string, perms []string) bool {
+func hasAllPermissions(ctx context.Context, authz *AuthzService, agentID, teamID string, perms []string) bool {
 	for _, perm := range perms {
-		has, err := store.HasPermission(ctx, agentID, perm, teamID)
-		if err != nil {
+		if err := authz.CheckPermission(ctx, agentID, perm, teamID); err != nil {
 			log.Warn("permission check failed", "agent", agentID, "perm", perm, "err", err)
-			return false
-		}
-		if !has {
 			return false
 		}
 	}

@@ -9,8 +9,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	auth "github.com/Work-Fort/Passport/go/service-auth"
-
+	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
@@ -21,6 +20,8 @@ func mapDomainErr(err error) error {
 		return nil
 	}
 	switch {
+	case errors.Is(err, domain.ErrPermissionDenied):
+		return huma.NewError(http.StatusForbidden, err.Error())
 	case errors.Is(err, domain.ErrNotFound):
 		return huma.NewError(http.StatusNotFound, err.Error())
 	case errors.Is(err, domain.ErrAlreadyExists):
@@ -101,9 +102,30 @@ func permEntityToResponse(p *domain.Permission) permissionEntityResponse {
 	return permissionEntityResponse{ID: p.ID, Name: p.Name}
 }
 
+func authorizeDocument(ctx context.Context, store domain.Store, authz *AuthzService, doc *domain.Document, write bool) error {
+	if !authz.PolicyActive() {
+		return nil
+	}
+	if doc.Kind == domain.DocumentKindRole {
+		if write {
+			return authz.AuthorizeREST(ctx, "role:write", "")
+		}
+		return authz.AuthorizeRESTReadRole(ctx)
+	}
+	agent, err := store.GetAgent(ctx, doc.AgentID)
+	if err != nil {
+		return err
+	}
+	capName := "memory:read"
+	if write {
+		capName = "memory:write"
+	}
+	return authz.AuthorizeREST(ctx, capName, agent.TeamID)
+}
+
 // --- team routes ---
 
-func registerTeamRoutes(api huma.API, store domain.Store) {
+func registerTeamRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-teams",
 		Method:      http.MethodGet,
@@ -111,6 +133,9 @@ func registerTeamRoutes(api huma.API, store domain.Store) {
 		Summary:     "List teams",
 		Tags:        []string{"Teams"},
 	}, func(ctx context.Context, input *struct{}) (*TeamListOutput, error) {
+		if err := authz.AuthorizeREST(ctx, "team:manage", ""); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		teams, err := store.ListTeams(ctx)
 		if err != nil {
 			return nil, mapDomainErr(err)
@@ -130,6 +155,9 @@ func registerTeamRoutes(api huma.API, store domain.Store) {
 		DefaultStatus: http.StatusCreated,
 		Tags:          []string{"Teams"},
 	}, func(ctx context.Context, input *CreateTeamInput) (*TeamOutput, error) {
+		if err := authz.AuthorizeREST(ctx, "team:manage", ""); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		team := &domain.Team{ID: NewID("tm"), Name: input.Body.Name}
 		if err := store.CreateTeam(ctx, team); err != nil {
 			return nil, mapDomainErr(err)
@@ -148,6 +176,9 @@ func registerTeamRoutes(api huma.API, store domain.Store) {
 		Summary:     "Get a team",
 		Tags:        []string{"Teams"},
 	}, func(ctx context.Context, input *IDPathInput) (*TeamOutput, error) {
+		if err := authz.AuthorizeRESTAny(ctx, input.ID, "team:manage", "task:read"); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		team, err := store.GetTeam(ctx, input.ID)
 		if err != nil {
 			return nil, mapDomainErr(err)
@@ -162,6 +193,9 @@ func registerTeamRoutes(api huma.API, store domain.Store) {
 		Summary:     "Update a team",
 		Tags:        []string{"Teams"},
 	}, func(ctx context.Context, input *UpdateTeamInput) (*TeamOutput, error) {
+		if err := authz.AuthorizeREST(ctx, "team:manage", input.ID); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		if err := store.UpdateTeam(ctx, input.ID, input.Body.Name); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -180,6 +214,9 @@ func registerTeamRoutes(api huma.API, store domain.Store) {
 		DefaultStatus: http.StatusNoContent,
 		Tags:          []string{"Teams"},
 	}, func(ctx context.Context, input *IDPathInput) (*struct{}, error) {
+		if err := authz.AuthorizeREST(ctx, "team:manage", input.ID); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		if err := store.DeleteTeam(ctx, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -189,7 +226,7 @@ func registerTeamRoutes(api huma.API, store domain.Store) {
 
 // --- role routes ---
 
-func registerRoleRoutes(api huma.API, store domain.Store) {
+func registerRoleRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-roles",
 		Method:      http.MethodGet,
@@ -197,6 +234,9 @@ func registerRoleRoutes(api huma.API, store domain.Store) {
 		Summary:     "List roles",
 		Tags:        []string{"Roles"},
 	}, func(ctx context.Context, input *ListRolesInput) (*RoleListOutput, error) {
+		if err := authz.AuthorizeRESTReadRole(ctx); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		roles, err := store.ListRoles(ctx, input.ParentID)
 		if err != nil {
 			return nil, mapDomainErr(err)
@@ -216,6 +256,9 @@ func registerRoleRoutes(api huma.API, store domain.Store) {
 		DefaultStatus: http.StatusCreated,
 		Tags:          []string{"Roles"},
 	}, func(ctx context.Context, input *CreateRoleInput) (*RoleOutput, error) {
+		if err := authz.AuthorizeREST(ctx, "role:write", ""); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		role := &domain.Role{ID: NewID("rl"), Name: input.Body.Name, ParentID: input.Body.ParentID}
 		if err := store.CreateRole(ctx, role); err != nil {
 			return nil, mapDomainErr(err)
@@ -234,6 +277,9 @@ func registerRoleRoutes(api huma.API, store domain.Store) {
 		Summary:     "Get a role",
 		Tags:        []string{"Roles"},
 	}, func(ctx context.Context, input *IDPathInput) (*RoleOutput, error) {
+		if err := authz.AuthorizeRESTReadRole(ctx); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		role, err := store.GetRole(ctx, input.ID)
 		if err != nil {
 			return nil, mapDomainErr(err)
@@ -248,6 +294,9 @@ func registerRoleRoutes(api huma.API, store domain.Store) {
 		Summary:     "Update a role",
 		Tags:        []string{"Roles"},
 	}, func(ctx context.Context, input *UpdateRoleInput) (*RoleOutput, error) {
+		if err := authz.AuthorizeREST(ctx, "role:write", ""); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		if err := store.UpdateRole(ctx, input.ID, input.Body.Name, input.Body.ParentID); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -266,6 +315,9 @@ func registerRoleRoutes(api huma.API, store domain.Store) {
 		DefaultStatus: http.StatusNoContent,
 		Tags:          []string{"Roles"},
 	}, func(ctx context.Context, input *IDPathInput) (*struct{}, error) {
+		if err := authz.AuthorizeREST(ctx, "role:write", ""); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		if err := store.DeleteRole(ctx, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -275,7 +327,7 @@ func registerRoleRoutes(api huma.API, store domain.Store) {
 
 // --- document routes ---
 
-func registerDocumentRoutes(api huma.API, store domain.Store) {
+func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-role-documents",
 		Method:      http.MethodGet,
@@ -283,6 +335,9 @@ func registerDocumentRoutes(api huma.API, store domain.Store) {
 		Summary:     "List documents for a role",
 		Tags:        []string{"Documents"},
 	}, func(ctx context.Context, input *RoleDocPathInput) (*DocumentListOutput, error) {
+		if err := authz.AuthorizeRESTReadRole(ctx); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		if _, err := store.GetRole(ctx, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -305,6 +360,9 @@ func registerDocumentRoutes(api huma.API, store domain.Store) {
 		DefaultStatus: http.StatusCreated,
 		Tags:          []string{"Documents"},
 	}, func(ctx context.Context, input *CreateRoleDocumentInput) (*DocumentOutput, error) {
+		if err := authz.AuthorizeREST(ctx, "role:write", ""); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		if _, err := store.GetRole(ctx, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -331,6 +389,14 @@ func registerDocumentRoutes(api huma.API, store domain.Store) {
 	}, func(ctx context.Context, input *IDPathInput) (*DocumentOutput, error) {
 		doc, err := store.GetDocument(ctx, input.ID)
 		if err != nil {
+			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
+				if authErr := authz.AuthorizeRESTAny(ctx, "", "role:read", "memory:read"); authErr != nil {
+					return nil, mapDomainErr(authErr)
+				}
+			}
+			return nil, mapDomainErr(err)
+		}
+		if err := authorizeDocument(ctx, store, authz, doc, false); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		return &DocumentOutput{Body: docToResponse(doc)}, nil
@@ -343,6 +409,20 @@ func registerDocumentRoutes(api huma.API, store domain.Store) {
 		Summary:     "Update a document",
 		Tags:        []string{"Documents"},
 	}, func(ctx context.Context, input *UpdateDocumentInput) (*DocumentOutput, error) {
+		if authz.PolicyActive() {
+			doc, err := store.GetDocument(ctx, input.ID)
+			if err != nil {
+				if errors.Is(err, domain.ErrNotFound) {
+					if authErr := authz.AuthorizeRESTAny(ctx, "", "role:write", "memory:write"); authErr != nil {
+						return nil, mapDomainErr(authErr)
+					}
+				}
+				return nil, mapDomainErr(err)
+			}
+			if err := authorizeDocument(ctx, store, authz, doc, true); err != nil {
+				return nil, mapDomainErr(err)
+			}
+		}
 		if err := store.UpdateDocument(ctx, input.ID, input.Body.Title, input.Body.Content); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -361,6 +441,20 @@ func registerDocumentRoutes(api huma.API, store domain.Store) {
 		DefaultStatus: http.StatusNoContent,
 		Tags:          []string{"Documents"},
 	}, func(ctx context.Context, input *IDPathInput) (*struct{}, error) {
+		if authz.PolicyActive() {
+			doc, err := store.GetDocument(ctx, input.ID)
+			if err != nil {
+				if errors.Is(err, domain.ErrNotFound) {
+					if authErr := authz.AuthorizeRESTAny(ctx, "", "role:write", "memory:write"); authErr != nil {
+						return nil, mapDomainErr(authErr)
+					}
+				}
+				return nil, mapDomainErr(err)
+			}
+			if err := authorizeDocument(ctx, store, authz, doc, true); err != nil {
+				return nil, mapDomainErr(err)
+			}
+		}
 		if err := store.DeleteDocument(ctx, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -374,7 +468,16 @@ func registerDocumentRoutes(api huma.API, store domain.Store) {
 		Summary:     "List memory documents for an agent",
 		Tags:        []string{"Documents"},
 	}, func(ctx context.Context, input *AgentMemoryPathInput) (*DocumentListOutput, error) {
-		if _, err := store.GetAgent(ctx, input.ID); err != nil {
+		agent, err := store.GetAgent(ctx, input.ID)
+		if err != nil {
+			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
+				if authErr := authz.AuthorizeREST(ctx, "memory:read", ""); authErr != nil {
+					return nil, mapDomainErr(authErr)
+				}
+			}
+			return nil, mapDomainErr(err)
+		}
+		if err := authz.AuthorizeREST(ctx, "memory:read", agent.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		docs, err := store.ListAgentMemory(ctx, input.ID)
@@ -396,7 +499,16 @@ func registerDocumentRoutes(api huma.API, store domain.Store) {
 		DefaultStatus: http.StatusCreated,
 		Tags:          []string{"Documents"},
 	}, func(ctx context.Context, input *CreateAgentMemoryInput) (*DocumentOutput, error) {
-		if _, err := store.GetAgent(ctx, input.ID); err != nil {
+		agent, err := store.GetAgent(ctx, input.ID)
+		if err != nil {
+			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
+				if authErr := authz.AuthorizeREST(ctx, "memory:write", ""); authErr != nil {
+					return nil, mapDomainErr(authErr)
+				}
+			}
+			return nil, mapDomainErr(err)
+		}
+		if err := authz.AuthorizeREST(ctx, "memory:write", agent.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		doc := &domain.Document{
@@ -416,7 +528,7 @@ func registerDocumentRoutes(api huma.API, store domain.Store) {
 
 // --- agent routes ---
 
-func registerAgentRoutes(api huma.API, store domain.Store) {
+func registerAgentRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-agents",
 		Method:      http.MethodGet,
@@ -424,6 +536,9 @@ func registerAgentRoutes(api huma.API, store domain.Store) {
 		Summary:     "List agents",
 		Tags:        []string{"Agents"},
 	}, func(ctx context.Context, input *ListAgentsInput) (*AgentListOutput, error) {
+		if err := authz.AuthorizeREST(ctx, "agent:manage", input.TeamID); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		var assigned *bool
 		if input.Assigned == "true" {
 			t := true
@@ -463,15 +578,18 @@ func registerAgentRoutes(api huma.API, store domain.Store) {
 		Method:      http.MethodGet,
 		Path:        "/v1/agents/me",
 		Summary:     "Get the agent record for the caller",
-		Description: "Resolves the caller's Passport identity from the Authorization header and returns the matching agent record (including Model and Runtime). Used by adjutant runtimes to fetch their own configuration at startup without knowing their agent ID.",
+		Description: "Resolves the caller's authenticated identity (OIDC preferred_username/sub or mTLS agent certificate name) and returns the matching agent record (including Model and Runtime). Used by adjutant runtimes to fetch their own configuration at startup.",
 		Tags:        []string{"Agents"},
 	}, func(ctx context.Context, _ *struct{}) (*AgentOutput, error) {
-		id, ok := auth.IdentityFromContext(ctx)
-		if !ok || id.ID == "" {
+		id, ok := hiveauth.IdentityFromContext(ctx)
+		if !ok || id.CanonicalName() == "" {
 			return nil, huma.Error401Unauthorized("no authenticated identity")
 		}
-		agent, err := store.GetAgent(ctx, id.ID)
+		agent, err := store.GetAgent(ctx, id.CanonicalName())
 		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if err := authz.AuthorizeRESTAny(ctx, agent.TeamID, "role:read", "agent:manage"); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		return &AgentOutput{Body: agentToResponse(agent)}, nil
@@ -485,6 +603,9 @@ func registerAgentRoutes(api huma.API, store domain.Store) {
 		DefaultStatus: http.StatusCreated,
 		Tags:          []string{"Agents"},
 	}, func(ctx context.Context, input *CreateAgentInput) (*AgentOutput, error) {
+		if err := authz.AuthorizeREST(ctx, "agent:manage", input.Body.TeamID); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		if _, err := store.GetTeam(ctx, input.Body.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -511,6 +632,14 @@ func registerAgentRoutes(api huma.API, store domain.Store) {
 	}, func(ctx context.Context, input *IDPathInput) (*AgentDetailOutput, error) {
 		agent, err := store.GetAgent(ctx, input.ID)
 		if err != nil {
+			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
+				if authErr := authz.AuthorizeREST(ctx, "agent:manage", ""); authErr != nil {
+					return nil, mapDomainErr(authErr)
+				}
+			}
+			return nil, mapDomainErr(err)
+		}
+		if err := authz.AuthorizeREST(ctx, "agent:manage", agent.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		roles, err := store.GetAgentRoles(ctx, input.ID)
@@ -537,6 +666,25 @@ func registerAgentRoutes(api huma.API, store domain.Store) {
 		Summary:     "Update an agent",
 		Tags:        []string{"Agents"},
 	}, func(ctx context.Context, input *UpdateAgentInput) (*AgentOutput, error) {
+		if authz.PolicyActive() {
+			existing, err := store.GetAgent(ctx, input.ID)
+			if err != nil {
+				if errors.Is(err, domain.ErrNotFound) {
+					if authErr := authz.AuthorizeREST(ctx, "agent:manage", input.Body.TeamID); authErr != nil {
+						return nil, mapDomainErr(authErr)
+					}
+				}
+				return nil, mapDomainErr(err)
+			}
+			if err := authz.AuthorizeREST(ctx, "agent:manage", existing.TeamID); err != nil {
+				return nil, mapDomainErr(err)
+			}
+			if input.Body.TeamID != "" && input.Body.TeamID != existing.TeamID {
+				if err := authz.AuthorizeREST(ctx, "agent:manage", input.Body.TeamID); err != nil {
+					return nil, mapDomainErr(err)
+				}
+			}
+		}
 		agent := &domain.Agent{
 			ID: input.ID, Name: input.Body.Name, TeamID: input.Body.TeamID,
 			Model: input.Body.Model, Runtime: input.Body.Runtime,
@@ -559,6 +707,20 @@ func registerAgentRoutes(api huma.API, store domain.Store) {
 		DefaultStatus: http.StatusNoContent,
 		Tags:          []string{"Agents"},
 	}, func(ctx context.Context, input *IDPathInput) (*struct{}, error) {
+		if authz.PolicyActive() {
+			existing, err := store.GetAgent(ctx, input.ID)
+			if err != nil {
+				if errors.Is(err, domain.ErrNotFound) {
+					if authErr := authz.AuthorizeREST(ctx, "agent:manage", ""); authErr != nil {
+						return nil, mapDomainErr(authErr)
+					}
+				}
+				return nil, mapDomainErr(err)
+			}
+			if err := authz.AuthorizeREST(ctx, "agent:manage", existing.TeamID); err != nil {
+				return nil, mapDomainErr(err)
+			}
+		}
 		if err := store.DeleteAgent(ctx, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -572,7 +734,16 @@ func registerAgentRoutes(api huma.API, store domain.Store) {
 		Summary:     "Set role assignments for an agent",
 		Tags:        []string{"Agents"},
 	}, func(ctx context.Context, input *SetAgentRolesInput) (*AgentRoleListOutput, error) {
-		if _, err := store.GetAgent(ctx, input.ID); err != nil {
+		agent, err := store.GetAgent(ctx, input.ID)
+		if err != nil {
+			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
+				if authErr := authz.AuthorizeREST(ctx, "agent:manage", ""); authErr != nil {
+					return nil, mapDomainErr(authErr)
+				}
+			}
+			return nil, mapDomainErr(err)
+		}
+		if err := authz.AuthorizeREST(ctx, "agent:manage", agent.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		roles := make([]domain.AgentRole, len(input.Body.Roles))
@@ -600,6 +771,9 @@ func registerAgentRoutes(api huma.API, store domain.Store) {
 		DefaultStatus: http.StatusOK,
 		Tags:          []string{"Agents"},
 	}, func(ctx context.Context, input *ClaimAgentInput) (*AgentOutput, error) {
+		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		expires := time.Now().UTC().Add(time.Duration(input.Body.LeaseTTLSeconds) * time.Second)
 		agent, err := store.ClaimAgent(ctx, input.Body.Role, input.Body.Project, input.Body.WorkflowID, expires)
 		if err != nil {
@@ -616,6 +790,20 @@ func registerAgentRoutes(api huma.API, store domain.Store) {
 		DefaultStatus: http.StatusNoContent,
 		Tags:          []string{"Agents"},
 	}, func(ctx context.Context, input *ReleaseAgentInput) (*struct{}, error) {
+		if authz.PolicyActive() {
+			existing, err := store.GetAgent(ctx, input.ID)
+			if err != nil {
+				if errors.Is(err, domain.ErrNotFound) {
+					if authErr := authz.AuthorizeREST(ctx, "agent:manage", ""); authErr != nil {
+						return nil, mapDomainErr(authErr)
+					}
+				}
+				return nil, mapDomainErr(err)
+			}
+			if err := authz.AuthorizeREST(ctx, "agent:manage", existing.TeamID); err != nil {
+				return nil, mapDomainErr(err)
+			}
+		}
 		if err := store.ReleaseAgent(ctx, input.ID, input.Body.WorkflowID); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -630,6 +818,20 @@ func registerAgentRoutes(api huma.API, store domain.Store) {
 		DefaultStatus: http.StatusNoContent,
 		Tags:          []string{"Agents"},
 	}, func(ctx context.Context, input *RenewAgentInput) (*struct{}, error) {
+		if authz.PolicyActive() {
+			existing, err := store.GetAgent(ctx, input.ID)
+			if err != nil {
+				if errors.Is(err, domain.ErrNotFound) {
+					if authErr := authz.AuthorizeREST(ctx, "agent:manage", ""); authErr != nil {
+						return nil, mapDomainErr(authErr)
+					}
+				}
+				return nil, mapDomainErr(err)
+			}
+			if err := authz.AuthorizeREST(ctx, "agent:manage", existing.TeamID); err != nil {
+				return nil, mapDomainErr(err)
+			}
+		}
 		expires := time.Now().UTC().Add(time.Duration(input.Body.LeaseTTLSeconds) * time.Second)
 		if err := store.RenewAgentLease(ctx, input.ID, input.Body.WorkflowID, expires); err != nil {
 			return nil, mapDomainErr(err)
@@ -640,7 +842,7 @@ func registerAgentRoutes(api huma.API, store domain.Store) {
 
 // --- task routes ---
 
-func registerTaskRoutes(api huma.API, store domain.Store) {
+func registerTaskRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-team-tasks",
 		Method:      http.MethodGet,
@@ -648,6 +850,9 @@ func registerTaskRoutes(api huma.API, store domain.Store) {
 		Summary:     "List tasks for a team",
 		Tags:        []string{"Tasks"},
 	}, func(ctx context.Context, input *TeamTasksPathInput) (*TaskListOutput, error) {
+		if err := authz.AuthorizeREST(ctx, "task:read", input.ID); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		if _, err := store.GetTeam(ctx, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -670,6 +875,9 @@ func registerTaskRoutes(api huma.API, store domain.Store) {
 		DefaultStatus: http.StatusCreated,
 		Tags:          []string{"Tasks"},
 	}, func(ctx context.Context, input *CreateTaskInput) (*TaskOutput, error) {
+		if err := authz.AuthorizeREST(ctx, "task:write", input.Body.TeamID); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		if _, err := store.GetTeam(ctx, input.Body.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -703,6 +911,14 @@ func registerTaskRoutes(api huma.API, store domain.Store) {
 	}, func(ctx context.Context, input *IDPathInput) (*TaskOutput, error) {
 		task, err := store.GetTask(ctx, input.ID)
 		if err != nil {
+			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
+				if authErr := authz.AuthorizeREST(ctx, "task:read", ""); authErr != nil {
+					return nil, mapDomainErr(authErr)
+				}
+			}
+			return nil, mapDomainErr(err)
+		}
+		if err := authz.AuthorizeREST(ctx, "task:read", task.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		return &TaskOutput{Body: taskToResponse(task)}, nil
@@ -717,6 +933,14 @@ func registerTaskRoutes(api huma.API, store domain.Store) {
 	}, func(ctx context.Context, input *UpdateTaskInput) (*TaskOutput, error) {
 		existing, err := store.GetTask(ctx, input.ID)
 		if err != nil {
+			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
+				if authErr := authz.AuthorizeREST(ctx, "task:write", ""); authErr != nil {
+					return nil, mapDomainErr(authErr)
+				}
+			}
+			return nil, mapDomainErr(err)
+		}
+		if err := authz.AuthorizeREST(ctx, "task:write", existing.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		if input.Body.Title != "" {
@@ -749,6 +973,20 @@ func registerTaskRoutes(api huma.API, store domain.Store) {
 		DefaultStatus: http.StatusNoContent,
 		Tags:          []string{"Tasks"},
 	}, func(ctx context.Context, input *IDPathInput) (*struct{}, error) {
+		if authz.PolicyActive() {
+			existing, err := store.GetTask(ctx, input.ID)
+			if err != nil {
+				if errors.Is(err, domain.ErrNotFound) {
+					if authErr := authz.AuthorizeREST(ctx, "task:write", ""); authErr != nil {
+						return nil, mapDomainErr(authErr)
+					}
+				}
+				return nil, mapDomainErr(err)
+			}
+			if err := authz.AuthorizeREST(ctx, "task:write", existing.TeamID); err != nil {
+				return nil, mapDomainErr(err)
+			}
+		}
 		if err := store.DeleteTask(ctx, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -758,7 +996,7 @@ func registerTaskRoutes(api huma.API, store domain.Store) {
 
 // --- permission entity routes ---
 
-func registerPermissionEntityRoutes(api huma.API, store domain.Store) {
+func registerPermissionEntityRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-permissions",
 		Method:      http.MethodGet,
@@ -766,6 +1004,9 @@ func registerPermissionEntityRoutes(api huma.API, store domain.Store) {
 		Summary:     "List all permissions",
 		Tags:        []string{"Permissions"},
 	}, func(ctx context.Context, input *struct{}) (*ListPermissionsOutput, error) {
+		if err := authz.AuthorizeREST(ctx, "team:manage", ""); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		perms, err := store.ListPermissions(ctx)
 		if err != nil {
 			return nil, mapDomainErr(err)
@@ -785,6 +1026,9 @@ func registerPermissionEntityRoutes(api huma.API, store domain.Store) {
 		DefaultStatus: 201,
 		Tags:          []string{"Permissions"},
 	}, func(ctx context.Context, input *CreatePermissionInput) (*CreatePermissionOutput, error) {
+		if err := authz.AuthorizeREST(ctx, "team:manage", ""); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		if err := store.SeedPermissions(ctx, []string{input.Body.Name}); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -798,7 +1042,7 @@ func registerPermissionEntityRoutes(api huma.API, store domain.Store) {
 
 // --- permission routes ---
 
-func registerPermissionRoutes(api huma.API, store domain.Store) {
+func registerPermissionRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 	huma.Register(api, huma.Operation{
 		OperationID: "get-agent-permissions",
 		Method:      http.MethodGet,
@@ -806,7 +1050,16 @@ func registerPermissionRoutes(api huma.API, store domain.Store) {
 		Summary:     "Get permissions for an agent",
 		Tags:        []string{"Permissions"},
 	}, func(ctx context.Context, input *IDPathInput) (*PermissionsOutput, error) {
-		if _, err := store.GetAgent(ctx, input.ID); err != nil {
+		agent, err := store.GetAgent(ctx, input.ID)
+		if err != nil {
+			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
+				if authErr := authz.AuthorizeREST(ctx, "agent:manage", ""); authErr != nil {
+					return nil, mapDomainErr(authErr)
+				}
+			}
+			return nil, mapDomainErr(err)
+		}
+		if err := authz.AuthorizeREST(ctx, "agent:manage", agent.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		perms, err := store.GetAgentPermissions(ctx, input.ID)
@@ -827,7 +1080,16 @@ func registerPermissionRoutes(api huma.API, store domain.Store) {
 		Summary:     "Set permissions for an agent",
 		Tags:        []string{"Permissions"},
 	}, func(ctx context.Context, input *SetAgentPermissionsInput) (*PermissionsOutput, error) {
-		if _, err := store.GetAgent(ctx, input.ID); err != nil {
+		agent, err := store.GetAgent(ctx, input.ID)
+		if err != nil {
+			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
+				if authErr := authz.AuthorizeREST(ctx, "agent:manage", ""); authErr != nil {
+					return nil, mapDomainErr(authErr)
+				}
+			}
+			return nil, mapDomainErr(err)
+		}
+		if err := authz.AuthorizeREST(ctx, "agent:manage", agent.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		perms := make([]domain.AgentPermission, len(input.Body.Permissions))

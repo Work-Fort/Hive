@@ -24,7 +24,7 @@ func (c *Client) ListAgents(ctx context.Context, teamID string) ([]Agent, error)
 	return out, c.doWithQuery(ctx, http.MethodGet, "/v1/agents", params, &out)
 }
 
-// CreateAgent creates a new agent with the given Passport UUID, name, team,
+// CreateAgent creates a new agent with the given canonical ID, name, team,
 // model, and runtime. Pass empty strings for model/runtime to leave them
 // unset on the new record.
 func (c *Client) CreateAgent(ctx context.Context, id, name, teamID, model, runtime string) (*Agent, error) {
@@ -45,9 +45,9 @@ func (c *Client) GetAgent(ctx context.Context, id string) (*AgentWithRoles, erro
 	return &out, c.do(ctx, http.MethodGet, "/v1/agents/"+id, nil, &out)
 }
 
-// GetMe returns the agent record for the caller, resolved from the Passport
-// token in the request. Used by adjutant runtimes to fetch their own
-// model/runtime at startup without knowing their agent ID in advance.
+// GetMe returns the agent record for the caller, resolved from the
+// authenticated identity in the request. Used by adjutant runtimes to fetch
+// their own model/runtime at startup without knowing their agent ID in advance.
 func (c *Client) GetMe(ctx context.Context) (*Agent, error) {
 	var out Agent
 	return &out, c.do(ctx, http.MethodGet, "/v1/agents/me", nil, &out)

@@ -9,4 +9,4 @@ install -Dm644 dist/hive.user.service "$HOME/.config/systemd/user/hive.service"
 systemctl --user daemon-reload
 echo "Installed hive to ~/.local/bin and systemd user service"
 echo "Enable with: systemctl --user enable --now hive"
-echo "Configure: echo 'HIVE_PASSPORT_URL=http://passport.nexus:3000' > ~/.config/hive/env && chmod 600 ~/.config/hive/env"
+echo "Configure: echo 'HIVE_OIDC_ISSUER=https://id.example.com' > ~/.config/hive/env && chmod 600 ~/.config/hive/env"

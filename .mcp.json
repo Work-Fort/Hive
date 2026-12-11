@@ -8,7 +8,10 @@
         "disabled"
       ],
       "env": {
-        "HIVE_PASSPORT_API_KEY": "${HIVE_PASSPORT_API_KEY}"
+        "HIVE_URL": "${HIVE_URL}",
+        "HIVE_CLIENT_CERT": "${HIVE_CLIENT_CERT}",
+        "HIVE_CLIENT_KEY": "${HIVE_CLIENT_KEY}",
+        "HIVE_CA_CERT": "${HIVE_CA_CERT}"
       }
     }
   }

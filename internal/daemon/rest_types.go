@@ -218,7 +218,7 @@ type RenewAgentInput struct {
 
 type CreateAgentInput struct {
 	Body struct {
-		ID      string `json:"id" doc:"Passport UUID" minLength:"1"`
+		ID      string `json:"id" doc:"Canonical agent ID (e.g. agent-<project>-<runtime>)" minLength:"1"`
 		Name    string `json:"name" doc:"Agent name" minLength:"1"`
 		TeamID  string `json:"team_id" doc:"Team ID" minLength:"1"`
 		Model   string `json:"model,omitempty" doc:"LLM model identifier (e.g. claude-sonnet-4-6)"`

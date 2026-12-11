@@ -13,9 +13,13 @@ bridge for Claude Code integration.
 ### Binary Structure
 
 ```
-hive daemon  [--bind 127.0.0.1] [--port 17000]
-hive mcp-bridge [--passport-token TOKEN] [--host 127.0.0.1] [--port 17000]
-hive version
+hive daemon  [--bind 127.0.0.1] [--port 17000] [--oidc-issuer URL] [--policy-file PATH] [--mtls-addr ADDR]
+hive mcp-bridge [--url URL | --host 127.0.0.1 --port 17000] [--client-cert CERT --client-key KEY --ca-cert CA | --token TOKEN]
+hive policy check <policy-file> [tests-file]
+hive export <dir> [--db DSN | --url URL ...]
+hive import <dir> [--db DSN | --url URL ...]
+hive schema <entity>
+hive --version
 ```
 
 Global flags: `--log-level disabled|debug|info|warn|error`
@@ -26,18 +30,16 @@ Config hierarchy: CLI flags > env vars (`HIVE_*`) > config file
 ### Route Layout
 
 ```
-/v1/*    REST API (JSON, Passport Bearer auth)
-/mcp     MCP server (JSON-RPC 2.0, Passport Bearer auth)
-/v1/health  Health check
+/v1/*       REST API (JSON, OIDC Bearer JWT or mTLS client certificate)
+/mcp        MCP server (JSON-RPC 2.0, OIDC Bearer JWT or mTLS client certificate)
+/v1/health  Health check (unauthenticated)
 ```
 
 ## Data Model
 
 ### ID Strategy
 
-All entity IDs are randomly generated text IDs (e.g., `hv_01abc...`). Format
-follows the pattern used in Nexus: short prefix + random component. IDs are
-generated at the application layer, not auto-incremented by the database.
+Team, role, document, and task IDs are randomly generated text IDs (`tm_`, `rl_`, `doc_`, `tk_` prefix + random component) generated at the application layer. Agent IDs (`agents.id`) are canonical agent/service names (e.g., `agent-<project>-<runtime>[-<role>]`) matching the agent certificate SAN label or OIDC username.
 
 ### Teams
 
@@ -216,9 +218,7 @@ Enforced in two places:
 
 ## REST API
 
-All endpoints under `/v1`. JSON request/response bodies. Authenticated via
-Passport-issued JWT or API key (`Authorization: Bearer <token>`), validated
-against the Passport service at the configured `HIVE_PASSPORT_URL`.
+All endpoints under `/v1`. JSON request/response bodies. Authenticated via OIDC Bearer JWT (`--oidc-issuer`) on the main listener or via TLS 1.3 client certificates (`--mtls-addr`) on the dedicated agent/service mTLS listener. When `--policy-file` is set, the HuJSON policy file is the sole RBAC authority for both REST and MCP; otherwise, DB-backed RBAC is used as fallback for MCP tools.
 
 ### Pagination
 
@@ -297,8 +297,7 @@ Tools exposed to agents via the MCP bridge. The tool list is dynamically
 filtered per-session based on the agent's resolved permissions — agents only
 see tools they have access to.
 
-Agent identity comes from the Passport Bearer token on the mcp-bridge's HTTP
-requests, resolved to an agent record by Passport UUID.
+Agent identity comes from the verified OIDC JWT (`preferred_username`, then `sub`) or mTLS client certificate SAN label/CN, resolved to an agent record by `agents.id`.
 
 | Tool | Description | Permission |
 |---|---|---|
@@ -318,27 +317,23 @@ Cross-team management tools (for agents with `team:manage` or `role:write`
 scoped to other teams) are deferred to a future design iteration. v1 focuses
 on self-service provisioning and task management.
 
-## Authentication
+## Authentication & Policy
 
-### REST API
+### Main Listener (OIDC Bearer JWT)
 
-Authenticated via Passport-issued JWT or API key. The daemon validates tokens
-against the Passport service (JWKS for JWTs, verification endpoint for API
-keys). Passport is the source of truth for identity.
+Human operators and OIDC clients present `Authorization: Bearer <jwt>` validated via `coreos/go-oidc/v3` against `--oidc-issuer`, with disk-cached discovery and JWKS (`--jwks-cache-file`) so Hive stays operational during IdP outages. Claims prefer `preferred_username`, then `sub`, and read coarse groups from `--oidc-groups-claim` (default `"groups"`).
 
-### MCP
+### Dedicated mTLS Listener (Agents & Services)
 
-The mcp-bridge speaks stdio (JSON-RPC) to Claude Code and forwards requests to
-the daemon over HTTP (`POST /mcp`) with `Authorization: Bearer <token>`.
-The daemon validates the token via Passport, resolves the caller's identity,
-and looks up the agent record by Passport UUID. No `X-Agent-Id` header.
+Agents and service callers connect to `--mtls-addr` presenting client certificates signed by `--mtls-client-ca`. When `--mtls-san-suffix` is set, Hive extracts the single-label DNS SAN under that suffix as the canonical agent ID (falling back to `Subject.CommonName` when unset). Server cert/key and client CA bundle reload dynamically on disk changes.
+
+### HuJSON Policy (`--policy-file`)
+
+When `--policy-file` is configured, Hive parses `"groups"` and `"hive"` rules from a shared or dedicated HuJSON policy file (ignoring unknown top-level keys owned by sibling services), merges OIDC token groups with policy `"groups"`, hot-reloads on parent-directory `fsnotify` events and `SIGHUP`, and enforces default-deny authorization across both REST and MCP. `hive policy check <policy-file> [tests-file]` validates policies offline.
 
 ### MCP Session Lifecycle
 
-One mcp-bridge process = one session. The session starts when the bridge
-connects and ends when the bridge process exits. No timeout, no persistent
-state beyond the agent ID. The MCP library (`mcp-go`) manages session IDs
-via the `Mcp-Session-Id` HTTP header automatically.
+One `mcp-bridge` process = one session. The bridge forwards stdio JSON-RPC to `POST /mcp` over mTLS (`--client-cert`/`--client-key`/`--ca-cert`) or Bearer token (`--token`/`--token-file`). The MCP library (`mcp-go`) manages session IDs via the `Mcp-Session-Id` HTTP header automatically.
 
 ## Health Service
 
@@ -431,7 +426,7 @@ no YAML files to maintain. Input structs use `doc:` tags for field descriptions,
 - `GET /openapi` — OpenAPI 3.1 JSON spec (served by Huma automatically)
 - `GET /docs` — Interactive Swagger UI documentation (served by Huma)
 
-Both endpoints are unauthenticated — they sit outside the Passport auth middleware.
+Both endpoints are unauthenticated — they sit outside the OIDC/mTLS auth middleware.
 
 ### Handler Pattern
 

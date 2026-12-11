@@ -86,7 +86,7 @@ func TestPermissions(t *testing.T) {
 func TestUnauthorizedRequest(t *testing.T) {
 	h := newHarness(t)
 
-	// Invalid token: Passport returns 401 Unauthorized.
+	// Invalid token: OIDC middleware returns 401 Unauthorized.
 	badClient := client.New(
 		fmt.Sprintf("http://127.0.0.1:%d", h.port),
 		"invalid-token",
@@ -96,7 +96,7 @@ func TestUnauthorizedRequest(t *testing.T) {
 		t.Errorf("invalid token: expected ErrUnauthorized, got %v", err)
 	}
 
-	// No token: Passport returns 401 Unauthorized.
+	// No token: OIDC middleware returns 401 Unauthorized.
 	noTokenClient := client.New(
 		fmt.Sprintf("http://127.0.0.1:%d", h.port),
 		"",

@@ -4,7 +4,14 @@ package e2e_test
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"fmt"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -27,6 +34,12 @@ const (
 	pollInterval = 50 * time.Millisecond
 )
 
+type harnessOptions struct {
+	PolicyFile string
+	EnableMTLS bool
+	SANSuffix  string
+}
+
 // Harness manages a single daemon process for a test. Each call to
 // newHarness starts a fresh daemon with isolated XDG directories and a
 // random port. Call h.Close() (or register it with t.Cleanup) to stop the
@@ -35,41 +48,55 @@ type Harness struct {
 	t          *testing.T
 	dir        string         // root temp directory for this harness
 	cmd        *exec.Cmd      // the running hive process
-	port       int            // the port the daemon is listening on
-	Client     *client.Client // pre-configured client for this harness
-	stubStop   func()         // stops the JWKS stub server
-	signJWT    func(id, username, name, userType string) string
-	mintAPIKey func(id, username, name, userType string) string
+	port       int            // the HTTP port the daemon is listening on
+	mtlsPort   int            // the mTLS port (if enabled)
+	MTLSURL    string         // https://127.0.0.1:<mtlsPort> (if enabled)
+	CACertPath string         // test CA certificate path (if mTLS enabled)
+	OIDCIssuer string         // stub OIDC issuer URL
+	Client     *client.Client // pre-configured admin Bearer client
+	stubStop   func()         // stops the OIDC stub server
+	signJWT    func(sub, preferredUsername, name string, groups []string) string
 	logFile    *os.File // stdout+stderr capture; closed in Close after wait
+
+	caCert    *x509.Certificate
+	caKey     *ecdsa.PrivateKey
+	sanSuffix string
 }
 
-// SignJWT creates a signed JWT with the given identity claims.
-// The token is valid for 1 hour and signed with the JWKS stub's private key.
-// id should be the agent's UUID as stored in the Hive database.
-func (h *Harness) SignJWT(id, username, name, userType string) string {
-	return h.signJWT(id, username, name, userType)
+// SignJWT creates a signed OIDC JWT with the given identity claims.
+func (h *Harness) SignJWT(sub, preferredUsername, name string, groups []string) string {
+	return h.signJWT(sub, preferredUsername, name, groups)
 }
 
-// MintAPIKey registers a new API key with the JWKS stub bound to the given
-// identity claims, and returns the key string. Pass it into client.New —
-// it travels under the ApiKey-v1 scheme and the daemon scheme-dispatches
-// to the API-key validator.
-func (h *Harness) MintAPIKey(id, username, name, userType string) string {
-	return h.mintAPIKey(id, username, name, userType)
+// MintAgentCert issues a client certificate signed by the harness CA for
+// agentName (with DNS SAN <agentName><sanSuffix> when SANSuffix is configured).
+func (h *Harness) MintAgentCert(t *testing.T, agentName string) (certPath, keyPath string) {
+	t.Helper()
+	if h.caCert == nil || h.caKey == nil {
+		t.Fatal("MintAgentCert called on harness without mTLS enabled")
+	}
+	var dnsNames []string
+	if h.sanSuffix != "" {
+		dnsNames = []string{agentName + "." + strings.TrimPrefix(h.sanSuffix, ".")}
+	}
+	return writeLeafCert(t, h.dir, "agent-"+agentName, h.caCert, h.caKey, agentName, dnsNames, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
 }
 
-// newHarness creates a Harness, starts the daemon, and waits for it to be
-// healthy. The harness is automatically closed via t.Cleanup.
 func newHarness(t *testing.T) *Harness {
 	t.Helper()
+	return newHarnessWithOpts(t, harnessOptions{})
+}
 
-	// Per-test temp directory tree.
+// newHarnessWithOpts creates a Harness, starts the daemon, and waits for it to
+// be healthy. The harness is automatically closed via t.Cleanup.
+func newHarnessWithOpts(t *testing.T, opts harnessOptions) *Harness {
+	t.Helper()
+
 	dir, err := os.MkdirTemp("", "hive-e2e-harness-*")
 	if err != nil {
 		t.Fatalf("create harness temp dir: %v", err)
 	}
 
-	// XDG directories inside the temp tree.
 	stateDir := filepath.Join(dir, "state")
 	configDir := filepath.Join(dir, "config")
 	for _, d := range []string{stateDir, configDir} {
@@ -79,20 +106,15 @@ func newHarness(t *testing.T) *Harness {
 		}
 	}
 
-	// Start the JWKS stub before the daemon so the initial JWKS fetch succeeds.
-	stubAddr, stubStop, signJWT, mintAPIKey := startJWKSStub()
+	oidcIssuer, stubStop, signJWT := startOIDCStub()
 
-	// Mint a per-harness API key bound to a stable identity. The Hive Go
-	// client sends every credential under ApiKey-v1, so the harness uses
-	// API keys (not JWTs) for its default authenticated client.
-	harnessToken := mintAPIKey(
+	harnessToken := signJWT(
 		"00000000-0000-0000-0000-000000000000",
-		"e2e-test",
-		"E2E Test User",
-		"user",
+		"e2e-admin",
+		"E2E Admin",
+		[]string{"admin"},
 	)
 
-	// Pick a free TCP port.
 	port, err := freePort()
 	if err != nil {
 		stubStop()
@@ -100,13 +122,6 @@ func newHarness(t *testing.T) *Harness {
 		t.Fatalf("pick free port: %v", err)
 	}
 
-	// Backend selection. Default: SQLite file inside the per-harness
-	// state dir. If HIVE_DB is set to a postgres://... DSN we use that
-	// instead and reset its schema before the daemon comes up so each
-	// test starts from a clean store; the daemon's DSN-dispatch (see
-	// internal/infra/open.go) routes the rest. SQLite tempfiles cannot
-	// collide because each harness gets its own t.TempDir-rooted state
-	// directory.
 	dbDSN := os.Getenv("HIVE_DB")
 	if dbDSN == "" {
 		dbDSN = filepath.Join(stateDir, "hive.db")
@@ -118,16 +133,47 @@ func newHarness(t *testing.T) *Harness {
 		}
 	}
 
-	cmd := exec.Command(
-		hiveBin,
+	args := []string{
 		"daemon",
 		"--bind", "127.0.0.1",
 		"--port", fmt.Sprintf("%d", port),
 		"--db", dbDSN,
-		"--passport-url", "http://"+stubAddr,
+		"--oidc-issuer", oidcIssuer,
+		"--oidc-client-id", "hive",
 		"--log-level", "disabled",
 		"--sweeper-interval", "200ms",
-	)
+	}
+	if opts.PolicyFile != "" {
+		args = append(args, "--policy-file", opts.PolicyFile)
+	}
+
+	var mtlsPort int
+	var mtlsURL, caPath string
+	var caCert *x509.Certificate
+	var caKey *ecdsa.PrivateKey
+	if opts.EnableMTLS {
+		mtlsPort, err = freePort()
+		if err != nil {
+			stubStop()
+			os.RemoveAll(dir)
+			t.Fatalf("pick free mTLS port: %v", err)
+		}
+		caCert, caKey, caPath = writeHarnessCA(t, dir)
+		srvCert, srvKey := writeLeafCert(t, dir, "server", caCert, caKey, "127.0.0.1", []string{"localhost"}, []net.IP{net.ParseIP("127.0.0.1")}, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
+		mtlsAddr := fmt.Sprintf("127.0.0.1:%d", mtlsPort)
+		mtlsURL = "https://" + mtlsAddr
+		args = append(args,
+			"--mtls-addr", mtlsAddr,
+			"--mtls-cert", srvCert,
+			"--mtls-key", srvKey,
+			"--mtls-client-ca", caPath,
+		)
+		if opts.SANSuffix != "" {
+			args = append(args, "--mtls-san-suffix", opts.SANSuffix)
+		}
+	}
+
+	cmd := exec.Command(hiveBin, args...)
 	cmd.Env = append(os.Environ(),
 		"XDG_STATE_HOME="+stateDir,
 		"XDG_CONFIG_HOME="+configDir,
@@ -140,11 +186,6 @@ func newHarness(t *testing.T) *Harness {
 		os.RemoveAll(dir)
 		t.Fatalf("create daemon log: %v", err)
 	}
-	// *os.File for stdout/stderr (not io.Writer) so exec.Cmd does
-	// not create a copy goroutine; Setpgid puts the daemon and any
-	// descendants in a fresh process group; WaitDelay force-closes
-	// any inherited fds after the daemon exits. See the orphan-
-	// process hardening section of go-service-architecture.
 	cmd.Stdout = lf
 	cmd.Stderr = lf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -162,15 +203,20 @@ func newHarness(t *testing.T) *Harness {
 		dir:        dir,
 		cmd:        cmd,
 		port:       port,
+		mtlsPort:   mtlsPort,
+		MTLSURL:    mtlsURL,
+		CACertPath: caPath,
+		OIDCIssuer: oidcIssuer,
 		Client:     client.New(fmt.Sprintf("http://127.0.0.1:%d", port), harnessToken),
 		stubStop:   stubStop,
 		signJWT:    signJWT,
-		mintAPIKey: mintAPIKey,
 		logFile:    lf,
+		caCert:     caCert,
+		caKey:      caKey,
+		sanSuffix:  opts.SANSuffix,
 	}
 
 	if err := h.waitHealthy(); err != nil {
-		// Read what the daemon managed to write before death.
 		if b, readErr := os.ReadFile(logFile); readErr == nil {
 			t.Logf("daemon log:\n%s", b)
 		}
@@ -183,14 +229,7 @@ func newHarness(t *testing.T) *Harness {
 }
 
 // Close stops the daemon process (SIGTERM, then SIGKILL after 10s),
-// shuts down the JWKS stub, and removes the temp directory. Reads
-// the captured stdout/stderr after the daemon exits, dumps it on
-// test failure, and fails the test if it contains DATA RACE.
-//
-// Idempotent under sequential calls (the test calls Close explicitly
-// and t.Cleanup runs Close again on test exit; the second call is a
-// no-op). NOT safe to call concurrently — fields are zeroed without
-// locking. The t.Cleanup contract is sequential, so this is fine.
+// shuts down the OIDC stub, and removes the temp directory.
 func (h *Harness) Close() {
 	h.t.Helper()
 	if h.stubStop != nil {
@@ -208,15 +247,11 @@ func (h *Harness) Close() {
 			_ = syscall.Kill(-pgid, syscall.SIGKILL)
 			<-done
 		}
-		// Mark process as reaped so a second Close is a no-op.
 		h.cmd.Process = nil
 	}
 
 	var logBytes []byte
 	if h.logFile != nil {
-		// Read whatever the daemon wrote, then close and unlink.
-		// (We can't unlink while open on Windows, but the e2e
-		// harness is Linux-only.)
 		logBytes, _ = os.ReadFile(h.logFile.Name())
 		h.logFile.Close()
 		h.logFile = nil
@@ -235,8 +270,6 @@ func (h *Harness) Close() {
 	}
 }
 
-// waitHealthy polls the health endpoint until it returns 2xx or the
-// startupTimeout is exceeded.
 func (h *Harness) waitHealthy() error {
 	url := fmt.Sprintf("http://127.0.0.1:%d/v1/health", h.port)
 	deadline := time.Now().Add(startupTimeout)
@@ -246,7 +279,6 @@ func (h *Harness) waitHealthy() error {
 		resp, err := httpClient.Get(url) //nolint:noctx
 		if err == nil {
 			resp.Body.Close()
-			// Any 2xx response (including 218 Degraded) is a successful start.
 			if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
 				return nil
 			}
@@ -256,7 +288,72 @@ func (h *Harness) waitHealthy() error {
 	return fmt.Errorf("timed out after %s waiting for health endpoint %s", startupTimeout, url)
 }
 
-// freePort asks the OS for an available TCP port.
+func writeHarnessCA(t *testing.T, dir string) (*x509.Certificate, *ecdsa.PrivateKey, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("gen ca key: %v", err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "e2e-agent-ca"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatalf("create ca cert: %v", err)
+	}
+	caCert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("parse ca cert: %v", err)
+	}
+	caPath := filepath.Join(dir, "ca.pem")
+	if err := os.WriteFile(caPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatalf("write ca pem: %v", err)
+	}
+	return caCert, key, caPath
+}
+
+func writeLeafCert(t *testing.T, dir, name string, caCert *x509.Certificate, caKey *ecdsa.PrivateKey, cn string, dnsNames []string, ips []net.IP, eku []x509.ExtKeyUsage) (certPath, keyPath string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("gen leaf key: %v", err)
+	}
+	serial, _ := rand.Int(rand.Reader, big.NewInt(1<<62))
+	tmpl := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: cn},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:  eku,
+		DNSNames:     dnsNames,
+		IPAddresses:  ips,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, caCert, &key.PublicKey, caKey)
+	if err != nil {
+		t.Fatalf("create leaf cert: %v", err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatalf("marshal leaf key: %v", err)
+	}
+	certPath = filepath.Join(dir, name+".crt")
+	keyPath = filepath.Join(dir, name+".key")
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatalf("write leaf cert: %v", err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatalf("write leaf key: %v", err)
+	}
+	return certPath, keyPath
+}
+
 func freePort() (int, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -267,7 +364,6 @@ func freePort() (int, error) {
 	return port, nil
 }
 
-// ctx returns a background context. Helper so test bodies stay concise.
 func ctx() context.Context {
 	return context.Background()
 }

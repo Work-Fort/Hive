@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -16,50 +17,77 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/config"
 	hiveDaemon "github.com/Work-Fort/Hive/internal/daemon"
 	"github.com/Work-Fort/Hive/internal/infra"
+	"github.com/Work-Fort/Hive/internal/policy"
 )
 
 // NewCmd returns the daemon cobra command.
 func NewCmd() *cobra.Command {
-	var bind string
-	var port int
-	var db string
-	var passportURL string
-
 	cmd := &cobra.Command{
 		Use:   "daemon",
 		Short: "Start the Hive daemon",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if !cmd.Flags().Changed("bind") {
-				bind = viper.GetString("bind")
-			}
-			if !cmd.Flags().Changed("port") {
-				port = viper.GetInt("port")
-			}
-			if !cmd.Flags().Changed("db") {
-				db = viper.GetString("db")
-			}
-			if !cmd.Flags().Changed("passport-url") {
-				passportURL = viper.GetString("passport-url")
-			}
-			return run(bind, port, db, passportURL)
+			return run()
 		},
 	}
 
-	cmd.Flags().StringVar(&bind, "bind", "127.0.0.1", "Bind address")
-	cmd.Flags().IntVar(&port, "port", 17000, "Listen port")
-	cmd.Flags().StringVar(&db, "db", "", "Database DSN (postgres://... or SQLite file path)")
-	cmd.Flags().StringVar(&passportURL, "passport-url", "http://passport.nexus:3000",
-		"Passport auth service URL")
-	cmd.Flags().Duration("sweeper-interval", 30*time.Second, "Lease sweeper interval")
-	viper.BindPFlag("sweeper-interval", cmd.Flags().Lookup("sweeper-interval")) //nolint:errcheck
+	flags := cmd.Flags()
+	flags.String("bind", "127.0.0.1", "Bind address")
+	flags.Int("port", 17000, "Listen port")
+	flags.String("db", "", "Database DSN (postgres://... or SQLite file path)")
+	flags.Duration("sweeper-interval", 30*time.Second, "Lease sweeper interval")
+
+	// OIDC flags
+	flags.String("oidc-issuer", "", "OIDC issuer URL (enables Bearer JWT validation)")
+	flags.String("oidc-client-id", "", "Primary OIDC audience / client ID")
+	flags.String("oidc-audiences", "", "Comma-separated extra allowed OIDC audiences")
+	flags.String("oidc-groups-claim", "groups", "OIDC JWT claim name for groups")
+	flags.String("oidc-ca-cert", "", "Path to PEM CA bundle for OIDC discovery/JWKS requests")
+	flags.String("jwks-cache-file", "", "Path to disk-cached OIDC discovery & JWKS file")
+
+	// Policy flags
+	flags.String("policy-file", "", "Path to HuJSON authorization policy file")
+
+	// Dedicated mTLS listener flags
+	flags.String("mtls-addr", "", "Dedicated mTLS listen address (e.g. :17443)")
+	flags.String("mtls-cert", "", "Path to server TLS certificate PEM for mTLS listener")
+	flags.String("mtls-key", "", "Path to server TLS private key PEM for mTLS listener")
+	flags.String("mtls-client-ca", "", "Path to client CA bundle PEM for mTLS listener")
+	flags.String("mtls-san-suffix", "", "Expected DNS SAN suffix on agent/service client certs")
+
+	bindKeys := []string{
+		"bind", "port", "db", "sweeper-interval",
+		"oidc-issuer", "oidc-client-id", "oidc-audiences", "oidc-groups-claim", "oidc-ca-cert", "jwks-cache-file",
+		"policy-file",
+		"mtls-addr", "mtls-cert", "mtls-key", "mtls-client-ca", "mtls-san-suffix",
+	}
+	for _, k := range bindKeys {
+		viper.BindPFlag(k, flags.Lookup(k)) //nolint:errcheck
+	}
 
 	return cmd
 }
 
-func run(bind string, port int, db, passportURL string) error {
+func run() error {
+	bind := viper.GetString("bind")
+	port := viper.GetInt("port")
+	db := viper.GetString("db")
+	oidcIssuer := strings.TrimSpace(viper.GetString("oidc-issuer"))
+	oidcClientID := strings.TrimSpace(viper.GetString("oidc-client-id"))
+	oidcAudiencesRaw := viper.GetString("oidc-audiences")
+	oidcGroupsClaim := viper.GetString("oidc-groups-claim")
+	oidcCACert := strings.TrimSpace(viper.GetString("oidc-ca-cert"))
+	jwksCacheFile := strings.TrimSpace(viper.GetString("jwks-cache-file"))
+	policyFile := strings.TrimSpace(viper.GetString("policy-file"))
+	mtlsAddr := strings.TrimSpace(viper.GetString("mtls-addr"))
+	mtlsCert := strings.TrimSpace(viper.GetString("mtls-cert"))
+	mtlsKey := strings.TrimSpace(viper.GetString("mtls-key"))
+	mtlsClientCA := strings.TrimSpace(viper.GetString("mtls-client-ca"))
+	mtlsSANSuffix := strings.TrimSpace(viper.GetString("mtls-san-suffix"))
+
 	health := hiveDaemon.NewHealthService()
 
 	// Database
@@ -74,7 +102,7 @@ func run(bind string, port int, db, passportURL string) error {
 	}
 	defer store.Close()
 
-	// Seed permissions
+	// Seed permissions (used by DB RBAC fallback when --policy-file is unset).
 	permNames := []string{
 		"role:read", "role:write",
 		"memory:read", "memory:write",
@@ -83,6 +111,57 @@ func run(bind string, port int, db, passportURL string) error {
 	}
 	if err := store.SeedPermissions(context.Background(), permNames); err != nil {
 		return fmt.Errorf("seed permissions: %w", err)
+	}
+
+	rootCtx, rootCancel := context.WithCancel(context.Background())
+	defer rootCancel()
+
+	// OIDC validator (optional)
+	var oidcValidator hiveauth.Validator
+	if oidcIssuer != "" {
+		var audiences []string
+		for _, part := range strings.Split(oidcAudiencesRaw, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				audiences = append(audiences, p)
+			}
+		}
+		prov, err := hiveauth.NewOIDCProvider(rootCtx, hiveauth.OIDCConfig{
+			Issuer:      oidcIssuer,
+			ClientID:    oidcClientID,
+			Audiences:   audiences,
+			GroupsClaim: oidcGroupsClaim,
+			CACertPath:  oidcCACert,
+			CacheFile:   jwksCacheFile,
+		})
+		if err != nil {
+			return fmt.Errorf("init oidc provider: %w", err)
+		}
+		defer prov.Close()
+		oidcValidator = prov
+	}
+
+	// HuJSON policy reloader (optional; when set, policy is the sole authz authority)
+	var policyReloader *policy.Reloader
+	if policyFile != "" {
+		policyReloader, err = policy.NewReloader(rootCtx, policyFile, 100*time.Millisecond)
+		if err != nil {
+			return fmt.Errorf("load policy file: %w", err)
+		}
+		defer policyReloader.Close()
+	}
+
+	var mtlsCfg *hiveauth.MTLSConfig
+	if mtlsAddr != "" {
+		if mtlsCert == "" || mtlsKey == "" || mtlsClientCA == "" {
+			return errors.New("--mtls-addr requires --mtls-cert, --mtls-key, and --mtls-client-ca")
+		}
+		mtlsCfg = &hiveauth.MTLSConfig{
+			Addr:         mtlsAddr,
+			CertFile:     mtlsCert,
+			KeyFile:      mtlsKey,
+			ClientCAFile: mtlsClientCA,
+			SANSuffix:    mtlsSANSuffix,
+		}
 	}
 
 	// Provisioning
@@ -108,45 +187,75 @@ func run(bind string, port int, db, passportURL string) error {
 		return hiveDaemon.CheckResult{Severity: hiveDaemon.SeverityOK}
 	})
 
-	srv := hiveDaemon.NewServer(hiveDaemon.ServerConfig{
-		Bind:         bind,
-		Port:         port,
-		PassportURL:  passportURL,
-		Health:       health,
-		Store:        store,
-		Provisioning: provisioning,
+	mainSrv, mtlsSrv, err := hiveDaemon.NewServers(hiveDaemon.ServerConfig{
+		Bind:          bind,
+		Port:          port,
+		OIDCValidator: oidcValidator,
+		MTLSConfig:    mtlsCfg,
+		Policy:        policyReloader,
+		Health:        health,
+		Store:         store,
+		Provisioning:  provisioning,
 	})
+	if err != nil {
+		return err
+	}
 
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigCh)
 
-	errCh := make(chan error, 1)
+	errCh := make(chan error, 2)
 	go func() {
-		if err := hiveDaemon.ListenAndServe(srv); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := hiveDaemon.ListenAndServe(mainSrv); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 	}()
-
-	// Start periodic health checks
-	healthCtx, healthCancel := context.WithCancel(context.Background())
-	defer healthCancel()
-	go health.StartPeriodic(healthCtx, 30*time.Second)
-
-	sweeper := hiveDaemon.NewSweeperService(store)
-	go sweeper.Start(healthCtx, sweeperInterval)
-
-	select {
-	case sig := <-sigCh:
-		log.Info("received signal, shutting down", "signal", sig)
-	case err := <-errCh:
-		return fmt.Errorf("server error: %w", err)
+	if mtlsSrv != nil {
+		go func() {
+			if err := hiveDaemon.ListenAndServe(mtlsSrv); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+			}
+		}()
 	}
 
+	// Start periodic health checks and lease sweeper
+	go health.StartPeriodic(rootCtx, 30*time.Second)
+	sweeper := hiveDaemon.NewSweeperService(store)
+	go sweeper.Start(rootCtx, sweeperInterval)
+
+	for {
+		select {
+		case sig := <-sigCh:
+			if sig == syscall.SIGHUP {
+				if policyReloader != nil {
+					if err := policyReloader.Reload(); err != nil {
+						log.Warn("SIGHUP policy reload failed; keeping previous policy", "err", err)
+					} else {
+						log.Info("SIGHUP policy reload complete")
+					}
+				}
+				continue
+			}
+			log.Info("received signal, shutting down", "signal", sig)
+			goto shutdown
+		case err := <-errCh:
+			return fmt.Errorf("server error: %w", err)
+		}
+	}
+
+shutdown:
+	rootCancel()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	if err := srv.Shutdown(ctx); err != nil {
+	if err := mainSrv.Shutdown(ctx); err != nil {
 		log.Error("http shutdown", "err", err)
+	}
+	if mtlsSrv != nil {
+		if err := mtlsSrv.Shutdown(ctx); err != nil {
+			log.Error("mtls http shutdown", "err", err)
+		}
 	}
 
 	return nil

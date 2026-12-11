@@ -8,35 +8,98 @@ package client
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
 
-// Client is an HTTP client for the Hive REST API. It authenticates
-// every request with a Passport API key under the ApiKey-v1 scheme.
+// Option configures optional Client transport behavior.
+type Option func(*Client)
+
+// WithHTTPClient overrides the underlying *http.Client used by Client.
+func WithHTTPClient(hc *http.Client) Option {
+	return func(c *Client) {
+		if hc != nil {
+			c.http = *hc
+		}
+	}
+}
+
+// WithTLSConfig configures TLS (such as mutual TLS client certificates and
+// custom root CAs) on the client's HTTP transport.
+func WithTLSConfig(tlsCfg *tls.Config) Option {
+	return func(c *Client) {
+		if tlsCfg == nil {
+			return
+		}
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		tr.TLSClientConfig = tlsCfg
+		c.http.Transport = tr
+	}
+}
+
+// Client is an HTTP client for the Hive REST API. It authenticates requests
+// with an OIDC Bearer token (Authorization: Bearer <token>) and/or mutual TLS
+// client certificates.
 type Client struct {
 	http    http.Client
 	baseURL string
-	apiKey  string
+	token   string
 }
 
-// New creates a Client that authenticates with a Passport API key
-// (Authorization: ApiKey-v1 <key>). API keys are recognizable by
-// the wf-agent_ or wf-svc_ prefix.
-//
-// Hive's outbound clients are API-key-only — JWTs are reserved for
-// browser-routed traffic which never originates here.
-func New(baseURL, apiKey string) *Client {
-	return &Client{
+// New creates a Client targeting baseURL. When bearerToken is non-empty, every
+// request sends `Authorization: Bearer <bearerToken>`.
+func New(baseURL, bearerToken string, opts ...Option) *Client {
+	c := &Client{
 		http:    http.Client{Timeout: 30 * time.Second},
 		baseURL: strings.TrimRight(baseURL, "/"),
-		apiKey:  apiKey,
+		token:   bearerToken,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(c)
+		}
+	}
+	return c
+}
+
+// NewWithMTLS creates a Client authenticated with a TLS 1.3 client certificate
+// and key, optionally verifying the server against caCertFile (plus system roots).
+func NewWithMTLS(baseURL, certFile, keyFile, caCertFile string, opts ...Option) (*Client, error) {
+	if certFile == "" || keyFile == "" {
+		return nil, fmt.Errorf("mtls client requires cert and key files")
+	}
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, fmt.Errorf("load client keypair: %w", err)
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	if caCertFile != "" {
+		pemBytes, err := os.ReadFile(caCertFile)
+		if err != nil {
+			return nil, fmt.Errorf("read CA bundle %s: %w", caCertFile, err)
+		}
+		if !pool.AppendCertsFromPEM(pemBytes) {
+			return nil, fmt.Errorf("no valid CA certs in %s", caCertFile)
+		}
+	}
+	tlsCfg := &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{cert},
+		RootCAs:      pool,
+	}
+	allOpts := append([]Option{WithTLSConfig(tlsCfg)}, opts...)
+	return New(baseURL, "", allOpts...), nil
 }
 
 // do executes an HTTP request, checks the status, and decodes the JSON
@@ -60,8 +123,8 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json")
-	if c.apiKey != "" {
-		req.Header.Set("Authorization", "ApiKey-v1 "+c.apiKey)
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
 
 	resp, err := c.http.Do(req)

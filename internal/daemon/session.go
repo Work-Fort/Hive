@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"net/http"
 
-	auth "github.com/Work-Fort/Passport/go/service-auth"
-
+	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
@@ -42,12 +41,12 @@ func contextWithAgent(ctx context.Context, agent *domain.Agent) context.Context 
 }
 
 // httpContextFunc returns a function for mcp-go's WithHTTPContextFunc that
-// extracts the agent identity from the Passport context and stores it in the context.
+// extracts the canonical agent identity from the auth context and stores it.
 func httpContextFunc() func(ctx context.Context, r *http.Request) context.Context {
 	return func(ctx context.Context, r *http.Request) context.Context {
-		id, ok := auth.IdentityFromContext(ctx)
+		id, ok := hiveauth.IdentityFromContext(ctx)
 		if ok {
-			ctx = contextWithAgentID(ctx, id.ID)
+			ctx = contextWithAgentID(ctx, id.CanonicalName())
 		}
 		return ctx
 	}

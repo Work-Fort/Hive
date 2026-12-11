@@ -80,9 +80,33 @@ func InitViper() {
 	viper.SetDefault("port", DefaultPort)
 	viper.SetDefault("log-level", "debug")
 	viper.SetDefault("db", "")
-	viper.SetDefault("passport-url", "http://passport.nexus:3000")
-	viper.SetDefault("passport-api-key", "")
 	viper.SetDefault("max-role-depth", DefaultMaxRoleDepth)
+
+	// OIDC authentication
+	viper.SetDefault("oidc-issuer", "")
+	viper.SetDefault("oidc-client-id", "")
+	viper.SetDefault("oidc-audiences", "")
+	viper.SetDefault("oidc-groups-claim", "groups")
+	viper.SetDefault("oidc-ca-cert", "")
+	viper.SetDefault("jwks-cache-file", filepath.Join(GlobalPaths.StateDir, "oidc-cache.json"))
+
+	// HuJSON authorization policy
+	viper.SetDefault("policy-file", "")
+
+	// Dedicated mTLS listener
+	viper.SetDefault("mtls-addr", "")
+	viper.SetDefault("mtls-cert", "")
+	viper.SetDefault("mtls-key", "")
+	viper.SetDefault("mtls-client-ca", "")
+	viper.SetDefault("mtls-san-suffix", "")
+
+	// Client / CLI defaults (mcp-bridge, export, import)
+	viper.SetDefault("url", "")
+	viper.SetDefault("token", "")
+	viper.SetDefault("token-file", "")
+	viper.SetDefault("client-cert", "")
+	viper.SetDefault("client-key", "")
+	viper.SetDefault("ca-cert", "")
 
 	viper.SetConfigName(ConfigFileName)
 	viper.SetConfigType(ConfigType)

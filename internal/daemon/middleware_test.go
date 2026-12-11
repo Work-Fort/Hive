@@ -8,95 +8,60 @@ import (
 	"sync/atomic"
 	"testing"
 
-	auth "github.com/Work-Fort/Passport/go/service-auth"
+	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 )
 
 type stubJWTValidator struct{ calls atomic.Int32 }
 
-func (s *stubJWTValidator) Validate(_ context.Context, token string) (auth.Identity, error) {
+func (s *stubJWTValidator) Validate(_ context.Context, token string) (hiveauth.Identity, error) {
 	s.calls.Add(1)
 	if len(token) >= 4 && token[:4] == "jwt-" {
-		return auth.Identity{ID: "u1", Username: "user", Type: auth.TypeUser}, nil
+		return hiveauth.Identity{Subject: "u1", Username: "user", AuthMethod: "oidc"}, nil
 	}
-	return auth.Identity{}, auth.ErrInvalidToken
+	return hiveauth.Identity{}, hiveauth.ErrInvalidToken
 }
 
-type stubAPIKeyValidator struct{ calls atomic.Int32 }
-
-func (s *stubAPIKeyValidator) Validate(_ context.Context, token string) (auth.Identity, error) {
-	s.calls.Add(1)
-	if len(token) >= 7 && token[:7] == "wf-svc_" {
-		return auth.Identity{ID: "s1", Username: "svc", Type: auth.TypeService}, nil
-	}
-	return auth.Identity{}, auth.ErrInvalidToken
-}
-
-func buildSchemeHandler(jwtV, akV auth.Validator) http.Handler {
+func buildAuthHandler(jwtV hiveauth.Validator) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/agents", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	mw := auth.NewSchemeDispatch(jwtV, akV)
+	mw := hiveauth.NewMiddleware(hiveauth.MiddlewareOptions{JWTValidator: jwtV})
 	return publicPathSkip(mw(mux), mux)
 }
 
-// Cluster 3b regression: a Bearer token failing JWT validation must NOT fall
-// through to the API-key validator. Without scheme dispatch, a malformed JWT
-// hits the API-key validator's network call to passport.
-func TestSchemeDispatch_BearerMalformedJWTDoesNotFallThrough(t *testing.T) {
+func TestAuthMiddleware_BearerAndRejectNonBearer(t *testing.T) {
 	jwtV := &stubJWTValidator{}
-	akV := &stubAPIKeyValidator{}
-	h := buildSchemeHandler(jwtV, akV)
+	h := buildAuthHandler(jwtV)
 
+	// Valid Bearer JWT passes.
 	req := httptest.NewRequest(http.MethodGet, "/v1/agents", nil)
-	req.Header.Set("Authorization", "Bearer not.a.real.jwt")
+	req.Header.Set("Authorization", "Bearer jwt-valid")
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
-
-	if rr.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want 401", rr.Code)
-	}
-	if akV.calls.Load() != 0 {
-		t.Errorf("api-key validator called %d times; expected 0", akV.calls.Load())
-	}
-}
-
-func TestSchemeDispatch_ApiKeyV1Routes(t *testing.T) {
-	jwtV := &stubJWTValidator{}
-	akV := &stubAPIKeyValidator{}
-	h := buildSchemeHandler(jwtV, akV)
-
-	req := httptest.NewRequest(http.MethodGet, "/v1/agents", nil)
-	req.Header.Set("Authorization", "ApiKey-v1 wf-svc_x")
-	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-
 	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rr.Code)
+		t.Fatalf("valid Bearer status = %d, want 200", rr.Code)
 	}
-	if jwtV.calls.Load() != 0 {
-		t.Errorf("jwt validator called %d times for ApiKey-v1 request; expected 0", jwtV.calls.Load())
+
+	// Non-Bearer scheme (e.g. legacy ApiKey-v1) is rejected without calling validator.
+	req2 := httptest.NewRequest(http.MethodGet, "/v1/agents", nil)
+	req2.Header.Set("Authorization", "ApiKey-v1 legacy-secret")
+	rr2 := httptest.NewRecorder()
+	h.ServeHTTP(rr2, req2)
+	if rr2.Code != http.StatusUnauthorized {
+		t.Fatalf("non-Bearer status = %d, want 401", rr2.Code)
 	}
-}
-
-// Bearer-prefixed API key must be rejected — closes the latent-bug class
-// where consumers passed a wf-svc_ key into a Bearer header and got accepted
-// via validator fallthrough.
-func TestSchemeDispatch_BearerForAPIKeyReturns401(t *testing.T) {
-	jwtV := &stubJWTValidator{}
-	akV := &stubAPIKeyValidator{}
-	h := buildSchemeHandler(jwtV, akV)
-
-	req := httptest.NewRequest(http.MethodGet, "/v1/agents", nil)
-	req.Header.Set("Authorization", "Bearer wf-svc_x")
-	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-
-	if rr.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want 401", rr.Code)
+	if jwtV.calls.Load() != 1 {
+		t.Errorf("validator calls = %d, want 1", jwtV.calls.Load())
 	}
-	if akV.calls.Load() != 0 {
-		t.Errorf("api-key validator called %d times; expected 0 (no fallthrough)", akV.calls.Load())
+
+	// Invalid Bearer JWT returns 401.
+	req3 := httptest.NewRequest(http.MethodGet, "/v1/agents", nil)
+	req3.Header.Set("Authorization", "Bearer not-a-jwt")
+	rr3 := httptest.NewRecorder()
+	h.ServeHTTP(rr3, req3)
+	if rr3.Code != http.StatusUnauthorized {
+		t.Fatalf("invalid Bearer status = %d, want 401", rr3.Code)
 	}
 }
 

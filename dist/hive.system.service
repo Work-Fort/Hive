@@ -10,7 +10,7 @@ ExecStart=/usr/bin/hive daemon
 Restart=on-failure
 RestartSec=5s
 
-# Load environment overrides (e.g. HIVE_PASSPORT_URL).
+# Load environment overrides (e.g. HIVE_OIDC_ISSUER, HIVE_POLICY_FILE, HIVE_MTLS_ADDR).
 # Create the file with:  install -m 600 /dev/null ~/.config/hive/env
 EnvironmentFile=-%h/.config/hive/env
 Environment=HIVE_LOG_LEVEL=info

@@ -2,55 +2,55 @@
 package daemon
 
 import (
-	"context"
 	"fmt"
 	"net"
 	"net/http"
 	"time"
 
-	"github.com/charmbracelet/log"
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 
-	auth "github.com/Work-Fort/Passport/go/service-auth"
-	"github.com/Work-Fort/Passport/go/service-auth/apikey"
-	"github.com/Work-Fort/Passport/go/service-auth/jwt"
-
+	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/policy"
 )
 
-// ServerConfig holds configuration for the HTTP server.
+// ServerConfig holds configuration for the HTTP server(s).
 type ServerConfig struct {
-	Bind         string
-	Port         int
-	PassportURL  string
-	Health       *HealthService
-	Store        domain.Store
-	Provisioning *ProvisioningService
+	Bind          string
+	Port          int
+	OIDCValidator hiveauth.Validator
+	MTLSConfig    *hiveauth.MTLSConfig
+	Policy        *policy.Reloader
+	Health        *HealthService
+	Store         domain.Store
+	Provisioning  *ProvisioningService
 }
 
-// NewServer creates and configures the HTTP server.
-func NewServer(cfg ServerConfig) *http.Server {
+// buildMux constructs the shared HTTP handler mux (REST, health, and MCP) and
+// the AuthzService used across both main and mTLS listeners.
+func buildMux(cfg ServerConfig) *http.ServeMux {
 	mux := http.NewServeMux()
 
 	// Huma API — registers /openapi and /docs automatically on the mux.
-	config := huma.DefaultConfig("Hive API", "1.0.0")
-	api := humago.New(mux, config)
+	humaCfg := huma.DefaultConfig("Hive API", "1.0.0")
+	api := humago.New(mux, humaCfg)
+
+	authz := NewAuthzServiceWithPolicy(cfg.Store, cfg.Policy)
 
 	// REST API routes via Huma
-	registerTeamRoutes(api, cfg.Store)
-	registerRoleRoutes(api, cfg.Store)
-	registerDocumentRoutes(api, cfg.Store)
-	registerAgentRoutes(api, cfg.Store)
-	registerTaskRoutes(api, cfg.Store)
-	registerPermissionRoutes(api, cfg.Store)
-	registerPermissionEntityRoutes(api, cfg.Store)
+	registerTeamRoutes(api, cfg.Store, authz)
+	registerRoleRoutes(api, cfg.Store, authz)
+	registerDocumentRoutes(api, cfg.Store, authz)
+	registerAgentRoutes(api, cfg.Store, authz)
+	registerTaskRoutes(api, cfg.Store, authz)
+	registerPermissionRoutes(api, cfg.Store, authz)
+	registerPermissionEntityRoutes(api, cfg.Store, authz)
 
 	// Health — raw handler (conditional status codes 200/218/503)
 	mux.HandleFunc("GET /v1/health", HandleHealth(cfg.Health))
 
 	// MCP server — raw handler (JSON-RPC 2.0, not REST)
-	authz := NewAuthzService(cfg.Store)
 	mcpHandler := NewMCPHandler(MCPDeps{
 		Store:        cfg.Store,
 		Provisioning: cfg.Provisioning,
@@ -58,28 +58,22 @@ func NewServer(cfg ServerConfig) *http.Server {
 	})
 	mux.Handle("/mcp", mcpHandler)
 
-	// Passport auth middleware — validates JWT and API key tokens.
-	var handler http.Handler
-	if cfg.PassportURL != "" {
-		opts := auth.DefaultOptions(cfg.PassportURL)
-		jwtV, err := jwt.New(context.Background(), opts.JWKSURL, opts.JWKSRefreshInterval)
-		var jwtValidator auth.Validator
-		if err != nil {
-			log.Warn("jwt validator init failed, Bearer requests will be rejected", "err", err)
-			jwtValidator = auth.AlwaysFail(fmt.Errorf("jwt validator unavailable: %w", err))
-		} else {
-			jwtValidator = jwtV
-		}
-		apiKeyV := apikey.New(opts.VerifyAPIKeyURL, opts.APIKeyCacheTTL)
+	return mux
+}
 
-		passportMW := auth.NewSchemeDispatch(jwtValidator, apiKeyV)
-		handler = publicPathSkip(passportMW(mux), mux)
-	} else {
-		handler = mux
+// NewServer creates and configures the primary HTTP server (OIDC Bearer JWT auth
+// when OIDCValidator is configured, unauthenticated only if OIDCValidator is nil).
+func NewServer(cfg ServerConfig) *http.Server {
+	mux := buildMux(cfg)
+	var handler http.Handler = mux
+	if cfg.OIDCValidator != nil {
+		mw := hiveauth.NewMiddleware(hiveauth.MiddlewareOptions{
+			JWTValidator: cfg.OIDCValidator,
+		})
+		handler = publicPathSkip(mw(mux), mux)
 	}
 
 	addr := fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port)
-
 	return &http.Server{
 		Addr:         addr,
 		Handler:      handler,
@@ -89,11 +83,59 @@ func NewServer(cfg ServerConfig) *http.Server {
 	}
 }
 
+// NewServers constructs the primary HTTP server and, when cfg.MTLSConfig is set
+// with a non-empty Addr, a dedicated TLS 1.3 mTLS server for agents and services.
+func NewServers(cfg ServerConfig) (*http.Server, *http.Server, error) {
+	mux := buildMux(cfg)
+
+	var mainHandler http.Handler = mux
+	if cfg.OIDCValidator != nil {
+		mw := hiveauth.NewMiddleware(hiveauth.MiddlewareOptions{
+			JWTValidator: cfg.OIDCValidator,
+		})
+		mainHandler = publicPathSkip(mw(mux), mux)
+	}
+
+	mainSrv := &http.Server{
+		Addr:         fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port),
+		Handler:      mainHandler,
+		ReadTimeout:  10 * time.Second,
+		WriteTimeout: 30 * time.Second,
+		IdleTimeout:  60 * time.Second,
+	}
+
+	if cfg.MTLSConfig == nil || cfg.MTLSConfig.Addr == "" {
+		return mainSrv, nil, nil
+	}
+
+	reloader, err := hiveauth.NewMTLSReloader(*cfg.MTLSConfig)
+	if err != nil {
+		return nil, nil, fmt.Errorf("init mtls listener: %w", err)
+	}
+	mtlsMW := hiveauth.NewMiddleware(hiveauth.MiddlewareOptions{
+		MTLSOnly:      true,
+		MTLSSANSuffix: cfg.MTLSConfig.SANSuffix,
+	})
+	mtlsSrv := &http.Server{
+		Addr:         cfg.MTLSConfig.Addr,
+		Handler:      publicPathSkip(mtlsMW(mux), mux),
+		TLSConfig:    reloader.TLSConfig(),
+		ReadTimeout:  10 * time.Second,
+		WriteTimeout: 30 * time.Second,
+		IdleTimeout:  60 * time.Second,
+	}
+	return mainSrv, mtlsSrv, nil
+}
+
 // ListenAndServe starts the server on the configured address.
 func ListenAndServe(srv *http.Server) error {
 	ln, err := net.Listen("tcp", srv.Addr)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", srv.Addr, err)
+	}
+	if srv.TLSConfig != nil {
+		fmt.Printf("Hive mTLS listener listening on %s\n", ln.Addr())
+		return srv.ServeTLS(ln, "", "")
 	}
 	fmt.Printf("Hive daemon listening on %s\n", ln.Addr())
 	return srv.Serve(ln)
