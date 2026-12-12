@@ -27,13 +27,13 @@ jobs:
 
       - name: Bump version and create tag
         id: tag_version
-        uses: Work-Fort/github-tag-action@v6.3
+        uses: mathieudutour/github-tag-action@v7
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           default_bump: false
-          release_branches: master
+          release_branches: ^master$
           tag_prefix: v
-          paths: ':!client/**'
+          path_filter: cmd,internal,main.go,go.mod,go.sum,Dockerfile
 
       - name: Check if new tag was created
         id: check_tag
@@ -245,6 +245,21 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.tag.outputs.new_tag }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+
+      - name: Verify arm64 cross-compiled binary architecture
+        env:
+          TAG: ${{ needs.tag.outputs.new_tag }}
+        run: |
+          VERSION=$(echo "$TAG" | sed 's/^v//')
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath \
+            -ldflags "-s -w -X github.com/Work-Fort/Hive/cmd.Version=${VERSION}" \
+            -o /tmp/hive-arm64 .
+          file /tmp/hive-arm64 | grep -q "ARM aarch64"
+          rm -f /tmp/hive-arm64
 
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v4
