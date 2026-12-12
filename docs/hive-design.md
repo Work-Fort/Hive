@@ -349,7 +349,7 @@ All REST/provisioning resources are exposed directly as self-documenting Cobra s
 
 ### Scope Micro-UI & `/ui/health` (`-tags ui`)
 
-`GET /ui/health` returns `{name: "hive", label: "Hive", route: "/hive", display: "nav", setup_mode: false, admin_only: false, ws_paths: [], notification_path: null}` with HTTP `267` on headless binaries (`!ui`) and HTTP `200` when built with `-tags ui` (`web/embed_ui.go`). The SolidJS + `@voidable/ui` `0.13.1` + `@module-federation/vite` remote in `web/` exposes `./index` (`{manifest, mount, unmount}`) via `/ui/remoteEntry.js` and responds to `workfort:deep-link` navigation events.
+`GET /ui/health` returns `{name: "hive", label: "Hive", route: "/hive", display: "nav", setup_mode: false, admin_only: false, ws_paths: [], notification_path: null}` with HTTP `267` on headless binaries (`!ui`) and HTTP `200` when built with `-tags ui` (`web/embed_ui.go`). The SolidJS + `@voidable/ui` `0.14.0` + `@module-federation/vite` remote in `web/` exposes `./index` (`{manifest, mount, unmount}`) via `/ui/remoteEntry.js` and responds to `workfort:deep-link` navigation events.
 
 ## Health Service
 
