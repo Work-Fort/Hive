@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 
 // Package cliclient builds configured HTTP and Hive REST clients from CLI
 // flags, workspace .hive/ discovery, XDG configuration, and environment variables.

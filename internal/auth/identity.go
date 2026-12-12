@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 
 // Package auth provides generic OpenID Connect (OIDC) JWT verification and
 // dedicated mutual-TLS (mTLS) client certificate authentication for Hive.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 #MISE description="Build a static release binary (includes ui assets when built or TAGS is set)"
 #MISE sources=["**/*.go", "**/*.sql", "go.mod", "go.sum"]
 #MISE outputs=["build/hive"]

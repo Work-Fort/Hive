@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 
 // Package client provides a Go HTTP client for the Hive REST API.
 // It has zero dependencies on internal Hive packages and can be imported

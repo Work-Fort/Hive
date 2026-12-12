@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 
 FROM --platform=$BUILDPLATFORM node:22-alpine AS ui
 WORKDIR /src/web
