@@ -108,7 +108,7 @@ func init() {
 	rootCmd.SilenceErrors = true
 
 	rootCmd.AddCommand(adminCmd.NewCmd())
-	rootCmd.AddCommand(daemonCmd.NewCmd())
+	rootCmd.AddCommand(daemonCmd.NewCmd(rootCmd.Version))
 	rootCmd.AddCommand(exportCmd.NewCmd())
 	rootCmd.AddCommand(importCmd.NewCmd())
 	rootCmd.AddCommand(mcpBridgeCmd.NewCmd())

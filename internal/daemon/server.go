@@ -20,6 +20,7 @@ import (
 type ServerConfig struct {
 	Bind            string
 	Port            int
+	Version         string
 	OIDCValidator   hiveauth.Validator
 	APIKeyValidator hiveauth.Validator
 	MTLSConfig      *hiveauth.MTLSConfig
@@ -53,7 +54,7 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 
 	// Health & Micro-UI discovery/assets
 	mux.HandleFunc("GET /v1/health", HandleHealth(cfg.Health))
-	registerUIRoutes(mux, cfg.UIAssets)
+	registerUIRoutes(mux, cfg.UIAssets, cfg.Version)
 
 	// MCP server — raw handler (JSON-RPC 2.0, not REST)
 	mcpHandler := NewMCPHandler(MCPDeps{

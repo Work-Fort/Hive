@@ -26,12 +26,12 @@ import (
 )
 
 // NewCmd returns the daemon cobra command.
-func NewCmd() *cobra.Command {
+func NewCmd(version string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "daemon",
 		Short: "Start the Hive daemon",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return run()
+			return run(version)
 		},
 	}
 
@@ -72,7 +72,7 @@ func NewCmd() *cobra.Command {
 	return cmd
 }
 
-func run() error {
+func run(version string) error {
 	bind := viper.GetString("bind")
 	port := viper.GetInt("port")
 	db := viper.GetString("db")
@@ -193,6 +193,7 @@ func run() error {
 	mainSrv, mtlsSrv, err := hiveDaemon.NewServers(hiveDaemon.ServerConfig{
 		Bind:            bind,
 		Port:            port,
+		Version:         version,
 		OIDCValidator:   oidcValidator,
 		APIKeyValidator: apiKeyValidator,
 		MTLSConfig:      mtlsCfg,
