@@ -6,6 +6,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/validate"
 )
 
@@ -258,6 +259,10 @@ type AgentListOutput struct {
 
 type AgentDetailOutput struct {
 	Body agentDetailResponse
+}
+
+type ProvisioningOutput struct {
+	Body *domain.ProvisioningResponse
 }
 
 type agentResponse struct {

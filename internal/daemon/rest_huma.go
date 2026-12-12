@@ -530,7 +530,7 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 
 // --- agent routes ---
 
-func registerAgentRoutes(api huma.API, store domain.Store, authz *AuthzService) {
+func registerAgentRoutes(api huma.API, store domain.Store, provisioning *ProvisioningService, authz *AuthzService) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-agents",
 		Method:      http.MethodGet,
@@ -595,6 +595,69 @@ func registerAgentRoutes(api huma.API, store domain.Store, authz *AuthzService) 
 			return nil, mapDomainErr(err)
 		}
 		return &AgentOutput{Body: agentToResponse(agent)}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "get-my-provisioning",
+		Method:      http.MethodGet,
+		Path:        "/v1/agents/me/provisioning",
+		Summary:     "Get composed provisioning for the caller",
+		Description: "Resolves the caller's identity and returns composed role hierarchy documents, current pool assignment, and personal memory documents.",
+		Tags:        []string{"Agents"},
+	}, func(ctx context.Context, _ *struct{}) (*ProvisioningOutput, error) {
+		id, ok := hiveauth.IdentityFromContext(ctx)
+		if !ok || id.CanonicalName() == "" {
+			return nil, huma.Error401Unauthorized("no authenticated identity")
+		}
+		agent, err := store.GetAgent(ctx, id.CanonicalName())
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if err := authz.AuthorizeREST(ctx, "role:read", agent.TeamID); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if err := authz.AuthorizeREST(ctx, "memory:read", agent.TeamID); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		resp, err := provisioning.Resolve(ctx, agent.ID)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		return &ProvisioningOutput{Body: resp}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "get-agent-provisioning",
+		Method:      http.MethodGet,
+		Path:        "/v1/agents/{id}/provisioning",
+		Summary:     "Get composed provisioning for an agent",
+		Tags:        []string{"Agents"},
+	}, func(ctx context.Context, input *IDPathInput) (*ProvisioningOutput, error) {
+		agent, err := store.GetAgent(ctx, input.ID)
+		if err != nil {
+			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
+				if authErr := authz.AuthorizeREST(ctx, "agent:manage", ""); authErr != nil {
+					return nil, mapDomainErr(authErr)
+				}
+			}
+			return nil, mapDomainErr(err)
+		}
+		if err := authz.AuthorizeREST(ctx, "role:read", agent.TeamID); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if err := authz.AuthorizeREST(ctx, "memory:read", agent.TeamID); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if id, ok := hiveauth.IdentityFromContext(ctx); ok && id.CanonicalName() != agent.ID {
+			if err := authz.AuthorizeREST(ctx, "agent:manage", agent.TeamID); err != nil {
+				return nil, mapDomainErr(err)
+			}
+		}
+		resp, err := provisioning.Resolve(ctx, agent.ID)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		return &ProvisioningOutput{Body: resp}, nil
 	})
 
 	huma.Register(api, huma.Operation{

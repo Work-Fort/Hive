@@ -190,3 +190,34 @@ func TestClient_APIKeys(t *testing.T) {
 		t.Fatalf("RevokeAPIKey: %v", err)
 	}
 }
+
+func TestClient_Provisioning(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/agents/me/provisioning":
+			_, _ = w.Write([]byte(`{"agent":{"id":"agent-1","name":"agent-1","team_id":"tm_1"},"roles":[{"priority":1,"chain":[{"role":"dev","documents":[{"ID":"doc_1","Kind":"role","Title":"Guide","Content":"Hello","RoleID":"rl_1","AgentID":"","CreatedAt":"2026-12-12T00:00:00Z","UpdatedAt":"2026-12-12T00:00:00Z"}]}]}],"memory":[]}`))
+		case "/v1/agents/agent-2/provisioning":
+			_, _ = w.Write([]byte(`{"agent":{"id":"agent-2","name":"agent-2","team_id":"tm_1"},"roles":[],"memory":[]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "tok")
+	meProv, err := c.GetMyProvisioning(context.Background())
+	if err != nil {
+		t.Fatalf("GetMyProvisioning: %v", err)
+	}
+	if meProv.Agent.ID != "agent-1" || len(meProv.Roles) != 1 || len(meProv.Roles[0].Chain[0].Documents) != 1 {
+		t.Fatalf("unexpected meProv: %+v", meProv)
+	}
+
+	otherProv, err := c.GetAgentProvisioning(context.Background(), "agent-2")
+	if err != nil {
+		t.Fatalf("GetAgentProvisioning: %v", err)
+	}
+	if otherProv.Agent.ID != "agent-2" {
+		t.Fatalf("unexpected otherProv: %+v", otherProv)
+	}
+}

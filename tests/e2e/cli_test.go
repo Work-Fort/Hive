@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package e2e_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Work-Fort/Hive/client"
+)
+
+func runHiveCLI(t *testing.T, dir string, stdin string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command(hiveBin, args...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("hive %s failed: %v\nstdout: %s\nstderr: %s", strings.Join(args, " "), err, out, stderr.String())
+	}
+	return string(out)
+}
+
+func TestBashCLI_FullWorkflowViaHiveWorkspace(t *testing.T) {
+	polDir := t.TempDir()
+	polPath := filepath.Join(polDir, "permissions.hujson")
+	if err := os.WriteFile(polPath, []byte(`{
+	  "groups": {
+	    "admin": ["e2e-admin"],
+	    "operators": ["agent-cli-worker"],
+	  },
+	  "hive": [
+	    {"team": "*", "principals": ["group:admin"], "capabilities": ["*"]},
+	    {"team": "self", "principals": ["group:operators"], "capabilities": ["role:read", "memory:read", "memory:write", "task:read", "task:write"]},
+	  ],
+	}`), 0o600); err != nil {
+		t.Fatalf("write policy: %v", err)
+	}
+
+	h := newHarnessWithOpts(t, harnessOptions{PolicyFile: polPath})
+
+	wsDir := t.TempDir()
+	workDir := filepath.Join(wsDir, "repo")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatalf("mkdir workDir: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(wsDir, ".hive", "identities"), 0o700); err != nil {
+		t.Fatalf("mkdir .hive: %v", err)
+	}
+
+	hiveURL := fmt.Sprintf("http://127.0.0.1:%d", h.port)
+	if err := os.WriteFile(filepath.Join(wsDir, ".hive", "config.yaml"),
+		[]byte(fmt.Sprintf("url: %s\nidentity: admin-cli\n", hiveURL)), 0o600); err != nil {
+		t.Fatalf("write .hive/config.yaml: %v", err)
+	}
+
+	// Provision unscoped admin hvk_ key + scoped agent hvk_ key into .hive/identities/.
+	adminKeyFile := filepath.Join(wsDir, ".hive", "identities", "admin-cli")
+	agentKeyFile := filepath.Join(wsDir, ".hive", "identities", "agent-cli-worker")
+	runHiveCLI(t, "", "", "admin", "key", "create", "--db", h.DBDSN, "--principal", "e2e-admin", "--output-file", adminKeyFile)
+	runHiveCLI(t, "", "", "admin", "key", "create", "--db", h.DBDSN, "--principal", "agent-cli-worker",
+		"--scope", "role:read", "--scope", "memory:read", "--scope", "memory:write", "--scope", "task:read", "--scope", "task:write",
+		"--output-file", agentKeyFile)
+
+	// 1. Skills & Health (read-only $HOME works cleanly without writing $HOME/.local/state/hive)
+	skillsOut := runHiveCLI(t, workDir, "", "skills", "list", "--json")
+	if !strings.Contains(skillsOut, "hive-agent-quickstart") || !strings.Contains(skillsOut, "hive-operator-guide") {
+		t.Fatalf("unexpected skills list: %s", skillsOut)
+	}
+	skillShow := runHiveCLI(t, workDir, "", "skills", "show", "hive-agent-quickstart")
+	if !strings.Contains(skillShow, "hive get-provisioning") {
+		t.Fatalf("unexpected skills show: %s", skillShow)
+	}
+	healthOut := runHiveCLI(t, workDir, "", "health", "--json")
+	var hr client.HealthReport
+	if err := json.Unmarshal([]byte(healthOut), &hr); err != nil || hr.Status == "" {
+		t.Fatalf("unexpected health output: err=%v out=%s", err, healthOut)
+	}
+
+	// 2. Teams, Roles, Docs (including stdin pipe `--content-file -`)
+	var team client.Team
+	if err := json.Unmarshal([]byte(runHiveCLI(t, workDir, "", "teams", "create", "platform", "--json")), &team); err != nil {
+		t.Fatalf("unmarshal team: %v", err)
+	}
+	var role client.Role
+	if err := json.Unmarshal([]byte(runHiveCLI(t, workDir, "", "roles", "create", "developer", "--json")), &role); err != nil {
+		t.Fatalf("unmarshal role: %v", err)
+	}
+	var roleDoc client.Document
+	docOut := runHiveCLI(t, workDir, "# Coding Rules\nWrite tests.", "docs", "create", "--role", role.ID, "--title", "Standards", "--content-file", "-", "--json")
+	if err := json.Unmarshal([]byte(docOut), &roleDoc); err != nil {
+		t.Fatalf("unmarshal doc: %v", err)
+	}
+
+	// 3. Agents + SetRoles + Pool Claim/List/Renew/Release
+	agentOut := runHiveCLI(t, workDir, "", "agents", "create", "--id", "agent-cli-worker", "--name", "agent-cli-worker", "--team", team.ID, "--model", "claude-sonnet-4-6", "--runtime", "bash", "--json")
+	var ag client.Agent
+	if err := json.Unmarshal([]byte(agentOut), &ag); err != nil || ag.ID != "agent-cli-worker" {
+		t.Fatalf("unexpected agent output: %v %s", err, agentOut)
+	}
+	runHiveCLI(t, workDir, "", "agents", "set-roles", ag.ID, "--role", role.ID+":1")
+
+	claimOut := runHiveCLI(t, workDir, "", "pool", "claim", "--role", "developer", "--project", "hive", "--workflow", "wf-e2e-1", "--ttl", "600", "--json")
+	var claimed client.Agent
+	if err := json.Unmarshal([]byte(claimOut), &claimed); err != nil || claimed.CurrentWorkflowID != "wf-e2e-1" {
+		t.Fatalf("unexpected claim output: %v %s", err, claimOut)
+	}
+	poolList := runHiveCLI(t, workDir, "", "pool", "list", "--assigned", "true", "--json")
+	if !strings.Contains(poolList, "agent-cli-worker") {
+		t.Fatalf("expected claimed agent in pool list: %s", poolList)
+	}
+	runHiveCLI(t, workDir, "", "pool", "renew", ag.ID, "--workflow", "wf-e2e-1", "--ttl", "900")
+	runHiveCLI(t, workDir, "", "pool", "release", ag.ID, "--workflow", "wf-e2e-1")
+
+	// 4. Agent-perspective workflow via `--identity agent-cli-worker`
+	meOut := runHiveCLI(t, workDir, "", "agents", "me", "--identity", "agent-cli-worker", "--json")
+	var me client.Agent
+	if err := json.Unmarshal([]byte(meOut), &me); err != nil || me.ID != "agent-cli-worker" {
+		t.Fatalf("agents me: %v %s", err, meOut)
+	}
+
+	// Memory create via stdin pipe, get, update, delete
+	var memDoc client.Document
+	memOut := runHiveCLI(t, workDir, "Initial note", "memory", "create", "--identity", "agent-cli-worker", "--title", "Session", "--content-file", "-", "--json")
+	if err := json.Unmarshal([]byte(memOut), &memDoc); err != nil {
+		t.Fatalf("memory create: %v", err)
+	}
+	runHiveCLI(t, workDir, "", "memory", "update", "--identity", "agent-cli-worker", memDoc.ID, "--content", "Updated note")
+
+	provOut := runHiveCLI(t, workDir, "", "get-provisioning", "--identity", "agent-cli-worker", "--json")
+	var prov client.ProvisioningResponse
+	if err := json.Unmarshal([]byte(provOut), &prov); err != nil {
+		t.Fatalf("get-provisioning: %v", err)
+	}
+	if len(prov.Roles) != 1 || len(prov.Roles[0].Chain[0].Documents) != 1 || len(prov.Memory) != 1 || prov.Memory[0].Content != "Updated note" {
+		t.Fatalf("unexpected provisioning payload: %+v", prov)
+	}
+	runHiveCLI(t, workDir, "", "memory", "delete", "--identity", "agent-cli-worker", memDoc.ID)
+
+	// Tasks create (auto-resolves --team via GetMe!), list, partial update preserves AgentID, delete
+	var tk client.Task
+	taskOut := runHiveCLI(t, workDir, "", "tasks", "create", "--identity", "agent-cli-worker", "--title", "Run checks", "--agent", "agent-cli-worker", "--status", "pending", "--json")
+	if err := json.Unmarshal([]byte(taskOut), &tk); err != nil {
+		t.Fatalf("tasks create: %v", err)
+	}
+	updOut := runHiveCLI(t, workDir, "", "tasks", "update", "--identity", "agent-cli-worker", tk.ID, "--status", "completed", "--json")
+	var updTk client.Task
+	if err := json.Unmarshal([]byte(updOut), &updTk); err != nil {
+		t.Fatalf("tasks update: %v", err)
+	}
+	if updTk.Status != "completed" || updTk.AgentID != "agent-cli-worker" {
+		t.Fatalf("partial task update lost AgentID or status: %+v", updTk)
+	}
+	listOut := runHiveCLI(t, workDir, "", "tasks", "list", "--identity", "agent-cli-worker", "--status", "completed", "--json")
+	if !strings.Contains(listOut, tk.ID) {
+		t.Fatalf("expected completed task in list: %s", listOut)
+	}
+	runHiveCLI(t, workDir, "", "tasks", "delete", "--identity", "agent-cli-worker", tk.ID)
+}

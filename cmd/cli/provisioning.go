@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package cli
+
+import (
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/Work-Fort/Hive/client"
+	"github.com/Work-Fort/Hive/internal/cliclient"
+)
+
+func newGetProvisioningCmd() *cobra.Command {
+	var opts cliclient.Options
+	var jsonOut bool
+	var agentID string
+
+	cmd := &cobra.Command{
+		Use:   "get-provisioning",
+		Short: "Fetch composed role docs, lease assignment, and memory for an agent",
+		Long: "Retrieves the authenticated caller's provisioning bundle (or a target agent's\n" +
+			"bundle via --agent if permitted), including inherited role documents, active\n" +
+			"workflow assignment, and personal memory documents.",
+		Example: "  hive get-provisioning\n" +
+			"  hive get-provisioning --json\n" +
+			"  hive get-provisioning --agent agent-alpha-claude --json",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			return runProvisioning(cmd, c, strings.TrimSpace(agentID), jsonOut)
+		},
+	}
+
+	bindClientFlags(cmd, &opts, &jsonOut)
+	cmd.Flags().StringVar(&agentID, "agent", "", "Target agent ID (defaults to authenticated caller)")
+	return cmd
+}
+
+func runProvisioning(cmd *cobra.Command, c *client.Client, agentID string, jsonOut bool) error {
+	var resp *client.ProvisioningResponse
+	var err error
+	if agentID != "" {
+		resp, err = c.GetAgentProvisioning(cmd.Context(), agentID)
+	} else {
+		resp, err = c.GetMyProvisioning(cmd.Context())
+	}
+	if err != nil {
+		return err
+	}
+	if jsonOut {
+		return writeJSON(cmd.OutOrStdout(), resp)
+	}
+	printProvisioningMarkdown(cmd.OutOrStdout(), resp)
+	return nil
+}
+
+func printProvisioningMarkdown(w io.Writer, p *client.ProvisioningResponse) {
+	fmt.Fprintf(w, "# Agent: %s (%s)\n", p.Agent.Name, p.Agent.ID)
+	fmt.Fprintf(w, "- Team: %s\n", p.Agent.TeamID)
+	if p.Agent.Model != "" {
+		fmt.Fprintf(w, "- Model: %s\n", p.Agent.Model)
+	}
+	if p.Agent.Runtime != "" {
+		fmt.Fprintf(w, "- Runtime: %s\n", p.Agent.Runtime)
+	}
+
+	if p.CurrentAssignment != nil {
+		fmt.Fprintf(w, "\n## Current Assignment\n")
+		fmt.Fprintf(w, "- Role: %s\n- Project: %s\n- Workflow: %s\n- Lease Expires: %s\n",
+			p.CurrentAssignment.Role, p.CurrentAssignment.Project,
+			p.CurrentAssignment.WorkflowID, p.CurrentAssignment.LeaseExpiresAt.Format("2006-01-02T15:04:05Z07:00"))
+	}
+
+	fmt.Fprintf(w, "\n## Roles (%d)\n", len(p.Roles))
+	for _, rg := range p.Roles {
+		fmt.Fprintf(w, "\n### Priority %d\n", rg.Priority)
+		for _, entry := range rg.Chain {
+			fmt.Fprintf(w, "\n#### Role: %s\n", entry.Role)
+			if len(entry.Documents) == 0 {
+				fmt.Fprintln(w, "_No documents._")
+				continue
+			}
+			for _, doc := range entry.Documents {
+				fmt.Fprintf(w, "\n##### %s (`%s`)\n%s\n", doc.Title, doc.ID, strings.TrimSpace(doc.Content))
+			}
+		}
+	}
+
+	fmt.Fprintf(w, "\n## Memory (%d)\n", len(p.Memory))
+	for _, doc := range p.Memory {
+		fmt.Fprintf(w, "\n### %s (`%s`)\n%s\n", doc.Title, doc.ID, strings.TrimSpace(doc.Content))
+	}
+}

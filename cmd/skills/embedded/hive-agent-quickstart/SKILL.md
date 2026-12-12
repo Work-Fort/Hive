@@ -1,0 +1,57 @@
+---
+name: hive-agent-quickstart
+description: Authenticate and operate Hive from Bash using zero-argv credentials, composed role provisioning, memory documents, and team tasks.
+---
+
+# Hive Agent Quickstart
+
+Hive is the team, role, memory, and task service. Drive it directly with `hive` subcommands from Bash (use `--json` when parsing output).
+
+## 1. Authentication (Zero Secrets in `argv`)
+
+Never pass raw tokens or API keys on the command line. Hive resolves credentials automatically in this order:
+
+1. `--token-file <path>` / `--credentials-file <path>`
+2. Environment variables: `HIVE_TOKEN`, `HIVE_TOKEN_FILE`, `HIVE_CREDENTIALS_FILE`
+3. Workspace walk-up from the current directory: `.hive/config.yaml` (`url`, `identity`, optional `ca_cert`) paired with `.hive/identities/<name>` (`0600`)
+4. XDG fallback: `~/.config/hive/config.yaml` and `~/.config/hive/identities/<name>`
+
+For mutual TLS agents, set `HIVE_CLIENT_CERT`, `HIVE_CLIENT_KEY`, and `HIVE_CA_CERT` (plus `HIVE_URL`) instead of bearer credentials.
+
+## 2. Session Startup
+
+Fetch your composed roles, active pool lease, and personal memory at the start of a session:
+
+```bash
+hive agents me --json
+hive get-provisioning
+hive get-provisioning --json
+```
+
+## 3. Agent Memory
+
+Memory documents persist across sessions for your agent ID (omit `--agent` to default to the authenticated caller):
+
+```bash
+hive memory list --json
+hive memory get <doc-id>
+hive memory create --title "Workspace Notes" --content "Short note"
+cat notes.md | hive memory create --title "Runbook" --content-file -
+hive memory update <doc-id> --content-file ./updated.md
+hive memory delete <doc-id>
+```
+
+## 4. Team Tasks
+
+Team scope defaults to your own team when `--team` is omitted:
+
+```bash
+hive tasks list --status pending --json
+hive tasks get <task-id>
+hive tasks create --title "Investigate test failure" --description "Check CI logs"
+hive tasks update <task-id> --status in_progress --agent "$(hive agents me --json | jq -r .ID)"
+hive tasks update <task-id> --status completed
+hive tasks update <task-id> --unassign
+```
+
+Run `hive <command> --help` for full flag and example details on any subcommand.

@@ -53,6 +53,19 @@ func (c *Client) GetMe(ctx context.Context) (*Agent, error) {
 	return &out, c.do(ctx, http.MethodGet, "/v1/agents/me", nil, &out)
 }
 
+// GetMyProvisioning returns the composed role documents, current workflow
+// assignment, and personal memory for the authenticated caller.
+func (c *Client) GetMyProvisioning(ctx context.Context) (*ProvisioningResponse, error) {
+	var out ProvisioningResponse
+	return &out, c.do(ctx, http.MethodGet, "/v1/agents/me/provisioning", nil, &out)
+}
+
+// GetAgentProvisioning returns the composed provisioning payload for agent id.
+func (c *Client) GetAgentProvisioning(ctx context.Context, id string) (*ProvisioningResponse, error) {
+	var out ProvisioningResponse
+	return &out, c.do(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(id)+"/provisioning", nil, &out)
+}
+
 // UpdateAgent updates the name, team, model, and runtime of the agent with
 // the given ID.
 func (c *Client) UpdateAgent(ctx context.Context, id, name, teamID, model, runtime string) (*Agent, error) {

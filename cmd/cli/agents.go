@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package cli
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/Work-Fort/Hive/client"
+	"github.com/Work-Fort/Hive/internal/cliclient"
+)
+
+func newAgentsCmd() *cobra.Command {
+	var opts cliclient.Options
+	var jsonOut bool
+
+	cmd := &cobra.Command{
+		Use:     "agents",
+		Aliases: []string{"agent"},
+		Short:   "Manage Hive agents, role assignments, and caller identity",
+		Example: "  hive agents me\n" +
+			"  hive agents provisioning\n" +
+			"  hive agents list --team tm_abc123\n" +
+			"  hive agents set-roles agent-alpha --role rl_dev:1 --role rl_base:2",
+	}
+	bindClientFlags(cmd, &opts, &jsonOut)
+
+	meCmd := &cobra.Command{
+		Use:   "me",
+		Short: "Show caller's own agent record",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			a, err := c.GetMe(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), a)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s\n",
+				a.ID, a.Name, a.TeamID, a.Model, a.Runtime)
+			return nil
+		},
+	}
+
+	provCmd := &cobra.Command{
+		Use:   "provisioning [id]",
+		Short: "Fetch composed provisioning bundle for caller or target agent",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			var targetID string
+			if len(args) == 1 {
+				targetID = strings.TrimSpace(args[0])
+			}
+			return runProvisioning(cmd, c, targetID, jsonOut)
+		},
+	}
+
+	var listTeamID string
+	listCmd := &cobra.Command{
+		Use:   "list",
+		Short: "List agents",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			agents, err := c.ListAgents(cmd.Context(), listTeamID)
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), agents)
+			}
+			for _, a := range agents {
+				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s\n",
+					a.ID, a.Name, a.TeamID, a.Model, a.Runtime)
+			}
+			return nil
+		},
+	}
+	listCmd.Flags().StringVar(&listTeamID, "team", "", "Filter by team ID")
+
+	getCmd := &cobra.Command{
+		Use:   "get <id>",
+		Short: "Get an agent and its role assignments",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			a, err := c.GetAgent(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), a)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s\troles=%d\n",
+				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, len(a.Roles))
+			return nil
+		},
+	}
+
+	var createID, createName, createTeamID, createModel, createRuntime string
+	createCmd := &cobra.Command{
+		Use:   "create",
+		Short: "Create an agent",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if createID == "" || createName == "" || createTeamID == "" {
+				return fmt.Errorf("--id, --name, and --team are required")
+			}
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			a, err := c.CreateAgent(cmd.Context(), createID, createName, createTeamID, createModel, createRuntime)
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), a)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\n", a.ID, a.Name, a.TeamID)
+			return nil
+		},
+	}
+	createCmd.Flags().StringVar(&createID, "id", "", "Canonical agent ID (required)")
+	createCmd.Flags().StringVar(&createName, "name", "", "Agent display name (required)")
+	createCmd.Flags().StringVar(&createTeamID, "team", "", "Team ID (required)")
+	createCmd.Flags().StringVar(&createModel, "model", "", "LLM model identifier")
+	createCmd.Flags().StringVar(&createRuntime, "runtime", "", "Runtime variant")
+
+	var updateName, updateTeamID, updateModel, updateRuntime string
+	updateCmd := &cobra.Command{
+		Use:   "update <id>",
+		Short: "Update an agent",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			existing, err := c.GetAgent(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			name := existing.Name
+			if cmd.Flags().Changed("name") {
+				name = updateName
+			}
+			teamID := existing.TeamID
+			if cmd.Flags().Changed("team") {
+				teamID = updateTeamID
+			}
+			model := existing.Model
+			if cmd.Flags().Changed("model") {
+				model = updateModel
+			}
+			runtime := existing.Runtime
+			if cmd.Flags().Changed("runtime") {
+				runtime = updateRuntime
+			}
+			a, err := c.UpdateAgent(cmd.Context(), args[0], name, teamID, model, runtime)
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), a)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s\n",
+				a.ID, a.Name, a.TeamID, a.Model, a.Runtime)
+			return nil
+		},
+	}
+	updateCmd.Flags().StringVar(&updateName, "name", "", "New agent name")
+	updateCmd.Flags().StringVar(&updateTeamID, "team", "", "New team ID")
+	updateCmd.Flags().StringVar(&updateModel, "model", "", "New LLM model identifier")
+	updateCmd.Flags().StringVar(&updateRuntime, "runtime", "", "New runtime variant")
+
+	deleteCmd := &cobra.Command{
+		Use:   "delete <id>",
+		Short: "Delete an agent",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			if err := c.DeleteAgent(cmd.Context(), args[0]); err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), map[string]string{"id": args[0], "status": "deleted"})
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Deleted agent %s\n", args[0])
+			return nil
+		},
+	}
+
+	var roleSpecs []string
+	setRolesCmd := &cobra.Command{
+		Use:   "set-roles <agent-id>",
+		Short: "Replace role assignments for an agent",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			assignments, err := parseRoleAssignments(roleSpecs)
+			if err != nil {
+				return err
+			}
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			updated, err := c.SetAgentRoles(cmd.Context(), args[0], assignments)
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), updated)
+			}
+			for _, ar := range updated {
+				fmt.Fprintf(cmd.OutOrStdout(), "%s\trole=%s\tpriority=%d\n", ar.AgentID, ar.RoleID, ar.Priority)
+			}
+			return nil
+		},
+	}
+	setRolesCmd.Flags().StringSliceVar(&roleSpecs, "role", nil, "Role assignment <role-id>[:priority] (repeatable; omit all --role flags to clear)")
+
+	cmd.AddCommand(meCmd, provCmd, listCmd, getCmd, createCmd, updateCmd, deleteCmd, setRolesCmd)
+	return cmd
+}
+
+func parseRoleAssignments(specs []string) ([]client.RoleAssignment, error) {
+	out := make([]client.RoleAssignment, 0, len(specs))
+	for i, spec := range specs {
+		spec = strings.TrimSpace(spec)
+		if spec == "" {
+			return nil, fmt.Errorf("empty role specification")
+		}
+		roleID := spec
+		priority := i + 1
+		if idx := strings.LastIndexByte(spec, ':'); idx >= 0 {
+			roleID = strings.TrimSpace(spec[:idx])
+			prioStr := strings.TrimSpace(spec[idx+1:])
+			p, err := strconv.Atoi(prioStr)
+			if err != nil {
+				return nil, fmt.Errorf("invalid priority in %q: %w", spec, err)
+			}
+			priority = p
+		}
+		if roleID == "" {
+			return nil, fmt.Errorf("missing role ID in %q", spec)
+		}
+		out = append(out, client.RoleAssignment{RoleID: roleID, Priority: priority})
+	}
+	return out, nil
+}

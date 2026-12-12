@@ -43,7 +43,7 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 	registerTeamRoutes(api, cfg.Store, authz)
 	registerRoleRoutes(api, cfg.Store, authz)
 	registerDocumentRoutes(api, cfg.Store, authz)
-	registerAgentRoutes(api, cfg.Store, authz)
+	registerAgentRoutes(api, cfg.Store, cfg.Provisioning, authz)
 	registerTaskRoutes(api, cfg.Store, authz)
 	registerPermissionRoutes(api, cfg.Store, authz)
 	registerPermissionEntityRoutes(api, cfg.Store, authz)

@@ -12,12 +12,14 @@ import (
 	"github.com/spf13/viper"
 
 	adminCmd "github.com/Work-Fort/Hive/cmd/admin"
+	cliCmd "github.com/Work-Fort/Hive/cmd/cli"
 	daemonCmd "github.com/Work-Fort/Hive/cmd/daemon"
 	exportCmd "github.com/Work-Fort/Hive/cmd/export"
 	importCmd "github.com/Work-Fort/Hive/cmd/importcmd"
 	mcpBridgeCmd "github.com/Work-Fort/Hive/cmd/mcpbridge"
 	policyCmd "github.com/Work-Fort/Hive/cmd/policy"
 	schemaCmd "github.com/Work-Fort/Hive/cmd/schema"
+	skillsCmd "github.com/Work-Fort/Hive/cmd/skills"
 	"github.com/Work-Fort/Hive/internal/config"
 )
 
@@ -28,6 +30,23 @@ var rootCmd = &cobra.Command{
 	Use:   "hive",
 	Short: "Hive agent provisioning daemon",
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		if cmd.Name() != "daemon" {
+			_ = config.LoadConfig()
+			ll := viper.GetString("log-level")
+			if !cmd.Flags().Changed("log-level") || ll == "disabled" {
+				log.SetOutput(io.Discard)
+				return nil
+			}
+			logger := log.NewWithOptions(os.Stderr, log.Options{
+				ReportTimestamp: true,
+				TimeFormat:      "2006-01-02T15:04:05.000Z07:00",
+				Level:           parseLogLevel(ll),
+				Formatter:       log.JSONFormatter,
+			})
+			log.SetDefault(logger)
+			return nil
+		}
+
 		if err := config.InitDirs(); err != nil {
 			return err
 		}
@@ -41,20 +60,6 @@ var rootCmd = &cobra.Command{
 			return nil
 		}
 
-		var level log.Level
-		switch ll {
-		case "debug":
-			level = log.DebugLevel
-		case "info":
-			level = log.InfoLevel
-		case "warn":
-			level = log.WarnLevel
-		case "error":
-			level = log.ErrorLevel
-		default:
-			level = log.DebugLevel
-		}
-
 		logPath := filepath.Join(config.GlobalPaths.StateDir, "debug.log")
 		// The log file is intentionally never closed. The daemon runs until
 		// a signal is received, at which point the OS reclaims the fd.
@@ -66,7 +71,7 @@ var rootCmd = &cobra.Command{
 		logger := log.NewWithOptions(f, log.Options{
 			ReportTimestamp: true,
 			TimeFormat:      "2006-01-02T15:04:05.000Z07:00",
-			Level:           level,
+			Level:           parseLogLevel(ll),
 			ReportCaller:    true,
 			Formatter:       log.JSONFormatter,
 		})
@@ -109,4 +114,21 @@ func init() {
 	rootCmd.AddCommand(mcpBridgeCmd.NewCmd())
 	rootCmd.AddCommand(policyCmd.NewCmd())
 	rootCmd.AddCommand(schemaCmd.NewCmd())
+	rootCmd.AddCommand(skillsCmd.NewCmd())
+	rootCmd.AddCommand(cliCmd.Commands()...)
+}
+
+func parseLogLevel(ll string) log.Level {
+	switch ll {
+	case "debug":
+		return log.DebugLevel
+	case "info":
+		return log.InfoLevel
+	case "warn":
+		return log.WarnLevel
+	case "error":
+		return log.ErrorLevel
+	default:
+		return log.DebugLevel
+	}
 }

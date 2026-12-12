@@ -121,3 +121,41 @@ type CreateAPIKeyResponse struct {
 	APIKey
 	Key string `json:"key"`
 }
+
+// AgentIdentity is the caller identity block inside ProvisioningResponse.
+type AgentIdentity struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	TeamID  string `json:"team_id"`
+	Model   string `json:"model,omitempty"`
+	Runtime string `json:"runtime,omitempty"`
+}
+
+// CurrentAssignment is the active workflow lease returned in ProvisioningResponse.
+type CurrentAssignment struct {
+	Role           string    `json:"role"`
+	Project        string    `json:"project"`
+	WorkflowID     string    `json:"workflow_id"`
+	LeaseExpiresAt time.Time `json:"lease_expires_at"`
+}
+
+// ProvisioningChainEntry is one role in an inheritance chain (leaf to root).
+type ProvisioningChainEntry struct {
+	Role      string     `json:"role"`
+	Documents []Document `json:"documents"`
+}
+
+// ProvisioningRoleGroup holds a single role assignment's inheritance chain.
+type ProvisioningRoleGroup struct {
+	Priority int                      `json:"priority"`
+	Chain    []ProvisioningChainEntry `json:"chain"`
+}
+
+// ProvisioningResponse is returned by GET /v1/agents/me/provisioning and
+// GET /v1/agents/{id}/provisioning.
+type ProvisioningResponse struct {
+	Agent             AgentIdentity           `json:"agent"`
+	CurrentAssignment *CurrentAssignment      `json:"current_assignment,omitempty"`
+	Roles             []ProvisioningRoleGroup `json:"roles"`
+	Memory            []Document              `json:"memory"`
+}

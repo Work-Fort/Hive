@@ -55,7 +55,7 @@ func newKeyCmd() *cobra.Command {
 		Short: "Manage scoped API keys (hvk_)",
 	}
 	keyCmd.PersistentFlags().StringVar(&dbFlag, "db", "", "Database DSN for direct DB access")
-	cliclient.RegisterFlags(keyCmd, &opts)
+	cliclient.RegisterPersistentFlags(keyCmd, &opts)
 
 	keyCmd.AddCommand(
 		newKeyCreateCmd(&opts, &dbFlag),

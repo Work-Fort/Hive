@@ -16,6 +16,7 @@ import (
 
 	"github.com/charmbracelet/log"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
 
@@ -53,7 +54,16 @@ type fileConfig struct {
 
 // RegisterFlags adds standard connection and file/env-based auth flags to cmd.
 func RegisterFlags(cmd *cobra.Command, opts *Options) {
-	f := cmd.Flags()
+	registerFlagsOn(cmd.Flags(), opts)
+}
+
+// RegisterPersistentFlags adds standard connection and file/env-based auth
+// flags to cmd.PersistentFlags so subcommands inherit them automatically.
+func RegisterPersistentFlags(cmd *cobra.Command, opts *Options) {
+	registerFlagsOn(cmd.PersistentFlags(), opts)
+}
+
+func registerFlagsOn(f *pflag.FlagSet, opts *Options) {
 	f.StringVar(&opts.BaseURL, "url", "", "Daemon base URL (overrides --host/--port; env: HIVE_URL)")
 	f.StringVar(&opts.Host, "host", config.DefaultBind, "Daemon host")
 	f.IntVar(&opts.Port, "port", config.DefaultPort, "Daemon port")

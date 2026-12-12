@@ -15,6 +15,10 @@ bridge for Claude Code integration.
 ```
 hive daemon  [--bind 127.0.0.1] [--port 17000] [--oidc-issuer URL] [--policy-file PATH] [--mtls-addr ADDR]
 hive mcp-bridge [--url URL | --host 127.0.0.1 --port 17000] [--client-cert CERT --client-key KEY --ca-cert CA | --identity NAME | --token-file PATH | --credentials-file PATH]
+hive skills list|show <name>
+hive get-provisioning [--agent ID] [--json]
+hive health [--json]
+hive teams|roles|docs|memory|tasks|agents|pool <subcommand> [...]
 hive admin key create|list|revoke [--db DSN | --url URL ...]
 hive policy check <policy-file> [tests-file]
 hive export <dir> [--db DSN | --url URL ...]
@@ -30,9 +34,11 @@ Config hierarchy: CLI flags > env vars (`HIVE_*`) > workspace walk-up (`.hive/co
 ### Route Layout
 
 ```
-/v1/*       REST API (JSON, OIDC Bearer JWT, hvk_ scoped API key, or mTLS client certificate)
-/mcp        MCP server (JSON-RPC 2.0, OIDC Bearer JWT, hvk_ scoped API key, or mTLS client certificate)
-/v1/health  Health check (unauthenticated)
+/v1/*                         REST API (JSON, OIDC Bearer JWT, hvk_ scoped API key, or mTLS client certificate)
+/v1/agents/me/provisioning    Composed provisioning bundle (roles, assignment, memory) for authenticated caller
+/v1/agents/{id}/provisioning  Composed provisioning bundle for target agent
+/mcp                          MCP server (JSON-RPC 2.0, OIDC Bearer JWT, hvk_ scoped API key, or mTLS client certificate)
+/v1/health                    Health check (unauthenticated)
 ```
 
 ## Data Model
@@ -334,6 +340,10 @@ When `--policy-file` is configured, Hive parses `"groups"` and `"hive"` rules fr
 ### MCP Session Lifecycle
 
 One `mcp-bridge` process = one session. The bridge forwards stdio JSON-RPC to `POST /mcp` over mTLS (`--client-cert`/`--client-key`/`--ca-cert`) or Bearer credentials (`--token-file`/`--credentials-file`, `HIVE_TOKEN`/`HIVE_TOKEN_FILE`/`HIVE_CREDENTIALS_FILE`, or `.hive/identities/<name>`). The MCP library (`mcp-go`) manages session IDs via the `Mcp-Session-Id` HTTP header automatically.
+
+### Bash-First CLI & Embedded Skills
+
+All REST/provisioning resources are exposed directly as self-documenting Cobra subcommands (`hive get-provisioning`, `hive health`, `hive teams`, `hive roles`, `hive docs`, `hive memory`, `hive tasks`, `hive agents`, `hive pool`) supporting `--json` output, `--content-file -` / `--description-file -` stdin piping, and `.hive/` / `HIVE_*` / mTLS zero-`argv` authentication without opening `$XDG_STATE_HOME/hive/debug.log` on read-only containers. Embedded usage guides (`hive-agent-quickstart`, `hive-operator-guide`) are compiled into the binary via `//go:embed` and inspected with `hive skills list` / `hive skills show <name>`.
 
 ## Health Service
 
