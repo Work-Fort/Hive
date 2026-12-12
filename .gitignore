@@ -1,3 +1,6 @@
 /build/
 .sharkfin/
 .nexus/
+web/node_modules/
+web/dist/
+web/.__mf__temp/

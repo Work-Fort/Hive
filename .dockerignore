@@ -7,3 +7,6 @@ bugs
 *.db
 *.db-wal
 *.db-shm
+web/node_modules
+web/dist
+web/.__mf__temp

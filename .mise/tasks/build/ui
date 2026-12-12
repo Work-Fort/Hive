@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#MISE description="Build the Voidable SolidJS micro-UI"
+set -euo pipefail
+
+cd web
+npm ci
+npm run build

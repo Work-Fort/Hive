@@ -14,6 +14,25 @@ jobs:
       - uses: jdx/mise-action@v3
       - run: mise run ci
 
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+      - uses: jdx/mise-action@v3
+      - name: Build and verify micro-UI
+        run: |
+          cd web
+          npm ci
+          npm run typecheck
+          npm run build
+      - name: Test Go UI build (-tags ui)
+        run: go test -tags ui -race ./web/... ./internal/daemon
+
   e2e-postgres:
     runs-on: ubuntu-latest
     services:

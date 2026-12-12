@@ -3,6 +3,7 @@ package daemon
 
 import (
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"time"
@@ -26,6 +27,7 @@ type ServerConfig struct {
 	Health          *HealthService
 	Store           domain.Store
 	Provisioning    *ProvisioningService
+	UIAssets        fs.FS
 }
 
 // buildMux constructs the shared HTTP handler mux (REST, health, and MCP) and
@@ -49,8 +51,9 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 	registerPermissionEntityRoutes(api, cfg.Store, authz)
 	registerAPIKeyRoutes(api, cfg.Store, authz)
 
-	// Health — raw handler (conditional status codes 200/218/503)
+	// Health & Micro-UI discovery/assets
 	mux.HandleFunc("GET /v1/health", HandleHealth(cfg.Health))
+	registerUIRoutes(mux, cfg.UIAssets)
 
 	// MCP server — raw handler (JSON-RPC 2.0, not REST)
 	mcpHandler := NewMCPHandler(MCPDeps{

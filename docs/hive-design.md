@@ -39,6 +39,8 @@ Config hierarchy: CLI flags > env vars (`HIVE_*`) > workspace walk-up (`.hive/co
 /v1/agents/{id}/provisioning  Composed provisioning bundle for target agent
 /mcp                          MCP server (JSON-RPC 2.0, OIDC Bearer JWT, hvk_ scoped API key, or mTLS client certificate)
 /v1/health                    Health check (unauthenticated)
+/ui/health                    Pylon/Scope UI manifest (200 with -tags ui, 267 headless; unauthenticated)
+/ui/*                         Voidable SolidJS Module Federation micro-UI remote (-tags ui; unauthenticated)
 ```
 
 ## Data Model
@@ -344,6 +346,10 @@ One `mcp-bridge` process = one session. The bridge forwards stdio JSON-RPC to `P
 ### Bash-First CLI & Embedded Skills
 
 All REST/provisioning resources are exposed directly as self-documenting Cobra subcommands (`hive get-provisioning`, `hive health`, `hive teams`, `hive roles`, `hive docs`, `hive memory`, `hive tasks`, `hive agents`, `hive pool`) supporting `--json` output, `--content-file -` / `--description-file -` stdin piping, and `.hive/` / `HIVE_*` / mTLS zero-`argv` authentication without opening `$XDG_STATE_HOME/hive/debug.log` on read-only containers. Embedded usage guides (`hive-agent-quickstart`, `hive-operator-guide`) are compiled into the binary via `//go:embed` and inspected with `hive skills list` / `hive skills show <name>`.
+
+### Scope Micro-UI & `/ui/health` (`-tags ui`)
+
+`GET /ui/health` returns `{name: "hive", label: "Hive", route: "/hive", display: "nav", setup_mode: false, admin_only: false, ws_paths: [], notification_path: null}` with HTTP `267` on headless binaries (`!ui`) and HTTP `200` when built with `-tags ui` (`web/embed_ui.go`). The SolidJS + `@voidable/ui` `0.13.1` + `@module-federation/vite` remote in `web/` exposes `./index` (`{manifest, mount, unmount}`) via `/ui/remoteEntry.js` and responds to `workfort:deep-link` navigation events.
 
 ## Health Service
 

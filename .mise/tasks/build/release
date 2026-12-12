@@ -1,11 +1,24 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-#MISE description="Build a static release binary"
+#MISE description="Build a static release binary (includes ui assets when built or TAGS is set)"
 #MISE sources=["**/*.go", "**/*.sql", "go.mod", "go.sum"]
 #MISE outputs=["build/hive"]
 set -euo pipefail
 
 mkdir -p build
-: ${VERSION:=$(git rev-parse --short HEAD 2>/dev/null || echo "dev")}
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/Work-Fort/Hive/cmd.Version=${VERSION}" -o build/hive .
-echo "Release build complete"
+: "${VERSION:=$(git rev-parse --short HEAD 2>/dev/null || echo "dev")}"
+
+build_tags="${TAGS:-}"
+if [ -z "$build_tags" ] && [ -f "web/dist/remoteEntry.js" ]; then
+  build_tags="ui"
+fi
+
+tag_flag=()
+if [ -n "$build_tags" ]; then
+  tag_flag=(-tags "$build_tags")
+fi
+
+CGO_ENABLED=0 go build "${tag_flag[@]}" -trimpath \
+  -ldflags "-s -w -X github.com/Work-Fort/Hive/cmd.Version=${VERSION}" \
+  -o build/hive .
+echo "Release build complete (tags=${build_tags:-headless})"

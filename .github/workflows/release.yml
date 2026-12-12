@@ -33,7 +33,7 @@ jobs:
           default_bump: false
           release_branches: ^master$
           tag_prefix: v
-          path_filter: cmd,internal,main.go,go.mod,go.sum,Dockerfile
+          path_filter: cmd,internal,web,main.go,go.mod,go.sum,Dockerfile
 
       - name: Check if new tag was created
         id: check_tag
@@ -70,6 +70,12 @@ jobs:
         with:
           go-version: '1.26'
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
       - uses: jdx/mise-action@v3
 
       - name: Build release binary
@@ -77,8 +83,9 @@ jobs:
           TAG: ${{ needs.tag.outputs.new_tag }}
           ARCH: ${{ matrix.arch }}
         run: |
+          mise run build:ui
           VERSION=$(echo "$TAG" | sed 's/^v//')
-          VERSION=$VERSION GOARCH=$ARCH mise run build:release
+          VERSION=$VERSION GOARCH=$ARCH TAGS=ui mise run build:release
 
       - name: Compress and generate checksum
         env:
@@ -189,12 +196,24 @@ jobs:
         with:
           go-version: '1.26'
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build micro-UI bundle
+        run: |
+          cd web
+          npm ci
+          npm run build
+
       - name: Verify arm64 cross-compiled binary architecture
         env:
           TAG: ${{ needs.tag.outputs.new_tag }}
         run: |
           VERSION=$(echo "$TAG" | sed 's/^v//')
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath \
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags ui -trimpath \
             -ldflags "-s -w -X github.com/Work-Fort/Hive/cmd.Version=${VERSION}" \
             -o /tmp/hive-arm64 .
           file /tmp/hive-arm64 | grep -q "ARM aarch64"

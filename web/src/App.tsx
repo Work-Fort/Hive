@@ -1,0 +1,420 @@
+import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
+import {
+  APIError,
+  Agent,
+  Document,
+  HealthReport,
+  HiveClient,
+  Role,
+  Task,
+  Team,
+} from './api';
+
+export type HiveSection = 'teams' | 'roles' | 'agents' | 'tasks';
+
+export interface DeepLinkDetail {
+  rawRoute?: string;
+  serviceRoute?: string;
+  path?: string;
+  search?: string;
+  hash?: string;
+}
+
+export interface HiveAppProps {
+  fort?: string;
+  apiBase: string;
+  connected?: boolean;
+  route?: string;
+}
+
+export function sectionFromRoute(route?: string): HiveSection {
+  const clean = (route ?? '').toLowerCase();
+  if (clean.includes('/roles') || clean.includes('/docs')) return 'roles';
+  if (clean.includes('/agents') || clean.includes('/pool') || clean.includes('/memory')) {
+    return 'agents';
+  }
+  if (clean.includes('/tasks')) return 'tasks';
+  return 'teams';
+}
+
+function healthColor(status?: string): 'success' | 'warning' | 'error' | 'default' {
+  switch (status) {
+    case 'healthy':
+      return 'success';
+    case 'degraded':
+      return 'warning';
+    case 'unhealthy':
+      return 'error';
+    default:
+      return 'default';
+  }
+}
+
+function taskStatusColor(status: string): 'default' | 'notice' | 'success' {
+  switch (status) {
+    case 'completed':
+      return 'success';
+    case 'in_progress':
+      return 'notice';
+    default:
+      return 'default';
+  }
+}
+
+export function App(props: HiveAppProps) {
+  const client = () => new HiveClient(props.apiBase || '');
+
+  const [section, setSection] = createSignal<HiveSection>(sectionFromRoute(props.route));
+  const [loading, setLoading] = createSignal(false);
+  const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
+  const [health, setHealth] = createSignal<HealthReport | null>(null);
+  const [teams, setTeams] = createSignal<Team[]>([]);
+  const [roles, setRoles] = createSignal<Role[]>([]);
+  const [agents, setAgents] = createSignal<Agent[]>([]);
+
+  const [selectedRoleID, setSelectedRoleID] = createSignal<string>('');
+  const [roleDocs, setRoleDocs] = createSignal<Document[]>([]);
+
+  const [selectedAgentID, setSelectedAgentID] = createSignal<string>('');
+  const [agentMemory, setAgentMemory] = createSignal<Document[]>([]);
+
+  const [selectedTeamID, setSelectedTeamID] = createSignal<string>('');
+  const [tasks, setTasks] = createSignal<Task[]>([]);
+
+  createEffect(() => {
+    if (props.route) {
+      setSection(sectionFromRoute(props.route));
+    }
+  });
+
+  const onDeepLink = (ev: Event) => {
+    const ce = ev as CustomEvent<DeepLinkDetail>;
+    const target = ce.detail?.path ?? ce.detail?.serviceRoute ?? ce.detail?.rawRoute;
+    if (target) {
+      setSection(sectionFromRoute(target));
+    }
+  };
+  window.addEventListener('workfort:deep-link', onDeepLink);
+  onCleanup(() => window.removeEventListener('workfort:deep-link', onDeepLink));
+
+  const formatErr = (err: unknown): string => {
+    if (err instanceof APIError) {
+      if (err.status === 403) return `Permission denied: ${err.message}`;
+      return err.message;
+    }
+    return err instanceof Error ? err.message : 'Request failed';
+  };
+
+  const loadRoleDocs = async (roleID: string) => {
+    setSelectedRoleID(roleID);
+    if (!roleID) {
+      setRoleDocs([]);
+      return;
+    }
+    try {
+      setRoleDocs(await client().listRoleDocuments(roleID));
+    } catch (err) {
+      setErrorMsg(formatErr(err));
+    }
+  };
+
+  const loadAgentMemory = async (agentID: string) => {
+    setSelectedAgentID(agentID);
+    if (!agentID) {
+      setAgentMemory([]);
+      return;
+    }
+    try {
+      setAgentMemory(await client().listAgentMemory(agentID));
+    } catch (err) {
+      setErrorMsg(formatErr(err));
+    }
+  };
+
+  const loadTasks = async (teamID: string) => {
+    setSelectedTeamID(teamID);
+    if (!teamID) {
+      setTasks([]);
+      return;
+    }
+    try {
+      setTasks(await client().listTeamTasks(teamID));
+    } catch (err) {
+      setErrorMsg(formatErr(err));
+    }
+  };
+
+  const refreshAll = async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    const c = client();
+    try {
+      const [h, ts, rs, ags] = await Promise.all([
+        c.health().catch(() => null),
+        c.listTeams(),
+        c.listRoles(),
+        c.listAgents(),
+      ]);
+      setHealth(h);
+      setTeams(ts);
+      setRoles(rs);
+      setAgents(ags);
+
+      if (ts.length > 0) {
+        const nextTeam = ts.some((t) => t.ID === selectedTeamID()) ? selectedTeamID() : ts[0].ID;
+        await loadTasks(nextTeam);
+      } else {
+        setSelectedTeamID('');
+        setTasks([]);
+      }
+
+      if (rs.length > 0) {
+        const nextRole = rs.some((r) => r.ID === selectedRoleID()) ? selectedRoleID() : rs[0].ID;
+        await loadRoleDocs(nextRole);
+      } else {
+        setSelectedRoleID('');
+        setRoleDocs([]);
+      }
+
+      if (ags.length > 0) {
+        const nextAgent = ags.some((a) => a.ID === selectedAgentID()) ? selectedAgentID() : ags[0].ID;
+        await loadAgentMemory(nextAgent);
+      } else {
+        setSelectedAgentID('');
+        setAgentMemory([]);
+      }
+    } catch (err) {
+      setErrorMsg(formatErr(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  createEffect(() => {
+    void props.apiBase;
+    void refreshAll();
+  });
+
+  return (
+    <section style={{ padding: '1rem', display: 'grid', gap: '1rem' }}>
+      <header style={{ display: 'flex', 'align-items': 'center', 'justify-content': 'space-between', gap: '0.75rem', 'flex-wrap': 'wrap' }}>
+        <div style={{ display: 'flex', 'align-items': 'center', gap: '0.75rem' }}>
+          <h1 style={{ margin: '0', 'font-size': '1.25rem' }}>Hive</h1>
+          <void-badge color={healthColor(health()?.status)}>
+            {health()?.status ?? 'unknown'}
+          </void-badge>
+          <Show when={props.fort}>
+            <void-badge variant="outline">{props.fort}</void-badge>
+          </Show>
+        </div>
+        <void-button
+          variant="outline"
+          disabled={loading()}
+          onClick={() => void refreshAll()}
+        >
+          {loading() ? 'Refreshing...' : 'Refresh'}
+        </void-button>
+      </header>
+
+      <Show when={errorMsg()}>
+        <void-alert color="warning">
+          <void-alert-title>Unable to load full workspace data</void-alert-title>
+          <void-alert-description>{errorMsg()}</void-alert-description>
+        </void-alert>
+      </Show>
+
+      <void-tabs
+        value={section()}
+        on:void-change={(ev: CustomEvent<{ value: string }>) => {
+          const v = ev.detail?.value as HiveSection | undefined;
+          if (v) setSection(v);
+        }}
+      >
+        <void-tabs-list>
+          <void-tabs-trigger value="teams">Teams ({teams().length})</void-tabs-trigger>
+          <void-tabs-trigger value="roles">Roles & Docs ({roles().length})</void-tabs-trigger>
+          <void-tabs-trigger value="agents">Agents & Pool ({agents().length})</void-tabs-trigger>
+          <void-tabs-trigger value="tasks">Tasks ({tasks().length})</void-tabs-trigger>
+        </void-tabs-list>
+
+        <void-tabs-content value="teams">
+          <void-card variant="bordered">
+            <void-card-header>
+              <void-card-title>Teams</void-card-title>
+              <void-card-description>Configured Hive teams and IDs</void-card-description>
+            </void-card-header>
+            <void-card-body>
+              <Show when={teams().length > 0} fallback={<p>No teams found.</p>}>
+                <div style={{ display: 'grid', gap: '0.5rem' }}>
+                  <For each={teams()}>
+                    {(team) => (
+                      <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center', padding: '0.5rem 0', 'border-bottom': '1px solid var(--void-border, #333)' }}>
+                        <strong>{team.Name}</strong>
+                        <code>{team.ID}</code>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </Show>
+            </void-card-body>
+          </void-card>
+        </void-tabs-content>
+
+        <void-tabs-content value="roles">
+          <div style={{ display: 'grid', gap: '1rem', 'grid-template-columns': 'repeat(auto-fit, minmax(280px, 1fr))' }}>
+            <void-card variant="bordered">
+              <void-card-header>
+                <void-card-title>Roles</void-card-title>
+                <void-card-description>Select a role to view inherited documents</void-card-description>
+              </void-card-header>
+              <void-card-body>
+                <Show when={roles().length > 0} fallback={<p>No roles defined.</p>}>
+                  <div style={{ display: 'grid', gap: '0.5rem' }}>
+                    <For each={roles()}>
+                      {(role) => (
+                        <void-button
+                          variant={selectedRoleID() === role.ID ? 'filled' : 'ghost'}
+                          onClick={() => void loadRoleDocs(role.ID)}
+                        >
+                          {role.Name}{role.ParentID ? ` (parent: ${role.ParentID})` : ''}
+                        </void-button>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+              </void-card-body>
+            </void-card>
+
+            <void-card variant="bordered">
+              <void-card-header>
+                <void-card-title>Role Documents</void-card-title>
+                <void-card-description>{selectedRoleID() || 'None selected'}</void-card-description>
+              </void-card-header>
+              <void-card-body>
+                <Show when={roleDocs().length > 0} fallback={<p>No documents attached.</p>}>
+                  <div style={{ display: 'grid', gap: '0.75rem' }}>
+                    <For each={roleDocs()}>
+                      {(doc) => (
+                        <article style={{ padding: '0.5rem', 'border-bottom': '1px solid var(--void-border, #333)' }}>
+                          <strong>{doc.Title}</strong>
+                          <pre style={{ 'white-space': 'pre-wrap', margin: '0.5rem 0 0' }}>{doc.Content}</pre>
+                        </article>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+              </void-card-body>
+            </void-card>
+          </div>
+        </void-tabs-content>
+
+        <void-tabs-content value="agents">
+          <div style={{ display: 'grid', gap: '1rem', 'grid-template-columns': 'repeat(auto-fit, minmax(300px, 1fr))' }}>
+            <void-card variant="bordered">
+              <void-card-header>
+                <void-card-title>Agents & Pool Leases</void-card-title>
+                <void-card-description>Select an agent to inspect memory documents</void-card-description>
+              </void-card-header>
+              <void-card-body>
+                <Show when={agents().length > 0} fallback={<p>No agents registered.</p>}>
+                  <div style={{ display: 'grid', gap: '0.5rem' }}>
+                    <For each={agents()}>
+                      {(ag) => (
+                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center', gap: '0.5rem', padding: '0.5rem 0', 'border-bottom': '1px solid var(--void-border, #333)' }}>
+                          <div>
+                            <void-button
+                              variant={selectedAgentID() === ag.ID ? 'filled' : 'ghost'}
+                              onClick={() => void loadAgentMemory(ag.ID)}
+                            >
+                              {ag.ID}
+                            </void-button>
+                            <div style={{ 'font-size': '0.85rem', opacity: '0.8' }}>
+                              team={ag.TeamID}{ag.Model ? ` model=${ag.Model}` : ''}{ag.Runtime ? ` runtime=${ag.Runtime}` : ''}
+                            </div>
+                          </div>
+                          <Show
+                            when={ag.CurrentWorkflowID}
+                            fallback={<void-badge color="success" variant="outline">free</void-badge>}
+                          >
+                            <void-badge color="notice">
+                              {ag.AssignedRole}: {ag.CurrentWorkflowID}
+                            </void-badge>
+                          </Show>
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+              </void-card-body>
+            </void-card>
+
+            <void-card variant="bordered">
+              <void-card-header>
+                <void-card-title>Agent Memory</void-card-title>
+                <void-card-description>{selectedAgentID() || 'None selected'}</void-card-description>
+              </void-card-header>
+              <void-card-body>
+                <Show when={agentMemory().length > 0} fallback={<p>No memory documents.</p>}>
+                  <div style={{ display: 'grid', gap: '0.75rem' }}>
+                    <For each={agentMemory()}>
+                      {(doc) => (
+                        <article style={{ padding: '0.5rem', 'border-bottom': '1px solid var(--void-border, #333)' }}>
+                          <strong>{doc.Title}</strong>
+                          <pre style={{ 'white-space': 'pre-wrap', margin: '0.5rem 0 0' }}>{doc.Content}</pre>
+                        </article>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+              </void-card-body>
+            </void-card>
+          </div>
+        </void-tabs-content>
+
+        <void-tabs-content value="tasks">
+          <void-card variant="bordered">
+            <void-card-header>
+              <void-card-title>Team Tasks</void-card-title>
+              <void-card-description>
+                <Show when={teams().length > 0}>
+                  <div style={{ display: 'flex', gap: '0.5rem', 'flex-wrap': 'wrap', 'margin-top': '0.25rem' }}>
+                    <For each={teams()}>
+                      {(t) => (
+                        <void-button
+                          size="sm"
+                          variant={selectedTeamID() === t.ID ? 'filled' : 'outline'}
+                          onClick={() => void loadTasks(t.ID)}
+                        >
+                          {t.Name}
+                        </void-button>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+              </void-card-description>
+            </void-card-header>
+            <void-card-body>
+              <Show when={tasks().length > 0} fallback={<p>No tasks for selected team.</p>}>
+                <div style={{ display: 'grid', gap: '0.5rem' }}>
+                  <For each={tasks()}>
+                    {(tk) => (
+                      <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center', gap: '0.5rem', padding: '0.5rem 0', 'border-bottom': '1px solid var(--void-border, #333)' }}>
+                        <div>
+                          <strong>{tk.Title}</strong>
+                          <Show when={tk.Description}>
+                            <div style={{ 'font-size': '0.85rem', opacity: '0.8' }}>{tk.Description}</div>
+                          </Show>
+                        </div>
+                        <void-badge color={taskStatusColor(tk.Status)}>{tk.Status}</void-badge>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </Show>
+            </void-card-body>
+          </void-card>
+        </void-tabs-content>
+      </void-tabs>
+    </section>
+  );
+}

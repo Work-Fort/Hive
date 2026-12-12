@@ -22,6 +22,7 @@ import (
 	hiveDaemon "github.com/Work-Fort/Hive/internal/daemon"
 	"github.com/Work-Fort/Hive/internal/infra"
 	"github.com/Work-Fort/Hive/internal/policy"
+	"github.com/Work-Fort/Hive/web"
 )
 
 // NewCmd returns the daemon cobra command.
@@ -199,6 +200,7 @@ func run() error {
 		Health:          health,
 		Store:           store,
 		Provisioning:    provisioning,
+		UIAssets:        web.Assets(),
 	})
 	if err != nil {
 		return err
