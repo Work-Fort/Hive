@@ -391,3 +391,47 @@ type CreatePermissionInput struct {
 type CreatePermissionOutput struct {
 	Body permissionEntityResponse
 }
+
+// --- API keys ---
+
+type CreateAPIKeyInput struct {
+	Body struct {
+		Name      string     `json:"name" doc:"Descriptive name for the API key" minLength:"1"`
+		Principal string     `json:"principal" doc:"Target principal (username or agent name)" minLength:"1"`
+		Scopes    []string   `json:"scopes,omitempty" doc:"Optional capability scopes (empty = unscoped; narrows policy)"`
+		ExpiresAt *time.Time `json:"expires_at,omitempty" doc:"Optional RFC3339 expiration timestamp"`
+	}
+}
+
+type ListAPIKeysInput struct {
+	Principal string `query:"principal" doc:"Filter API keys by principal"`
+}
+
+type apiKeyResponse struct {
+	ID         string     `json:"id" doc:"API key ID"`
+	Name       string     `json:"name" doc:"Descriptive name"`
+	Principal  string     `json:"principal" doc:"Bound principal"`
+	KeyPrefix  string     `json:"key_prefix" doc:"Non-secret display prefix"`
+	Scopes     []string   `json:"scopes" doc:"Capability scopes (empty = unscoped)"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty" doc:"Optional expiration timestamp"`
+	RevokedAt  *time.Time `json:"revoked_at,omitempty" doc:"Revocation timestamp if revoked"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty" doc:"Approximate last use timestamp"`
+	CreatedAt  time.Time  `json:"created_at" doc:"Creation timestamp"`
+}
+
+type createAPIKeyResponse struct {
+	apiKeyResponse
+	Key string `json:"key" doc:"Plaintext API key (returned once on creation)"`
+}
+
+type APIKeyOutput struct {
+	Body apiKeyResponse
+}
+
+type APIKeyListOutput struct {
+	Body []apiKeyResponse
+}
+
+type CreateAPIKeyOutput struct {
+	Body createAPIKeyResponse
+}

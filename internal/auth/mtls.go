@@ -29,9 +29,15 @@ type MTLSReloader struct {
 	mu        sync.RWMutex
 	cert      *tls.Certificate
 	clientCAs *x509.CertPool
+	certInfo  os.FileInfo
+	keyInfo   os.FileInfo
+	caInfo    os.FileInfo
 	certMTime time.Time
 	keyMTime  time.Time
 	caMTime   time.Time
+	certSize  int64
+	keySize   int64
+	caSize    int64
 }
 
 // NewMTLSReloader loads the server cert/key and client CA pool immediately.
@@ -44,6 +50,13 @@ func NewMTLSReloader(cfg MTLSConfig) (*MTLSReloader, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// Reload unconditionally reloads the mTLS server cert/key and client CA bundle.
+func (r *MTLSReloader) Reload() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.reloadLocked()
 }
 
 func (r *MTLSReloader) reloadIfChanged() error {
@@ -62,9 +75,9 @@ func (r *MTLSReloader) reloadIfChanged() error {
 
 	r.mu.RLock()
 	unchanged := r.cert != nil &&
-		cStat.ModTime().Equal(r.certMTime) &&
-		kStat.ModTime().Equal(r.keyMTime) &&
-		caStat.ModTime().Equal(r.caMTime)
+		!fileChanged(cStat, r.certInfo, r.certMTime, r.certSize) &&
+		!fileChanged(kStat, r.keyInfo, r.keyMTime, r.keySize) &&
+		!fileChanged(caStat, r.caInfo, r.caMTime, r.caSize)
 	r.mu.RUnlock()
 	if unchanged {
 		return nil
@@ -104,9 +117,15 @@ func (r *MTLSReloader) reloadLocked() error {
 
 	r.cert = &cert
 	r.clientCAs = pool
+	r.certInfo = cStat
+	r.keyInfo = kStat
+	r.caInfo = caStat
 	r.certMTime = cStat.ModTime()
 	r.keyMTime = kStat.ModTime()
 	r.caMTime = caStat.ModTime()
+	r.certSize = cStat.Size()
+	r.keySize = kStat.Size()
+	r.caSize = caStat.Size()
 	return nil
 }
 

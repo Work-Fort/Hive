@@ -94,3 +94,30 @@ type HealthReport struct {
 	Status string              `json:"status"` // "healthy", "degraded", "unhealthy"
 	Checks []HealthCheckResult `json:"checks"`
 }
+
+// APIKey describes a scoped Hive API key without sensitive hash material.
+type APIKey struct {
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
+	Principal  string     `json:"principal"`
+	KeyPrefix  string     `json:"key_prefix"`
+	Scopes     []string   `json:"scopes"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+}
+
+// CreateAPIKeyInput configures POST /v1/api-keys.
+type CreateAPIKeyInput struct {
+	Name      string     `json:"name"`
+	Principal string     `json:"principal"`
+	Scopes    []string   `json:"scopes,omitempty"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
+// CreateAPIKeyResponse is returned once on API key creation and includes Key.
+type CreateAPIKeyResponse struct {
+	APIKey
+	Key string `json:"key"`
+}

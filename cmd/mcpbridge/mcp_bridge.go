@@ -39,8 +39,9 @@ func run(opts cliclient.Options) error {
 		return err
 	}
 	if tok == "" && opts.ClientCert == "" {
-		return fmt.Errorf("credentials required: provide --token/--token-file or --client-cert/--client-key")
+		return fmt.Errorf("credentials required: provide --token-file/--credentials-file, HIVE_TOKEN, .hive/identities/<name>, or --client-cert/--client-key")
 	}
+	credFile := opts.CredentialFilePath()
 
 	httpClient, err := opts.HTTPClient(60 * time.Second)
 	if err != nil {
@@ -59,9 +60,9 @@ func run(opts cliclient.Options) error {
 			continue
 		}
 
-		// Re-read token-file if configured so refreshed tokens take effect.
+		// Re-read credentials file if configured so rotated keys/tokens take effect.
 		reqTok := tok
-		if opts.Token == "" && opts.TokenFile != "" {
+		if credFile != "" {
 			if refreshed, rErr := opts.ReadToken(); rErr == nil && refreshed != "" {
 				reqTok = refreshed
 			}

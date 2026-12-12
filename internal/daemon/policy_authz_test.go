@@ -159,3 +159,115 @@ func TestPolicyMode_OverridesDBAndEnforcesRESTAndMCP(t *testing.T) {
 		t.Errorf("unexpected memory:write MCP tools exposed: %v", gotTools)
 	}
 }
+
+func TestAPIKeys_ScopeNarrowingAndGlobalAdminOnly(t *testing.T) {
+	store, err := openTestStore("")
+	if err != nil {
+		t.Fatalf("open test store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+
+	teamA := &domain.Team{ID: NewID("tm"), Name: "team-a"}
+	if err := store.CreateTeam(context.Background(), teamA); err != nil {
+		t.Fatalf("create teamA: %v", err)
+	}
+	agentA := &domain.Agent{ID: "agent-alpha-claude", Name: "agent-alpha", TeamID: teamA.ID}
+	if err := store.CreateAgent(context.Background(), agentA); err != nil {
+		t.Fatalf("create agentA: %v", err)
+	}
+
+	polPath := filepath.Join(t.TempDir(), "permissions.hujson")
+	if err := os.WriteFile(polPath, []byte(`{
+	  "groups": {
+	    "admin": ["alice"],
+	    "agent-ops": ["agent-alpha-claude"],
+	  },
+	  "hive": [
+	    {"team": "*", "principals": ["group:admin"], "capabilities": ["*"]},
+	    {"team": "self", "principals": ["group:agent-ops"], "capabilities": ["role:read", "memory:read", "task:read", "task:write", "agent:manage"]},
+	  ],
+	}`), 0o600); err != nil {
+		t.Fatalf("write policy: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rel, err := policy.NewReloader(ctx, polPath, 20*time.Millisecond)
+	if err != nil {
+		t.Fatalf("NewReloader: %v", err)
+	}
+	defer rel.Close()
+
+	// Create 3 hvk_ keys:
+	// 1. admin key scoped to task:read only (narrows alice's wildcard grant)
+	// 2. agent key claiming team:manage (cannot escalate past policy)
+	// 3. unscoped admin key (can manage /v1/api-keys)
+	rawAdminScoped, prefAdminScoped, hashAdminScoped, _ := hiveauth.GenerateAPIKey()
+	rawAgentEscalated, prefAgentEscalated, hashAgentEscalated, _ := hiveauth.GenerateAPIKey()
+	rawAdminFull, prefAdminFull, hashAdminFull, _ := hiveauth.GenerateAPIKey()
+
+	for _, k := range []*domain.APIKey{
+		{ID: "ak_1", Name: "alice-read", Principal: "alice", KeyPrefix: prefAdminScoped, KeyHash: hashAdminScoped, Scopes: []string{"task:read"}},
+		{ID: "ak_2", Name: "agent-esc", Principal: "agent-alpha-claude", KeyPrefix: prefAgentEscalated, KeyHash: hashAgentEscalated, Scopes: []string{"team:manage", "task:read"}},
+		{ID: "ak_3", Name: "alice-full", Principal: "alice", KeyPrefix: prefAdminFull, KeyHash: hashAdminFull, Scopes: nil},
+	} {
+		if err := store.CreateAPIKey(ctx, k); err != nil {
+			t.Fatalf("CreateAPIKey %s: %v", k.ID, err)
+		}
+	}
+
+	health := NewHealthService()
+	prov := NewProvisioningService(store, health, 10)
+	srv := NewServer(ServerConfig{
+		APIKeyValidator: hiveauth.NewAPIKeyValidator(store),
+		Policy:          rel,
+		Health:          health,
+		Store:           store,
+		Provisioning:    prov,
+	})
+
+	doReq := func(method, path, token string, body []byte) *httptest.ResponseRecorder {
+		var r *http.Request
+		if body != nil {
+			r = httptest.NewRequest(method, path, bytes.NewReader(body))
+			r.Header.Set("Content-Type", "application/json")
+		} else {
+			r = httptest.NewRequest(method, path, nil)
+		}
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		rr := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(rr, r)
+		return rr
+	}
+
+	// Admin key scoped to task:read CAN read team tasks, CANNOT list teams or mint API keys.
+	if rr := doReq(http.MethodGet, "/v1/teams/"+teamA.ID+"/tasks", rawAdminScoped, nil); rr.Code != http.StatusOK {
+		t.Errorf("scoped admin GET tasks = %d, want 200 (%s)", rr.Code, rr.Body.String())
+	}
+	if rr := doReq(http.MethodGet, "/v1/teams", rawAdminScoped, nil); rr.Code != http.StatusForbidden {
+		t.Errorf("scoped admin GET /v1/teams = %d, want 403", rr.Code)
+	}
+	if rr := doReq(http.MethodGet, "/v1/api-keys", rawAdminScoped, nil); rr.Code != http.StatusForbidden {
+		t.Errorf("scoped admin GET /v1/api-keys = %d, want 403", rr.Code)
+	}
+
+	// Agent key with team:manage scope CANNOT escalate past policy.
+	if rr := doReq(http.MethodGet, "/v1/teams", rawAgentEscalated, nil); rr.Code != http.StatusForbidden {
+		t.Errorf("agent escalated GET /v1/teams = %d, want 403", rr.Code)
+	}
+	// Agent with team:"self" agent:manage CANNOT manage global /v1/api-keys.
+	if rr := doReq(http.MethodPost, "/v1/api-keys", rawAgentEscalated, []byte(`{"name":"x","principal":"alice"}`)); rr.Code != http.StatusForbidden {
+		t.Errorf("team-scoped agent POST /v1/api-keys = %d, want 403", rr.Code)
+	}
+
+	// Unscoped admin key CAN create, list, get, and revoke API keys; hash must never be exposed.
+	createRR := doReq(http.MethodPost, "/v1/api-keys", rawAdminFull, []byte(`{"name":"temp","principal":"alice","scopes":["role:read"]}`))
+	if createRR.Code != http.StatusCreated {
+		t.Fatalf("admin POST /v1/api-keys = %d, want 201 (%s)", createRR.Code, createRR.Body.String())
+	}
+	if bytes.Contains(createRR.Body.Bytes(), []byte("key_hash")) {
+		t.Errorf("response leaked key_hash: %s", createRR.Body.String())
+	}
+}

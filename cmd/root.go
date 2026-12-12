@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	adminCmd "github.com/Work-Fort/Hive/cmd/admin"
 	daemonCmd "github.com/Work-Fort/Hive/cmd/daemon"
 	exportCmd "github.com/Work-Fort/Hive/cmd/export"
 	importCmd "github.com/Work-Fort/Hive/cmd/importcmd"
@@ -101,6 +102,7 @@ func init() {
 	rootCmd.SilenceUsage = true
 	rootCmd.SilenceErrors = true
 
+	rootCmd.AddCommand(adminCmd.NewCmd())
 	rootCmd.AddCommand(daemonCmd.NewCmd())
 	rootCmd.AddCommand(exportCmd.NewCmd())
 	rootCmd.AddCommand(importCmd.NewCmd())

@@ -9,14 +9,17 @@ import (
 
 // MiddlewareOptions configures authentication dispatch for an HTTP listener.
 type MiddlewareOptions struct {
-	MTLSOnly      bool
-	MTLSSANSuffix string
-	JWTValidator  Validator
+	MTLSOnly        bool
+	MTLSSANSuffix   string
+	JWTValidator    Validator
+	APIKeyValidator Validator
 }
 
 // NewMiddleware creates HTTP authentication middleware.
 // When MTLSOnly is true, every request must carry a verified client certificate.
-// Otherwise, every request must carry a valid Authorization: Bearer <jwt> token.
+// Otherwise, Bearer credentials are strictly dispatched by prefix: hvk_ tokens
+// go exclusively to APIKeyValidator and all other Bearer tokens go exclusively
+// to JWTValidator (zero cross-fallthrough).
 func NewMiddleware(opts MiddlewareOptions) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -36,15 +39,31 @@ func NewMiddleware(opts MiddlewareOptions) func(http.Handler) http.Handler {
 				return
 			}
 			scheme, token, ok := parseAuthScheme(authHeader)
-			if !ok || !strings.EqualFold(scheme, "Bearer") || strings.TrimSpace(token) == "" {
+			tok := strings.TrimSpace(token)
+			if !ok || !strings.EqualFold(scheme, "Bearer") || tok == "" {
 				writeAuthError(w, http.StatusUnauthorized, "bearer token required")
 				return
 			}
+
+			if IsAPIKey(tok) {
+				if opts.APIKeyValidator == nil {
+					writeAuthError(w, http.StatusUnauthorized, "api key auth disabled")
+					return
+				}
+				id, err := opts.APIKeyValidator.Validate(r.Context(), tok)
+				if err != nil {
+					writeAuthError(w, http.StatusUnauthorized, "invalid api key")
+					return
+				}
+				next.ServeHTTP(w, r.WithContext(ContextWithIdentity(r.Context(), id)))
+				return
+			}
+
 			if opts.JWTValidator == nil {
 				writeAuthError(w, http.StatusUnauthorized, "bearer JWT auth disabled")
 				return
 			}
-			id, err := opts.JWTValidator.Validate(r.Context(), strings.TrimSpace(token))
+			id, err := opts.JWTValidator.Validate(r.Context(), tok)
 			if err != nil {
 				writeAuthError(w, http.StatusUnauthorized, "invalid token")
 				return

@@ -17,14 +17,15 @@ import (
 
 // ServerConfig holds configuration for the HTTP server(s).
 type ServerConfig struct {
-	Bind          string
-	Port          int
-	OIDCValidator hiveauth.Validator
-	MTLSConfig    *hiveauth.MTLSConfig
-	Policy        *policy.Reloader
-	Health        *HealthService
-	Store         domain.Store
-	Provisioning  *ProvisioningService
+	Bind            string
+	Port            int
+	OIDCValidator   hiveauth.Validator
+	APIKeyValidator hiveauth.Validator
+	MTLSConfig      *hiveauth.MTLSConfig
+	Policy          *policy.Reloader
+	Health          *HealthService
+	Store           domain.Store
+	Provisioning    *ProvisioningService
 }
 
 // buildMux constructs the shared HTTP handler mux (REST, health, and MCP) and
@@ -46,6 +47,7 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 	registerTaskRoutes(api, cfg.Store, authz)
 	registerPermissionRoutes(api, cfg.Store, authz)
 	registerPermissionEntityRoutes(api, cfg.Store, authz)
+	registerAPIKeyRoutes(api, cfg.Store, authz)
 
 	// Health — raw handler (conditional status codes 200/218/503)
 	mux.HandleFunc("GET /v1/health", HandleHealth(cfg.Health))
@@ -66,9 +68,10 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 func NewServer(cfg ServerConfig) *http.Server {
 	mux := buildMux(cfg)
 	var handler http.Handler = mux
-	if cfg.OIDCValidator != nil {
+	if cfg.OIDCValidator != nil || cfg.APIKeyValidator != nil {
 		mw := hiveauth.NewMiddleware(hiveauth.MiddlewareOptions{
-			JWTValidator: cfg.OIDCValidator,
+			JWTValidator:    cfg.OIDCValidator,
+			APIKeyValidator: cfg.APIKeyValidator,
 		})
 		handler = publicPathSkip(mw(mux), mux)
 	}
@@ -89,9 +92,10 @@ func NewServers(cfg ServerConfig) (*http.Server, *http.Server, error) {
 	mux := buildMux(cfg)
 
 	var mainHandler http.Handler = mux
-	if cfg.OIDCValidator != nil {
+	if cfg.OIDCValidator != nil || cfg.APIKeyValidator != nil {
 		mw := hiveauth.NewMiddleware(hiveauth.MiddlewareOptions{
-			JWTValidator: cfg.OIDCValidator,
+			JWTValidator:    cfg.OIDCValidator,
+			APIKeyValidator: cfg.APIKeyValidator,
 		})
 		mainHandler = publicPathSkip(mw(mux), mux)
 	}

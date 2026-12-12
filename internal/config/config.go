@@ -100,10 +100,12 @@ func InitViper() {
 	viper.SetDefault("mtls-client-ca", "")
 	viper.SetDefault("mtls-san-suffix", "")
 
-	// Client / CLI defaults (mcp-bridge, export, import)
+	// Client / CLI defaults (mcp-bridge, export, import, admin)
 	viper.SetDefault("url", "")
+	viper.SetDefault("identity", "")
 	viper.SetDefault("token", "")
 	viper.SetDefault("token-file", "")
+	viper.SetDefault("credentials-file", "")
 	viper.SetDefault("client-cert", "")
 	viper.SetDefault("client-key", "")
 	viper.SetDefault("ca-cert", "")

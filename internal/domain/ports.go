@@ -105,6 +105,16 @@ type PermissionStore interface {
 	LookupPermissionByName(ctx context.Context, name string) (*Permission, error)
 }
 
+// APIKeyStore persists scoped API key metadata and SHA-256 hashes.
+type APIKeyStore interface {
+	CreateAPIKey(ctx context.Context, k *APIKey) error
+	GetAPIKey(ctx context.Context, id string) (*APIKey, error)
+	LookupAPIKeyByHash(ctx context.Context, keyHash string) (*APIKey, error)
+	ListAPIKeys(ctx context.Context, principal string) ([]*APIKey, error)
+	RevokeAPIKey(ctx context.Context, id string, revokedAt time.Time) error
+	TouchAPIKeyLastUsed(ctx context.Context, id string, usedAt time.Time) error
+}
+
 // Store combines all storage interfaces.
 type Store interface {
 	TeamStore
@@ -113,6 +123,7 @@ type Store interface {
 	DocumentStore
 	TaskStore
 	PermissionStore
+	APIKeyStore
 	// Ping verifies that the underlying storage is reachable.
 	Ping(ctx context.Context) error
 	io.Closer

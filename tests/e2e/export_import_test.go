@@ -72,9 +72,9 @@ func TestExportImportRoundTrip(t *testing.T) {
 	exportCmd := exec.Command(hiveBin, "export", exportDir,
 		"--host", "127.0.0.1",
 		"--port", portStr,
-		"--token", exportToken,
 		"--log-level", "disabled",
 	)
+	exportCmd.Env = append(os.Environ(), "HIVE_TOKEN="+exportToken)
 	exportOut, err := exportCmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("export command failed: %v\noutput: %s", err, exportOut)
@@ -122,9 +122,9 @@ func TestExportImportDryRun(t *testing.T) {
 	exportCmd := exec.Command(hiveBin, "export", exportDir,
 		"--host", "127.0.0.1",
 		"--port", portStr,
-		"--token", exportToken,
 		"--log-level", "disabled",
 	)
+	exportCmd.Env = append(os.Environ(), "HIVE_TOKEN="+exportToken)
 	exportOut, err := exportCmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("export command failed: %v\noutput: %s", err, exportOut)
@@ -170,9 +170,9 @@ func TestImportConflictAndUpsert(t *testing.T) {
 	exportCmd := exec.Command(hiveBin, "export", exportDir,
 		"--host", "127.0.0.1",
 		"--port", portStr,
-		"--token", conflictToken,
 		"--log-level", "disabled",
 	)
+	exportCmd.Env = append(os.Environ(), "HIVE_TOKEN="+conflictToken)
 	exportOut, err := exportCmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("export command failed: %v\noutput: %s", err, exportOut)
@@ -183,9 +183,9 @@ func TestImportConflictAndUpsert(t *testing.T) {
 	importConflict := exec.Command(hiveBin, "import", exportDir,
 		"--host", "127.0.0.1",
 		"--port", portStr,
-		"--token", conflictToken,
 		"--log-level", "disabled",
 	)
+	importConflict.Env = append(os.Environ(), "HIVE_TOKEN="+conflictToken)
 	conflictOut, err := importConflict.CombinedOutput()
 	if err == nil {
 		t.Fatalf("expected import without --upsert to fail, but it succeeded\noutput: %s", conflictOut)
@@ -196,10 +196,10 @@ func TestImportConflictAndUpsert(t *testing.T) {
 	importUpsert := exec.Command(hiveBin, "import", exportDir,
 		"--host", "127.0.0.1",
 		"--port", portStr,
-		"--token", conflictToken,
 		"--upsert",
 		"--log-level", "disabled",
 	)
+	importUpsert.Env = append(os.Environ(), "HIVE_TOKEN="+conflictToken)
 	upsertOut, err := importUpsert.CombinedOutput()
 	if err != nil {
 		t.Fatalf("import --upsert command failed: %v\noutput: %s", err, upsertOut)

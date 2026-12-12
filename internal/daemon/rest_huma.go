@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/policy"
 )
 
 // mapDomainErr converts a domain error to a Huma error with the appropriate
@@ -1108,5 +1110,156 @@ func registerPermissionRoutes(api huma.API, store domain.Store, authz *AuthzServ
 			resp[i] = permToResponse(p)
 		}
 		return &PermissionsOutput{Body: resp}, nil
+	})
+}
+
+func apiKeyToResponse(k *domain.APIKey) apiKeyResponse {
+	scopes := k.Scopes
+	if scopes == nil {
+		scopes = []string{}
+	}
+	return apiKeyResponse{
+		ID:         k.ID,
+		Name:       k.Name,
+		Principal:  k.Principal,
+		KeyPrefix:  k.KeyPrefix,
+		Scopes:     scopes,
+		ExpiresAt:  k.ExpiresAt,
+		RevokedAt:  k.RevokedAt,
+		LastUsedAt: k.LastUsedAt,
+		CreatedAt:  k.CreatedAt,
+	}
+}
+
+func normalizeAndValidateScopes(raw []string) ([]string, error) {
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, s := range raw {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if _, ok := policy.KnownCapabilities[s]; !ok {
+			return nil, huma.Error400BadRequest("unknown scope capability: " + s)
+		}
+		if _, dup := seen[s]; !dup {
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService) {
+	huma.Register(api, huma.Operation{
+		OperationID:   "create-api-key",
+		Method:        http.MethodPost,
+		Path:          "/v1/api-keys",
+		Summary:       "Create a scoped API key",
+		DefaultStatus: http.StatusCreated,
+		Tags:          []string{"API Keys"},
+	}, func(ctx context.Context, input *CreateAPIKeyInput) (*CreateAPIKeyOutput, error) {
+		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		name := strings.TrimSpace(input.Body.Name)
+		principal := strings.TrimSpace(input.Body.Principal)
+		if name == "" {
+			return nil, huma.Error400BadRequest("name must not be empty")
+		}
+		if principal == "" {
+			return nil, huma.Error400BadRequest("principal must not be empty")
+		}
+		scopes, err := normalizeAndValidateScopes(input.Body.Scopes)
+		if err != nil {
+			return nil, err
+		}
+		now := time.Now().UTC()
+		var expiresAt *time.Time
+		if input.Body.ExpiresAt != nil {
+			exp := input.Body.ExpiresAt.UTC()
+			if !exp.After(now) {
+				return nil, huma.Error400BadRequest("expires_at must be in the future")
+			}
+			expiresAt = &exp
+		}
+		plaintext, prefix, hash, err := hiveauth.GenerateAPIKey()
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		key := &domain.APIKey{
+			ID:        NewID("ak"),
+			Name:      name,
+			Principal: principal,
+			KeyPrefix: prefix,
+			KeyHash:   hash,
+			Scopes:    scopes,
+			ExpiresAt: expiresAt,
+			CreatedAt: now,
+		}
+		if err := store.CreateAPIKey(ctx, key); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		return &CreateAPIKeyOutput{
+			Body: createAPIKeyResponse{
+				apiKeyResponse: apiKeyToResponse(key),
+				Key:            plaintext,
+			},
+		}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "list-api-keys",
+		Method:      http.MethodGet,
+		Path:        "/v1/api-keys",
+		Summary:     "List API keys",
+		Tags:        []string{"API Keys"},
+	}, func(ctx context.Context, input *ListAPIKeysInput) (*APIKeyListOutput, error) {
+		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		keys, err := store.ListAPIKeys(ctx, strings.TrimSpace(input.Principal))
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		resp := make([]apiKeyResponse, len(keys))
+		for i, k := range keys {
+			resp[i] = apiKeyToResponse(k)
+		}
+		return &APIKeyListOutput{Body: resp}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "get-api-key",
+		Method:      http.MethodGet,
+		Path:        "/v1/api-keys/{id}",
+		Summary:     "Get API key metadata by ID",
+		Tags:        []string{"API Keys"},
+	}, func(ctx context.Context, input *IDPathInput) (*APIKeyOutput, error) {
+		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		key, err := store.GetAPIKey(ctx, input.ID)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		return &APIKeyOutput{Body: apiKeyToResponse(key)}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID:   "revoke-api-key",
+		Method:        http.MethodDelete,
+		Path:          "/v1/api-keys/{id}",
+		Summary:       "Revoke an API key",
+		DefaultStatus: http.StatusNoContent,
+		Tags:          []string{"API Keys"},
+	}, func(ctx context.Context, input *IDPathInput) (*struct{}, error) {
+		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if err := store.RevokeAPIKey(ctx, input.ID, time.Now().UTC()); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		return nil, nil
 	})
 }

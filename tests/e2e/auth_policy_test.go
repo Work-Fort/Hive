@@ -322,3 +322,109 @@ func TestCLI_PolicyCheck(t *testing.T) {
 		t.Fatalf("expected failing policy test suite to return non-zero exit code\n%s", badOut)
 	}
 }
+
+func TestAPIKeys_WorkspaceDiscoveryScopeAndRevoke(t *testing.T) {
+	polDir := t.TempDir()
+	polPath := filepath.Join(polDir, "permissions.hujson")
+	if err := os.WriteFile(polPath, []byte(`{
+	  "groups": {
+	    "admin": ["e2e-admin"],
+	  },
+	  "hive": [
+	    {"team": "*", "principals": ["group:admin"], "capabilities": ["*"]},
+	  ],
+	}`), 0o600); err != nil {
+		t.Fatalf("write policy: %v", err)
+	}
+
+	h := newHarnessWithOpts(t, harnessOptions{PolicyFile: polPath})
+	team, err := h.Client.CreateTeam(ctx(), "alpha")
+	if err != nil {
+		t.Fatalf("CreateTeam: %v", err)
+	}
+
+	wsDir := t.TempDir()
+	nestedDir := filepath.Join(wsDir, "repo", "pkg")
+	if err := os.MkdirAll(nestedDir, 0o755); err != nil {
+		t.Fatalf("mkdir nested: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(wsDir, ".hive", "identities"), 0o700); err != nil {
+		t.Fatalf("mkdir .hive: %v", err)
+	}
+
+	keyOutPath := filepath.Join(wsDir, ".hive", "identities", "e2e-ops")
+	hiveURL := fmt.Sprintf("http://127.0.0.1:%d", h.port)
+	if err := os.WriteFile(filepath.Join(wsDir, ".hive", "config.yaml"),
+		[]byte(fmt.Sprintf("url: %s\nidentity: e2e-ops\n", hiveURL)), 0o600); err != nil {
+		t.Fatalf("write .hive/config.yaml: %v", err)
+	}
+
+	// 1) Bootstrap hvk_ key via `hive admin key create --db ... --output-file ...`
+	createCmd := exec.Command(hiveBin, "admin", "key", "create",
+		"--db", h.DBDSN,
+		"--principal", "e2e-admin",
+		"--name", "e2e-scoped",
+		"--scope", "team:manage",
+		"--scope", "role:read",
+		"--scope", "task:read",
+		"--scope", "memory:read",
+		"--scope", "agent:manage",
+		"--output-file", keyOutPath,
+		"--json",
+		"--log-level", "disabled",
+	)
+	var createStderr strings.Builder
+	createCmd.Stderr = &createStderr
+	createOut, err := createCmd.Output()
+	if err != nil {
+		t.Fatalf("hive admin key create: %v\nstdout: %s\nstderr: %s", err, createOut, createStderr.String())
+	}
+	var created struct {
+		ID         string `json:"id"`
+		Key        string `json:"key"`
+		OutputFile string `json:"output_file"`
+	}
+	if err := json.Unmarshal(createOut, &created); err != nil {
+		t.Fatalf("unmarshal create json: %v\n%s", err, createOut)
+	}
+	if created.Key != "" {
+		t.Errorf("expected key omitted from stdout when --output-file set, got %q", created.Key)
+	}
+	if created.OutputFile != keyOutPath {
+		t.Errorf("output_file = %q, want %q", created.OutputFile, keyOutPath)
+	}
+
+	rawBytes, err := os.ReadFile(keyOutPath)
+	if err != nil {
+		t.Fatalf("read key file: %v", err)
+	}
+	rawKey := strings.TrimSpace(string(rawBytes))
+	if !strings.HasPrefix(rawKey, "hvk_") {
+		t.Fatalf("unexpected key prefix in %q", keyOutPath)
+	}
+
+	// 2) Walk-up discovery from nestedDir drives `hive export` with zero CLI secrets.
+	exportDir := filepath.Join(t.TempDir(), "out")
+	exportCmd := exec.Command(hiveBin, "export", exportDir, "--log-level", "disabled")
+	exportCmd.Dir = nestedDir
+	if out, err := exportCmd.CombinedOutput(); err != nil {
+		t.Fatalf("hive export with .hive walk-up failed: %v\n%s", err, out)
+	}
+	assertFileExists(t, filepath.Join(exportDir, "teams", "alpha.yaml"))
+
+	// 3) Scope narrowing: key lacks task:write so CreateTask returns 403 Forbidden.
+	scopedClient := client.New(hiveURL, rawKey)
+	_, err = scopedClient.CreateTask(ctx(), client.CreateTaskInput{TeamID: team.ID, Title: "denied"})
+	if !errors.Is(err, client.ErrForbidden) {
+		t.Fatalf("scoped CreateTask err = %v, want ErrForbidden", err)
+	}
+
+	// 4) List & revoke via `hive admin key` then confirm 401 Unauthorized.
+	revokeCmd := exec.Command(hiveBin, "admin", "key", "revoke", "--db", h.DBDSN, created.ID, "--log-level", "disabled")
+	if out, err := revokeCmd.CombinedOutput(); err != nil {
+		t.Fatalf("hive admin key revoke failed: %v\n%s", err, out)
+	}
+	if _, err := scopedClient.ListTeams(ctx()); err == nil || !strings.Contains(err.Error(), "401") {
+		t.Fatalf("expected 401 after revocation, got: %v", err)
+	}
+}

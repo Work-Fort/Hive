@@ -5,11 +5,16 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -157,5 +162,108 @@ func TestOIDCProvider_ValidateAndDiskCache(t *testing.T) {
 	}
 	if id3.CanonicalName() != "alice" {
 		t.Errorf("offline CanonicalName = %q, want alice", id3.CanonicalName())
+	}
+}
+
+func TestOIDCProvider_DynamicMultiRootCACertReload(t *testing.T) {
+	dir := t.TempDir()
+	ca1, caKey1, ca1Path := writeTestCA(t, dir, "oidc-ca1")
+	ca2, caKey2, ca2Path := writeTestCA(t, dir, "oidc-ca2")
+
+	// Combined initial CA bundle so initial startup validates against CA1, and
+	// later rotation to CA2 server cert + multi-root bundle succeeds live.
+	srv1Cert, srv1Key := writeSignedLeaf(t, dir, "oidc-srv1", ca1, caKey1, "127.0.0.1", []string{"localhost"}, []net.IP{net.ParseIP("127.0.0.1")}, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
+	srv2Cert, srv2Key := writeSignedLeaf(t, dir, "oidc-srv2", ca2, caKey2, "127.0.0.1", []string{"localhost"}, []net.IP{net.ParseIP("127.0.0.1")}, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
+
+	ca1PEM, _ := os.ReadFile(ca1Path)
+	ca2PEM, _ := os.ReadFile(ca2Path)
+	caBundlePath := filepath.Join(dir, "oidc-ca.pem")
+	if err := os.WriteFile(caBundlePath, ca1PEM, 0o600); err != nil {
+		t.Fatalf("write initial oidc ca: %v", err)
+	}
+
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate RSA key: %v", err)
+	}
+	const kid = "kid-rotate"
+	jwksBytes, _ := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{
+		Key:       &priv.PublicKey,
+		KeyID:     kid,
+		Algorithm: string(jose.RS256),
+		Use:       "sig",
+	}}})
+
+	activePair, err := tls.LoadX509KeyPair(srv1Cert, srv1Key)
+	if err != nil {
+		t.Fatalf("load srv1 pair: %v", err)
+	}
+	var pairMu sync.RWMutex
+	var issuerURL string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer":   issuerURL,
+			"jwks_uri": issuerURL + "/jwks",
+		})
+	})
+	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(jwksBytes)
+	})
+
+	tlsSrv := httptest.NewUnstartedServer(mux)
+	tlsSrv.TLS = &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		GetConfigForClient: func(_ *tls.ClientHelloInfo) (*tls.Config, error) {
+			pairMu.RLock()
+			cert := activePair
+			pairMu.RUnlock()
+			return &tls.Config{
+				MinVersion:   tls.VersionTLS13,
+				Certificates: []tls.Certificate{cert},
+			}, nil
+		},
+	}
+	tlsSrv.StartTLS()
+	defer tlsSrv.Close()
+	issuerURL = tlsSrv.URL
+
+	prov, err := NewOIDCProvider(context.Background(), OIDCConfig{
+		Issuer:     issuerURL,
+		ClientID:   "hive",
+		CACertPath: caBundlePath,
+	})
+	if err != nil {
+		t.Fatalf("NewOIDCProvider over TLS: %v", err)
+	}
+	defer prov.Close()
+
+	// Rotate IdP server certificate to CA2 and update CA bundle atomically with CA1+CA2.
+	pair2, err := tls.LoadX509KeyPair(srv2Cert, srv2Key)
+	if err != nil {
+		t.Fatalf("load srv2 pair: %v", err)
+	}
+	pairMu.Lock()
+	activePair = pair2
+	pairMu.Unlock()
+	tlsSrv.CloseClientConnections()
+
+	// Confirm pre-rotation refresh fails against CA2.
+	if err := prov.refresh(context.Background()); err == nil {
+		t.Fatal("expected refresh against CA2 server cert to fail before CA bundle update")
+	}
+
+	tmpCA := filepath.Join(dir, "oidc-ca.tmp")
+	if err := os.WriteFile(tmpCA, append(ca1PEM, ca2PEM...), 0o600); err != nil {
+		t.Fatalf("write combined oidc ca: %v", err)
+	}
+	if err := os.Rename(tmpCA, caBundlePath); err != nil {
+		t.Fatalf("rename oidc ca: %v", err)
+	}
+
+	if err := prov.refresh(context.Background()); err != nil {
+		t.Fatalf("refresh after multi-root CA rotation failed: %v", err)
 	}
 }

@@ -26,7 +26,8 @@ type Identity struct {
 	Username   string   `json:"username,omitempty"`
 	Name       string   `json:"name,omitempty"`
 	Groups     []string `json:"groups,omitempty"`
-	AuthMethod string   `json:"auth_method"` // "oidc" or "mtls"
+	Scopes     []string `json:"scopes,omitempty"`
+	AuthMethod string   `json:"auth_method"` // "oidc", "mtls", or "api_key"
 }
 
 // CanonicalName returns the preferred canonical identifier for the caller

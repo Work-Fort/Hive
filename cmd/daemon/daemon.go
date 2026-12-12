@@ -187,15 +187,18 @@ func run() error {
 		return hiveDaemon.CheckResult{Severity: hiveDaemon.SeverityOK}
 	})
 
+	apiKeyValidator := hiveauth.NewAPIKeyValidator(store)
+
 	mainSrv, mtlsSrv, err := hiveDaemon.NewServers(hiveDaemon.ServerConfig{
-		Bind:          bind,
-		Port:          port,
-		OIDCValidator: oidcValidator,
-		MTLSConfig:    mtlsCfg,
-		Policy:        policyReloader,
-		Health:        health,
-		Store:         store,
-		Provisioning:  provisioning,
+		Bind:            bind,
+		Port:            port,
+		OIDCValidator:   oidcValidator,
+		APIKeyValidator: apiKeyValidator,
+		MTLSConfig:      mtlsCfg,
+		Policy:          policyReloader,
+		Health:          health,
+		Store:           store,
+		Provisioning:    provisioning,
 	})
 	if err != nil {
 		return err

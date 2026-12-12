@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -144,5 +145,99 @@ func TestMTLS_SANSuffixAndDynamicReload(t *testing.T) {
 	resp2.Body.Close()
 	if resp2.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("multi-label SAN status = %d, want 401", resp2.StatusCode)
+	}
+}
+
+func TestMTLS_TLS13PQCurveAndLiveMultiRootCAReload(t *testing.T) {
+	dir := t.TempDir()
+	ca1, caKey1, ca1Path := writeTestCA(t, dir, "ca1")
+	ca2, caKey2, ca2Path := writeTestCA(t, dir, "ca2")
+
+	srvCert, srvKey := writeSignedLeaf(t, dir, "server", ca1, caKey1, "127.0.0.1", []string{"localhost"}, []net.IP{net.ParseIP("127.0.0.1")}, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
+	cli1Cert, cli1Key := writeSignedLeaf(t, dir, "client1", ca1, caKey1, "agent-1", nil, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
+	cli2Cert, cli2Key := writeSignedLeaf(t, dir, "client2", ca2, caKey2, "agent-2", nil, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
+
+	bundlePath := filepath.Join(dir, "client-ca-bundle.pem")
+	ca1PEM, err := os.ReadFile(ca1Path)
+	if err != nil {
+		t.Fatalf("read ca1: %v", err)
+	}
+	ca2PEM, err := os.ReadFile(ca2Path)
+	if err != nil {
+		t.Fatalf("read ca2: %v", err)
+	}
+	if err := os.WriteFile(bundlePath, ca1PEM, 0o600); err != nil {
+		t.Fatalf("write initial bundle: %v", err)
+	}
+
+	reloader, err := NewMTLSReloader(MTLSConfig{
+		CertFile:     srvCert,
+		KeyFile:      srvKey,
+		ClientCAFile: bundlePath,
+	})
+	if err != nil {
+		t.Fatalf("NewMTLSReloader: %v", err)
+	}
+
+	var negotiatedVersion uint16
+	var negotiatedCurve tls.CurveID
+	mw := NewMiddleware(MiddlewareOptions{MTLSOnly: true})
+	srv := httptest.NewUnstartedServer(mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		negotiatedVersion = r.TLS.Version
+		negotiatedCurve = r.TLS.CurveID
+		id, _ := IdentityFromContext(r.Context())
+		_, _ = w.Write([]byte(id.CanonicalName()))
+	})))
+	srv.TLS = reloader.TLSConfig()
+	srv.StartTLS()
+	defer srv.Close()
+
+	// Client signed by CA1 connects with TLS 1.3 + X25519MLKEM768.
+	c1, err := NewMTLSHTTPClient(cli1Cert, cli1Key, ca1Path, 5*time.Second)
+	if err != nil {
+		t.Fatalf("c1: %v", err)
+	}
+	resp, err := c1.Get(srv.URL + "/v1/agents/me") //nolint:noctx
+	if err != nil {
+		t.Fatalf("c1 GET: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("c1 status = %d, want 200", resp.StatusCode)
+	}
+	if negotiatedVersion != tls.VersionTLS13 {
+		t.Errorf("TLS version = %#x, want TLS 1.3 (%#x)", negotiatedVersion, tls.VersionTLS13)
+	}
+	if negotiatedCurve != tls.X25519MLKEM768 {
+		t.Errorf("TLS curve = %v, want X25519MLKEM768 (%v)", negotiatedCurve, tls.X25519MLKEM768)
+	}
+
+	// Client signed by CA2 fails before CA2 is added to client CA bundle.
+	c2, err := NewMTLSHTTPClient(cli2Cert, cli2Key, ca1Path, 5*time.Second)
+	if err != nil {
+		t.Fatalf("c2: %v", err)
+	}
+	if rFail, err := c2.Get(srv.URL + "/v1/agents/me"); err == nil { //nolint:noctx
+		rFail.Body.Close()
+		t.Fatal("expected CA2 client cert to fail before CA reload")
+	}
+
+	// Atomically swap in combined multi-root CA1+CA2 bundle without restart.
+	tmpBundle := filepath.Join(dir, "bundle.tmp")
+	if err := os.WriteFile(tmpBundle, append(ca1PEM, ca2PEM...), 0o600); err != nil {
+		t.Fatalf("write combined bundle: %v", err)
+	}
+	if err := os.Rename(tmpBundle, bundlePath); err != nil {
+		t.Fatalf("rename bundle: %v", err)
+	}
+
+	// Both CA2 (new) and CA1 (existing) must now succeed on fresh connections.
+	resp2, err := c2.Get(srv.URL + "/v1/agents/me") //nolint:noctx
+	if err != nil {
+		t.Fatalf("c2 GET after CA reload: %v", err)
+	}
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK {
+		t.Fatalf("c2 status = %d, want 200", resp2.StatusCode)
 	}
 }

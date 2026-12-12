@@ -53,6 +53,7 @@ type Harness struct {
 	MTLSURL    string         // https://127.0.0.1:<mtlsPort> (if enabled)
 	CACertPath string         // test CA certificate path (if mTLS enabled)
 	OIDCIssuer string         // stub OIDC issuer URL
+	DBDSN      string         // daemon database path/DSN
 	Client     *client.Client // pre-configured admin Bearer client
 	stubStop   func()         // stops the OIDC stub server
 	signJWT    func(sub, preferredUsername, name string, groups []string) string
@@ -207,6 +208,7 @@ func newHarnessWithOpts(t *testing.T, opts harnessOptions) *Harness {
 		MTLSURL:    mtlsURL,
 		CACertPath: caPath,
 		OIDCIssuer: oidcIssuer,
+		DBDSN:      dbDSN,
 		Client:     client.New(fmt.Sprintf("http://127.0.0.1:%d", port), harnessToken),
 		stubStop:   stubStop,
 		signJWT:    signJWT,

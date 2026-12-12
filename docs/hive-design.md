@@ -14,7 +14,8 @@ bridge for Claude Code integration.
 
 ```
 hive daemon  [--bind 127.0.0.1] [--port 17000] [--oidc-issuer URL] [--policy-file PATH] [--mtls-addr ADDR]
-hive mcp-bridge [--url URL | --host 127.0.0.1 --port 17000] [--client-cert CERT --client-key KEY --ca-cert CA | --token TOKEN]
+hive mcp-bridge [--url URL | --host 127.0.0.1 --port 17000] [--client-cert CERT --client-key KEY --ca-cert CA | --identity NAME | --token-file PATH | --credentials-file PATH]
+hive admin key create|list|revoke [--db DSN | --url URL ...]
 hive policy check <policy-file> [tests-file]
 hive export <dir> [--db DSN | --url URL ...]
 hive import <dir> [--db DSN | --url URL ...]
@@ -24,14 +25,13 @@ hive --version
 
 Global flags: `--log-level disabled|debug|info|warn|error`
 
-Config hierarchy: CLI flags > env vars (`HIVE_*`) > config file
-(`$XDG_CONFIG_HOME/hive/config.yaml`) > defaults.
+Config hierarchy: CLI flags > env vars (`HIVE_*`) > workspace walk-up (`.hive/config.yaml`) > XDG config file (`$XDG_CONFIG_HOME/hive/config.yaml`) > defaults.
 
 ### Route Layout
 
 ```
-/v1/*       REST API (JSON, OIDC Bearer JWT or mTLS client certificate)
-/mcp        MCP server (JSON-RPC 2.0, OIDC Bearer JWT or mTLS client certificate)
+/v1/*       REST API (JSON, OIDC Bearer JWT, hvk_ scoped API key, or mTLS client certificate)
+/mcp        MCP server (JSON-RPC 2.0, OIDC Bearer JWT, hvk_ scoped API key, or mTLS client certificate)
 /v1/health  Health check (unauthenticated)
 ```
 
@@ -333,7 +333,7 @@ When `--policy-file` is configured, Hive parses `"groups"` and `"hive"` rules fr
 
 ### MCP Session Lifecycle
 
-One `mcp-bridge` process = one session. The bridge forwards stdio JSON-RPC to `POST /mcp` over mTLS (`--client-cert`/`--client-key`/`--ca-cert`) or Bearer token (`--token`/`--token-file`). The MCP library (`mcp-go`) manages session IDs via the `Mcp-Session-Id` HTTP header automatically.
+One `mcp-bridge` process = one session. The bridge forwards stdio JSON-RPC to `POST /mcp` over mTLS (`--client-cert`/`--client-key`/`--ca-cert`) or Bearer credentials (`--token-file`/`--credentials-file`, `HIVE_TOKEN`/`HIVE_TOKEN_FILE`/`HIVE_CREDENTIALS_FILE`, or `.hive/identities/<name>`). The MCP library (`mcp-go`) manages session IDs via the `Mcp-Session-Id` HTTP header automatically.
 
 ## Health Service
 

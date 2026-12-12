@@ -91,7 +91,7 @@ func NewOIDCProvider(ctx context.Context, cfg OIDCConfig) (*OIDCProvider, error)
 		cfg.RefreshInterval = defaultOIDCRefreshInterval
 	}
 
-	httpClient, err := NewHTTPClient(cfg.CACertPath, 10*time.Second)
+	httpClient, err := NewReloadingHTTPClient(cfg.CACertPath, 10*time.Second)
 	if err != nil {
 		return nil, err
 	}

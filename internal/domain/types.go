@@ -171,3 +171,18 @@ type AgentAssignmentFilter struct {
 	Project    string // empty = no filter
 	TeamID     string // empty = no filter (matches existing ListAgents)
 }
+
+// APIKey is a SHA-256-hashed scoped credential (`hvk_...`) bound to a
+// Hive principal (human username or agent name). Raw secrets are never stored.
+type APIKey struct {
+	ID         string
+	Name       string
+	Principal  string
+	KeyPrefix  string
+	KeyHash    string
+	Scopes     []string
+	ExpiresAt  *time.Time
+	RevokedAt  *time.Time
+	LastUsedAt *time.Time
+	CreatedAt  time.Time
+}

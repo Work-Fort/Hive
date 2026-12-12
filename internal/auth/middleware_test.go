@@ -62,3 +62,93 @@ func TestMiddleware_BearerAuth(t *testing.T) {
 		t.Errorf("CanonicalName = %q, want alice", got.CanonicalName())
 	}
 }
+
+type staticKeyValidator struct {
+	wantToken string
+}
+
+func (s staticKeyValidator) Validate(_ context.Context, token string) (Identity, error) {
+	if token == s.wantToken {
+		return Identity{
+			Subject:    "agent-1",
+			Username:   "agent-1",
+			Scopes:     []string{"role:read"},
+			AuthMethod: "api_key",
+		}, nil
+	}
+	return Identity{}, ErrInvalidToken
+}
+
+func TestMiddleware_StrictPrefixDispatch(t *testing.T) {
+	validKey, _, _, err := GenerateAPIKey()
+	if err != nil {
+		t.Fatalf("GenerateAPIKey: %v", err)
+	}
+
+	t.Run("hvk_ never falls through to JWTValidator and JWT never hits APIKeyValidator", func(t *testing.T) {
+		var got Identity
+		// Intentionally put validKey inside JWT validator-equivalent stub? Instead
+		// assert valid JWT fails when sent as hvk_ and valid hvk_ succeeds with nil JWTValidator.
+		mw := NewMiddleware(MiddlewareOptions{
+			JWTValidator:    stubValidator{},
+			APIKeyValidator: staticKeyValidator{wantToken: validKey},
+		})
+		h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got, _ = IdentityFromContext(r.Context())
+			w.WriteHeader(http.StatusOK)
+		}))
+
+		// Valid hvk_ goes to APIKeyValidator.
+		req := httptest.NewRequest(http.MethodGet, "/v1/agents/me", nil)
+		req.Header.Set("Authorization", "Bearer "+validKey)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK || got.AuthMethod != "api_key" {
+			t.Fatalf("hvk_ request: status=%d identity=%+v", rr.Code, got)
+		}
+
+		// hvk_ prefixed JWT does NOT fall through to JWTValidator.
+		req2 := httptest.NewRequest(http.MethodGet, "/v1/agents/me", nil)
+		req2.Header.Set("Authorization", "Bearer hvk_good-jwt")
+		rr2 := httptest.NewRecorder()
+		h.ServeHTTP(rr2, req2)
+		if rr2.Code != http.StatusUnauthorized {
+			t.Fatalf("hvk_ prefix cross-fallthrough status=%d, want 401", rr2.Code)
+		}
+
+		// Valid JWT goes exclusively to JWTValidator.
+		req3 := httptest.NewRequest(http.MethodGet, "/v1/teams", nil)
+		req3.Header.Set("Authorization", "Bearer good-jwt")
+		rr3 := httptest.NewRecorder()
+		h.ServeHTTP(rr3, req3)
+		if rr3.Code != http.StatusOK || got.AuthMethod != "oidc" {
+			t.Fatalf("jwt request: status=%d identity=%+v", rr3.Code, got)
+		}
+	})
+
+	t.Run("hvk_ works when JWTValidator is nil", func(t *testing.T) {
+		mw := NewMiddleware(MiddlewareOptions{
+			APIKeyValidator: staticKeyValidator{wantToken: validKey},
+		})
+		h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+
+		req := httptest.NewRequest(http.MethodGet, "/v1/agents/me", nil)
+		req.Header.Set("Authorization", "Bearer "+validKey)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status=%d, want 200", rr.Code)
+		}
+
+		// Non-hvk_ token returns 401 when JWTValidator is nil.
+		req2 := httptest.NewRequest(http.MethodGet, "/v1/agents/me", nil)
+		req2.Header.Set("Authorization", "Bearer good-jwt")
+		rr2 := httptest.NewRecorder()
+		h.ServeHTTP(rr2, req2)
+		if rr2.Code != http.StatusUnauthorized {
+			t.Fatalf("status=%d, want 401", rr2.Code)
+		}
+	})
+}

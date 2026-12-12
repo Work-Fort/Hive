@@ -142,3 +142,51 @@ func TestClient_NewWithMTLS(t *testing.T) {
 		t.Errorf("got CN=%q ID=%q, want agent-test", gotCN, a.ID)
 	}
 }
+
+func TestClient_APIKeys(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/api-keys":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"ak_1","name":"ci","principal":"agent-1","key_prefix":"hvk_01234567","scopes":["task:read"],"created_at":"2026-12-12T00:00:00Z","key":"hvk_secret"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/api-keys" && r.URL.Query().Get("principal") == "agent-1":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`[{"id":"ak_1","name":"ci","principal":"agent-1","key_prefix":"hvk_01234567","scopes":["task:read"],"created_at":"2026-12-12T00:00:00Z"}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/api-keys/ak_1":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":"ak_1","name":"ci","principal":"agent-1","key_prefix":"hvk_01234567","scopes":["task:read"],"created_at":"2026-12-12T00:00:00Z"}`))
+		case r.Method == http.MethodDelete && r.URL.Path == "/v1/api-keys/ak_1":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "admin-token")
+	created, err := c.CreateAPIKey(context.Background(), CreateAPIKeyInput{
+		Name:      "ci",
+		Principal: "agent-1",
+		Scopes:    []string{"task:read"},
+	})
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	if created.ID != "ak_1" || created.Key != "hvk_secret" {
+		t.Errorf("unexpected created response: %+v", created)
+	}
+
+	listed, err := c.ListAPIKeys(context.Background(), "agent-1")
+	if err != nil || len(listed) != 1 || listed[0].ID != "ak_1" {
+		t.Fatalf("ListAPIKeys: err=%v listed=%+v", err, listed)
+	}
+
+	got, err := c.GetAPIKey(context.Background(), "ak_1")
+	if err != nil || got.KeyPrefix != "hvk_01234567" {
+		t.Fatalf("GetAPIKey: err=%v got=%+v", err, got)
+	}
+
+	if err := c.RevokeAPIKey(context.Background(), "ak_1"); err != nil {
+		t.Fatalf("RevokeAPIKey: %v", err)
+	}
+}
