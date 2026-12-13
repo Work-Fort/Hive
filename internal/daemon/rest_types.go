@@ -440,3 +440,51 @@ type APIKeyListOutput struct {
 type CreateAPIKeyOutput struct {
 	Body createAPIKeyResponse
 }
+
+// --- base prompts ---
+
+type CreateBasePromptInput struct {
+	Body struct {
+		Name            string `json:"name" doc:"Unique profile name" minLength:"1"`
+		ProviderPattern string `json:"provider_pattern,omitempty" doc:"Case-insensitive glob(s) on the inferred provider (anthropic, google, openai); '|' separates alternatives; empty matches all"`
+		RuntimePattern  string `json:"runtime_pattern,omitempty" doc:"Case-insensitive glob(s) on the agent runtime; empty matches all"`
+		ModelPattern    string `json:"model_pattern,omitempty" doc:"Case-insensitive glob(s) on the agent model; empty matches all"`
+		Priority        *int   `json:"priority,omitempty" doc:"Lower values are emitted first (default 100)"`
+		Enabled         *bool  `json:"enabled,omitempty" doc:"Whether the profile is active (default true)"`
+		Content         string `json:"content" doc:"Markdown prompt content" minLength:"1"`
+	}
+}
+
+type UpdateBasePromptInput struct {
+	ID   string `path:"id" doc:"Base prompt ID"`
+	Body struct {
+		Name            *string `json:"name,omitempty" doc:"Unique profile name" minLength:"1"`
+		ProviderPattern *string `json:"provider_pattern,omitempty" doc:"Provider glob(s)"`
+		RuntimePattern  *string `json:"runtime_pattern,omitempty" doc:"Runtime glob(s)"`
+		ModelPattern    *string `json:"model_pattern,omitempty" doc:"Model glob(s)"`
+		Priority        *int    `json:"priority,omitempty" doc:"Ordering priority"`
+		Enabled         *bool   `json:"enabled,omitempty" doc:"Whether the profile is active"`
+		Content         *string `json:"content,omitempty" doc:"Markdown prompt content" minLength:"1"`
+	}
+}
+
+type BasePromptOutput struct {
+	Body basePromptResponse
+}
+
+type BasePromptListOutput struct {
+	Body []basePromptResponse
+}
+
+type basePromptResponse struct {
+	ID              string    `json:"id" doc:"Base prompt ID"`
+	Name            string    `json:"name" doc:"Unique profile name"`
+	ProviderPattern string    `json:"provider_pattern" doc:"Provider glob(s)"`
+	RuntimePattern  string    `json:"runtime_pattern" doc:"Runtime glob(s)"`
+	ModelPattern    string    `json:"model_pattern" doc:"Model glob(s)"`
+	Priority        int       `json:"priority" doc:"Ordering priority (lower first)"`
+	Enabled         bool      `json:"enabled" doc:"Whether the profile is active"`
+	Content         string    `json:"content" doc:"Markdown prompt content"`
+	CreatedAt       time.Time `json:"created_at" doc:"Creation timestamp"`
+	UpdatedAt       time.Time `json:"updated_at" doc:"Last update timestamp"`
+}

@@ -29,6 +29,24 @@ hive agents get agent-eng-worker --json
 hive get-provisioning --agent agent-eng-worker --json
 ```
 
+### Base prompt profiles
+
+`base_prompts` are global guardrails prepended to the provisioning of every
+matching agent, whether free or claimed. Each profile matches on
+`provider_pattern` (inferred from the model: `anthropic`, `google`, `openai`),
+`runtime_pattern` and `model_pattern`. Patterns are case-insensitive globs,
+`|` separates alternatives, and an empty pattern matches everything. Matching
+enabled profiles come back in `base_prompts` ordered by `priority` (lowest
+first), then by name. Seeded profiles: `global-bounded-execution` (all agents)
+and `team-lead-neon` (runtime `agy|antigravity*`: WorkFort-only dispatch).
+
+```bash
+hive base-prompts list
+hive base-prompts get bp_team_lead_neon
+hive base-prompts create opus-workers --model 'claude-opus-*' --priority 50 --content-file ./opus.md
+hive base-prompts update bp_team_lead_neon --disable
+```
+
 ## 3. Workflow Agent Pool Leases
 
 Orchestrators claim free agents atomically with TTL leases:

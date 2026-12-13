@@ -17,6 +17,7 @@ func TestCommands_RegistrationAndZeroSecretFlags(t *testing.T) {
 		"health",
 		"teams",
 		"roles",
+		"base-prompts",
 		"docs",
 		"memory",
 		"tasks",

@@ -131,10 +131,14 @@ type CurrentAssignment struct {
 // ProvisioningResponse is the hierarchical response returned when an agent
 // requests its provisioning data.
 type ProvisioningResponse struct {
-	Agent             AgentIdentity           `json:"agent"`
-	CurrentAssignment *CurrentAssignment      `json:"current_assignment,omitempty"`
-	Roles             []ProvisioningRoleGroup `json:"roles"`
-	Memory            []Document              `json:"memory"`
+	Agent             AgentIdentity      `json:"agent"`
+	CurrentAssignment *CurrentAssignment `json:"current_assignment,omitempty"`
+	// BasePrompts are the enabled base_prompts profiles matching the
+	// agent's provider/runtime/model, in priority order. They apply
+	// regardless of whether the agent is free or claimed.
+	BasePrompts []ProvisioningBasePrompt `json:"base_prompts"`
+	Roles       []ProvisioningRoleGroup  `json:"roles"`
+	Memory      []Document               `json:"memory"`
 }
 
 // AgentIdentity is the subset of agent fields returned in a provisioning
@@ -145,6 +149,8 @@ type AgentIdentity struct {
 	TeamID  string `json:"team_id"`
 	Model   string `json:"model,omitempty"`
 	Runtime string `json:"runtime,omitempty"`
+	// Provider is inferred from Model (see InferProvider); empty when unknown.
+	Provider string `json:"provider,omitempty"`
 }
 
 // ProvisioningRoleGroup is a single role assignment with its full
