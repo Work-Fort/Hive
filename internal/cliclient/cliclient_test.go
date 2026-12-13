@@ -53,6 +53,10 @@ func TestOptions_WorkspaceWalkUpAndPrecedence(t *testing.T) {
 	t.Setenv("HIVE_CREDENTIALS_FILE", "")
 	t.Setenv("HIVE_IDENTITY", "")
 	t.Setenv("HIVE_CA_CERT", "")
+	t.Setenv("HIVE_CLIENT_CERT", "")
+	t.Setenv("HIVE_CLIENT_KEY", "")
+	t.Setenv("HIVE_BIND", "")
+	t.Setenv("HIVE_PORT", "")
 
 	// XDG fallback files
 	writeFilePerm(t, filepath.Join(xdgDir, "hive", "config.yaml"), "url: https://xdg.example.internal\nidentity: xdg-user\nca_cert: xdg-ca.pem\n", 0o600)

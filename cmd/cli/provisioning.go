@@ -69,6 +69,17 @@ func printProvisioningMarkdown(w io.Writer, p *client.ProvisioningResponse) {
 		fmt.Fprintf(w, "- Runtime: %s\n", p.Agent.Runtime)
 	}
 
+	if p.Agent.Provider != "" {
+		fmt.Fprintf(w, "- Provider: %s\n", p.Agent.Provider)
+	}
+
+	if len(p.BasePrompts) > 0 {
+		fmt.Fprintf(w, "\n## Base Prompts (%d)\n", len(p.BasePrompts))
+		for _, bp := range p.BasePrompts {
+			fmt.Fprintf(w, "\n### %s (`%s`, priority %d)\n%s\n", bp.Name, bp.ID, bp.Priority, strings.TrimSpace(bp.Content))
+		}
+	}
+
 	if p.CurrentAssignment != nil {
 		fmt.Fprintf(w, "\n## Current Assignment\n")
 		fmt.Fprintf(w, "- Role: %s\n- Project: %s\n- Workflow: %s\n- Lease Expires: %s\n",

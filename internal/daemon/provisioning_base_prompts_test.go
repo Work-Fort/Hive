@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: Apache-2.0
+package daemon_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/Work-Fort/Hive/internal/domain"
+)
+
+func basePromptNames(resp *domain.ProvisioningResponse) []string {
+	out := make([]string, len(resp.BasePrompts))
+	for i, b := range resp.BasePrompts {
+		out[i] = b.Name
+	}
+	return out
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestResolve_BasePrompts_GlobalOnlyForNonAntigravity(t *testing.T) {
+	store, ps := testSetup(t, 10)
+	ctx := context.Background()
+	team := seedTeam(t, ctx, store, "t")
+	if err := store.CreateAgent(ctx, &domain.Agent{ID: "a1", Name: "a1", TeamID: team, Model: "claude-opus-5-5", Runtime: "claude-cli"}); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := ps.Resolve(ctx, "a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := basePromptNames(resp); !equalStrings(got, []string{"global-bounded-execution"}) {
+		t.Fatalf("base prompts = %v", got)
+	}
+	if resp.Agent.Provider != "anthropic" {
+		t.Fatalf("provider = %q", resp.Agent.Provider)
+	}
+}
+
+func TestResolve_BasePrompts_NeonGuardrailForFreeAndClaimedAntigravity(t *testing.T) {
+	store, ps := testSetup(t, 10)
+	ctx := context.Background()
+	team := seedTeam(t, ctx, store, "t")
+	if err := store.CreateAgent(ctx, &domain.Agent{ID: "neon", Name: "neon", TeamID: team, Model: "gemini-3-pro", Runtime: "agy"}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"global-bounded-execution", "team-lead-neon"}
+
+	free, err := ps.Resolve(ctx, "neon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := basePromptNames(free); !equalStrings(got, want) {
+		t.Fatalf("free agent base prompts = %v, want %v", got, want)
+	}
+
+	seedRole(t, ctx, store, "team-lead", "")
+	if _, err := store.ClaimAgent(ctx, "team-lead", "workfort", "wf-1", time.Now().Add(time.Hour)); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	claimed, err := ps.Resolve(ctx, "neon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed.CurrentAssignment == nil {
+		t.Fatal("expected current assignment")
+	}
+	if got := basePromptNames(claimed); !equalStrings(got, want) {
+		t.Fatalf("claimed agent base prompts = %v, want %v", got, want)
+	}
+}
+
+func TestResolve_BasePrompts_DisabledAndCustomProfiles(t *testing.T) {
+	store, ps := testSetup(t, 10)
+	ctx := context.Background()
+	team := seedTeam(t, ctx, store, "t")
+	if err := store.CreateAgent(ctx, &domain.Agent{ID: "a1", Name: "a1", TeamID: team, Model: "claude-opus-5-5", Runtime: "claude-cli"}); err != nil {
+		t.Fatal(err)
+	}
+	g, err := store.GetBasePrompt(ctx, "bp_global_bounded")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Enabled = false
+	if err := store.UpdateBasePrompt(ctx, g); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []*domain.BasePrompt{
+		{ID: "bp_opus", Name: "opus", ProviderPattern: "anthropic", ModelPattern: "claude-opus-*", Priority: 20, Enabled: true, Content: "opus"},
+		{ID: "bp_openai", Name: "openai", ProviderPattern: "openai", Priority: 1, Enabled: true, Content: "openai"},
+		{ID: "bp_cli", Name: "cli", RuntimePattern: "claude-*", Priority: 5, Enabled: true, Content: "cli"},
+	} {
+		if err := store.CreateBasePrompt(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resp, err := ps.Resolve(ctx, "a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := basePromptNames(resp); !equalStrings(got, []string{"cli", "opus"}) {
+		t.Fatalf("base prompts = %v", got)
+	}
+	if resp.BasePrompts[1].Content != "opus" || resp.BasePrompts[1].Priority != 20 {
+		t.Fatalf("base prompt payload = %+v", resp.BasePrompts[1])
+	}
+}

@@ -137,15 +137,30 @@ func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*do
 		memory = append(memory, *d)
 	}
 
+	provider := domain.InferProvider(agent.Model)
+	allPrompts, err := ps.store.ListBasePrompts(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list base prompts: %w", err)
+	}
+	matched := domain.SelectBasePrompts(allPrompts, provider, agent.Runtime, agent.Model)
+	basePrompts := make([]domain.ProvisioningBasePrompt, len(matched))
+	for i, b := range matched {
+		basePrompts[i] = domain.ProvisioningBasePrompt{
+			ID: b.ID, Name: b.Name, Priority: b.Priority, Content: b.Content,
+		}
+	}
+
 	return &domain.ProvisioningResponse{
 		Agent: domain.AgentIdentity{
-			ID:      agent.ID,
-			Name:    agent.Name,
-			TeamID:  agent.TeamID,
-			Model:   agent.Model,
-			Runtime: agent.Runtime,
+			ID:       agent.ID,
+			Name:     agent.Name,
+			TeamID:   agent.TeamID,
+			Model:    agent.Model,
+			Runtime:  agent.Runtime,
+			Provider: provider,
 		},
 		CurrentAssignment: currentAssignment,
+		BasePrompts:       basePrompts,
 		Roles:             groups,
 		Memory:            memory,
 	}, nil

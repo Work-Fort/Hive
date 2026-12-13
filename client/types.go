@@ -124,11 +124,21 @@ type CreateAPIKeyResponse struct {
 
 // AgentIdentity is the caller identity block inside ProvisioningResponse.
 type AgentIdentity struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	TeamID  string `json:"team_id"`
-	Model   string `json:"model,omitempty"`
-	Runtime string `json:"runtime,omitempty"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	TeamID   string `json:"team_id"`
+	Model    string `json:"model,omitempty"`
+	Runtime  string `json:"runtime,omitempty"`
+	Provider string `json:"provider,omitempty"`
+}
+
+// ProvisioningBasePrompt is a matched base_prompts profile in a
+// provisioning response, in priority order.
+type ProvisioningBasePrompt struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Priority int    `json:"priority"`
+	Content  string `json:"content"`
 }
 
 // CurrentAssignment is the active workflow lease returned in ProvisioningResponse.
@@ -154,8 +164,9 @@ type ProvisioningRoleGroup struct {
 // ProvisioningResponse is returned by GET /v1/agents/me/provisioning and
 // GET /v1/agents/{id}/provisioning.
 type ProvisioningResponse struct {
-	Agent             AgentIdentity           `json:"agent"`
-	CurrentAssignment *CurrentAssignment      `json:"current_assignment,omitempty"`
-	Roles             []ProvisioningRoleGroup `json:"roles"`
-	Memory            []Document              `json:"memory"`
+	Agent             AgentIdentity            `json:"agent"`
+	CurrentAssignment *CurrentAssignment       `json:"current_assignment,omitempty"`
+	BasePrompts       []ProvisioningBasePrompt `json:"base_prompts"`
+	Roles             []ProvisioningRoleGroup  `json:"roles"`
+	Memory            []Document               `json:"memory"`
 }

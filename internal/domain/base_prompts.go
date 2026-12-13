@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: Apache-2.0
+package domain
+
+import (
+	"path"
+	"sort"
+	"strings"
+	"time"
+)
+
+// BasePrompt is a DB-driven guardrail/instruction profile that Hive
+// prepends to an agent's provisioning when the agent's provider, runtime
+// and model match the profile's patterns. Base prompts are independent of
+// role assignment, so they apply to free and claimed agents alike.
+//
+// Each pattern is a case-insensitive glob (path.Match syntax: `*`, `?`,
+// `[...]`). A pattern may list alternatives separated by `|`, for example
+// `agy|antigravity*`. An empty pattern matches anything, including an
+// empty value.
+type BasePrompt struct {
+	ID              string
+	Name            string
+	ProviderPattern string
+	RuntimePattern  string
+	ModelPattern    string
+	// Priority orders matching profiles: lower values are emitted first.
+	// Ties are broken by Name so the order is deterministic.
+	Priority  int
+	Enabled   bool
+	Content   string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// Matches reports whether the profile is enabled and every pattern
+// matches the corresponding agent attribute.
+func (b *BasePrompt) Matches(provider, runtime, model string) bool {
+	return b.Enabled &&
+		MatchPromptPattern(b.ProviderPattern, provider) &&
+		MatchPromptPattern(b.RuntimePattern, runtime) &&
+		MatchPromptPattern(b.ModelPattern, model)
+}
+
+// MatchPromptPattern matches value against a `|`-separated list of
+// case-insensitive globs. An empty pattern matches everything. Malformed
+// globs never match.
+func MatchPromptPattern(pattern, value string) bool {
+	pattern = strings.TrimSpace(pattern)
+	if pattern == "" {
+		return true
+	}
+	value = strings.ToLower(strings.TrimSpace(value))
+	for _, alt := range strings.Split(pattern, "|") {
+		alt = strings.ToLower(strings.TrimSpace(alt))
+		if alt == "" {
+			continue
+		}
+		if ok, err := path.Match(alt, value); err == nil && ok {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidatePromptPattern returns an error if any alternative in pattern
+// is a malformed glob.
+func ValidatePromptPattern(pattern string) error {
+	for _, alt := range strings.Split(pattern, "|") {
+		alt = strings.ToLower(strings.TrimSpace(alt))
+		if alt == "" {
+			continue
+		}
+		if _, err := path.Match(alt, ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// InferProvider derives the model provider from a free-form model ID.
+// Hive agents record model and runtime but not provider, so provider
+// patterns are matched against this inferred value. Unknown models yield
+// an empty string (matched only by an empty provider pattern).
+func InferProvider(model string) string {
+	m := strings.ToLower(strings.TrimSpace(model))
+	// Strip a vendor prefix such as "anthropic/claude-..." or
+	// "us.anthropic.claude-...".
+	if i := strings.LastIndex(m, "/"); i >= 0 {
+		vendor := m[:i]
+		switch {
+		case strings.Contains(vendor, "anthropic"):
+			return "anthropic"
+		case strings.Contains(vendor, "google"), strings.Contains(vendor, "gemini"):
+			return "google"
+		case strings.Contains(vendor, "openai"):
+			return "openai"
+		}
+		m = m[i+1:]
+	}
+	switch {
+	case m == "":
+		return ""
+	case strings.Contains(m, "claude"), strings.Contains(m, "anthropic"):
+		return "anthropic"
+	case strings.HasPrefix(m, "gemini"), strings.HasPrefix(m, "gemma"):
+		return "google"
+	case strings.HasPrefix(m, "gpt"), strings.HasPrefix(m, "o1"), strings.HasPrefix(m, "o3"),
+		strings.HasPrefix(m, "o4"), strings.HasPrefix(m, "codex"):
+		return "openai"
+	}
+	return ""
+}
+
+// SelectBasePrompts returns the enabled profiles matching the agent
+// attributes, ordered by (Priority, Name, ID).
+func SelectBasePrompts(all []*BasePrompt, provider, runtime, model string) []*BasePrompt {
+	out := make([]*BasePrompt, 0, len(all))
+	for _, b := range all {
+		if b != nil && b.Matches(provider, runtime, model) {
+			out = append(out, b)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Priority != out[j].Priority {
+			return out[i].Priority < out[j].Priority
+		}
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+// ProvisioningBasePrompt is a matched base prompt as surfaced in a
+// provisioning response.
+type ProvisioningBasePrompt struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Priority int    `json:"priority"`
+	Content  string `json:"content"`
+}

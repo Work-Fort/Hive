@@ -115,6 +115,18 @@ type APIKeyStore interface {
 	TouchAPIKeyLastUsed(ctx context.Context, id string, usedAt time.Time) error
 }
 
+// BasePromptStore persists base_prompts profiles.
+type BasePromptStore interface {
+	CreateBasePrompt(ctx context.Context, b *BasePrompt) error
+	GetBasePrompt(ctx context.Context, id string) (*BasePrompt, error)
+	// ListBasePrompts returns all profiles (enabled and disabled) ordered
+	// by priority, then name.
+	ListBasePrompts(ctx context.Context) ([]*BasePrompt, error)
+	// UpdateBasePrompt replaces every mutable field of the profile with ID b.ID.
+	UpdateBasePrompt(ctx context.Context, b *BasePrompt) error
+	DeleteBasePrompt(ctx context.Context, id string) error
+}
+
 // Store combines all storage interfaces.
 type Store interface {
 	TeamStore
@@ -124,6 +136,7 @@ type Store interface {
 	TaskStore
 	PermissionStore
 	APIKeyStore
+	BasePromptStore
 	// Ping verifies that the underlying storage is reachable.
 	Ping(ctx context.Context) error
 	io.Closer
