@@ -21,17 +21,19 @@ if [ "${ALLOW_MAJOR_BUMP:-}" = "true" ]; then
   exit 0
 fi
 
+commits=$(git rev-list --no-merges "$range")  # fails loudly on a bad range
+
 bad=0
 while IFS= read -r sha; do
   [ -n "$sha" ] || continue
   subject=$(git log -1 --format=%s "$sha")
   body=$(git log -1 --format=%b "$sha")
   if printf '%s\n' "$subject" | grep -Eq '^[A-Za-z]+(\([^)]*\))?!:' ||
-     printf '%s\n' "$body" | grep -Eq 'BREAKING[ -]CHANGE'; then
+     printf '%s\n' "$body" | grep -Eq '^[[:space:]*]*BREAKING[ -]CHANGE([:[:space:]]|$)'; then
     echo "::error::Unauthorized breaking-change commit ${sha:0:12}: ${subject}"
     bad=1
   fi
-done < <(git rev-list --no-merges "$range")
+done <<< "$commits"
 
 if [ "$bad" -ne 0 ]; then
   cat <<'MSG'
