@@ -189,6 +189,7 @@ type ListAgentsInput struct {
 	WorkflowID string `query:"workflow_id" doc:"Filter by claiming workflow"`
 	Role       string `query:"role" doc:"Filter by current role"`
 	Project    string `query:"project" doc:"Filter by current project"`
+	LeadID     string `query:"lead_id" doc:"Filter to direct reports of this agent"`
 }
 
 // --- agent pool ---
@@ -224,6 +225,7 @@ type CreateAgentInput struct {
 		TeamID  string `json:"team_id" doc:"Team ID" minLength:"1"`
 		Model   string `json:"model,omitempty" doc:"LLM model identifier (e.g. claude-sonnet-4-6)"`
 		Runtime string `json:"runtime,omitempty" doc:"Adjutant runtime variant (e.g. claude-cli, go-adk)"`
+		LeadID  string `json:"lead_id,omitempty" doc:"Agent ID this agent reports to (org hierarchy)"`
 	}
 }
 
@@ -234,6 +236,9 @@ type UpdateAgentInput struct {
 		TeamID  string `json:"team_id" doc:"Team ID" minLength:"1"`
 		Model   string `json:"model,omitempty" doc:"LLM model identifier"`
 		Runtime string `json:"runtime,omitempty" doc:"Adjutant runtime variant"`
+		// LeadID is tri-state: omitted leaves the existing lead unchanged,
+		// "" clears it, and a non-empty value sets it.
+		LeadID *string `json:"lead_id,omitempty" doc:"Agent ID this agent reports to; omit to leave unchanged, empty string to clear" required:"false"`
 	}
 }
 
@@ -271,6 +276,7 @@ type agentResponse struct {
 	TeamID            string    `json:"TeamID" doc:"Team ID"`
 	Model             string    `json:"Model,omitempty" doc:"LLM model identifier"`
 	Runtime           string    `json:"Runtime,omitempty" doc:"Adjutant runtime variant"`
+	LeadID            string    `json:"LeadID,omitempty" doc:"Agent ID this agent reports to"`
 	AssignedRole      string    `json:"AssignedRole,omitempty" doc:"Role the agent is filling"`
 	CurrentProject    string    `json:"CurrentProject,omitempty" doc:"Project the agent is working on"`
 	CurrentWorkflowID string    `json:"CurrentWorkflowID,omitempty" doc:"Flow workflow holding the lease"`
@@ -285,6 +291,7 @@ type agentDetailResponse struct {
 	TeamID            string              `json:"TeamID" doc:"Team ID"`
 	Model             string              `json:"Model,omitempty" doc:"LLM model identifier"`
 	Runtime           string              `json:"Runtime,omitempty" doc:"Adjutant runtime variant"`
+	LeadID            string              `json:"LeadID,omitempty" doc:"Agent ID this agent reports to"`
 	AssignedRole      string              `json:"AssignedRole,omitempty" doc:"Role the agent is filling"`
 	CurrentProject    string              `json:"CurrentProject,omitempty" doc:"Project the agent is working on"`
 	CurrentWorkflowID string              `json:"CurrentWorkflowID,omitempty" doc:"Flow workflow holding the lease"`

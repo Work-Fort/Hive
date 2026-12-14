@@ -12,7 +12,7 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
-const agentCols = "id, name, team_id, model, runtime, assigned_role, current_project, current_workflow_id, lease_expires_at, created_at, updated_at"
+const agentCols = "id, name, team_id, model, runtime, assigned_role, current_project, current_workflow_id, lease_expires_at, created_at, updated_at, lead_id"
 
 func scanAgent(row interface {
 	Scan(dest ...any) error
@@ -20,12 +20,16 @@ func scanAgent(row interface {
 	var a domain.Agent
 	var role, project, workflowID sql.NullString
 	var leaseExpires sql.NullTime
+	var leadID sql.NullString
 	if err := row.Scan(
 		&a.ID, &a.Name, &a.TeamID, &a.Model, &a.Runtime,
 		&role, &project, &workflowID, &leaseExpires,
-		&a.CreatedAt, &a.UpdatedAt,
+		&a.CreatedAt, &a.UpdatedAt, &leadID,
 	); err != nil {
 		return nil, err
+	}
+	if leadID.Valid {
+		a.LeadID = leadID.String
 	}
 	if role.Valid {
 		a.AssignedRole = role.String
@@ -69,16 +73,25 @@ func (s *Store) CreateAgent(ctx context.Context, a *domain.Agent) error {
 		a.UpdatedAt = now
 	}
 	role, project, workflowID, leaseExpires := toNullable(a)
-	_, err := s.db.ExecContext(ctx,
-		"INSERT INTO agents ("+agentCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		a.ID, a.Name, a.TeamID, a.Model, a.Runtime, role, project, workflowID, leaseExpires, a.CreatedAt.UTC(), a.UpdatedAt.UTC())
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+	if err := validateLead(ctx, tx, a.ID, a.LeadID); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx,
+		"INSERT INTO agents ("+agentCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		a.ID, a.Name, a.TeamID, a.Model, a.Runtime, role, project, workflowID, leaseExpires, a.CreatedAt.UTC(), a.UpdatedAt.UTC(), nullableString(a.LeadID))
 	if err != nil {
 		if isUniqueViolation(err) {
 			return fmt.Errorf("%w: agent %q", domain.ErrAlreadyExists, a.Name)
 		}
 		return fmt.Errorf("insert agent: %w", err)
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (s *Store) GetAgent(ctx context.Context, id string) (*domain.Agent, error) {
@@ -122,9 +135,18 @@ func (s *Store) ListAgents(ctx context.Context, teamID string) ([]*domain.Agent,
 
 func (s *Store) UpdateAgent(ctx context.Context, a *domain.Agent) error {
 	role, project, workflowID, leaseExpires := toNullable(a)
-	res, err := s.db.ExecContext(ctx,
-		"UPDATE agents SET name = ?, team_id = ?, model = ?, runtime = ?, assigned_role = ?, current_project = ?, current_workflow_id = ?, lease_expires_at = ?, updated_at = datetime('now') WHERE id = ?",
-		a.Name, a.TeamID, a.Model, a.Runtime, role, project, workflowID, leaseExpires, a.ID)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+	if err := validateLead(ctx, tx, a.ID, a.LeadID); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx,
+		"UPDATE agents SET name = ?, team_id = ?, model = ?, runtime = ?, assigned_role = ?, current_project = ?, current_workflow_id = ?, lease_expires_at = ?, lead_id = ?, updated_at = datetime('now') WHERE id = ?",
+		a.Name, a.TeamID, a.Model, a.Runtime, role, project, workflowID, leaseExpires, nullableString(a.LeadID), a.ID)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return fmt.Errorf("%w: agent %q", domain.ErrAlreadyExists, a.Name)
@@ -134,6 +156,54 @@ func (s *Store) UpdateAgent(ctx context.Context, a *domain.Agent) error {
 	n, _ := res.RowsAffected()
 	if n == 0 {
 		return fmt.Errorf("%w: agent %q", domain.ErrNotFound, a.ID)
+	}
+	return tx.Commit()
+}
+
+// nullableString maps "" to SQL NULL.
+func nullableString(v string) any {
+	if v == "" {
+		return nil
+	}
+	return v
+}
+
+// maxLeadDepth bounds the ancestor walk in validateLead as a defensive guard
+// against pre-existing corrupt data; real org charts are far shallower.
+const maxLeadDepth = 1024
+
+// validateLead checks that leadID (when set) names an existing agent, is not
+// agentID itself, and that making agentID report to leadID would not create
+// a cycle in the lead_id hierarchy. Cross-team leads are allowed.
+func validateLead(ctx context.Context, tx *sql.Tx, agentID, leadID string) error {
+	if leadID == "" {
+		return nil
+	}
+	if leadID == agentID {
+		return fmt.Errorf("%w: agent %q cannot be its own lead", domain.ErrCycleDetected, agentID)
+	}
+	visited := map[string]struct{}{}
+	cur := leadID
+	for depth := 0; cur != ""; depth++ {
+		if cur == agentID {
+			return fmt.Errorf("%w: agent %q is an ancestor of lead %q", domain.ErrCycleDetected, agentID, leadID)
+		}
+		if _, seen := visited[cur]; seen || depth > maxLeadDepth {
+			return fmt.Errorf("%w: lead chain above %q contains a cycle", domain.ErrCycleDetected, leadID)
+		}
+		visited[cur] = struct{}{}
+		var next sql.NullString
+		err := tx.QueryRowContext(ctx, "SELECT lead_id FROM agents WHERE id = ?", cur).Scan(&next)
+		if errors.Is(err, sql.ErrNoRows) {
+			if cur == leadID {
+				return fmt.Errorf("%w: lead agent %q", domain.ErrNotFound, leadID)
+			}
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("walk lead chain: %w", err)
+		}
+		cur = next.String
 	}
 	return nil
 }
@@ -154,6 +224,13 @@ func (s *Store) DeleteAgent(ctx context.Context, id string) error {
 	}
 	if count > 0 {
 		return fmt.Errorf("%w: agent has %d tasks", domain.ErrHasDependencies, count)
+	}
+
+	// Detach direct reports explicitly (rather than relying on the FK's
+	// ON DELETE SET NULL) so updated_at is bumped consistently.
+	if _, err := tx.ExecContext(ctx,
+		"UPDATE agents SET lead_id = NULL, updated_at = datetime('now') WHERE lead_id = ?", id); err != nil {
+		return fmt.Errorf("clear direct reports: %w", err)
 	}
 
 	// agent_roles and agent_permissions cascade on delete
@@ -366,6 +443,10 @@ func (s *Store) ListAgentsByAssignment(ctx context.Context, f domain.AgentAssign
 	if f.Project != "" {
 		where = append(where, "current_project = ?")
 		args = append(args, f.Project)
+	}
+	if f.LeadID != "" {
+		where = append(where, "lead_id = ?")
+		args = append(args, f.LeadID)
 	}
 
 	q := "SELECT " + agentCols + " FROM agents"

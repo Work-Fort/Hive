@@ -70,7 +70,7 @@ func docToResponse(d *domain.Document) documentResponse {
 func agentToResponse(a *domain.Agent) agentResponse {
 	return agentResponse{
 		ID: a.ID, Name: a.Name, TeamID: a.TeamID,
-		Model: a.Model, Runtime: a.Runtime,
+		Model: a.Model, Runtime: a.Runtime, LeadID: a.LeadID,
 		AssignedRole: a.AssignedRole, CurrentProject: a.CurrentProject,
 		CurrentWorkflowID: a.CurrentWorkflowID, LeaseExpiresAt: a.LeaseExpiresAt,
 		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
@@ -538,7 +538,7 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		Summary:     "List agents",
 		Tags:        []string{"Agents"},
 	}, func(ctx context.Context, input *ListAgentsInput) (*AgentListOutput, error) {
-		if err := authz.AuthorizeREST(ctx, "agent:manage", input.TeamID); err != nil {
+		if err := authz.AuthorizeRESTAny(ctx, input.TeamID, "agent:read", "agent:manage"); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		var assigned *bool
@@ -549,10 +549,11 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 			f := false
 			assigned = &f
 		}
-		if assigned != nil || input.WorkflowID != "" || input.Role != "" || input.Project != "" {
+		if assigned != nil || input.WorkflowID != "" || input.Role != "" || input.Project != "" || input.LeadID != "" {
 			filter := domain.AgentAssignmentFilter{
 				TeamID: input.TeamID, Assigned: assigned,
 				WorkflowID: input.WorkflowID, Role: input.Role, Project: input.Project,
+				LeadID: input.LeadID,
 			}
 			agents, err := store.ListAgentsByAssignment(ctx, filter)
 			if err != nil {
@@ -591,7 +592,7 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := authz.AuthorizeRESTAny(ctx, agent.TeamID, "role:read", "agent:manage"); err != nil {
+		if err := authz.AuthorizeRESTAny(ctx, agent.TeamID, "role:read", "agent:read", "agent:manage"); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		return &AgentOutput{Body: agentToResponse(agent)}, nil
@@ -677,6 +678,7 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		agent := &domain.Agent{
 			ID: input.Body.ID, Name: input.Body.Name, TeamID: input.Body.TeamID,
 			Model: input.Body.Model, Runtime: input.Body.Runtime,
+			LeadID: input.Body.LeadID,
 		}
 		if err := store.CreateAgent(ctx, agent); err != nil {
 			return nil, mapDomainErr(err)
@@ -698,13 +700,13 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		agent, err := store.GetAgent(ctx, input.ID)
 		if err != nil {
 			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
-				if authErr := authz.AuthorizeREST(ctx, "agent:manage", ""); authErr != nil {
+				if authErr := authz.AuthorizeRESTAny(ctx, "", "agent:read", "agent:manage"); authErr != nil {
 					return nil, mapDomainErr(authErr)
 				}
 			}
 			return nil, mapDomainErr(err)
 		}
-		if err := authz.AuthorizeREST(ctx, "agent:manage", agent.TeamID); err != nil {
+		if err := authz.AuthorizeRESTAny(ctx, agent.TeamID, "agent:read", "agent:manage"); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		roles, err := store.GetAgentRoles(ctx, input.ID)
@@ -716,7 +718,7 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		}
 		return &AgentDetailOutput{Body: agentDetailResponse{
 			ID: agent.ID, Name: agent.Name, TeamID: agent.TeamID,
-			Model: agent.Model, Runtime: agent.Runtime,
+			Model: agent.Model, Runtime: agent.Runtime, LeadID: agent.LeadID,
 			AssignedRole: agent.AssignedRole, CurrentProject: agent.CurrentProject,
 			CurrentWorkflowID: agent.CurrentWorkflowID, LeaseExpiresAt: agent.LeaseExpiresAt,
 			CreatedAt: agent.CreatedAt, UpdatedAt: agent.UpdatedAt,
@@ -731,16 +733,16 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		Summary:     "Update an agent",
 		Tags:        []string{"Agents"},
 	}, func(ctx context.Context, input *UpdateAgentInput) (*AgentOutput, error) {
-		if authz.PolicyActive() {
-			existing, err := store.GetAgent(ctx, input.ID)
-			if err != nil {
-				if errors.Is(err, domain.ErrNotFound) {
-					if authErr := authz.AuthorizeREST(ctx, "agent:manage", input.Body.TeamID); authErr != nil {
-						return nil, mapDomainErr(authErr)
-					}
+		existing, err := store.GetAgent(ctx, input.ID)
+		if err != nil {
+			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
+				if authErr := authz.AuthorizeREST(ctx, "agent:manage", input.Body.TeamID); authErr != nil {
+					return nil, mapDomainErr(authErr)
 				}
-				return nil, mapDomainErr(err)
 			}
+			return nil, mapDomainErr(err)
+		}
+		if authz.PolicyActive() {
 			if err := authz.AuthorizeREST(ctx, "agent:manage", existing.TeamID); err != nil {
 				return nil, mapDomainErr(err)
 			}
@@ -750,11 +752,17 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 				}
 			}
 		}
-		agent := &domain.Agent{
-			ID: input.ID, Name: input.Body.Name, TeamID: input.Body.TeamID,
-			Model: input.Body.Model, Runtime: input.Body.Runtime,
+		// Start from the stored record so pool-assignment fields and (when
+		// lead_id is omitted) the lead survive a metadata update.
+		agent := *existing
+		agent.Name = input.Body.Name
+		agent.TeamID = input.Body.TeamID
+		agent.Model = input.Body.Model
+		agent.Runtime = input.Body.Runtime
+		if input.Body.LeadID != nil {
+			agent.LeadID = *input.Body.LeadID
 		}
-		if err := store.UpdateAgent(ctx, agent); err != nil {
+		if err := store.UpdateAgent(ctx, &agent); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		updated, err := store.GetAgent(ctx, input.ID)

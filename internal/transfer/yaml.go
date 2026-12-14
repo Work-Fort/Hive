@@ -46,6 +46,7 @@ type AgentFile struct {
 	Team        string                 `yaml:"team"`
 	Model       string                 `yaml:"model,omitempty"`
 	Runtime     string                 `yaml:"runtime,omitempty"`
+	Lead        string                 `yaml:"lead,omitempty"` // lead agent's name (org hierarchy)
 	CreatedAt   time.Time              `yaml:"created_at"`
 	UpdatedAt   time.Time              `yaml:"updated_at"`
 	Roles       []AgentRoleEntry       `yaml:"roles,omitempty"`

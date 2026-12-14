@@ -32,8 +32,14 @@ func (r *restDataSource) ListTeams(ctx context.Context) ([]*domain.Team, error) 
 }
 
 func (r *restDataSource) CreateTeam(ctx context.Context, t *domain.Team) error {
-	_, err := r.c.CreateTeam(ctx, t.Name)
-	return err
+	// The server assigns the ID; write it back so the importer maps the
+	// team name to the real ID.
+	created, err := r.c.CreateTeam(ctx, t.Name)
+	if err != nil {
+		return err
+	}
+	t.ID = created.ID
+	return nil
 }
 
 func (r *restDataSource) UpdateTeam(ctx context.Context, id, name string) error {
@@ -67,8 +73,12 @@ func (r *restDataSource) ListAllRoles(ctx context.Context) ([]*domain.Role, erro
 }
 
 func (r *restDataSource) CreateRole(ctx context.Context, rl *domain.Role) error {
-	_, err := r.c.CreateRole(ctx, rl.Name, rl.ParentID)
-	return err
+	created, err := r.c.CreateRole(ctx, rl.Name, rl.ParentID)
+	if err != nil {
+		return err
+	}
+	rl.ID = created.ID // server-assigned; see CreateTeam
+	return nil
 }
 
 func (r *restDataSource) UpdateRole(ctx context.Context, id, name, parentID string) error {
@@ -119,6 +129,17 @@ func (r *restDataSource) LookupPermissionByName(ctx context.Context, name string
 	return nil, fmt.Errorf("%w: permission named %q", domain.ErrNotFound, name)
 }
 
+// agentFromClient maps a REST agent record onto the domain type.
+func agentFromClient(a client.Agent) *domain.Agent {
+	return &domain.Agent{
+		ID: a.ID, Name: a.Name, TeamID: a.TeamID,
+		Model: a.Model, Runtime: a.Runtime, LeadID: a.LeadID,
+		AssignedRole: a.AssignedRole, CurrentProject: a.CurrentProject,
+		CurrentWorkflowID: a.CurrentWorkflowID, LeaseExpiresAt: a.LeaseExpiresAt,
+		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
+	}
+}
+
 func (r *restDataSource) ListAllAgents(ctx context.Context) ([]*domain.Agent, error) {
 	agents, err := r.c.ListAgents(ctx, "")
 	if err != nil {
@@ -126,18 +147,26 @@ func (r *restDataSource) ListAllAgents(ctx context.Context) ([]*domain.Agent, er
 	}
 	out := make([]*domain.Agent, len(agents))
 	for i, a := range agents {
-		out[i] = &domain.Agent{ID: a.ID, Name: a.Name, TeamID: a.TeamID, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt}
+		out[i] = agentFromClient(a)
 	}
 	return out, nil
 }
 
 func (r *restDataSource) CreateAgent(ctx context.Context, a *domain.Agent) error {
-	_, err := r.c.CreateAgent(ctx, a.ID, a.Name, a.TeamID, a.Model, a.Runtime)
+	_, err := r.c.CreateAgentWithInput(ctx, client.CreateAgentInput{
+		ID: a.ID, Name: a.Name, TeamID: a.TeamID,
+		Model: a.Model, Runtime: a.Runtime, LeadID: a.LeadID,
+	})
 	return err
 }
 
 func (r *restDataSource) UpdateAgent(ctx context.Context, a *domain.Agent) error {
-	_, err := r.c.UpdateAgent(ctx, a.ID, a.Name, a.TeamID, a.Model, a.Runtime)
+	// a.LeadID is authoritative (callers start from the stored record), so
+	// always send it: "" clears the lead.
+	lead := a.LeadID
+	_, err := r.c.UpdateAgentWithInput(ctx, a.ID, client.UpdateAgentInput{
+		Name: a.Name, TeamID: a.TeamID, Model: a.Model, Runtime: a.Runtime, LeadID: &lead,
+	})
 	return err
 }
 
@@ -148,7 +177,7 @@ func (r *restDataSource) LookupAgentByName(ctx context.Context, name string) (*d
 	}
 	for _, a := range agents {
 		if a.Name == name {
-			return &domain.Agent{ID: a.ID, Name: a.Name, TeamID: a.TeamID, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt}, nil
+			return agentFromClient(a), nil
 		}
 	}
 	return nil, fmt.Errorf("%w: agent named %q", domain.ErrNotFound, name)

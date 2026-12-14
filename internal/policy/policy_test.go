@@ -186,3 +186,19 @@ func TestRunTests(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentReadCapability_KnownAndNonPrivileged(t *testing.T) {
+	if _, ok := KnownCapabilities["agent:read"]; !ok {
+		t.Fatal("agent:read must be a known capability")
+	}
+	if IsPrivilegedCapability("agent:read") {
+		t.Fatal("agent:read must not be privileged")
+	}
+	pol, err := Parse([]byte(`{"hive": [{"team": "self", "principals": ["sharkfin"], "capabilities": ["agent:read"]}]}`))
+	if err != nil {
+		t.Fatalf("Parse agent:read rule: %v", err)
+	}
+	if len(pol.Hive) != 1 {
+		t.Fatalf("unexpected rules: %+v", pol.Hive)
+	}
+}

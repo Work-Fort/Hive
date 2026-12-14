@@ -27,6 +27,7 @@ type Agent struct {
 	TeamID            string    `json:"TeamID"`
 	Model             string    `json:"Model,omitempty"`
 	Runtime           string    `json:"Runtime,omitempty"`
+	LeadID            string    `json:"LeadID,omitempty"`
 	AssignedRole      string    `json:"AssignedRole,omitempty"`
 	CurrentProject    string    `json:"CurrentProject,omitempty"`
 	CurrentWorkflowID string    `json:"CurrentWorkflowID,omitempty"`
@@ -130,6 +131,7 @@ type AgentIdentity struct {
 	Model    string `json:"model,omitempty"`
 	Runtime  string `json:"runtime,omitempty"`
 	Provider string `json:"provider,omitempty"`
+	LeadID   string `json:"lead_id,omitempty"`
 }
 
 // ProvisioningBasePrompt is a matched base_prompts profile in a
