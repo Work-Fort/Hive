@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
@@ -23,28 +24,121 @@ type PermCheck struct {
 }
 
 // AuthzService provides high-level authorization methods for both REST and MCP
-// handlers. When a HuJSON policy reloader is configured, the policy file is the
-// sole authorization authority (for both REST and MCP). When no policy file is
-// configured, AuthzService falls back to the database RBAC tables for MCP tools.
+// handlers. When a policy provider is configured (always in the daemon: the
+// DB-backed policy by default, or a deprecated --policy-file), the policy is
+// the sole authorization authority for both REST and MCP with default deny.
+// Without a provider (tests only), REST only enforces API key scopes and MCP
+// falls back to the legacy agent_permissions tables.
 type AuthzService struct {
-	store  domain.Store
-	policy *policy.Reloader
+	store           domain.Store
+	policy          policy.Provider
+	bootstrapAdmins map[string]struct{}
 }
 
-// NewAuthzService creates an AuthzService backed by the database RBAC store.
+// AuthzOptions configures NewAuthzServiceWithOptions.
+type AuthzOptions struct {
+	// Provider supplies the active policy (nil = legacy mode).
+	Provider policy.Provider
+	// BootstrapAdmins are immutable super-admin principals (--bootstrap-admin).
+	BootstrapAdmins []string
+}
+
+// NewAuthzService creates an AuthzService in legacy mode (no policy provider).
 func NewAuthzService(store domain.Store) *AuthzService {
 	return &AuthzService{store: store}
 }
 
 // NewAuthzServiceWithPolicy creates an AuthzService using pol as the sole
 // authorization authority when pol is non-nil.
-func NewAuthzServiceWithPolicy(store domain.Store, pol *policy.Reloader) *AuthzService {
-	return &AuthzService{store: store, policy: pol}
+func NewAuthzServiceWithPolicy(store domain.Store, pol policy.Provider) *AuthzService {
+	return NewAuthzServiceWithOptions(store, AuthzOptions{Provider: pol})
 }
 
-// PolicyActive reports whether a HuJSON policy file governs authorization.
+// NewAuthzServiceWithOptions creates an AuthzService from opts.
+func NewAuthzServiceWithOptions(store domain.Store, opts AuthzOptions) *AuthzService {
+	return &AuthzService{
+		store:           store,
+		policy:          normalizeProvider(opts.Provider),
+		bootstrapAdmins: BootstrapAdminSet(opts.BootstrapAdmins),
+	}
+}
+
+// BootstrapAdminSet normalizes a list of bootstrap admin principals.
+func BootstrapAdminSet(list []string) map[string]struct{} {
+	set := map[string]struct{}{}
+	for _, item := range list {
+		for _, part := range strings.Split(item, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				set[p] = struct{}{}
+			}
+		}
+	}
+	return set
+}
+
+// normalizeProvider converts typed-nil providers into a nil interface.
+func normalizeProvider(p policy.Provider) policy.Provider {
+	switch v := p.(type) {
+	case nil:
+		return nil
+	case *policy.Reloader:
+		if v == nil {
+			return nil
+		}
+	case *policy.DBProvider:
+		if v == nil {
+			return nil
+		}
+	}
+	return p
+}
+
+// PolicyActive reports whether a policy provider governs authorization.
 func (a *AuthzService) PolicyActive() bool {
 	return a.policy != nil
+}
+
+// Provider returns the configured policy provider (nil in legacy mode).
+func (a *AuthzService) Provider() policy.Provider {
+	return a.policy
+}
+
+// BootstrapAdmins returns the bootstrap admin set (do not mutate).
+func (a *AuthzService) BootstrapAdmins() map[string]struct{} {
+	return a.bootstrapAdmins
+}
+
+// IsBootstrapAdmin reports whether subject or username is a bootstrap admin.
+func (a *AuthzService) IsBootstrapAdmin(subject, username string) bool {
+	if len(a.bootstrapAdmins) == 0 {
+		return false
+	}
+	if subject != "" {
+		if _, ok := a.bootstrapAdmins[subject]; ok {
+			return true
+		}
+	}
+	if username != "" {
+		if _, ok := a.bootstrapAdmins[username]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// bootstrapAllows reports whether a bootstrap admin may exercise capability.
+func (a *AuthzService) bootstrapAllows(subject, username, capability string) bool {
+	if _, known := policy.KnownCapabilities[capability]; !known {
+		return false
+	}
+	return a.IsBootstrapAdmin(subject, username)
+}
+
+// HasCapability reports whether the authenticated REST caller holds
+// capability globally (bootstrap admins always do; API key scopes apply).
+// In legacy mode (no provider) it returns true when scopes allow it.
+func (a *AuthzService) HasCapability(ctx context.Context, capability string) bool {
+	return a.AuthorizeREST(ctx, capability, "") == nil
 }
 
 func hasScopeOrUnscoped(scopes []string, capability string) bool {
@@ -70,13 +164,16 @@ func (a *AuthzService) CheckPermission(ctx context.Context, agentID, permName, s
 		return fmt.Errorf("%w: api key scope excludes %s", domain.ErrPermissionDenied, permName)
 	}
 	if a.policy != nil {
-		pol := a.policy.Current()
-		if pol == nil {
-			return fmt.Errorf("%w: no active policy loaded", domain.ErrPermissionDenied)
-		}
 		subj, user, groups, callerTeamName, err := a.resolveCaller(ctx, agentID)
 		if err != nil {
 			return err
+		}
+		if a.bootstrapAllows(subj, user, permName) {
+			return nil
+		}
+		pol := a.policy.Current()
+		if pol == nil {
+			return fmt.Errorf("%w: no active policy loaded", domain.ErrPermissionDenied)
 		}
 		targetTeamName := callerTeamName
 		if scopeTeamID != "" {
@@ -165,13 +262,18 @@ func (a *AuthzService) AuthorizeRESTAny(ctx context.Context, targetTeamID string
 		}
 		return fmt.Errorf("%w: api key scope excludes %v", domain.ErrPermissionDenied, capabilities)
 	}
-	pol := a.policy.Current()
-	if pol == nil {
-		return fmt.Errorf("%w: no active policy loaded", domain.ErrPermissionDenied)
-	}
 	id, ok := hiveauth.IdentityFromContext(ctx)
 	if !ok {
 		return fmt.Errorf("%w: missing authenticated identity", domain.ErrPermissionDenied)
+	}
+	for _, capName := range capabilities {
+		if hasScopeOrUnscoped(id.Scopes, capName) && a.bootstrapAllows(id.Subject, id.CanonicalName(), capName) {
+			return nil
+		}
+	}
+	pol := a.policy.Current()
+	if pol == nil {
+		return fmt.Errorf("%w: no active policy loaded", domain.ErrPermissionDenied)
 	}
 	subj, user, groups, callerTeamName, err := a.resolveCaller(ctx, id.CanonicalName())
 	if err != nil {
@@ -199,13 +301,16 @@ func (a *AuthzService) AuthorizeRESTReadRole(ctx context.Context) error {
 	if a.policy == nil {
 		return nil
 	}
-	pol := a.policy.Current()
-	if pol == nil {
-		return fmt.Errorf("%w: no active policy loaded", domain.ErrPermissionDenied)
-	}
 	id, ok := hiveauth.IdentityFromContext(ctx)
 	if !ok {
 		return fmt.Errorf("%w: missing authenticated identity", domain.ErrPermissionDenied)
+	}
+	if a.bootstrapAllows(id.Subject, id.CanonicalName(), "role:read") {
+		return nil
+	}
+	pol := a.policy.Current()
+	if pol == nil {
+		return fmt.Errorf("%w: no active policy loaded", domain.ErrPermissionDenied)
 	}
 	subj, user, groups, callerTeamName, err := a.resolveCaller(ctx, id.CanonicalName())
 	if err != nil {

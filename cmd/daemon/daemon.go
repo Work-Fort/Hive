@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -50,7 +51,9 @@ func NewCmd(version string) *cobra.Command {
 	flags.String("jwks-cache-file", "", "Path to disk-cached OIDC discovery & JWKS file")
 
 	// Policy flags
-	flags.String("policy-file", "", "Path to HuJSON authorization policy file")
+	flags.String("policy-file", "", "DEPRECATED: path to HuJSON policy file (transitional; the DB-backed policy is used when unset)")
+	flags.String("bootstrap-admin", "", "Comma-separated immutable super-admin principals (env HIVE_BOOTSTRAP_ADMIN)")
+	flags.Duration("policy-poll-interval", policy.DefaultDBPollInterval, "How often to check the DB policy revision for out-of-band changes")
 
 	// Dedicated mTLS listener flags
 	flags.String("mtls-addr", "", "Dedicated mTLS listen address (e.g. :17443)")
@@ -62,7 +65,7 @@ func NewCmd(version string) *cobra.Command {
 	bindKeys := []string{
 		"bind", "port", "db", "sweeper-interval",
 		"oidc-issuer", "oidc-client-id", "oidc-audiences", "oidc-groups-claim", "oidc-ca-cert", "jwks-cache-file",
-		"policy-file",
+		"policy-file", "bootstrap-admin", "policy-poll-interval",
 		"mtls-addr", "mtls-cert", "mtls-key", "mtls-client-ca", "mtls-san-suffix",
 	}
 	for _, k := range bindKeys {
@@ -83,6 +86,8 @@ func run(version string) error {
 	oidcCACert := strings.TrimSpace(viper.GetString("oidc-ca-cert"))
 	jwksCacheFile := strings.TrimSpace(viper.GetString("jwks-cache-file"))
 	policyFile := strings.TrimSpace(viper.GetString("policy-file"))
+	bootstrapAdmins := sortedSet(hiveDaemon.BootstrapAdminSet([]string{viper.GetString("bootstrap-admin")}))
+	policyPoll := viper.GetDuration("policy-poll-interval")
 	mtlsAddr := strings.TrimSpace(viper.GetString("mtls-addr"))
 	mtlsCert := strings.TrimSpace(viper.GetString("mtls-cert"))
 	mtlsKey := strings.TrimSpace(viper.GetString("mtls-key"))
@@ -103,7 +108,8 @@ func run(version string) error {
 	}
 	defer store.Close()
 
-	// Seed permissions (used by DB RBAC fallback when --policy-file is unset).
+	// Seed legacy permission names (agent_permissions is deprecated and
+	// non-authoritative now that a policy provider is always active).
 	permNames := []string{
 		"role:read", "role:write",
 		"memory:read", "memory:write",
@@ -141,14 +147,33 @@ func run(version string) error {
 		oidcValidator = prov
 	}
 
-	// HuJSON policy reloader (optional; when set, policy is the sole authz authority)
+	// Authorization policy (Decision 0047): the DB-backed policy is the
+	// default authority with default deny on REST and MCP. --policy-file is a
+	// deprecated transitional override.
+	var policyProvider policy.Provider
 	var policyReloader *policy.Reloader
+	var dbPolicy *policy.DBProvider
 	if policyFile != "" {
+		log.Warn("--policy-file is deprecated: import it with 'hive policy import' and restart without --policy-file; runtime policy edits are disabled while it is set", "path", policyFile)
 		policyReloader, err = policy.NewReloader(rootCtx, policyFile, 100*time.Millisecond)
 		if err != nil {
 			return fmt.Errorf("load policy file: %w", err)
 		}
 		defer policyReloader.Close()
+		policyProvider = policyReloader
+	} else {
+		dbPolicy, err = policy.NewDBProvider(rootCtx, store, policyPoll)
+		if err != nil {
+			return fmt.Errorf("load db policy: %w", err)
+		}
+		defer dbPolicy.Close()
+		policyProvider = dbPolicy
+		if snap := dbPolicy.Snapshot(); snap != nil && len(snap.Rules) == 0 && len(bootstrapAdmins) == 0 {
+			log.Warn("DB policy has no rules and no --bootstrap-admin is configured: every REST and MCP request will be denied; set --bootstrap-admin or run 'hive policy import --db <dsn>'")
+		}
+	}
+	if len(bootstrapAdmins) > 0 {
+		log.Info("bootstrap super-admins configured", "count", len(bootstrapAdmins))
 	}
 
 	var mtlsCfg *hiveauth.MTLSConfig
@@ -197,7 +222,8 @@ func run(version string) error {
 		OIDCValidator:   oidcValidator,
 		APIKeyValidator: apiKeyValidator,
 		MTLSConfig:      mtlsCfg,
-		Policy:          policyReloader,
+		Policy:          policyProvider,
+		BootstrapAdmins: bootstrapAdmins,
 		Health:          health,
 		Store:           store,
 		Provisioning:    provisioning,
@@ -234,12 +260,17 @@ func run(version string) error {
 		select {
 		case sig := <-sigCh:
 			if sig == syscall.SIGHUP {
-				if policyReloader != nil {
-					if err := policyReloader.Reload(); err != nil {
-						log.Warn("SIGHUP policy reload failed; keeping previous policy", "err", err)
-					} else {
-						log.Info("SIGHUP policy reload complete")
-					}
+				var reloadErr error
+				switch {
+				case policyReloader != nil:
+					reloadErr = policyReloader.Reload()
+				case dbPolicy != nil:
+					reloadErr = dbPolicy.Refresh(rootCtx)
+				}
+				if reloadErr != nil {
+					log.Warn("SIGHUP policy reload failed; keeping previous policy", "err", reloadErr)
+				} else {
+					log.Info("SIGHUP policy reload complete")
 				}
 				continue
 			}
@@ -265,4 +296,13 @@ shutdown:
 	}
 
 	return nil
+}
+
+func sortedSet(set map[string]struct{}) []string {
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }

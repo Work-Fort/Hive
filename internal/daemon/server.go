@@ -24,7 +24,11 @@ type ServerConfig struct {
 	OIDCValidator   hiveauth.Validator
 	APIKeyValidator hiveauth.Validator
 	MTLSConfig      *hiveauth.MTLSConfig
-	Policy          *policy.Reloader
+	// Policy is the active policy provider: *policy.DBProvider (default) or
+	// *policy.Reloader (deprecated --policy-file). Nil = legacy mode (tests).
+	Policy policy.Provider
+	// BootstrapAdmins are immutable super-admin principals (--bootstrap-admin).
+	BootstrapAdmins []string
 	Health          *HealthService
 	Store           domain.Store
 	Provisioning    *ProvisioningService
@@ -40,7 +44,10 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 	humaCfg := huma.DefaultConfig("Hive API", "1.0.0")
 	api := humago.New(mux, humaCfg)
 
-	authz := NewAuthzServiceWithPolicy(cfg.Store, cfg.Policy)
+	authz := NewAuthzServiceWithOptions(cfg.Store, AuthzOptions{
+		Provider:        cfg.Policy,
+		BootstrapAdmins: cfg.BootstrapAdmins,
+	})
 
 	// REST API routes via Huma
 	registerTeamRoutes(api, cfg.Store, authz)
@@ -52,6 +59,7 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 	registerPermissionRoutes(api, cfg.Store, authz)
 	registerPermissionEntityRoutes(api, cfg.Store, authz)
 	registerAPIKeyRoutes(api, cfg.Store, authz)
+	registerPolicyRoutes(api, cfg.Store, authz)
 
 	// Health & Micro-UI discovery/assets
 	mux.HandleFunc("GET /v1/health", HandleHealth(cfg.Health))

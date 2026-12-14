@@ -36,6 +36,10 @@ const (
 
 type harnessOptions struct {
 	PolicyFile string
+	// NoBootstrapAdmin omits --bootstrap-admin e2e-admin.
+	NoBootstrapAdmin bool
+	// DBDSN reuses an existing database (no reset) instead of a fresh one.
+	DBDSN      string
 	EnableMTLS bool
 	SANSuffix  string
 }
@@ -124,7 +128,9 @@ func newHarnessWithOpts(t *testing.T, opts harnessOptions) *Harness {
 	}
 
 	dbDSN := os.Getenv("HIVE_DB")
-	if dbDSN == "" {
+	if opts.DBDSN != "" {
+		dbDSN = opts.DBDSN
+	} else if dbDSN == "" {
 		dbDSN = filepath.Join(stateDir, "hive.db")
 	} else if strings.HasPrefix(dbDSN, "postgres://") || strings.HasPrefix(dbDSN, "postgresql://") {
 		if err := resetPostgres(dbDSN); err != nil {
@@ -146,6 +152,9 @@ func newHarnessWithOpts(t *testing.T, opts harnessOptions) *Harness {
 	}
 	if opts.PolicyFile != "" {
 		args = append(args, "--policy-file", opts.PolicyFile)
+	}
+	if !opts.NoBootstrapAdmin {
+		args = append(args, "--bootstrap-admin", "e2e-admin")
 	}
 
 	var mtlsPort int

@@ -170,3 +170,110 @@ type ProvisioningResponse struct {
 	Roles             []ProvisioningRoleGroup  `json:"roles"`
 	Memory            []Document               `json:"memory"`
 }
+
+// PolicyGroup is a DB-backed authorization group (referenced as group:<name>).
+type PolicyGroup struct {
+	Name        string     `json:"name"`
+	Description string     `json:"description"`
+	Protected   bool       `json:"protected"`
+	Members     []string   `json:"members"`
+	CreatedAt   *time.Time `json:"created_at,omitempty"`
+	UpdatedAt   *time.Time `json:"updated_at,omitempty"`
+}
+
+// PolicyRule grants capabilities on matching teams to matching principals.
+type PolicyRule struct {
+	ID           string     `json:"id,omitempty"`
+	Team         string     `json:"team"`
+	Principals   []string   `json:"principals"`
+	Capabilities []string   `json:"capabilities"`
+	Description  string     `json:"description,omitempty"`
+	CreatedAt    *time.Time `json:"created_at,omitempty"`
+	UpdatedAt    *time.Time `json:"updated_at,omitempty"`
+}
+
+// Policy is the active authorization policy returned by GET /v1/policy.
+type Policy struct {
+	Source          string        `json:"source"`
+	Revision        int64         `json:"revision"`
+	BootstrapAdmins []string      `json:"bootstrap_admins"`
+	Groups          []PolicyGroup `json:"groups"`
+	Rules           []PolicyRule  `json:"rules"`
+}
+
+// PolicyEvaluateInput is the body for POST /v1/policy/evaluate.
+type PolicyEvaluateInput struct {
+	Subject    string   `json:"subject,omitempty"`
+	Username   string   `json:"username"`
+	Groups     []string `json:"groups,omitempty"`
+	Capability string   `json:"capability"`
+	Team       string   `json:"team,omitempty"`
+	CallerTeam string   `json:"caller_team,omitempty"`
+}
+
+// PolicyDecision is returned by POST /v1/policy/evaluate.
+type PolicyDecision struct {
+	Allowed bool   `json:"allowed"`
+	Reason  string `json:"reason"`
+}
+
+// CreatePolicyGroupInput is the body for POST /v1/policy/groups.
+type CreatePolicyGroupInput struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	Protected   bool     `json:"protected,omitempty"`
+	Members     []string `json:"members,omitempty"`
+}
+
+// UpdatePolicyGroupInput is the body for PUT /v1/policy/groups/{name}.
+type UpdatePolicyGroupInput struct {
+	Description *string `json:"description,omitempty"`
+	Protected   *bool   `json:"protected,omitempty"`
+}
+
+// PolicyRuleInput is the body for creating or replacing a policy rule.
+type PolicyRuleInput struct {
+	Team         string   `json:"team"`
+	Principals   []string `json:"principals"`
+	Capabilities []string `json:"capabilities"`
+	Description  string   `json:"description,omitempty"`
+}
+
+// PolicyImportInput is the body for POST /v1/policy/import.
+type PolicyImportInput struct {
+	Document string `json:"document"`
+	Tests    string `json:"tests,omitempty"`
+	Replace  bool   `json:"replace,omitempty"`
+	DryRun   bool   `json:"dry_run,omitempty"`
+}
+
+// PolicyParityCase is a single authorization question in a parity check.
+type PolicyParityCase struct {
+	Name       string   `json:"name,omitempty"`
+	Subject    string   `json:"subject,omitempty"`
+	Username   string   `json:"username,omitempty"`
+	Groups     []string `json:"groups,omitempty"`
+	Capability string   `json:"capability"`
+	Team       string   `json:"team"`
+	CallerTeam string   `json:"caller_team,omitempty"`
+}
+
+// PolicyParityMismatch is a case decided differently by the file and DB policy.
+type PolicyParityMismatch struct {
+	Case PolicyParityCase `json:"case"`
+	Want bool             `json:"want"`
+	Got  bool             `json:"got"`
+}
+
+// PolicyImportResult is returned by POST /v1/policy/import.
+type PolicyImportResult struct {
+	Applied        bool                   `json:"applied"`
+	DryRun         bool                   `json:"dry_run"`
+	Revision       int64                  `json:"revision"`
+	Groups         int                    `json:"groups"`
+	Rules          int                    `json:"rules"`
+	CasesChecked   int                    `json:"cases_checked"`
+	Mismatches     []PolicyParityMismatch `json:"mismatches"`
+	TestFailures   []string               `json:"test_failures"`
+	StructuralDiff []string               `json:"structural_diff"`
+}

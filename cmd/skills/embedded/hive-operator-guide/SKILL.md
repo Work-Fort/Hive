@@ -60,6 +60,51 @@ hive pool release agent-eng-worker --workflow wf-123
 
 ## 4. Authorization Policies & `hvk_` Keys
 
+### DB-backed runtime policy (Decision 0047)
+
+Groups, memberships, and capability rules live in the database and take effect on the next REST or MCP request, with no restart. REST and MCP both deny by default: a request is allowed only if a rule grants it. Static config is limited to bootstrap settings (`--bind`, `--port`, `--db`, TLS/mTLS, OIDC, `--bootstrap-admin`).
+
+- `--bootstrap-admin` / `HIVE_BOOTSTRAP_ADMIN` (comma-separated principals, for example `alice`) holds every capability before any DB rule is checked. API key scopes still narrow it, and nothing in the API can revoke it, even on an empty or wiped policy DB.
+- Every runtime command accepts `--db <dsn>` for direct offline access (which needs DB credentials, so it bypasses the tier checks). Without `--db`, commands go through REST using `--url` / `.hive/`.
+
+```bash
+hive policy show [--json]
+hive policy eval --user agent-eng-worker --cap task:write --team alpha --caller-team alpha
+hive policy group list|create|update|delete|add-member|remove-member ...
+hive policy rule create --team self --principal group:workers --cap task:read --cap task:write
+hive policy rule list|update|delete ...
+```
+
+### Two-tier admin boundary
+
+| Capability | Who | May |
+|---|---|---|
+| `policy:read` | auditors | `GET /v1/policy*`, `POST /v1/policy/evaluate` |
+| `policy:manage` | delegated operators (`group:agent-operations`) | Manage non-protected groups and members, and rules without privileged capabilities that reference no protected principals or groups. Mint, list, or revoke keys only for registered, non-privileged agents with non-privileged scopes. |
+| `policy:admin` (or `*`) | super-admins (`group:admin`, `--bootstrap-admin`) | Everything above plus protected groups, privileged rules, `POST /v1/policy/import`, and keys for any principal |
+
+- A protected principal is a bootstrap admin or anyone holding `policy:admin`.
+- A protected group is `admin`, any group with `protected: true`, or any group referenced by a rule that grants `*`, `policy:admin`, or `policy:manage`. The last case covers OIDC-only groups that have no DB row.
+- Callers without `policy:admin` get `403` when they try to change a protected group, remove a protected principal from any group, or create, edit, or delete a privileged rule or one that targets a protected principal or group.
+
+### Zero-downtime cutover from `--policy-file`
+
+`--policy-file` is deprecated. While it is set, the daemon serves the file and every mutating `/v1/policy/*` call returns `409`.
+
+```bash
+hive policy import permissions.hujson --db "$HIVE_DB" --replace --tests hive-policy-tests.hujson --dry-run
+hive policy import permissions.hujson --db "$HIVE_DB" --replace --tests hive-policy-tests.hujson
+hive policy diff permissions.hujson --db "$HIVE_DB" --tests hive-policy-tests.hujson
+# restart the daemon without --policy-file (keep --bootstrap-admin); the DB policy is now authoritative
+```
+
+Import works as follows:
+- It ignores non-Hive sections such as `channels`.
+- It auto-protects `admin` and every group that a privileged rule references.
+- It aborts with nothing written if any decision diverges between the file and the resulting DB policy. The check covers `--tests` plus a synthesized matrix of every principal, group, team, and capability in the policy.
+
+The running daemon picks up offline `--db` writes within about 5s (`--policy-poll-interval`), or immediately on `SIGHUP`.
+
 Validate shared or standalone HuJSON policy files offline:
 
 ```bash

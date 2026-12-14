@@ -92,6 +92,7 @@ func InitViper() {
 
 	// HuJSON authorization policy
 	viper.SetDefault("policy-file", "")
+	viper.SetDefault("bootstrap-admin", "")
 
 	// Dedicated mTLS listener
 	viper.SetDefault("mtls-addr", "")

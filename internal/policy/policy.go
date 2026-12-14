@@ -26,6 +26,30 @@ var KnownCapabilities = map[string]struct{}{
 	"task:write":   {},
 	"agent:manage": {},
 	"team:manage":  {},
+	// Policy administration (Decision 0047).
+	"policy:read":   {},
+	"policy:manage": {},
+	"policy:admin":  {},
+}
+
+// PrivilegedCapabilities are capabilities that only policy:admin callers may
+// grant, revoke, or attach to API keys.
+var PrivilegedCapabilities = map[string]struct{}{
+	"*":             {},
+	"policy:admin":  {},
+	"policy:manage": {},
+}
+
+// IsPrivilegedCapability reports whether capability is in PrivilegedCapabilities.
+func IsPrivilegedCapability(capability string) bool {
+	_, ok := PrivilegedCapabilities[capability]
+	return ok
+}
+
+// Provider returns the currently active authorization policy. Implemented by
+// *Reloader (deprecated file mode) and *DBProvider.
+type Provider interface {
+	Current() *Policy
 }
 
 // Policy defines coarse group memberships and Hive capability rules loaded from HuJSON.
@@ -84,40 +108,49 @@ func Parse(data []byte) (*Policy, error) {
 	}
 
 	for i, rule := range p.Hive {
-		if strings.TrimSpace(rule.Team) == "" {
-			return nil, fmt.Errorf("hive[%d]: team pattern is required", i)
-		}
-		if rule.Team != "*" && rule.Team != "self" {
-			if _, err := path.Match(rule.Team, "probe"); err != nil {
-				return nil, fmt.Errorf("hive[%d]: invalid team glob %q: %w", i, rule.Team, err)
-			}
-		}
-		if len(rule.Principals) == 0 {
-			return nil, fmt.Errorf("hive[%d]: principals must not be empty", i)
-		}
-		for j, pr := range rule.Principals {
-			pr = strings.TrimSpace(pr)
-			if pr == "" {
-				return nil, fmt.Errorf("hive[%d].principals[%d]: principal must not be empty", i, j)
-			}
-			if strings.HasPrefix(pr, "group:") && strings.TrimSpace(strings.TrimPrefix(pr, "group:")) == "" {
-				return nil, fmt.Errorf("hive[%d].principals[%d]: group name must not be empty", i, j)
-			}
-		}
-		if len(rule.Capabilities) == 0 {
-			return nil, fmt.Errorf("hive[%d]: capabilities must not be empty", i)
-		}
-		for j, capName := range rule.Capabilities {
-			if capName == "*" {
-				continue
-			}
-			if _, ok := KnownCapabilities[capName]; !ok {
-				return nil, fmt.Errorf("hive[%d].capabilities[%d]: unknown capability %q", i, j, capName)
-			}
+		if err := ValidateRule(rule); err != nil {
+			return nil, fmt.Errorf("hive[%d]%s", i, err)
 		}
 	}
 
 	return p, nil
+}
+
+// ValidateRule validates a single rule. Errors are formatted as a suffix
+// (": msg" or ".field[j]: msg") so callers can prefix a location.
+func ValidateRule(rule Rule) error {
+	if strings.TrimSpace(rule.Team) == "" {
+		return fmt.Errorf(": team pattern is required")
+	}
+	if rule.Team != "*" && rule.Team != "self" {
+		if _, err := path.Match(rule.Team, "probe"); err != nil {
+			return fmt.Errorf(": invalid team glob %q: %w", rule.Team, err)
+		}
+	}
+	if len(rule.Principals) == 0 {
+		return fmt.Errorf(": principals must not be empty")
+	}
+	for j, pr := range rule.Principals {
+		pr = strings.TrimSpace(pr)
+		if pr == "" {
+			return fmt.Errorf(".principals[%d]: principal must not be empty", j)
+		}
+		if strings.HasPrefix(pr, "group:") && strings.TrimSpace(strings.TrimPrefix(pr, "group:")) == "" {
+			return fmt.Errorf(".principals[%d]: group name must not be empty", j)
+		}
+	}
+	if len(rule.Capabilities) == 0 {
+		return fmt.Errorf(": capabilities must not be empty")
+	}
+	for j, capName := range rule.Capabilities {
+		if capName == "*" {
+			continue
+		}
+		if _, ok := KnownCapabilities[capName]; !ok {
+			return fmt.Errorf(".capabilities[%d]: unknown capability %q", j, capName)
+		}
+	}
+	return nil
 }
 
 func isNullJSON(raw json.RawMessage) bool {
@@ -185,11 +218,17 @@ func (p *Policy) EffectiveGroups(subject, username string, tokenGroups []string)
 //     Callers with no team (callerTeam == "") receive no rights from "self" rules.
 //   - Any other pattern matches targetTeam != "" via path.Match.
 func (p *Policy) Can(subject, username string, tokenGroups []string, capability, targetTeam, callerTeam string) bool {
+	return p.MatchRule(subject, username, tokenGroups, capability, targetTeam, callerTeam) >= 0
+}
+
+// MatchRule returns the index of the first rule in p.Hive that grants the
+// request, or -1 when the request is denied (same semantics as Can).
+func (p *Policy) MatchRule(subject, username string, tokenGroups []string, capability, targetTeam, callerTeam string) int {
 	if p == nil {
-		return false
+		return -1
 	}
 	if _, valid := KnownCapabilities[capability]; !valid {
-		return false
+		return -1
 	}
 
 	groups := p.EffectiveGroups(subject, username, tokenGroups)
@@ -198,7 +237,7 @@ func (p *Policy) Can(subject, username string, tokenGroups []string, capability,
 		groupSet[g] = struct{}{}
 	}
 
-	for _, rule := range p.Hive {
+	for i, rule := range p.Hive {
 		if !matchTeam(rule.Team, targetTeam, callerTeam) {
 			continue
 		}
@@ -206,10 +245,10 @@ func (p *Policy) Can(subject, username string, tokenGroups []string, capability,
 			continue
 		}
 		if matchesPrincipal(rule.Principals, subject, username, groupSet) {
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
 }
 
 func matchTeam(pattern, targetTeam, callerTeam string) bool {

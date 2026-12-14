@@ -35,22 +35,31 @@ type TestResult struct {
 	Want   string
 }
 
-// RunTests parses testData (HuJSON/JSON) and evaluates every TestCase against pol.
-func RunTests(pol *Policy, testData []byte) ([]TestResult, error) {
-	if pol == nil {
-		return nil, fmt.Errorf("policy is nil")
-	}
+// ParseTestSuite parses a HuJSON/JSON policy test suite.
+func ParseTestSuite(testData []byte) (*TestSuite, error) {
 	std, err := hujson.Standardize(testData)
 	if err != nil {
 		return nil, fmt.Errorf("standardize test suite hujson: %w", err)
 	}
-
 	var suite TestSuite
 	dec := json.NewDecoder(bytes.NewReader(std))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&suite); err != nil {
 		return nil, fmt.Errorf("decode test suite: %w", err)
 	}
+	return &suite, nil
+}
+
+// RunTests parses testData (HuJSON/JSON) and evaluates every TestCase against pol.
+func RunTests(pol *Policy, testData []byte) ([]TestResult, error) {
+	if pol == nil {
+		return nil, fmt.Errorf("policy is nil")
+	}
+	suitePtr, err := ParseTestSuite(testData)
+	if err != nil {
+		return nil, err
+	}
+	suite := *suitePtr
 
 	results := make([]TestResult, 0, len(suite.Tests))
 	for i, tc := range suite.Tests {

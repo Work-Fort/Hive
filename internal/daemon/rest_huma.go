@@ -1237,6 +1237,9 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if err != nil {
 			return nil, err
 		}
+		if err := authorizeAPIKeyPrincipal(ctx, store, authz, principal, scopes); err != nil {
+			return nil, err
+		}
 		now := time.Now().UTC()
 		var expiresAt *time.Time
 		if input.Body.ExpiresAt != nil {
@@ -1281,13 +1284,31 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		keys, err := store.ListAPIKeys(ctx, strings.TrimSpace(input.Principal))
+		principal := strings.TrimSpace(input.Principal)
+		isAdmin := authz.HasCapability(ctx, "policy:admin")
+		if principal != "" && !isAdmin {
+			if err := authorizeAPIKeyPrincipal(ctx, store, authz, principal, nil); err != nil {
+				return nil, err
+			}
+		}
+		keys, err := store.ListAPIKeys(ctx, principal)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		resp := make([]apiKeyResponse, len(keys))
-		for i, k := range keys {
-			resp[i] = apiKeyToResponse(k)
+		resp := make([]apiKeyResponse, 0, len(keys))
+		allowed := map[string]bool{}
+		for _, k := range keys {
+			if !isAdmin {
+				ok, seen := allowed[k.Principal]
+				if !seen {
+					ok = authorizeAPIKeyPrincipal(ctx, store, authz, k.Principal, nil) == nil
+					allowed[k.Principal] = ok
+				}
+				if !ok {
+					continue
+				}
+			}
+			resp = append(resp, apiKeyToResponse(k))
 		}
 		return &APIKeyListOutput{Body: resp}, nil
 	})
@@ -1306,6 +1327,9 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
+		if err := authorizeAPIKeyPrincipal(ctx, store, authz, key.Principal, key.Scopes); err != nil {
+			return nil, err
+		}
 		return &APIKeyOutput{Body: apiKeyToResponse(key)}, nil
 	})
 
@@ -1319,6 +1343,13 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 	}, func(ctx context.Context, input *IDPathInput) (*struct{}, error) {
 		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
 			return nil, mapDomainErr(err)
+		}
+		key, err := store.GetAPIKey(ctx, input.ID)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if err := authorizeAPIKeyPrincipal(ctx, store, authz, key.Principal, key.Scopes); err != nil {
+			return nil, err
 		}
 		if err := store.RevokeAPIKey(ctx, input.ID, time.Now().UTC()); err != nil {
 			return nil, mapDomainErr(err)

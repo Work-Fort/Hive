@@ -137,6 +137,7 @@ type Store interface {
 	PermissionStore
 	APIKeyStore
 	BasePromptStore
+	PolicyStore
 	// Ping verifies that the underlying storage is reachable.
 	Ping(ctx context.Context) error
 	io.Closer
