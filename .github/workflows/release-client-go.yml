@@ -35,8 +35,10 @@ jobs:
         env:
           ALLOW_MAJOR_BUMP: ${{ vars.ALLOW_MAJOR_BUMP }}
         run: |
-          last=$(git describe --tags --abbrev=0 --match 'client/v[0-9]*' 2>/dev/null || true)
-          .github/scripts/check-breaking-changes.sh "${last:+${last}..}HEAD"
+          last="$(git describe --tags --abbrev=0 --match 'client/v[0-9]*' HEAD 2>/dev/null || true)"
+          # No previous tag: check all history, since the first tag can be a major too.
+          base="${last:-$(git rev-list --max-parents=0 HEAD | tail -n1)}"
+          bash .mise/tasks/check/breaking "$base..HEAD"
 
       - name: Bump version and create tag
         id: tag_version
