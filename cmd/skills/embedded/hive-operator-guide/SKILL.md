@@ -80,12 +80,16 @@ hive policy rule list|update|delete ...
 | Capability | Who | May |
 |---|---|---|
 | `policy:read` | auditors | `GET /v1/policy*`, `POST /v1/policy/evaluate` |
-| `policy:manage` | delegated operators (`group:agent-operations`) | Manage non-protected groups and members, and rules without privileged capabilities that reference no protected principals or groups. Mint, list, or revoke keys only for registered, non-privileged agents with non-privileged scopes. |
+| `policy:manage` | delegated operators (`group:agent-operations`) | Manage non-protected groups and members, and rules without privileged capabilities that reference no protected principals or groups. Mint, list, or revoke keys only for registered, non-privileged agents. Keys they mint must list explicit, non-privileged scopes (`403 requires policy:admin: unscoped key` otherwise), so a key cannot gain power if its agent is promoted later. |
 | `policy:admin` (or `*`) | super-admins (`group:admin`, `--bootstrap-admin`) | Everything above plus protected groups, privileged rules, `POST /v1/policy/import`, and keys for any principal |
 
 - A protected principal is a bootstrap admin or anyone holding `policy:admin`.
 - A protected group is `admin`, any group with `protected: true`, or any group referenced by a rule that grants `*`, `policy:admin`, or `policy:manage`. The last case covers OIDC-only groups that have no DB row.
 - Callers without `policy:admin` get `403` when they try to change a protected group, remove a protected principal from any group, or create, edit, or delete a privileged rule or one that targets a protected principal or group.
+- Protection is computed from DB groups and rules only, not from OIDC token group claims. A human who is a super-admin only through an OIDC group claim (for example `groups: [admin]` in the token, with no DB membership) is therefore not a protected principal: a `policy:manage` caller can add or delete non-privileged rules that name them, and an `agent:manage` caller could register an agent with the same name and mint keys that inherit that name's direct grants. To avoid this:
+  - Set `--bootstrap-admin` and name super-admins in rules by their OIDC `sub` value, not by a reusable username.
+  - Never register an agent whose name collides with a human username.
+- The guard check and the policy or key write are not one transaction. A super-admin promoting a principal at the same moment as a delegated write can race it. The window is small and accepted for now.
 
 ### Zero-downtime cutover from `--policy-file`
 

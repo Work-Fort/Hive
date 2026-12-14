@@ -203,6 +203,11 @@ func (p *policyAPI) authorizeWrite(ctx context.Context) (bool, error) {
 	return p.authz.HasCapability(ctx, "policy:admin"), nil
 }
 
+// guard builds the two-tier boundary guard from the current DB snapshot.
+// Guard checks and the subsequent store write are not one transaction: a
+// super-admin promoting a principal concurrently with a delegated-admin write
+// can race it (TOCTOU). Accepted for now: the window is small and only
+// policy:admin can create the privileged state that would close it.
 func (p *policyAPI) guard(ctx context.Context) (*policy.Guard, error) {
 	snap, err := p.store.GetPolicySnapshot(ctx)
 	if err != nil {
@@ -341,9 +346,27 @@ func trimNonEmpty(in []string) []string {
 	return out
 }
 
+// requireExplicitKeyScopes rejects unscoped keys minted by callers without
+// policy:admin. An unscoped key carries every capability its principal holds
+// at use time, so a key minted for a non-privileged agent would silently gain
+// policy:admin / policy:manage if that agent were later promoted. Requiring
+// explicit, non-privileged scopes pins the key's power at mint time.
+func requireExplicitKeyScopes(ctx context.Context, authz *AuthzService, scopes []string) error {
+	if len(scopes) > 0 || authz.HasCapability(ctx, "policy:admin") {
+		return nil
+	}
+	return forbiddenAdmin("unscoped key")
+}
+
 // authorizeAPIKeyPrincipal enforces the API key no-escalation rule: callers
 // without policy:admin may only manage keys for registered, non-privileged
 // agent principals with non-privileged scopes.
+//
+// The check runs against the policy snapshot at request time and is not in
+// the same transaction as the key write, so a concurrent promotion of the
+// principal can race it (TOCTOU). That is acceptable because non-admin keys
+// must carry explicit non-privileged scopes (requireExplicitKeyScopes), which
+// caps what such a key can ever do regardless of later promotions.
 func authorizeAPIKeyPrincipal(ctx context.Context, store domain.Store, authz *AuthzService, principal string, scopes []string) error {
 	if authz.HasCapability(ctx, "policy:admin") {
 		return nil
@@ -634,6 +657,10 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if err != nil {
 			return nil, err
 		}
+		principal := strings.TrimSpace(in.Principal)
+		if principal == "" {
+			return nil, huma.Error400BadRequest("principal must not be empty")
+		}
 		if !isAdmin {
 			guard, err := p.guard(ctx)
 			if err != nil {
@@ -642,11 +669,11 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			if guard.IsProtectedGroup(in.Name) {
 				return nil, forbiddenAdmin("group " + in.Name + " is protected")
 			}
-			if guard.IsProtectedPrincipal(in.Principal) {
-				return nil, forbiddenAdmin("principal " + in.Principal + " is protected")
+			if guard.IsProtectedPrincipal(principal) {
+				return nil, forbiddenAdmin("principal " + principal + " is protected")
 			}
 		}
-		if err := store.RemovePolicyGroupMember(ctx, in.Name, in.Principal); err != nil {
+		if err := store.RemovePolicyGroupMember(ctx, in.Name, principal); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		return nil, p.refresh(ctx)

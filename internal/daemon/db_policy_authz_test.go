@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -284,6 +285,11 @@ func TestDBPolicy_TwoTierAdminBoundary(t *testing.T) {
 		map[string]any{"name": "k", "principal": e.agentA.ID, "scopes": []string{"policy:manage"}})
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/api-keys", ops,
 		map[string]any{"name": "k", "principal": e.agentA.ID, "scopes": []string{"task:read"}})
+	// Unscoped keys from non-admins are rejected outright (see test (g)).
+	e.expect(http.StatusForbidden, http.MethodPost, "/v1/api-keys", ops,
+		map[string]any{"name": "k", "principal": e.agentA.ID})
+	e.expect(http.StatusForbidden, http.MethodPost, "/v1/api-keys", ops,
+		map[string]any{"name": "k", "principal": e.agentA.ID, "scopes": []string{" "}})
 	rootKey := &domain.APIKey{ID: "ak_root", Name: "root", Principal: "root-admin", KeyPrefix: "hvk_x", KeyHash: "h1"}
 	if err := e.store.CreateAPIKey(ctx, rootKey); err != nil {
 		t.Fatal(err)
@@ -307,6 +313,75 @@ func TestDBPolicy_TwoTierAdminBoundary(t *testing.T) {
 	e.expect(http.StatusNoContent, http.MethodDelete, "/v1/policy/groups/agent-operations/members/"+e.agentA.ID, "root-tok", nil)
 	e.expect(http.StatusOK, http.MethodGet, "/v1/api-keys/ak_root", "root-tok", nil)
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/api-keys", "carol-tok", map[string]any{"name": "k", "principal": "root-admin"})
+}
+
+// (g) An agent:manage caller mints a key for a non-privileged agent; a
+// super-admin later promotes that agent to policy:admin. The key must not
+// inherit the promotion: it was pinned to explicit scopes at mint time.
+func TestDBPolicy_DelegatedKeyDoesNotInheritPromotion(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	e.srv.Handler = NewServer(ServerConfig{
+		OIDCValidator:   e.tokens,
+		APIKeyValidator: hiveauth.NewAPIKeyValidator(e.store),
+		Policy:          e.prov,
+		BootstrapAdmins: []string{"root-admin"},
+		Health:          NewHealthService(),
+		Store:           e.store,
+		Provisioning:    NewProvisioningService(e.store, NewHealthService(), 10),
+	}).Handler
+	doc := `{
+	  "groups": {"agent-operations": ["agent-infrastructure-antigravity"]},
+	  "hive": [
+	    {"team": "*", "principals": ["group:admin"], "capabilities": ["*"]},
+	    {"team": "*", "principals": ["group:agent-operations"], "capabilities": ["agent:manage", "policy:read"]},
+	    {"team": "*", "principals": ["group:workers"], "capabilities": ["task:read"]},
+	  ],
+	}`
+	e.expect(http.StatusOK, http.MethodPost, "/v1/policy/import", "root-tok", map[string]any{"document": doc, "replace": true})
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/groups", "root-tok",
+		map[string]any{"name": "workers", "members": []string{e.agentA.ID}})
+
+	// agent:manage alone (no policy:manage/admin) cannot mint an unscoped key.
+	code, out := e.do(http.MethodPost, "/v1/api-keys", "ops-tok", map[string]any{"name": "u", "principal": e.agentA.ID})
+	if code != http.StatusForbidden || !strings.Contains(string(out), "unscoped key") {
+		t.Fatalf("unscoped mint = %d %s, want 403 unscoped key", code, out)
+	}
+	var created createAPIKeyResponse
+	_ = json.Unmarshal(e.expect(http.StatusCreated, http.MethodPost, "/v1/api-keys", "ops-tok",
+		map[string]any{"name": "s", "principal": e.agentA.ID, "scopes": []string{"task:read"}}), &created)
+	if created.Key == "" {
+		t.Fatal("no plaintext key returned")
+	}
+	e.expect(http.StatusOK, http.MethodGet, "/v1/teams/"+e.teamA.ID+"/tasks", created.Key, nil)
+	e.expect(http.StatusForbidden, http.MethodGet, "/v1/policy", created.Key, nil)
+
+	// Super-admin promotes the agent into the protected admin group.
+	e.expect(http.StatusOK, http.MethodPost, "/v1/policy/groups/admin/members", "root-tok", map[string]any{"principal": e.agentA.ID})
+	e.expect(http.StatusOK, http.MethodGet, "/v1/policy", "agent-tok", nil) // the agent itself is now admin
+
+	// The previously minted key stays capped at task:read.
+	e.expect(http.StatusForbidden, http.MethodGet, "/v1/policy", created.Key, nil)
+	e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/groups", created.Key, map[string]any{"name": "x"})
+	e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/import", created.Key, map[string]any{"document": `{"hive": []}`, "replace": true})
+	e.expect(http.StatusForbidden, http.MethodPost, "/v1/api-keys", created.Key, map[string]any{"name": "z", "principal": "root-admin"})
+
+	// policy:admin may still mint unscoped keys.
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/api-keys", "root-tok", map[string]any{"name": "u", "principal": e.agentA.ID})
+}
+
+// TestDBPolicy_RemoveMemberTrimsPrincipal checks remove matches add's trimming.
+func TestDBPolicy_RemoveMemberTrimsPrincipal(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/groups", "root-tok", map[string]any{"name": "workers"})
+	e.expect(http.StatusOK, http.MethodPost, "/v1/policy/groups/workers/members", "root-tok", map[string]any{"principal": " bob "})
+	e.expect(http.StatusNoContent, http.MethodDelete, "/v1/policy/groups/workers/members/%20bob%20", "root-tok", nil)
+	g, err := e.store.GetPolicyGroup(context.Background(), "workers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Members) != 0 {
+		t.Errorf("members after trimmed remove = %v, want none", g.Members)
+	}
 }
 
 func TestDBPolicy_ScopedKeyIntersectsBootstrap(t *testing.T) {

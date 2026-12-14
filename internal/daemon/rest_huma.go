@@ -1237,6 +1237,9 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if err != nil {
 			return nil, err
 		}
+		if err := requireExplicitKeyScopes(ctx, authz, scopes); err != nil {
+			return nil, err
+		}
 		if err := authorizeAPIKeyPrincipal(ctx, store, authz, principal, scopes); err != nil {
 			return nil, err
 		}
