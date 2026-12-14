@@ -41,6 +41,7 @@ export interface Agent {
   TeamID: string;
   Model?: string;
   Runtime?: string;
+  LeadID?: string;
   AssignedRole?: string;
   CurrentProject?: string;
   CurrentWorkflowID?: string;

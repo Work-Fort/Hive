@@ -92,6 +92,11 @@ func Export(ctx context.Context, ds DataSource, dir string) (*ExportResult, erro
 	for _, t := range teams {
 		teamNames[t.ID] = t.Name
 	}
+	// Agent ID->name map so lead_id is exported as the lead's name.
+	agentNamesByID := make(map[string]string, len(agents))
+	for _, a := range agents {
+		agentNamesByID[a.ID] = a.Name
+	}
 	for _, a := range agents {
 		agentRoles, err := ds.GetAgentRoles(ctx, a.ID)
 		if err != nil {
@@ -121,7 +126,7 @@ func Export(ctx context.Context, ds DataSource, dir string) (*ExportResult, erro
 
 		af := AgentFile{
 			Name: a.Name, Team: teamNames[a.TeamID],
-			Model: a.Model, Runtime: a.Runtime,
+			Model: a.Model, Runtime: a.Runtime, Lead: agentNamesByID[a.LeadID],
 			CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
 			Roles: roleEntries, Permissions: permEntries,
 		}

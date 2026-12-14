@@ -138,7 +138,8 @@ Seeded permissions:
 | `memory:write` | Edit memory documents |
 | `task:read` | Read tasks |
 | `task:write` | Create/update tasks |
-| `agent:manage` | Assign roles to agents |
+| `agent:read` | List and look up agents (`GET /v1/agents`, `/v1/agents/{id}`, `/v1/agents/me`); read-only |
+| `agent:manage` | Create, update, and delete agents; assign roles; pool claims; mint API keys |
 | `team:manage` | Manage target teams |
 
 ```sql

@@ -158,6 +158,7 @@ func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*do
 			Model:    agent.Model,
 			Runtime:  agent.Runtime,
 			Provider: provider,
+			LeadID:   agent.LeadID,
 		},
 		CurrentAssignment: currentAssignment,
 		BasePrompts:       basePrompts,

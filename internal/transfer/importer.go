@@ -78,9 +78,13 @@ func Import(ctx context.Context, ds DataSource, dir string, opts ImportOptions) 
 		}
 	}
 	for _, af := range agents {
-		if err := validate.ValidateAgent(map[string]any{"name": af.Name, "team": af.Team}); err != nil {
+		if err := validate.ValidateAgent(map[string]any{"name": af.Name, "team": af.Team, "lead": af.Lead}); err != nil {
 			return nil, fmt.Errorf("validate agent %q: %w", af.Name, err)
 		}
+	}
+	sortedAgents, err := topoSortAgents(agents)
+	if err != nil {
+		return nil, fmt.Errorf("validate agents: %w", err)
 	}
 	for _, doc := range documents {
 		if err := validate.ValidateDocument(map[string]any{"title": doc.FM.Title, "kind": doc.FM.Kind}); err != nil {
@@ -154,9 +158,9 @@ func Import(ctx context.Context, ds DataSource, dir string, opts ImportOptions) 
 		result.Permissions++
 	}
 
-	// Phase 5: Import agents (with roles and permissions)
+	// Phase 5: Import agents (with roles and permissions), leads first
 	agentIDs := make(map[string]string) // name -> ID
-	for _, af := range agents {
+	for _, af := range sortedAgents {
 		tID, ok := teamIDs[af.Team]
 		if !ok {
 			existing, err := ds.LookupTeamByName(ctx, af.Team)
@@ -167,7 +171,20 @@ func Import(ctx context.Context, ds DataSource, dir string, opts ImportOptions) 
 			teamIDs[af.Team] = tID
 		}
 
-		id, updated, err := importAgent(ctx, ds, af, tID, roleIDs, teamIDs, opts)
+		leadID := ""
+		if af.Lead != "" {
+			leadID, ok = agentIDs[af.Lead]
+			if !ok {
+				existing, err := ds.LookupAgentByName(ctx, af.Lead)
+				if err != nil {
+					return nil, fmt.Errorf("resolve lead %q for agent %q: %w", af.Lead, af.Name, err)
+				}
+				leadID = existing.ID
+				agentIDs[af.Lead] = leadID
+			}
+		}
+
+		id, updated, err := importAgent(ctx, ds, af, tID, leadID, roleIDs, teamIDs, opts)
 		if err != nil {
 			return nil, fmt.Errorf("import agent %q: %w", af.Name, err)
 		}
@@ -341,6 +358,54 @@ func topoSortRoles(roles []RoleFile) []RoleFile {
 	return sorted
 }
 
+// topoSortAgents orders agents so every lead in the set precedes its reports.
+// Leads not in the set are assumed to already exist in the target. Returns
+// domain.ErrCycleDetected for self-references or cycles among the files.
+func topoSortAgents(agents []AgentFile) ([]AgentFile, error) {
+	byName := make(map[string]AgentFile, len(agents))
+	for _, a := range agents {
+		byName[a.Name] = a
+	}
+	const (
+		unvisited = iota
+		visiting
+		done
+	)
+	state := make(map[string]int, len(agents))
+	sorted := make([]AgentFile, 0, len(agents))
+	var visit func(name string) error
+	visit = func(name string) error {
+		a, ok := byName[name]
+		if !ok {
+			return nil // external lead, resolved against the target store
+		}
+		switch state[name] {
+		case done:
+			return nil
+		case visiting:
+			return fmt.Errorf("%w: agent lead chain through %q", domain.ErrCycleDetected, name)
+		}
+		if a.Lead == a.Name {
+			return fmt.Errorf("%w: agent %q cannot be its own lead", domain.ErrCycleDetected, a.Name)
+		}
+		state[name] = visiting
+		if a.Lead != "" {
+			if err := visit(a.Lead); err != nil {
+				return err
+			}
+		}
+		state[name] = done
+		sorted = append(sorted, a)
+		return nil
+	}
+	for _, a := range agents {
+		if err := visit(a.Name); err != nil {
+			return nil, err
+		}
+	}
+	return sorted, nil
+}
+
 func newID(prefix string) string {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
@@ -369,6 +434,7 @@ func importTeam(ctx context.Context, ds DataSource, tf TeamFile, opts ImportOpti
 		if err := ds.CreateTeam(ctx, t); err != nil {
 			return "", false, err
 		}
+		id = t.ID // REST data sources return a server-assigned ID
 	}
 	return id, false, nil
 }
@@ -395,11 +461,12 @@ func importRole(ctx context.Context, ds DataSource, rf RoleFile, parentID string
 		if err := ds.CreateRole(ctx, r); err != nil {
 			return "", false, err
 		}
+		id = r.ID // REST data sources return a server-assigned ID
 	}
 	return id, false, nil
 }
 
-func importAgent(ctx context.Context, ds DataSource, af AgentFile, teamID string, roleIDs, teamIDs map[string]string, opts ImportOptions) (string, bool, error) {
+func importAgent(ctx context.Context, ds DataSource, af AgentFile, teamID, leadID string, roleIDs, teamIDs map[string]string, opts ImportOptions) (string, bool, error) {
 	existing, err := ds.LookupAgentByName(ctx, af.Name)
 	isNew := errors.Is(err, domain.ErrNotFound)
 	if err != nil && !isNew {
@@ -416,7 +483,7 @@ func importAgent(ctx context.Context, ds DataSource, af AgentFile, teamID string
 		if !opts.DryRun {
 			a := &domain.Agent{
 				ID: id, Name: af.Name, TeamID: teamID,
-				Model: af.Model, Runtime: af.Runtime,
+				Model: af.Model, Runtime: af.Runtime, LeadID: leadID,
 				CreatedAt: af.CreatedAt, UpdatedAt: af.UpdatedAt,
 			}
 			if err := ds.CreateAgent(ctx, a); err != nil {
@@ -427,10 +494,11 @@ func importAgent(ctx context.Context, ds DataSource, af AgentFile, teamID string
 		id = existing.ID
 		updated = true
 		if !opts.DryRun {
-			if err := ds.UpdateAgent(ctx, &domain.Agent{
-				ID: id, Name: af.Name, TeamID: teamID,
-				Model: af.Model, Runtime: af.Runtime,
-			}); err != nil {
+			// Start from the stored record so pool-assignment fields survive.
+			a := *existing
+			a.Name, a.TeamID = af.Name, teamID
+			a.Model, a.Runtime, a.LeadID = af.Model, af.Runtime, leadID
+			if err := ds.UpdateAgent(ctx, &a); err != nil {
 				return "", false, err
 			}
 		}

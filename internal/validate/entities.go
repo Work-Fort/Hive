@@ -36,6 +36,7 @@ var AgentSchema = EntitySchema{
 	Fields: []FieldDef{
 		{Name: "name", Type: "string", Required: true},
 		{Name: "team", Type: "string", Required: true},
+		{Name: "lead", Type: "string"},
 		{Name: "created_at", Type: "time"},
 		{Name: "updated_at", Type: "time"},
 	},

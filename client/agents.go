@@ -39,6 +39,24 @@ func (c *Client) CreateAgent(ctx context.Context, id, name, teamID, model, runti
 	return &out, c.do(ctx, http.MethodPost, "/v1/agents", body, &out)
 }
 
+// CreateAgentInput is the struct form of CreateAgent's arguments. LeadID is
+// optional; leave empty for an agent with no lead.
+type CreateAgentInput struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	TeamID  string `json:"team_id"`
+	Model   string `json:"model,omitempty"`
+	Runtime string `json:"runtime,omitempty"`
+	LeadID  string `json:"lead_id,omitempty"`
+}
+
+// CreateAgentWithInput creates a new agent from in, including the optional
+// org-hierarchy lead.
+func (c *Client) CreateAgentWithInput(ctx context.Context, in CreateAgentInput) (*Agent, error) {
+	var out Agent
+	return &out, c.do(ctx, http.MethodPost, "/v1/agents", in, &out)
+}
+
 // GetAgent returns the agent with the given ID, including its role assignments.
 func (c *Client) GetAgent(ctx context.Context, id string) (*AgentWithRoles, error) {
 	var out AgentWithRoles
@@ -67,7 +85,8 @@ func (c *Client) GetAgentProvisioning(ctx context.Context, id string) (*Provisio
 }
 
 // UpdateAgent updates the name, team, model, and runtime of the agent with
-// the given ID.
+// the given ID. The agent's lead is left unchanged; use UpdateAgentWithInput
+// to set or clear it.
 func (c *Client) UpdateAgent(ctx context.Context, id, name, teamID, model, runtime string) (*Agent, error) {
 	body := map[string]string{
 		"name":    name,
@@ -77,6 +96,23 @@ func (c *Client) UpdateAgent(ctx context.Context, id, name, teamID, model, runti
 	}
 	var out Agent
 	return &out, c.do(ctx, http.MethodPut, "/v1/agents/"+id, body, &out)
+}
+
+// UpdateAgentInput is the struct form of UpdateAgent's arguments. LeadID is
+// tri-state: nil leaves the agent's lead unchanged, a pointer to "" clears it,
+// and a pointer to a non-empty ID sets it.
+type UpdateAgentInput struct {
+	Name    string  `json:"name"`
+	TeamID  string  `json:"team_id"`
+	Model   string  `json:"model"`
+	Runtime string  `json:"runtime"`
+	LeadID  *string `json:"lead_id,omitempty"`
+}
+
+// UpdateAgentWithInput updates the agent with the given ID from in.
+func (c *Client) UpdateAgentWithInput(ctx context.Context, id string, in UpdateAgentInput) (*Agent, error) {
+	var out Agent
+	return &out, c.do(ctx, http.MethodPut, "/v1/agents/"+url.PathEscape(id), in, &out)
 }
 
 // DeleteAgent deletes the agent with the given ID. Returns ErrConflict if the
@@ -134,6 +170,32 @@ func (c *Client) ListAgentsByAssignment(ctx context.Context, teamID, assigned, w
 	}
 	if project != "" {
 		params.Set("project", project)
+	}
+	var out []Agent
+	return out, c.doWithQuery(ctx, http.MethodGet, "/v1/agents", params, &out)
+}
+
+// ListAgentsFilter narrows ListAgentsWithFilter. Empty fields mean no filter;
+// Assigned takes "", "true", or "false".
+type ListAgentsFilter struct {
+	TeamID     string
+	Assigned   string
+	WorkflowID string
+	Role       string
+	Project    string
+	LeadID     string // direct reports of this agent
+}
+
+// ListAgentsWithFilter lists agents matching f.
+func (c *Client) ListAgentsWithFilter(ctx context.Context, f ListAgentsFilter) ([]Agent, error) {
+	params := url.Values{}
+	for k, v := range map[string]string{
+		"team_id": f.TeamID, "assigned": f.Assigned, "workflow_id": f.WorkflowID,
+		"role": f.Role, "project": f.Project, "lead_id": f.LeadID,
+	} {
+		if v != "" {
+			params.Set(k, v)
+		}
 	}
 	var out []Agent
 	return out, c.doWithQuery(ctx, http.MethodGet, "/v1/agents", params, &out)

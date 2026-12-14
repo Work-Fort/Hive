@@ -24,6 +24,7 @@ var KnownCapabilities = map[string]struct{}{
 	"memory:write": {},
 	"task:read":    {},
 	"task:write":   {},
+	"agent:read":   {},
 	"agent:manage": {},
 	"team:manage":  {},
 	// Policy administration (Decision 0047).

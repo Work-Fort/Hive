@@ -57,6 +57,11 @@ type Agent struct {
 	Model   string // e.g. "claude-sonnet-4-6", "claude-opus-4-7"
 	Runtime string // e.g. "claude-cli", "go-adk"
 
+	// LeadID is the optional "reports to" agent ID (org hierarchy). Empty
+	// when the agent has no lead. Cross-team leads are allowed; cycles are
+	// rejected by the store with ErrCycleDetected.
+	LeadID string
+
 	// Current assignment — all-or-nothing. When the agent is free, all four
 	// are zero values. When claimed by a workflow, all four are set.
 	// See docs/2026-04-18-agent-assignment-schema.md for the invariant.
@@ -151,6 +156,8 @@ type AgentIdentity struct {
 	Runtime string `json:"runtime,omitempty"`
 	// Provider is inferred from Model (see InferProvider); empty when unknown.
 	Provider string `json:"provider,omitempty"`
+	// LeadID is the agent this agent reports to (org hierarchy), if any.
+	LeadID string `json:"lead_id,omitempty"`
 }
 
 // ProvisioningRoleGroup is a single role assignment with its full
@@ -176,6 +183,7 @@ type AgentAssignmentFilter struct {
 	Role       string // empty = no filter
 	Project    string // empty = no filter
 	TeamID     string // empty = no filter (matches existing ListAgents)
+	LeadID     string // empty = no filter; direct reports of this agent
 }
 
 // APIKey is a SHA-256-hashed scoped credential (`hvk_...`) bound to a

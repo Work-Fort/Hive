@@ -43,8 +43,8 @@ func newAgentsCmd() *cobra.Command {
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), a)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s\n",
-				a.ID, a.Name, a.TeamID, a.Model, a.Runtime)
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s%s\n",
+				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID))
 			return nil
 		},
 	}
@@ -66,7 +66,7 @@ func newAgentsCmd() *cobra.Command {
 		},
 	}
 
-	var listTeamID string
+	var listTeamID, listLeadID string
 	listCmd := &cobra.Command{
 		Use:   "list",
 		Short: "List agents",
@@ -76,7 +76,7 @@ func newAgentsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			agents, err := c.ListAgents(cmd.Context(), listTeamID)
+			agents, err := c.ListAgentsWithFilter(cmd.Context(), client.ListAgentsFilter{TeamID: listTeamID, LeadID: listLeadID})
 			if err != nil {
 				return err
 			}
@@ -84,13 +84,14 @@ func newAgentsCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), agents)
 			}
 			for _, a := range agents {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s\n",
-					a.ID, a.Name, a.TeamID, a.Model, a.Runtime)
+				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s%s\n",
+					a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID))
 			}
 			return nil
 		},
 	}
 	listCmd.Flags().StringVar(&listTeamID, "team", "", "Filter by team ID")
+	listCmd.Flags().StringVar(&listLeadID, "lead", "", "Filter to direct reports of this agent ID")
 
 	getCmd := &cobra.Command{
 		Use:   "get <id>",
@@ -108,13 +109,13 @@ func newAgentsCmd() *cobra.Command {
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), a)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s\troles=%d\n",
-				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, len(a.Roles))
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s%s\troles=%d\n",
+				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID), len(a.Roles))
 			return nil
 		},
 	}
 
-	var createID, createName, createTeamID, createModel, createRuntime string
+	var createID, createName, createTeamID, createModel, createRuntime, createLeadID string
 	createCmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create an agent",
@@ -127,14 +128,17 @@ func newAgentsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			a, err := c.CreateAgent(cmd.Context(), createID, createName, createTeamID, createModel, createRuntime)
+			a, err := c.CreateAgentWithInput(cmd.Context(), client.CreateAgentInput{
+				ID: createID, Name: createName, TeamID: createTeamID,
+				Model: createModel, Runtime: createRuntime, LeadID: createLeadID,
+			})
 			if err != nil {
 				return err
 			}
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), a)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\n", a.ID, a.Name, a.TeamID)
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s%s\n", a.ID, a.Name, a.TeamID, leadSuffix(a.LeadID))
 			return nil
 		},
 	}
@@ -143,8 +147,9 @@ func newAgentsCmd() *cobra.Command {
 	createCmd.Flags().StringVar(&createTeamID, "team", "", "Team ID (required)")
 	createCmd.Flags().StringVar(&createModel, "model", "", "LLM model identifier")
 	createCmd.Flags().StringVar(&createRuntime, "runtime", "", "Runtime variant")
+	createCmd.Flags().StringVar(&createLeadID, "lead", "", "Agent ID this agent reports to")
 
-	var updateName, updateTeamID, updateModel, updateRuntime string
+	var updateName, updateTeamID, updateModel, updateRuntime, updateLeadID string
 	updateCmd := &cobra.Command{
 		Use:   "update <id>",
 		Short: "Update an agent",
@@ -174,15 +179,22 @@ func newAgentsCmd() *cobra.Command {
 			if cmd.Flags().Changed("runtime") {
 				runtime = updateRuntime
 			}
-			a, err := c.UpdateAgent(cmd.Context(), args[0], name, teamID, model, runtime)
+			in := client.UpdateAgentInput{Name: name, TeamID: teamID, Model: model, Runtime: runtime}
+			if cmd.Flags().Changed("lead") {
+				// Only send lead_id when --lead was given: omitted leaves the
+				// lead unchanged, --lead "" clears it.
+				lead := updateLeadID
+				in.LeadID = &lead
+			}
+			a, err := c.UpdateAgentWithInput(cmd.Context(), args[0], in)
 			if err != nil {
 				return err
 			}
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), a)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s\n",
-				a.ID, a.Name, a.TeamID, a.Model, a.Runtime)
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s%s\n",
+				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID))
 			return nil
 		},
 	}
@@ -190,6 +202,7 @@ func newAgentsCmd() *cobra.Command {
 	updateCmd.Flags().StringVar(&updateTeamID, "team", "", "New team ID")
 	updateCmd.Flags().StringVar(&updateModel, "model", "", "New LLM model identifier")
 	updateCmd.Flags().StringVar(&updateRuntime, "runtime", "", "New runtime variant")
+	updateCmd.Flags().StringVar(&updateLeadID, "lead", "", "Agent ID this agent reports to (empty string clears)")
 
 	deleteCmd := &cobra.Command{
 		Use:   "delete <id>",
@@ -242,6 +255,14 @@ func newAgentsCmd() *cobra.Command {
 
 	cmd.AddCommand(meCmd, provCmd, listCmd, getCmd, createCmd, updateCmd, deleteCmd, setRolesCmd)
 	return cmd
+}
+
+// leadSuffix renders "\tlead=<id>" for tabular output, or "" when no lead.
+func leadSuffix(leadID string) string {
+	if leadID == "" {
+		return ""
+	}
+	return "\tlead=" + leadID
 }
 
 func parseRoleAssignments(specs []string) ([]client.RoleAssignment, error) {

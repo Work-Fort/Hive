@@ -29,6 +29,23 @@ hive agents get agent-eng-worker --json
 hive get-provisioning --agent agent-eng-worker --json
 ```
 
+### Org hierarchy (`lead_id`)
+
+An agent may report to one lead agent (any team). Cycles and self-reference
+are rejected (422); an unknown lead is 404. Deleting a lead clears `lead_id`
+on its direct reports.
+
+```bash
+hive agents create --id agent-eng-worker --name agent-eng-worker --team <team-id> --lead eng-lead
+hive agents update agent-eng-worker --lead other-lead   # omit --lead to keep, --lead "" to clear
+hive agents list --lead eng-lead                        # direct reports
+```
+
+Read-only consumers (e.g. Sharkfin) need only `agent:read` to list and look up
+agents; every mutation stays `agent:manage`. Deploy a Hive build that knows
+`agent:read` before granting it in policy, since unknown capabilities are
+rejected.
+
 ### Base prompt profiles
 
 `base_prompts` are global guardrails prepended to the provisioning of every
