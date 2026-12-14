@@ -25,6 +25,13 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Reject unauthorized breaking-change commits
+        env:
+          ALLOW_MAJOR_BUMP: ${{ vars.ALLOW_MAJOR_BUMP }}
+        run: |
+          last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)
+          .github/scripts/check-breaking-changes.sh "${last:+${last}..}HEAD"
+
       - name: Bump version and create tag
         id: tag_version
         uses: mathieudutour/github-tag-action@v7

@@ -7,6 +7,21 @@ on:
   pull_request:
 
 jobs:
+  breaking-change-guard:
+    name: breaking-change guard
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Reject unauthorized breaking-change commits
+        env:
+          ALLOW_MAJOR_BUMP: ${{ vars.ALLOW_MAJOR_BUMP }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: .github/scripts/check-breaking-changes.sh "${BASE_SHA}..${HEAD_SHA}"
+
   ci:
     runs-on: ubuntu-latest
     steps:
