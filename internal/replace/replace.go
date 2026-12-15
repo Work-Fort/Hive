@@ -7,6 +7,9 @@
 // Every step is persisted before it acts, and every step reads the real VM
 // state first. A crashed or restarted Hive therefore continues where it was,
 // and an agent is never left stopped while Nexus can be reached.
+//
+// It also switches agents off and on (see SetSwitch), with the same lock and
+// the same care for a restarted Hive.
 package replace
 
 import (
@@ -15,6 +18,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/log"
@@ -25,9 +29,11 @@ import (
 
 var (
 	// ErrDisabled is returned when Hive has no Nexus connection.
-	ErrDisabled = errors.New("agent replacement is disabled: no Nexus URL is configured")
+	ErrDisabled = errors.New("Hive cannot replace or switch agents: no Nexus URL is configured")
 	// ErrNoVM is returned for agents without a registered VM.
 	ErrNoVM = errors.New("the agent has no nexus_vm_id; an operator must register its VM first")
+	// ErrSwitchedOff is returned for agents that are switched off.
+	ErrSwitchedOff = errors.New("the agent is switched off; it gets its current profile and image when it is switched on")
 
 	errKeepsRunning = errors.New("nexus accepted the stop, but the VM kept running")
 )
@@ -69,6 +75,7 @@ type VMs interface {
 // Store is the persistence used by the Service.
 type Store interface {
 	domain.ReplacementStore
+	domain.SwitchStore
 	GetAgent(ctx context.Context, id string) (*domain.Agent, error)
 }
 
@@ -113,15 +120,23 @@ type Config struct {
 	Timing Timing
 }
 
-// Service queues replacements and works them off one at a time.
+// Service queues replacements and works them off one at a time. Switches run
+// beside them, each agent on its own.
 type Service struct {
 	Config
 	kick chan struct{}
+
+	switchKick chan struct{}
+	mu         sync.Mutex
+	switching  map[string]chan struct{} // wakes the worker of each agent
 }
 
 // New creates a Service.
 func New(cfg Config) *Service {
-	return &Service{Config: cfg, kick: make(chan struct{}, 1)}
+	return &Service{
+		Config: cfg, kick: make(chan struct{}, 1),
+		switchKick: make(chan struct{}, 1), switching: map[string]chan struct{}{},
+	}
 }
 
 // Request queues a replacement of agent. A pending one is reused.
@@ -131,6 +146,9 @@ func (s *Service) Request(ctx context.Context, agent *domain.Agent, actor, sourc
 	}
 	if agent.NexusVMID == "" {
 		return nil, ErrNoVM
+	}
+	if !agent.Switch.Enabled {
+		return nil, ErrSwitchedOff
 	}
 	prof, err := s.Resolve(ctx, agent)
 	if err != nil {
@@ -144,10 +162,7 @@ func (s *Service) Request(ctx context.Context, agent *domain.Agent, actor, sourc
 		return nil, err
 	}
 	audit("agent.replacement.request", r, "requested_by", actor)
-	select {
-	case s.kick <- struct{}{}:
-	default:
-	}
+	wake(s.kick)
 	return r, nil
 }
 
@@ -160,9 +175,20 @@ func targetRevision(p *domain.ResolvedProfile) int64 {
 	return p.ProfileRevision
 }
 
-// Run works off replacements until ctx ends, starting with one that a
-// previous Hive process left unfinished.
+// wake signals a worker, unless it has a signal waiting already.
+func wake(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+// Run works off replacements and switches until ctx ends, starting with those
+// that a previous Hive process left unfinished.
 func (s *Service) Run(ctx context.Context) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	wg.Go(func() { s.runSwitches(ctx) })
 	t := time.NewTicker(s.Timing.Interval)
 	defer t.Stop()
 	for {
@@ -245,6 +271,10 @@ func (s *Service) preflight(ctx context.Context, r *domain.AgentReplacement) (bo
 	agent, err := s.Store.GetAgent(ctx, r.AgentID)
 	if err != nil {
 		return false, err
+	}
+	// Starting it would undo the switch, which waits for this lock.
+	if !agent.Switch.Enabled {
+		return true, s.finish(ctx, r, domain.ReplacementFailed, "Not started: "+ErrSwitchedOff.Error()+".")
 	}
 	prof, err := s.Resolve(ctx, agent)
 	if err != nil {
@@ -361,6 +391,11 @@ func (s *Service) drain(ctx context.Context, r *domain.AgentReplacement) error {
 		if err := s.lock(ctx, r); err != nil {
 			return s.lostLock(ctx, r, err)
 		}
+		if off, err := s.switchedOff(ctx, r); err != nil {
+			return err
+		} else if off {
+			return s.abort(ctx, r, "The agent was switched off.")
+		}
 		expired := time.Now().After(deadline)
 		var lastErr error
 		// Requesting a drain again is harmless: Hive may have stopped before
@@ -393,10 +428,25 @@ func (s *Service) drain(ctx context.Context, r *domain.AgentReplacement) error {
 		if !requested {
 			wait = s.Timing.Retry
 		}
-		if err := sleep(ctx, min(wait, max(time.Until(deadline), 0)+time.Millisecond)); err != nil {
-			return err
+		next := time.Now().Add(min(wait, max(time.Until(deadline), 0)+time.Millisecond))
+		for off := false; !off && time.Now().Before(next); {
+			if err := sleep(ctx, min(s.Timing.Retry, time.Until(next))); err != nil {
+				return err
+			}
+			// Whoever switched the agent off should not wait for the next poll.
+			if off, err = s.switchedOff(ctx, r); err != nil {
+				return err
+			}
 		}
 	}
+}
+
+func (s *Service) switchedOff(ctx context.Context, r *domain.AgentReplacement) (bool, error) {
+	agent, err := s.Store.GetAgent(ctx, r.AgentID)
+	if err != nil {
+		return false, err
+	}
+	return !agent.Switch.Enabled, nil
 }
 
 // stop stops the idle agent and records what the update will change.
@@ -858,6 +908,10 @@ func (s *Service) scrub(r *domain.AgentReplacement, msg string) string {
 	for _, v := range s.Env[r.TargetRuntime] {
 		values = append(values, v)
 	}
+	return scrubValues(msg, values)
+}
+
+func scrubValues(msg string, values []string) string {
 	// Longest first, so that no part of a longer value remains.
 	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
 	for _, v := range values {

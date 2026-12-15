@@ -141,6 +141,26 @@ hive agents replacements hive-dev                   # progress, failure reasons 
   `POST /v1/agents/<id>/replacement-lock` with `{"holder":"<run>","ttl_seconds":600}`. Repeat the call to renew,
   and `DELETE` with `?holder=<run>` when done. A 409 names the holder and `expires_at`.
 
+#### Taking agents offline
+
+```bash
+hive agents disable hive-dev         # after its current turn, however long that takes
+hive agents disable hive-dev --now   # at once, the turn is lost; also while it is still finishing
+hive agents enable hive-dev          # start it on its current profile and image, or cancel the switch-off
+hive agents get hive-dev             # progress: switch=<step> and switch_error=<reason>
+```
+
+Nothing is deleted. The commands return at once, and the same switch is in the web UI under Accounts & Models. It
+needs the same setup and rights as a replacement.
+
+- While an agent is off, profile changes are saved and used at the next start. Replace and `--apply-now` do not start
+  it, and the pool does not claim it.
+- Rollout tools and monitors must skip agents whose `Switch.enabled` is false (`hive agents list --json`). Any start
+  call in Nexus turns the VM back on.
+- "an operator must tag it do-not-reap first": Nexus would delete the stopped VM. Add the tag and try again.
+- `switch=failed`: the agent did not become ready. Fix the reason, then run `enable` again.
+- "Still waiting, because the agent does not answer": Hive never forces this stop. Use `--now` if it is stuck.
+
 #### Credential inventory
 
 `hive catalog credentials` (`agent:manage`) tracks which names can be used as

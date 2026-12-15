@@ -10,12 +10,18 @@ import (
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/infra/nexus"
 	"github.com/Work-Fort/Hive/internal/replace"
 )
 
+type replaceEnv struct {
+	*dbPolicyEnv
+	nexus *stillVM
+}
+
 // newReplaceEnv has agent-alpha with a VM, led by the configure-only
 // hive-lead. Replacements are queued, but nothing works them off.
-func newReplaceEnv(t *testing.T) *dbPolicyEnv {
+func newReplaceEnv(t *testing.T) *replaceEnv {
 	t.Helper()
 	e := newDBPolicyEnv(t, []string{"root-admin"})
 	ctx := context.Background()
@@ -34,8 +40,9 @@ func newReplaceEnv(t *testing.T) *dbPolicyEnv {
 
 	health := NewHealthService()
 	prov := NewProvisioningService(e.store, health, 10)
+	vms := &stillVM{vm: nexus.VM{ID: "vm1", State: nexus.StateRunning, Env: map[string]string{replace.AgentNameEnv: e.agentA.ID}}}
 	svc := replace.New(replace.Config{
-		Store: e.store, Resolve: prov.Profiles().Resolve, Timing: replace.DefaultTiming(),
+		Store: e.store, VMs: vms, Resolve: prov.Profiles().Resolve, Timing: replace.DefaultTiming(),
 		NewID: func() string { return NewID("rp") },
 	})
 	prov.Profiles().OnRestart(ReplaceOnRestart(e.store, svc))
@@ -43,7 +50,7 @@ func newReplaceEnv(t *testing.T) *dbPolicyEnv {
 		OIDCValidator: e.tokens, Policy: e.prov, BootstrapAdmins: []string{"root-admin"},
 		Health: health, Store: e.store, Provisioning: prov, Replacements: svc,
 	})
-	return e
+	return &replaceEnv{dbPolicyEnv: e, nexus: vms}
 }
 
 func TestREST_ReplaceAgent(t *testing.T) {

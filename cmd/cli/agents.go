@@ -46,7 +46,7 @@ func newAgentsCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), a)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s%s\n",
-				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID))
+				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+switchSuffix(a.Switch))
 			return nil
 		},
 	}
@@ -87,7 +87,7 @@ func newAgentsCmd() *cobra.Command {
 			}
 			for _, a := range agents {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s%s\n",
-					a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID))
+					a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+switchSuffix(a.Switch))
 			}
 			return nil
 		},
@@ -112,7 +112,7 @@ func newAgentsCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), a)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s%s\troles=%d\n",
-				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID), len(a.Roles))
+				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+switchSuffix(a.Switch), len(a.Roles))
 			return nil
 		},
 	}
@@ -140,7 +140,7 @@ func newAgentsCmd() *cobra.Command {
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), a)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s%s\n", a.ID, a.Name, a.TeamID, leadSuffix(a.LeadID))
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s%s\n", a.ID, a.Name, a.TeamID, leadSuffix(a.LeadID)+switchSuffix(a.Switch))
 			return nil
 		},
 	}
@@ -200,7 +200,7 @@ func newAgentsCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), a)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s%s\n",
-				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID))
+				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+switchSuffix(a.Switch))
 			return nil
 		},
 	}
@@ -307,7 +307,44 @@ func newAgentsCmd() *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(meCmd, provCmd, listCmd, getCmd, createCmd, updateCmd, deleteCmd, setRolesCmd, replaceCmd, replacementsCmd)
+	switchCmd := func(use, short, long string, do func(*cobra.Command, *client.Client, string) (*client.Agent, error)) *cobra.Command {
+		return &cobra.Command{
+			Use: use, Short: short, Long: long, Args: cobra.ExactArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				c, err := newClient(cmd, &opts)
+				if err != nil {
+					return err
+				}
+				a, err := do(cmd, c, args[0])
+				if err != nil {
+					return err
+				}
+				if jsonOut {
+					return writeJSON(cmd.OutOrStdout(), a)
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s%s\n", a.ID, a.Name, switchSuffix(a.Switch))
+				return nil
+			},
+		}
+	}
+	var disableNow bool
+	disableCmd := switchCmd("disable <id>", "Take an agent offline until it is switched on again",
+		"Stops the agent's VM after its current turn, however long that takes, and keeps it stopped.\n"+
+			"Nothing is deleted. The command returns at once; follow the progress with 'hive agents get <id>'.\n"+
+			"Repeat it with --now to stop an agent that is still finishing its turn.",
+		func(cmd *cobra.Command, c *client.Client, id string) (*client.Agent, error) {
+			return c.SwitchOffAgent(cmd.Context(), id, disableNow)
+		})
+	disableCmd.Flags().BoolVar(&disableNow, "now", false, "Stop at once; the current turn is lost")
+	enableCmd := switchCmd("enable <id>", "Bring an agent back that was switched off",
+		"Starts the agent's VM with its current profile and image, or cancels a switch-off that has not\n"+
+			"stopped it yet. Run it again to retry an agent that failed to start. The command returns at once;\n"+
+			"follow the progress with 'hive agents get <id>'.",
+		func(cmd *cobra.Command, c *client.Client, id string) (*client.Agent, error) {
+			return c.SwitchOnAgent(cmd.Context(), id)
+		})
+
+	cmd.AddCommand(disableCmd, enableCmd, meCmd, provCmd, listCmd, getCmd, createCmd, updateCmd, deleteCmd, setRolesCmd, replaceCmd, replacementsCmd)
 	return cmd
 }
 
@@ -317,6 +354,22 @@ func printReplacement(w io.Writer, r client.AgentReplacement) {
 		fmt.Fprintf(w, "\terror=%s", r.Error)
 	}
 	fmt.Fprintln(w)
+}
+
+// switchSuffix renders the agent's switch for tabular output, or "" when it is
+// simply on.
+func switchSuffix(sw *client.AgentSwitch) string {
+	if sw == nil || (sw.Step == "on" && sw.Error == "") {
+		return ""
+	}
+	out := "\tswitch=" + sw.Step
+	if sw.ChangedBy != "" {
+		out += "\tswitched_by=" + sw.ChangedBy
+	}
+	if sw.Error != "" {
+		out += "\tswitch_error=" + sw.Error
+	}
+	return out
 }
 
 // leadSuffix renders "\tlead=<id>" for tabular output, or "" when no lead.

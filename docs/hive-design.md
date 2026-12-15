@@ -98,7 +98,8 @@ agents (id, name, team_id REFERENCES teams, nexus_vm_id, created_at, updated_at)
 ```
 
 A provisioned identity. Belongs to one team. `nexus_vm_id` (optional, unique, migration 017) registers the
-Nexus VM the agent runs in; see [Agent Replacement](#agent-replacement-migration-017).
+Nexus VM the agent runs in; see [Agent Replacement](#agent-replacement-migration-017). `enabled` and `switch_*` (migration 019) are
+described in [Agent Switch](#agent-switch-migration-019).
 
 ### Agent-Role Assignments
 
@@ -434,6 +435,39 @@ stopped. A failure before the stop leaves the agent running as it was.
 | `--runtime-images` | Runtime to variant to image, as a JSON object or a map in the config file |
 | `--runtime-env` | JSON object of runtime to the VM environment variables it needs. Hive does not start if it contains `ADJUTANT_AGENT_NAME` |
 
+### Agent Switch (migration 019)
+
+Takes an agent offline for a while and brings it back, for example to move agents off an account or to retire a
+duplicate. Switching off stops the VM and deletes nothing. It needs `--nexus-url` and a registered `nexus_vm_id`.
+
+`agents.enabled` is the wanted state and `switch_step` how far Hive is with it. Every agent response carries both as
+`Switch`: `{enabled, step, now?, error?, changed_by?, changed_at?}`. **Tools that act on agents must leave an agent
+alone while `enabled` is false**; Hive does not hold its lock once it is off, and any start call in Nexus turns it
+back on.
+
+| Step | What Hive does |
+|---|---|
+| `on` | Final. With `error`: why it could not be switched off |
+| `queued` | Waits for the agent's lock, then checks the VM |
+| `draining` | `adjutant drain`, then reads the status once a minute, without a time limit. Drains again when the drain ends by itself. Skipped with `now` |
+| `stopping` | Checks again that the agent is idle, then sends an async stop with 10 s grace (1 s with `now`) and waits for `stopped`. Sends it also to a VM that is down already, so that Nexus does not restart it |
+| `off` | Final |
+| `resuming` | Switched on before it was off: cancels the drain, or waits for a stop that was sent already and then starts the VM |
+| `updating`, `starting`, `verifying` | Apply the current profile's image and environment, start the VM and wait up to 10 minutes for it, as in a replacement |
+| `failed` | Final. Wanted on, but not ready; `error` says why. Hive does not switch it off again. Switching it on again retries |
+
+- **Beside replacements**: each agent has its own worker, so a long wait delays nobody else. The worker holds and
+  renews the agent's lock as `hive:switch`. A replacement that is still draining is cancelled, a later step is
+  finished first, and a queued one ends as `failed`. `apply_immediately` queues nothing for an agent that is off, and
+  Replace answers 409: the change is applied when it is switched on.
+- **Refusals**: besides the VM identity check, Hive refuses to stop a VM that Nexus would delete afterwards
+  (`stopped_ttl_sec` above 0 without the tag `do-not-reap`). The agent then stays on.
+- **Restarts and outages**: each step is saved before it acts, can be repeated and starts from the real VM state.
+  While Nexus cannot be reached, Hive waits.
+- **Pool**: `POST /v1/agents/claim` only returns agents in step `on`.
+- **Deletion**: an agent can be deleted while it is off, but not while it is being switched.
+- **Audit**: every request and step is an `audit` log entry (`agent.switch.*`).
+
 ## REST API
 
 All endpoints under `/v1`. JSON request/response bodies. Authenticated via OIDC Bearer JWT (`--oidc-issuer`) on the main listener or via TLS 1.3 client certificates (`--mtls-addr`) on the dedicated agent/service mTLS listener. When `--policy-file` is set, the HuJSON policy file is the sole RBAC authority for both REST and MCP; otherwise, DB-backed RBAC is used as fallback for MCP tools.
@@ -535,12 +569,15 @@ change that team's prompts; moving a prompt needs access to both its old and new
 - `POST /v1/agents/:id/release` — release a claim (CAS on `workflow_id`)
 - `POST /v1/agents/:id/renew` — renew a claim's lease (CAS on `workflow_id`)
 
-### Agent Replacement
+### Agent Replacement and Switch
 
 Changes need the same rights as the agent's profile: `agent:manage`, or `agent:configure` for the agent's lead.
 
+- `PUT /v1/agents/:id/switch` — `{"enabled": false, "now"?: true}` or `{"enabled": true}`; returns the agent (202) at
+  once. `now` stops it without waiting for its turn, also when it is already waiting. 503 when Nexus is not
+  configured, 422 without a `nexus_vm_id` or when the VM must not be stopped
 - `POST /v1/agents/:id/replace` — queue a replacement (202); an already pending one is returned. 503 when Nexus is
-  not configured, 422 without a `nexus_vm_id`
+  not configured, 422 without a `nexus_vm_id`, 409 while the agent is switched off
 - `GET /v1/agents/:id/replacements` — `{available, lock?, replacements}`, newest first (`?limit=`, also `agent:read`)
 - `POST /v1/agents/:id/replacement-lock` — acquire or renew the lock: `{holder?, reason?, ttl_seconds?}` (30 to 7200,
   default 600). The stored holder is `<caller>` or `<caller>/<holder>`. 409 with `holder` and `expires_at` while
@@ -668,7 +705,7 @@ hive/
 │   │   ├── provisioning.go       # Role composition + document resolution logic
 │   │   ├── session.go            # Agent session management
 │   │   └── health.go             # Health service + checks
-│   ├── replace/                  # Agent replacement state machine
+│   ├── replace/                  # Agent replacement and switch state machines
 │   └── infra/
 │       ├── open.go               # DSN → Store router
 │       ├── nexus/                # Nexus client: fixed drain commands, stop, start, image, env

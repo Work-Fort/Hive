@@ -23,7 +23,7 @@ var nexusKeys = []string{
 }
 
 func addNexusFlags(flags *pflag.FlagSet) {
-	flags.String("nexus-url", "", "Nexus base URL; enables graceful agent replacement")
+	flags.String("nexus-url", "", "Nexus base URL; enables graceful agent replacement and switching agents off and on")
 	flags.String("nexus-client-cert", "", "Path to Hive's client certificate PEM for Nexus mTLS")
 	flags.String("nexus-client-key", "", "Path to Hive's client private key PEM for Nexus mTLS")
 	flags.String("nexus-ca-cert", "", "Path to CA bundle PEM for verifying Nexus")
@@ -89,6 +89,9 @@ func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaem
 	if url == "" {
 		if open, err := store.ListOpenReplacements(ctx); err == nil && len(open) > 0 {
 			log.Warn("agent replacements are unfinished, but no --nexus-url is configured; their VMs may be stopped", "count", len(open))
+		}
+		if ids, err := store.ListSwitchingAgents(ctx); err == nil && len(ids) > 0 {
+			log.Warn("agents are being switched on or off, but no --nexus-url is configured; their VMs may be stopped", "count", len(ids))
 		}
 		return nil, nil
 	}

@@ -66,8 +66,8 @@ type AgentStore interface {
 	GetAgentRoles(ctx context.Context, agentID string) ([]AgentRole, error)
 	LookupAgentByName(ctx context.Context, name string) (*Agent, error)
 
-	// ClaimAgent atomically picks one free agent and sets its current
-	// assignment. Returns the chosen agent, or ErrPoolExhausted when no
+	// ClaimAgent atomically picks one free agent that is switched on and sets
+	// its current assignment. Returns the chosen agent, or ErrPoolExhausted when no
 	// free agent is available.
 	ClaimAgent(ctx context.Context, role, project, workflowID string, leaseExpiresAt time.Time) (*Agent, error)
 
@@ -254,6 +254,15 @@ type ReplacementStore interface {
 	ReleaseReplacementLock(ctx context.Context, agentID, holder string, force bool) error
 }
 
+// SwitchStore persists AgentSwitch, which AgentStore returns with each agent.
+type SwitchStore interface {
+	// UpdateAgentSwitch saves sw and increments sw.Version. It returns
+	// ErrSwitchConflict when the stored version differs or the agent is gone.
+	UpdateAgentSwitch(ctx context.Context, agentID string, sw *AgentSwitch) error
+	// ListSwitchingAgents returns the IDs of agents whose step is not settled.
+	ListSwitchingAgents(ctx context.Context) ([]string, error)
+}
+
 // Store combines all storage interfaces.
 type Store interface {
 	TeamStore
@@ -268,6 +277,7 @@ type Store interface {
 	PolicyStore
 	ProfileStore
 	ReplacementStore
+	SwitchStore
 	// Ping verifies that the underlying storage is reachable.
 	Ping(ctx context.Context) error
 	io.Closer

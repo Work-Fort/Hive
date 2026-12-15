@@ -12,7 +12,9 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
-const agentCols = "id, name, team_id, model, runtime, assigned_role, current_project, current_workflow_id, lease_expires_at, created_at, updated_at, lead_id, nexus_vm_id"
+const agentBaseCols = "id, name, team_id, model, runtime, assigned_role, current_project, current_workflow_id, lease_expires_at, created_at, updated_at, lead_id, nexus_vm_id"
+
+const agentCols = agentBaseCols + ", enabled, switch_step, switch_now, switch_revision, switch_error, switch_changed_by, switch_changed_at, switch_version"
 
 func scanAgent(row interface {
 	Scan(dest ...any) error
@@ -25,6 +27,7 @@ func scanAgent(row interface {
 		&a.ID, &a.Name, &a.TeamID, &a.Model, &a.Runtime,
 		&role, &project, &workflowID, &leaseExpires,
 		&a.CreatedAt, &a.UpdatedAt, &leadID, &nexusVMID,
+		&a.Switch.Enabled, &a.Switch.Step, &a.Switch.Now, &a.Switch.TargetRevision, &a.Switch.Error, &a.Switch.ChangedBy, replacementTime{&a.Switch.ChangedAt}, &a.Switch.Version,
 	); err != nil {
 		return nil, err
 	}
@@ -73,6 +76,7 @@ func (s *Store) CreateAgent(ctx context.Context, a *domain.Agent) error {
 	if a.UpdatedAt.IsZero() {
 		a.UpdatedAt = now
 	}
+	a.Switch = domain.AgentSwitch{Enabled: true, Step: domain.SwitchOn}
 	role, project, workflowID, leaseExpires := toNullable(a)
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -91,7 +95,7 @@ func (s *Store) CreateAgent(ctx context.Context, a *domain.Agent) error {
 		return err
 	}
 	_, err = tx.ExecContext(ctx,
-		"INSERT INTO agents ("+agentCols+") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+		"INSERT INTO agents ("+agentBaseCols+") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
 		a.ID, a.Name, a.TeamID, a.Model, a.Runtime, role, project, workflowID, leaseExpires, a.CreatedAt.UTC(), a.UpdatedAt.UTC(), nullableString(a.LeadID), nullableString(a.NexusVMID))
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -275,6 +279,15 @@ func (s *Store) DeleteAgent(ctx context.Context, id string) error {
 	if count > 0 {
 		return fmt.Errorf("%w: agent is being replaced", domain.ErrHasDependencies)
 	}
+	// So would deleting it while Hive is stopping or starting the VM.
+	if err := tx.QueryRowContext(ctx, profileQ(
+		"SELECT COUNT(*) FROM agents WHERE id = ? AND switch_step NOT IN ('on', 'off', 'failed')"), id,
+	).Scan(&count); err != nil {
+		return fmt.Errorf("read agent switch: %w", err)
+	}
+	if count > 0 {
+		return fmt.Errorf("%w: agent is being switched on or off", domain.ErrHasDependencies)
+	}
 
 	// Detach direct reports explicitly (rather than relying on the FK's
 	// ON DELETE SET NULL) so updated_at is bumped consistently.
@@ -358,7 +371,7 @@ func (s *Store) LookupAgentByName(ctx context.Context, name string) (*domain.Age
 
 func (s *Store) ClaimAgent(ctx context.Context, role, project, workflowID string, leaseExpiresAt time.Time) (*domain.Agent, error) {
 	row := s.db.QueryRowContext(ctx,
-		"UPDATE agents SET assigned_role = $1, current_project = $2, current_workflow_id = $3, lease_expires_at = $4, updated_at = NOW() WHERE id = (SELECT id FROM agents WHERE current_workflow_id IS NULL ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING "+agentCols,
+		"UPDATE agents SET assigned_role = $1, current_project = $2, current_workflow_id = $3, lease_expires_at = $4, updated_at = NOW() WHERE id = (SELECT id FROM agents WHERE current_workflow_id IS NULL AND switch_step = 'on' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING "+agentCols,
 		role, project, workflowID, leaseExpiresAt.UTC())
 	agent, err := scanAgent(row)
 	if errors.Is(err, sql.ErrNoRows) {

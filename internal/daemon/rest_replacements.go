@@ -47,6 +47,14 @@ type ReplacementOutput struct {
 	Body replacementResponse
 }
 
+type SwitchAgentInput struct {
+	ID   string `path:"id" doc:"Agent ID"`
+	Body struct {
+		Enabled bool `json:"enabled" doc:"true brings the agent back, false takes it offline"`
+		Now     bool `json:"now,omitempty" doc:"With enabled false: stop at once instead of waiting for the current turn. Also speeds up a switch-off in progress"`
+	}
+}
+
 type ListReplacementsInput struct {
 	ID    string `path:"id" doc:"Agent ID"`
 	Limit int    `query:"limit" default:"20" minimum:"1" maximum:"100" doc:"Newest entries to return"`
@@ -105,6 +113,19 @@ func lockToResponse(l *domain.ReplacementLock) replacementLockResponse {
 	return replacementLockResponse(*l)
 }
 
+// replaceErr maps the errors of replace.Service.
+func replaceErr(err error) error {
+	switch {
+	case errors.Is(err, replace.ErrDisabled):
+		return huma.Error503ServiceUnavailable(err.Error())
+	case errors.Is(err, replace.ErrNoVM), errors.Is(err, replace.ErrSwitchRefused):
+		return huma.Error422UnprocessableEntity(err.Error())
+	case errors.Is(err, replace.ErrSwitchedOff):
+		return huma.Error409Conflict(err.Error())
+	}
+	return mapDomainErr(err)
+}
+
 func auditLock(ctx context.Context, action, agentID, holder string, extra ...any) {
 	log.Info("audit", append([]any{
 		"actor", callerName(ctx), "action", action, "agent_id", agentID, "holder", holder,
@@ -112,8 +133,8 @@ func auditLock(ctx context.Context, action, agentID, holder string, extra ...any
 	}, extra...)...)
 }
 
-// registerReplacementRoutes exposes agent replacements and the replacement
-// lock that Hive shares with rollout tools. Replacing and locking need the same
+// registerReplacementRoutes exposes agent replacements, the agent switch and the
+// replacement lock that Hive shares with rollout tools. Changes need the same
 // rights as changing the agent's profile with apply_immediately.
 func registerReplacementRoutes(api huma.API, store domain.Store, svc *replace.Service, authz *AuthzService) {
 	tags := []string{"Replacements"}
@@ -157,15 +178,34 @@ func registerReplacementRoutes(api huma.API, store domain.Store, svc *replace.Se
 			return nil, err
 		}
 		r, err := svc.Request(ctx, agent, callerName(ctx), domain.ReplacementSourceManual)
-		switch {
-		case errors.Is(err, replace.ErrDisabled):
-			return nil, huma.Error503ServiceUnavailable(err.Error())
-		case errors.Is(err, replace.ErrNoVM):
-			return nil, huma.Error422UnprocessableEntity(err.Error())
-		case err != nil:
-			return nil, mapDomainErr(err)
+		if err != nil {
+			return nil, replaceErr(err)
 		}
 		return &ReplacementOutput{Body: replacementToResponse(r)}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "switch-agent",
+		Method:      http.MethodPut,
+		Path:        "/v1/agents/{id}/switch",
+		Summary:     "Switch an agent on or off",
+		Description: "Off stops the agent's Nexus VM, by default after its current turn however long that takes, and keeps it stopped. Nothing is deleted. " +
+			"On applies what changed meanwhile and starts it. Returns the agent at once; follow Switch.step. Repeating a request is harmless, and retries an agent that failed to start.",
+		DefaultStatus: http.StatusAccepted,
+		Tags:          tags,
+	}, func(ctx context.Context, input *SwitchAgentInput) (*AgentOutput, error) {
+		agent, err := target(ctx, input.ID)
+		if err != nil {
+			return nil, err
+		}
+		if input.Body.Enabled && input.Body.Now {
+			return nil, huma.Error422UnprocessableEntity("now applies only to enabled=false")
+		}
+		agent, err = svc.SetSwitch(ctx, agent, input.Body.Enabled, input.Body.Now, callerName(ctx))
+		if err != nil {
+			return nil, replaceErr(err)
+		}
+		return &AgentOutput{Body: agentToResponse(agent)}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -265,7 +305,8 @@ func registerReplacementRoutes(api huma.API, store domain.Store, svc *replace.Se
 }
 
 // ReplaceOnRestart returns a ProfileService hook that replaces agents with a
-// registered VM when a profile change asks for a restart.
+// registered VM when a profile change asks for a restart. An agent that is
+// switched off gets the change when it is switched on.
 func ReplaceOnRestart(store domain.Store, svc *replace.Service) func(ctx context.Context, agentID string) error {
 	return func(ctx context.Context, agentID string) error {
 		agent, err := store.GetAgent(ctx, agentID)
@@ -273,7 +314,7 @@ func ReplaceOnRestart(store domain.Store, svc *replace.Service) func(ctx context
 			return err
 		}
 		_, err = svc.Request(ctx, agent, callerName(ctx), domain.ReplacementSourceProfile)
-		if errors.Is(err, replace.ErrNoVM) || errors.Is(err, replace.ErrDisabled) {
+		if errors.Is(err, replace.ErrNoVM) || errors.Is(err, replace.ErrDisabled) || errors.Is(err, replace.ErrSwitchedOff) {
 			return nil
 		}
 		return err

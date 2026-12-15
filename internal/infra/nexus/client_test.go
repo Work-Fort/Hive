@@ -167,3 +167,18 @@ func TestStopIsAsync(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestDeletedWhenStopped(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"id":"vm1"}`: false,
+		`{"id":"vm1","stopped_ttl_sec":0,"tags":["agent"]}`:                 false,
+		`{"id":"vm1","stopped_ttl_sec":600,"tags":["agent"]}`:               true,
+		`{"id":"vm1","stopped_ttl_sec":600,"tags":null}`:                    true,
+		`{"id":"vm1","stopped_ttl_sec":600,"tags":["agent","do-not-reap"]}`: false,
+	} {
+		c, _ := serve(t, map[string]reply{"GET /v1/vms/vm1": {200, body}})
+		if vm, err := c.GetVM(context.Background(), "vm1"); err != nil || vm.DeletedWhenStopped() != want {
+			t.Errorf("%s: %+v, %v", body, vm, err)
+		}
+	}
+}

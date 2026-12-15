@@ -54,6 +54,7 @@ type fakeVMs struct {
 	bootRev    int64 // revision reported after a start
 	brokenBoot map[string]bool
 	calls      []string
+	graces     []int            // of the accepted stops
 	fail       map[string]error // by operation
 	failTimes  map[string]int   // 0 = always
 	hook       func(op string)
@@ -148,9 +149,18 @@ func (f *fakeVMs) DrainStatus(_ context.Context, id string) (*nexus.DrainStatus,
 	return st, nil
 }
 
-func (f *fakeVMs) Stop(_ context.Context, id string, _ int) error {
+func (f *fakeVMs) Stop(_ context.Context, id string, graceSec int) error {
 	done, err := f.call("stop", id)
 	defer done()
+	if err == nil {
+		f.graces = append(f.graces, graceSec)
+		if f.vm.Draining && graceSec == 1 {
+			f.stopLeft = 0
+		}
+		if f.vm.State != "running" {
+			f.vm.ExitReason = "stopped"
+		}
+	}
 	if err == nil && f.vm.State == "running" && !f.vm.Draining && !f.keepsUp {
 		f.vm.Draining, f.stopLeft = true, f.stopPolls
 	}
