@@ -32,6 +32,10 @@ var (
 	errKeepsRunning = errors.New("nexus accepted the stop, but the VM kept running")
 )
 
+// AgentNameEnv is the VM environment variable that holds the Hive ID of the
+// agent running in the VM.
+const AgentNameEnv = "ADJUTANT_AGENT_NAME"
+
 const (
 	stateRunning = "running"
 	stateDrained = "drained"
@@ -284,8 +288,9 @@ func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *
 	if err != nil {
 		return false, err
 	}
-	if vm.Name != agent.Name && vm.Name != agent.ID {
-		return false, fmt.Errorf("VM %s is named %q, which is not this agent; an operator must update the agent's nexus_vm_id", vm.ID, vm.Name)
+	// Must come before anything that compares vm.Env, which may be omitted.
+	if err := CheckVMAgent(vm, agent.ID); err != nil {
+		return false, err
 	}
 	if vm.State != nexus.StateRunning || vm.Draining {
 		return false, fmt.Errorf("VM %s is stopped or stopping", vm.ID)
@@ -317,6 +322,21 @@ func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *
 	upToDate := *st.Ready && *st.ProfileRevision >= r.TargetRevision && (r.TargetRevision > 0 || *st.ProfileRevision == 0)
 	return r.Source == domain.ReplacementSourceProfile && upToDate &&
 		r.TargetImage == "" && len(s.changedEnv(r.TargetRuntime, vm.Env)) == 0, nil
+}
+
+// CheckVMAgent returns an error unless vm's saved environment says that the
+// agent with this Hive ID runs in it. The VM's name does not matter. The error
+// never includes an environment value.
+func CheckVMAgent(vm *nexus.VM, agentID string) error {
+	switch vm.Env[AgentNameEnv] {
+	case "":
+		// Nexus omits env unless Hive may launch or run commands in the VM.
+		return fmt.Errorf("%s of VM %s is missing or not readable; an operator must set it to the agent's ID, or give Hive vm:launch or vm:exec on the VM", AgentNameEnv, vm.ID)
+	case agentID:
+		return nil
+	default:
+		return fmt.Errorf("VM %s belongs to another agent according to its %s; an operator must correct the agent's nexus_vm_id", vm.ID, AgentNameEnv)
+	}
 }
 
 // changedEnv returns the previous values of the environment keys that differ

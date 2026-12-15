@@ -232,6 +232,7 @@ type env struct {
 // newEnv must run in a synctest bubble: its fake clock only moves while all
 // goroutines wait, so the tests use the production timing and do not depend on
 // the machine's speed. It has an agent on the ACP image whose profile now wants the OpenAI one.
+// The VM's name differs from the agent's, which must not matter.
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	store, err := sqlite.Open(filepath.Join(t.TempDir(), "hive.db"))
@@ -244,14 +245,14 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e := &env{t: t, store: store, logs: &bytes.Buffer{}}
-	e.agent = &domain.Agent{ID: "dev", Name: "dev", TeamID: "tm", NexusVMID: "vm1"}
+	e.agent = &domain.Agent{ID: "dev", Name: "Dev Agent", TeamID: "tm", NexusVMID: "vm1"}
 	if err := store.CreateAgent(ctx, e.agent); err != nil {
 		t.Fatal(err)
 	}
 	e.prof = &domain.ResolvedProfile{Runtime: "adjutant-openai", ProfileRevision: 5}
 	e.vms = &fakeVMs{
-		vm: nexus.VM{ID: "vm1", NodeID: "node-1", Name: "dev", State: "running", Image: acpImage,
-			Env: map[string]string{"TOKEN": oldSecret, "KEEP": "unrelated-secret"}},
+		vm: nexus.VM{ID: "vm1", NodeID: "node-1", Name: "allot", State: "running", Image: acpImage,
+			Env: map[string]string{AgentNameEnv: "dev", "TOKEN": oldSecret, "KEEP": "unrelated-secret"}},
 		container: true, drain: "running", ready: true, rev: 4, bootRev: 5, polls: 2, stopPolls: 2,
 		images: []string{acpImage, openaiImage, openaiAllotImage}, fail: map[string]error{}, failTimes: map[string]int{}, brokenBoot: map[string]bool{},
 	}
@@ -402,8 +403,16 @@ func TestReplace_PreflightLeavesAgentAlone(t *testing.T) {
 		setup func(e *env)
 		want  string
 	}{
-		"gone":          {func(e *env) { e.vms.gone = true }, "must update the agent's nexus_vm_id"},
-		"renamed":       {func(e *env) { e.vms.vm.Name = "other" }, "not this agent"},
+		"gone": {func(e *env) { e.vms.gone = true }, "must update the agent's nexus_vm_id"},
+		"other agent": {func(e *env) {
+			e.vms.vm.Name = "dev"
+			e.vms.vm.Env[AgentNameEnv] = "other"
+		}, "belongs to another agent"},
+		"display name":  {func(e *env) { e.vms.vm.Env[AgentNameEnv] = e.agent.Name }, "belongs to another agent"},
+		"other case":    {func(e *env) { e.vms.vm.Env[AgentNameEnv] = "Dev" }, "belongs to another agent"},
+		"no agent name": {func(e *env) { delete(e.vms.vm.Env, AgentNameEnv) }, "missing or not readable"},
+		"empty name":    {func(e *env) { e.vms.vm.Env[AgentNameEnv] = "" }, "missing or not readable"},
+		"env omitted":   {func(e *env) { e.vms.vm.Env = nil }, "missing or not readable"},
 		"vm draining":   {func(e *env) { e.vms.vm.Draining, e.vms.stopLeft = true, 10 }, "stopped or stopping"},
 		"agent drained": {func(e *env) { e.vms.drain = "drained" }, "already drained"},
 		"old adjutant":  {func(e *env) { e.vms.old = true }, "older Adjutant"},

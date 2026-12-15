@@ -53,6 +53,12 @@ func TestRuntimeConfig(t *testing.T) {
 			t.Errorf("%s: err = %v", v, err)
 		}
 	}
+	for _, k := range []string{"ADJUTANT_AGENT_NAME", "adjutant_Agent_name"} {
+		set("runtime-env", `{"adjutant-acp":{"OK":"v","`+k+`":"hunter22"}}`)
+		if _, err := runtimeEnv(); err == nil || !strings.Contains(err.Error(), "ADJUTANT_AGENT_NAME must not be set") || strings.Contains(err.Error(), "hunter22") {
+			t.Errorf("%s: err = %v", k, err)
+		}
+	}
 	viper.Reset()
 	if m, err := runtimeImages(); err != nil || len(m) != 0 {
 		t.Errorf("unset = %v, %v", m, err)
