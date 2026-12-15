@@ -2,11 +2,18 @@ import { For, Show, createMemo, createSignal } from 'solid-js';
 import { toast } from '@voidable/ui';
 import {
   AgentCategory,
+  AgentFilters,
   AgentRow,
   CATEGORY_LABEL,
+  NO_FILTERS,
   ProfileState,
   fieldSource,
+  filterChoices,
+  filterRows,
+  hasFilters,
   profileState,
+  rowCredential,
+  rowProvider,
 } from './model';
 import { EditorTarget, ProfileEditor } from './ProfileEditor';
 import { ConfirmDialog } from './shared';
@@ -29,23 +36,34 @@ export function AgentsView(props: {
   const { store } = props;
   const [search, setSearch] = createSignal('');
   const [category, setCategory] = createSignal<AgentCategory | 'all'>('all');
+  const [provider, setProvider] = createSignal('');
+  const [credential, setCredential] = createSignal('');
   const [selected, setSelected] = createSignal<string[]>([]);
   const [editing, setEditing] = createSignal<EditorTarget>();
   const [resetting, setResetting] = createSignal<AgentRow>();
   let table: HTMLElementTagNameMap['void-table'] | undefined;
 
-  const visible = createMemo(() => {
-    const words = search().toLowerCase().split(/\s+/).filter(Boolean);
-    return store.state.agents.filter((r) => {
-      const eff = r.profile?.effective;
-      if (category() !== 'all' && r.category !== category()) return false;
-      if (props.accountFilter && eff?.account !== props.accountFilter) return false;
-      const text = [r.agent.ID, r.agent.Name, r.teamName, eff?.account, eff?.account_kind, eff?.model, eff?.runtime]
-        .join(' ')
-        .toLowerCase();
-      return words.every((w) => text.includes(w));
-    });
-  });
+  const choices = createMemo(() => filterChoices(store.state.agents, store.state.accounts));
+  const showCredentials = () => choices().credentials.length > 0;
+  // A reload can drop the chosen value; a filter that is no longer offered must not apply.
+  const offered = (value: string, list: string[]) => (list.includes(value) ? value : '');
+  const filters = createMemo(
+    (): AgentFilters => ({
+      search: search(),
+      category: category(),
+      account: props.accountFilter,
+      provider: offered(provider(), choices().providers),
+      credential: offered(credential(), choices().credentials),
+    }),
+  );
+  const clearFilters = () => {
+    setSearch(NO_FILTERS.search);
+    setCategory(NO_FILTERS.category);
+    setProvider(NO_FILTERS.provider);
+    setCredential(NO_FILTERS.credential);
+    props.onAccountFilter(NO_FILTERS.account);
+  };
+  const visible = createMemo(() => filterRows(store.state.agents, store.state.accounts, filters()));
   const targets = () => visible().filter((r) => r.editable && selected().includes(r.agent.ID));
 
   const closeEditor = (saved: boolean) => {
@@ -99,7 +117,37 @@ export function AgentsView(props: {
             <For each={store.state.accounts}>{(a) => <option value={a.name}>{a.name}</option>}</For>
           </select>
         </void-select>
+        <void-select
+          aria-label="Provider"
+          value={filters().provider}
+          on:void-change={(ev) => setProvider(ev.detail.value)}
+        >
+          <select>
+            <option value="">All providers</option>
+            <For each={choices().providers}>{(p) => <option value={p}>{p}</option>}</For>
+          </select>
+        </void-select>
+        <Show when={showCredentials()}>
+          <void-select
+            aria-label="Credential"
+            value={filters().credential}
+            on:void-change={(ev) => setCredential(ev.detail.value)}
+          >
+            <select>
+              <option value="">All credentials</option>
+              <For each={choices().credentials}>{(c) => <option value={c}>{c}</option>}</For>
+            </select>
+          </void-select>
+        </Show>
+        <Show when={hasFilters(filters())}>
+          <void-button variant="ghost" size="sm" on:void-click={clearFilters}>
+            Clear filters
+          </void-button>
+        </Show>
       </void-toolbar>
+      <p role="status" data-void-type="caption">
+        Showing {visible().length} of {store.state.agents.length} agents
+      </p>
       <Show
         when={visible().length > 0}
         fallback={
@@ -140,6 +188,9 @@ export function AgentsView(props: {
                 </th>
                 <th data-stack="title">Agent</th>
                 <th>Account</th>
+                <Show when={showCredentials()}>
+                  <th>Credential name</th>
+                </Show>
                 <th>Model</th>
                 <th>Runtime</th>
                 <th>Source</th>
@@ -152,6 +203,8 @@ export function AgentsView(props: {
                 {(row) => (
                   <Row
                     row={row}
+                    showCredential={showCredentials()}
+                    credential={rowCredential(row, store.state.accounts)}
                     onEdit={() => setEditing({ type: 'agent', row })}
                     onReset={() => setResetting(row)}
                   />
@@ -184,7 +237,13 @@ export function AgentsView(props: {
   );
 }
 
-function Row(props: { row: AgentRow; onEdit: () => void; onReset: () => void }) {
+function Row(props: {
+  row: AgentRow;
+  showCredential: boolean;
+  credential: string | undefined;
+  onEdit: () => void;
+  onReset: () => void;
+}) {
   const agent = () => props.row.agent;
   const eff = () => props.row.profile?.effective;
   const state = () => STATE_VIEW[profileState(props.row.profile)];
@@ -207,10 +266,13 @@ function Row(props: { row: AgentRow; onEdit: () => void; onReset: () => void }) 
       <td>
         {eff()?.account ?? '-'}
         <div data-void-type="caption">
-          {eff()?.account_kind}
+          {[eff()?.account_kind, rowProvider(props.row)].filter(Boolean).join(' · ')}
           {fromTeam('account') ? ' (team default)' : ''}
         </div>
       </td>
+      <Show when={props.showCredential}>
+        <td>{props.credential ?? '-'}</td>
+      </Show>
       <td>
         <span data-void-type="code">{eff()?.model ?? agent().Model ?? '-'}</span>
         <div data-void-type="caption">

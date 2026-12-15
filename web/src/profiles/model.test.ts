@@ -1,14 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent, AgentProfile, Credential, ModelPreset, ProviderAccount, ProviderAccountInput, Settings } from '../api';
 import {
+  AgentFilters,
+  AgentRow,
   CUSTOM_MODEL,
+  NO_FILTERS,
   NO_MODEL,
   bulkInput,
   categorize,
   compactionTrigger,
   credentialChoices,
+  filterChoices,
+  filterRows,
   formToInput,
   formToSettings,
+  hasFilters,
   isACP,
   mapLimit,
   matchPattern,
@@ -16,6 +22,8 @@ import {
   mergeSettings,
   modelChoices,
   profileState,
+  rowCredential,
+  rowProvider,
   settingsToForm,
   specToForm,
   validateAccount,
@@ -73,6 +81,92 @@ describe('agents', () => {
     });
     expect(out).toEqual([2, 4, 6, 8, 10]);
     expect(peak).toBe(2);
+  });
+});
+
+describe('agent filters', () => {
+  const row = (id: string, acct: ProviderAccount, model: string, teamName = 'Core'): AgentRow => ({
+    agent: agent(id),
+    teamName,
+    category: categorize(agent(id), new Set()),
+    editable: true,
+    profile: {
+      agent_id: id,
+      team_id: 't',
+      effective: {
+        account: acct.name, account_kind: acct.kind, runtime: acct.runtime, harness: acct.harness,
+        provider: acct.provider, model, settings: {}, profile_revision: 1, restart_requested_revision: 0,
+      },
+    },
+  });
+  const work = { ...claude, credential_ref: 'shared-key' };
+  const api = { ...account('claude-api', 'anthropic-api', 'anthropic'), credential_ref: 'api-key' };
+  const gateway = { ...local, credential_ref: 'shared-key' };
+  const idle = { ...account('gemini', 'google-api', 'google'), credential_ref: 'unused-key' };
+  const keyless = account('agy', 'agy-acp', 'google', 'adjutant-acp');
+  const accounts = [work, api, gateway, idle, keyless];
+  const redacted = accounts.map(({ credential_ref: _, ...a }: ProviderAccount) => a);
+  const rows: AgentRow[] = [
+    row('hive-lead', work, 'opus'),
+    row('hive-dev', api, 'opus'),
+    row('flow-dev', gateway, 'kimi', 'Flow'),
+    row('agy-dev', keyless, 'gemini-pro'),
+    { agent: agent('bare'), teamName: 'Core', category: 'other', editable: false },
+  ];
+  const ids = (f: Partial<AgentFilters>, accts = accounts) =>
+    filterRows(rows, accts, { ...NO_FILTERS, ...f }).map((r) => r.agent.ID);
+
+  it('filters by provider', () => {
+    expect(ids({})).toHaveLength(rows.length);
+    expect(ids({ provider: 'anthropic' })).toEqual(['hive-lead', 'hive-dev']);
+    expect(ids({ provider: 'google' })).toEqual(['agy-dev']);
+  });
+
+  it('falls back to the account kind for the provider', () => {
+    expect(rowProvider(row('x', { ...claude, provider: '' }, 'm'))).toBe('anthropic');
+    expect(rowProvider(row('x', account('a', 'custom', ''), 'm'))).toBeUndefined();
+    expect(rowProvider(rows[4])).toBeUndefined();
+  });
+
+  it('filters by credential across the accounts that share it', () => {
+    expect(ids({ credential: 'shared-key' })).toEqual(['hive-lead', 'flow-dev']);
+    expect(ids({ credential: 'api-key' })).toEqual(['hive-dev']);
+    expect(ids({ credential: 'unused-key' })).toEqual([]);
+  });
+
+  it('combines filters', () => {
+    expect(ids({ credential: 'shared-key', provider: 'anthropic' })).toEqual(['hive-lead']);
+    expect(ids({ credential: 'shared-key', category: 'project' })).toEqual(['flow-dev']);
+    expect(ids({ credential: 'shared-key', account: 'local', search: 'flow kimi' })).toEqual(['flow-dev']);
+    expect(ids({ provider: 'anthropic', search: 'kimi' })).toEqual([]);
+    expect(ids({ search: 'api-key' })).toEqual(['hive-dev']);
+  });
+
+  it('knows when a filter is set', () => {
+    expect(hasFilters(NO_FILTERS)).toBe(false);
+    expect(hasFilters({ ...NO_FILTERS, search: ' ' })).toBe(false);
+    for (const f of [{ search: 'a' }, { category: 'lead' }, { account: 'a' }, { provider: 'a' }, { credential: 'a' }] as const) {
+      expect(hasFilters({ ...NO_FILTERS, ...f })).toBe(true);
+    }
+  });
+
+  it('offers each provider and credential once, including unused ones', () => {
+    expect(filterChoices(rows, accounts)).toEqual({
+      providers: ['anthropic', 'google', 'openai-compatible'],
+      credentials: ['api-key', 'shared-key', 'unused-key'],
+    });
+  });
+
+  it('offers no credentials when they are redacted, and still filters by provider', () => {
+    expect(filterChoices(rows, redacted).credentials).toEqual([]);
+    expect(rows.map((r) => rowCredential(r, redacted))).toEqual(rows.map(() => undefined));
+    expect(ids({ search: 'shared-key' }, redacted)).toEqual([]);
+    expect(ids({ provider: 'anthropic' }, redacted)).toEqual(['hive-lead', 'hive-dev']);
+    // Without catalog access the account list is empty.
+    expect(filterChoices(rows, [])).toEqual({
+      providers: ['anthropic', 'google', 'openai-compatible'],
+      credentials: [],
+    });
   });
 });
 

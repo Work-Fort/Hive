@@ -85,6 +85,75 @@ export function sortRows(rows: AgentRow[]): AgentRow[] {
   );
 }
 
+/** The provider an agent runs on, from its effective profile or its account's kind. */
+export function rowProvider(row: AgentRow): string | undefined {
+  const eff = row.profile?.effective;
+  return eff?.provider || (eff && knownKind(eff.account_kind)?.provider) || undefined;
+}
+
+/**
+ * The credential name behind an agent's effective account. Undefined when the
+ * account has none, and when the server redacted it for this caller.
+ */
+export function rowCredential(row: AgentRow, accounts: ProviderAccount[]): string | undefined {
+  const eff = row.profile?.effective;
+  if (!eff) return undefined;
+  return accounts.find((a) => a.name === eff.account)?.credential_ref || eff.credential_ref || undefined;
+}
+
+/** Filters combine with AND; an empty value does not filter. */
+export interface AgentFilters {
+  /** Space-separated words that must all appear in the row. */
+  search: string;
+  category: AgentCategory | 'all';
+  account: string;
+  provider: string;
+  credential: string;
+}
+
+export const NO_FILTERS: AgentFilters = { search: '', category: 'all', account: '', provider: '', credential: '' };
+
+export const hasFilters = (f: AgentFilters): boolean =>
+  f.search.trim() !== '' || f.category !== 'all' || !!(f.account || f.provider || f.credential);
+
+export function filterRows(rows: AgentRow[], accounts: ProviderAccount[], f: AgentFilters): AgentRow[] {
+  const words = f.search.toLowerCase().split(/\s+/).filter(Boolean);
+  return rows.filter((r) => {
+    const eff = r.profile?.effective;
+    const provider = rowProvider(r);
+    const credential = rowCredential(r, accounts);
+    if (f.category !== 'all' && r.category !== f.category) return false;
+    if (f.account && eff?.account !== f.account) return false;
+    if (f.provider && provider !== f.provider) return false;
+    if (f.credential && credential !== f.credential) return false;
+    const text = [
+      r.agent.ID, r.agent.Name, r.teamName, eff?.account, eff?.account_kind, eff?.model, eff?.runtime, provider, credential,
+    ]
+      .join(' ')
+      .toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+}
+
+export interface FilterChoices {
+  providers: string[];
+  /** Empty when every credential name is redacted for this caller. */
+  credentials: string[];
+}
+
+/**
+ * Values the agent filters offer. Unused accounts count too, so that a
+ * credential no agent uses can be confirmed as such.
+ */
+export function filterChoices(rows: AgentRow[], accounts: ProviderAccount[]): FilterChoices {
+  const distinct = (values: (string | undefined)[]) =>
+    [...new Set(values.filter((v): v is string => !!v))].sort((a, b) => a.localeCompare(b));
+  return {
+    providers: distinct([...accounts.map((a) => a.provider), ...rows.map(rowProvider)]),
+    credentials: distinct([...accounts.map((a) => a.credential_ref), ...rows.map((r) => rowCredential(r, accounts))]),
+  };
+}
+
 export type ProfileState = 'own' | 'partial' | 'inherited' | 'unresolved' | 'none';
 
 /** Where the effective account and model of an agent come from. */
