@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -187,4 +188,68 @@ func TestProfiles_AuthzAndProvisioning(t *testing.T) {
 	// Referenced accounts cannot be deleted.
 	e.expect(http.StatusConflict, http.MethodDelete, "/v1/catalog/accounts/local", root, nil)
 	e.expect(http.StatusNoContent, http.MethodDelete, "/v1/catalog/accounts/claude-work", root, nil)
+}
+
+func TestCredentialInventory_REST(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	lead := &domain.Agent{ID: "hive-lead", Name: "hive-lead", TeamID: e.teamA.ID}
+	if err := e.store.CreateAgent(context.Background(), lead); err != nil {
+		t.Fatal(err)
+	}
+	e.tokens["lead-tok"] = hiveauth.Identity{Subject: lead.ID, Username: lead.ID, AuthMethod: "mtls"}
+	const root, path = "root-tok", "/v1/catalog/credentials"
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/rules", root,
+		map[string]any{"team": "*", "principals": []string{lead.ID}, "capabilities": []string{"agent:configure", "agent:read"}})
+
+	put := func(source string, refs ...string) map[string]any {
+		return map[string]any{"source": source, "refs": append([]string{}, refs...)}
+	}
+	type list struct {
+		Source      string                  `json:"source"`
+		Credentials []credentialRefResponse `json:"credentials"`
+	}
+	check := func(query string, want ...string) {
+		t.Helper()
+		got := []string{}
+		for _, c := range decodeJSON[list](t, e.expect(http.StatusOK, http.MethodGet, path+query, root, nil)).Credentials {
+			if c.LastSeenAt.IsZero() {
+				t.Errorf("%s: zero last_seen_at", c.Ref)
+			}
+			got = append(got, c.Source+"/"+c.Ref)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("GET %s = %v, want %v", query, got, want)
+		}
+	}
+
+	if raw := e.expect(http.StatusOK, http.MethodGet, path, root, nil); !strings.Contains(string(raw), `"credentials":[]`) {
+		t.Errorf("empty inventory = %s", raw)
+	}
+	out := decodeJSON[list](t, e.expect(http.StatusOK, http.MethodPut, path, root, put("secret", "openai", "gemini-api-key", "openai")))
+	if out.Source != "secret" || len(out.Credentials) != 2 || out.Credentials[0].Ref != "gemini-api-key" {
+		t.Errorf("put = %+v", out)
+	}
+	e.expect(http.StatusOK, http.MethodPut, path, root, put("auth_share", "claude-work"))
+
+	// agent:manage only: agent:configure sees neither the list nor the refs.
+	for _, tok := range []string{"lead-tok", "agent-tok"} {
+		e.expect(http.StatusForbidden, http.MethodGet, path, tok, nil)
+		e.expect(http.StatusForbidden, http.MethodPut, path, tok, put("secret"))
+	}
+
+	e.expect(http.StatusUnprocessableEntity, http.MethodGet, path+"?source=vault", root, nil)
+	e.expect(http.StatusUnprocessableEntity, http.MethodPut, path, root, put("vault", "x"))
+	e.expect(http.StatusUnprocessableEntity, http.MethodPut, path, root, put("secret", slices.Repeat([]string{"a"}, 501)...))
+	// Only an explicit empty list clears a source.
+	e.expect(http.StatusUnprocessableEntity, http.MethodPut, path, root, map[string]any{"source": "secret"})
+	e.expect(http.StatusUnprocessableEntity, http.MethodPut, path, root, map[string]any{"source": "secret", "refs": nil})
+	if raw := e.expect(http.StatusUnprocessableEntity, http.MethodPut, path, root, put("secret", "sk-ant-RAWKEY")); strings.Contains(string(raw), "RAWKEY") {
+		t.Errorf("error echoes the rejected value: %s", raw)
+	}
+	check("", "auth_share/claude-work", "secret/gemini-api-key", "secret/openai")
+
+	e.expect(http.StatusOK, http.MethodPut, path, root, put("secret", "openai"))
+	check("?source=secret", "secret/openai")
+	e.expect(http.StatusOK, http.MethodPut, path, root, put("secret"))
+	check("", "auth_share/claude-work")
 }

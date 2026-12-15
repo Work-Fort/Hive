@@ -154,6 +154,38 @@ type PutCatalogModelsInput struct {
 	}
 }
 
+type credentialRefResponse struct {
+	Source     string    `json:"source" doc:"Where runtimes resolve the ref" enum:"secret,auth_share"`
+	Ref        string    `json:"ref" doc:"Bare credential name (usable as credential_ref)"`
+	LastSeenAt time.Time `json:"last_seen_at" doc:"Last sync that reported the ref"`
+}
+
+type ListCredentialsInput struct {
+	Source string `query:"source" doc:"Only this source (default: all)" enum:"secret,auth_share"`
+}
+
+type CredentialListOutput struct {
+	Body struct {
+		Credentials []credentialRefResponse `json:"credentials" doc:"Entries ordered by source, then ref"`
+	}
+}
+
+type PutCredentialsInput struct {
+	Body struct {
+		Source string `json:"source" doc:"secret (API key files) or auth_share (ACP/OAuth directories)" enum:"secret,auth_share"`
+		// The item limit and format are checked in the domain layer, not by
+		// the schema, whose errors echo the offending values.
+		Refs []string `json:"refs" nullable:"false" doc:"Complete list of bare credential names (^[a-z0-9][a-z0-9._-]*$, at most 500), never secret values; empty clears the source"`
+	}
+}
+
+type PutCredentialsOutput struct {
+	Body struct {
+		Source      string                  `json:"source" doc:"Replaced source"`
+		Credentials []credentialRefResponse `json:"credentials" doc:"New entries of the source, ordered by ref"`
+	}
+}
+
 type effectiveProfileResponse struct {
 	Account                  string         `json:"account"`
 	AccountKind              string         `json:"account_kind"`
@@ -260,6 +292,14 @@ func accountToResponse(a *domain.ProviderAccount, reveal bool) providerAccountRe
 		r.BaseURL, r.CredentialRef = a.BaseURL, a.CredentialRef
 	}
 	return r
+}
+
+func credentialsToResponse(entries []*domain.CredentialRefEntry) []credentialRefResponse {
+	out := make([]credentialRefResponse, len(entries))
+	for i, e := range entries {
+		out[i] = credentialRefResponse{Source: e.Source, Ref: e.Ref, LastSeenAt: e.LastSeenAt}
+	}
+	return out
 }
 
 func presetToResponse(p *domain.ModelPreset) modelPresetResponse {
@@ -613,6 +653,48 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 			return nil, mapDomainErr(err)
 		}
 		return catalogModels(ctx, input.Account, added)
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "list-credentials",
+		Method:      http.MethodGet,
+		Path:        "/v1/catalog/credentials",
+		Summary:     "List available credential refs (admin)",
+		Description: "Keyless inventory of the bare names usable as an account's credential_ref. Requires agent:manage.",
+		Tags:        tags,
+	}, func(ctx context.Context, input *ListCredentialsInput) (*CredentialListOutput, error) {
+		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		entries, err := store.ListCredentialInventory(ctx, input.Source)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		out := &CredentialListOutput{}
+		out.Body.Credentials = credentialsToResponse(entries)
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "put-credentials",
+		Method:      http.MethodPut,
+		Path:        "/v1/catalog/credentials",
+		Summary:     "Replace the credential refs of a source (admin)",
+		Description: fmt.Sprintf("Atomically replaces the whole inventory of one source; other sources are untouched and an empty list clears it. "+
+			"Bare names only, at most %d: never send secret values. Requires agent:manage.", domain.MaxCredentialRefsPerSource),
+		Tags: tags,
+	}, func(ctx context.Context, input *PutCredentialsInput) (*PutCredentialsOutput, error) {
+		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		entries, err := store.ReplaceCredentialInventory(ctx, input.Body.Source, input.Body.Refs, time.Now())
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		out := &PutCredentialsOutput{}
+		out.Body.Source = input.Body.Source
+		out.Body.Credentials = credentialsToResponse(entries)
+		return out, nil
 	})
 
 	huma.Register(api, huma.Operation{

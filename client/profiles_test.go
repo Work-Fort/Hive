@@ -67,3 +67,31 @@ func TestProfilesClient(t *testing.T) {
 		t.Errorf("card: %s %v", gotPath, err)
 	}
 }
+
+func TestCredentialsClient(t *testing.T) {
+	var gotMethod, gotURI, gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		gotMethod, gotURI, gotBody = r.Method, r.URL.RequestURI(), string(b)
+		_, _ = w.Write([]byte(`{"source":"secret","credentials":[{"source":"secret","ref":"gemini-api-key","last_seen_at":"2026-12-15T05:00:00Z"}]}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "tok")
+	ctx := context.Background()
+
+	refs, err := c.ListCredentials(ctx, "")
+	if err != nil || len(refs) != 1 || refs[0].Ref != "gemini-api-key" || refs[0].LastSeenAt.IsZero() || gotURI != "/v1/catalog/credentials" {
+		t.Errorf("list = %+v, %v (%s)", refs, err, gotURI)
+	}
+	if _, err := c.ListCredentials(ctx, "secret"); err != nil || gotURI != "/v1/catalog/credentials?source=secret" {
+		t.Errorf("filtered list: %s %v", gotURI, err)
+	}
+	inv, err := c.ReplaceCredentials(ctx, "secret", nil)
+	if err != nil || inv.Source != "secret" || len(inv.Credentials) != 1 {
+		t.Errorf("replace = %+v, %v", inv, err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(gotBody), &body); err != nil || gotMethod != http.MethodPut || body["source"] != "secret" || body["refs"] == nil {
+		t.Errorf("nil refs must be sent as []: %s %s", gotMethod, gotBody)
+	}
+}

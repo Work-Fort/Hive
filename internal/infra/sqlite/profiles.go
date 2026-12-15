@@ -6,10 +6,12 @@ package sqlite
 // profiles_dialect.go.
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
@@ -303,6 +305,79 @@ func (s *Store) ListDiscoveredModels(ctx context.Context, account string) ([]*do
 		}
 		out = append(out, &m)
 	}
+	return out, rows.Err()
+}
+
+// --- credential inventory ---
+
+func (s *Store) ReplaceCredentialInventory(ctx context.Context, source string, refs []string, seenAt time.Time) ([]*domain.CredentialRefEntry, error) {
+	if err := domain.ValidateCredentialSource(source); err != nil {
+		return nil, err
+	}
+	refs, err := domain.NormalizeCredentialRefs(refs)
+	if err != nil {
+		return nil, err
+	}
+	// PostgreSQL stores microseconds; return exactly what a later list does.
+	seenAt = seenAt.UTC().Truncate(time.Microsecond)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
+
+	// Serialize writers: concurrent replacements must not merge their refs.
+	if credentialInventoryLock != "" {
+		if _, err := tx.ExecContext(ctx, credentialInventoryLock); err != nil {
+			return nil, fmt.Errorf("lock credential inventory: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, profileQ("DELETE FROM credential_inventory WHERE source = ?"), source); err != nil {
+		return nil, fmt.Errorf("clear credential inventory: %w", err)
+	}
+	out := make([]*domain.CredentialRefEntry, len(refs))
+	for i, ref := range refs {
+		if _, err := tx.ExecContext(ctx, profileQ(
+			"INSERT INTO credential_inventory (source, ref, last_seen_at) VALUES (?, ?, ?)"),
+			source, ref, profileTS(seenAt)); err != nil {
+			return nil, fmt.Errorf("insert credential ref: %w", err)
+		}
+		out[i] = &domain.CredentialRefEntry{Source: source, Ref: ref, LastSeenAt: seenAt}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit: %w", err)
+	}
+	return out, nil
+}
+
+func (s *Store) ListCredentialInventory(ctx context.Context, source string) ([]*domain.CredentialRefEntry, error) {
+	q := "SELECT source, ref, last_seen_at FROM credential_inventory"
+	var args []any
+	if source != "" {
+		if err := domain.ValidateCredentialSource(source); err != nil {
+			return nil, err
+		}
+		q += " WHERE source = ?"
+		args = append(args, source)
+	}
+	rows, err := s.db.QueryContext(ctx, profileQ(q), args...)
+	if err != nil {
+		return nil, fmt.Errorf("list credential inventory: %w", err)
+	}
+	defer rows.Close()
+	out := []*domain.CredentialRefEntry{}
+	for rows.Next() {
+		var e domain.CredentialRefEntry
+		if err := rows.Scan(&e.Source, &e.Ref, profileTime{&e.LastSeenAt}); err != nil {
+			return nil, fmt.Errorf("scan credential ref: %w", err)
+		}
+		out = append(out, &e)
+	}
+	// Sorted here, not in SQL: PostgreSQL's order depends on its collation.
+	slices.SortFunc(out, func(a, b *domain.CredentialRefEntry) int {
+		return cmp.Or(cmp.Compare(a.Source, b.Source), cmp.Compare(a.Ref, b.Ref))
+	})
 	return out, rows.Err()
 }
 

@@ -3,8 +3,11 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -49,14 +52,15 @@ func newCatalogCmd() *cobra.Command {
 	var jsonOut bool
 	cmd := &cobra.Command{
 		Use:   "catalog",
-		Short: "Manage provider accounts, curated model presets and discovered models",
+		Short: "Manage provider accounts, curated model presets, discovered models and credential refs",
 		Long: "Provider accounts are keyless: --credential-ref is the bare name of a secret the\n" +
 			"runtime resolves locally; Hive never stores raw keys. Creating or editing accounts\n" +
 			"and presets requires agent:manage.",
 		Example: "  hive catalog accounts create claude-work --kind claude-acp --credential-ref claude-work\n" +
 			"  hive catalog accounts create local --kind openai-compatible --base-url http://127.0.0.1:8000/v1\n" +
 			"  hive catalog presets create kimi --provider openai-compatible --model '*kimi*' --settings '{\"echo_reasoning_content\":true}'\n" +
-			"  hive catalog models add local moonshot/kimi-k3 deepseek-v4",
+			"  hive catalog models add local moonshot/kimi-k3 deepseek-v4\n" +
+			"  hive catalog credentials sync --source secret gemini-api-key",
 	}
 	bindClientFlags(cmd, &opts, &jsonOut)
 
@@ -256,7 +260,77 @@ func newCatalogCmd() *cobra.Command {
 		},
 	})
 
-	cmd.AddCommand(accounts, presets, models)
+	credentials := &cobra.Command{
+		Use: "credentials", Aliases: []string{"credential"},
+		Short: "List or sync the keyless inventory of credential refs (agent:manage)",
+	}
+	printCredentials := func(w io.Writer, refs []client.CredentialRef) {
+		for _, r := range refs {
+			fmt.Fprintf(w, "%s\t%s\tlast_seen_at=%s\n", r.Source, r.Ref, r.LastSeenAt.Format(time.RFC3339))
+		}
+	}
+	var listSource string
+	listCreds := &cobra.Command{
+		Use: "list", Short: "List available credential refs", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			refs, err := c.ListCredentials(cmd.Context(), listSource)
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), refs)
+			}
+			printCredentials(cmd.OutOrStdout(), refs)
+			return nil
+		},
+	}
+	listCreds.Flags().StringVar(&listSource, "source", "", "Only this source: secret or auth_share (default: all)")
+
+	var syncSource string
+	var refsStdin bool
+	syncCreds := &cobra.Command{
+		Use: "sync --source secret|auth_share [<ref>...]", Short: "Replace every credential ref of a source",
+		Long: "Replaces the whole inventory of --source with the given refs; without refs the source\n" +
+			"is cleared. Refs are bare names (the file name under /run/secrets or the directory name\n" +
+			"under /run/workfort-auth), never secret values.",
+		Example: "  hive catalog credentials sync --source secret gemini-api-key openai-api-key\n" +
+			"  ls /run/workfort-auth | hive catalog credentials sync --source auth_share --refs-stdin",
+		RunE: func(cmd *cobra.Command, refs []string) error {
+			if refsStdin {
+				if len(refs) > 0 {
+					return errors.New("pass refs as arguments or with --refs-stdin, not both")
+				}
+				data, err := io.ReadAll(cmd.InOrStdin())
+				if err != nil {
+					return fmt.Errorf("read refs from stdin: %w", err)
+				}
+				refs = strings.Fields(string(data))
+			}
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			inv, err := c.ReplaceCredentials(cmd.Context(), syncSource, refs)
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), inv)
+			}
+			printCredentials(cmd.OutOrStdout(), inv.Credentials)
+			return nil
+		},
+	}
+	syncCreds.Flags().StringVar(&syncSource, "source", "", "Source to replace: secret or auth_share")
+	syncCreds.Flags().BoolVar(&refsStdin, "refs-stdin", false, "Read whitespace-separated refs from stdin (empty input clears the source)")
+	_ = syncCreds.MarkFlagRequired("source")
+	credentials.AddCommand(listCreds, syncCreds)
+
+	cmd.AddCommand(accounts, presets, models, credentials)
 	return cmd
 }
 

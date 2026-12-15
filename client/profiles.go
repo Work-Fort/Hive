@@ -123,6 +123,20 @@ type CatalogModels struct {
 	Models  []DiscoveredModel `json:"models"`
 }
 
+// CredentialRef is the bare name of a credential available to the runtimes;
+// it never carries the secret value. Source is "secret" or "auth_share".
+type CredentialRef struct {
+	Source     string    `json:"source"`
+	Ref        string    `json:"ref"`
+	LastSeenAt time.Time `json:"last_seen_at"`
+}
+
+// CredentialInventory is the inventory of one source after a replacement.
+type CredentialInventory struct {
+	Source      string          `json:"source"`
+	Credentials []CredentialRef `json:"credentials"`
+}
+
 // ProfileSpec is a stored agent or team profile.
 type ProfileSpec struct {
 	Account   string         `json:"account,omitempty"`
@@ -230,6 +244,37 @@ func (c *Client) PutCatalogModels(ctx context.Context, account string, models []
 		Models []DiscoveredModelInput `json:"models"`
 	}{Models: models}
 	return &out, c.do(ctx, http.MethodPut, "/v1/catalog/accounts/"+url.PathEscape(account)+"/models", body, &out)
+}
+
+// --- credential inventory ---
+
+// ListCredentials lists the available credential refs (agent:manage). An
+// empty source lists every source.
+func (c *Client) ListCredentials(ctx context.Context, source string) ([]CredentialRef, error) {
+	params := url.Values{}
+	if source != "" {
+		params.Set("source", source)
+	}
+	var out struct {
+		Credentials []CredentialRef `json:"credentials"`
+	}
+	err := c.doWithQuery(ctx, http.MethodGet, "/v1/catalog/credentials", params, &out)
+	return out.Credentials, err
+}
+
+// ReplaceCredentials atomically replaces the credential refs of source
+// (agent:manage). refs are bare names, never secret values; an empty refs
+// clears the source.
+func (c *Client) ReplaceCredentials(ctx context.Context, source string, refs []string) (*CredentialInventory, error) {
+	if refs == nil {
+		refs = []string{} // the API rejects null
+	}
+	body := struct {
+		Source string   `json:"source"`
+		Refs   []string `json:"refs"`
+	}{source, refs}
+	var out CredentialInventory
+	return &out, c.do(ctx, http.MethodPut, "/v1/catalog/credentials", body, &out)
 }
 
 // --- presets ---

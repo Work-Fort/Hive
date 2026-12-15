@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -144,6 +145,26 @@ type DiscoveredModel struct {
 	ContextWindow int64 // 0 = unknown
 	DiscoveredAt  time.Time
 	LastSeenAt    time.Time
+}
+
+// Credential inventory sources: where a runtime resolves a credential_ref.
+const (
+	// CredentialSourceSecret is an API key file, /run/secrets/<ref>.
+	CredentialSourceSecret = "secret"
+	// CredentialSourceAuthShare is an ACP/OAuth directory,
+	// /run/workfort-auth/<ref>.
+	CredentialSourceAuthShare = "auth_share"
+)
+
+// MaxCredentialRefsPerSource caps the inventory of one source.
+const MaxCredentialRefsPerSource = 500
+
+// CredentialRefEntry is the bare name of a credential reported as available
+// to the runtimes. It never carries the secret value.
+type CredentialRefEntry struct {
+	Source     string
+	Ref        string
+	LastSeenAt time.Time
 }
 
 // ProfileSpec is the stored (unresolved) worker profile attached to an
@@ -358,6 +379,32 @@ func ValidateSlug(field, v string, maxLen int) error {
 		return invalid("%s %q must match ^[a-z0-9][a-z0-9._-]*$", field, v)
 	}
 	return nil
+}
+
+// ValidateCredentialSource validates a credential inventory source.
+func ValidateCredentialSource(source string) error {
+	switch source {
+	case CredentialSourceSecret, CredentialSourceAuthShare:
+		return nil
+	}
+	return invalid("source must be %q or %q", CredentialSourceSecret, CredentialSourceAuthShare)
+}
+
+// NormalizeCredentialRefs validates refs and returns them sorted and
+// deduplicated. Errors identify a bad ref by index only: a rejected value
+// may be a raw key passed by mistake and must not reach logs.
+func NormalizeCredentialRefs(refs []string) ([]string, error) {
+	if len(refs) > MaxCredentialRefsPerSource {
+		return nil, invalid("at most %d refs per source", MaxCredentialRefsPerSource)
+	}
+	for i, ref := range refs {
+		if ValidateSlug("ref", ref, 128) != nil {
+			return nil, invalid("refs[%d] must be a bare credential name of at most 128 characters matching ^[a-z0-9][a-z0-9._-]*$", i)
+		}
+	}
+	out := slices.Clone(refs)
+	slices.Sort(out)
+	return slices.Compact(out), nil
 }
 
 // ValidateBaseURL accepts any http(s) URL with a host. There is no

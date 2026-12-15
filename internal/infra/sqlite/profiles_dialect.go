@@ -44,3 +44,6 @@ func isForeignKeyViolation(err error) bool {
 }
 
 const profileForUpdate = ""
+
+// credentialInventoryLock is empty: SQLite serializes writers itself.
+const credentialInventoryLock = ""

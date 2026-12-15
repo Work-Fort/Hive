@@ -49,3 +49,6 @@ func isForeignKeyViolation(err error) bool {
 }
 
 const profileForUpdate = " FOR UPDATE"
+
+// credentialInventoryLock blocks concurrent writers, not readers.
+const credentialInventoryLock = "LOCK TABLE credential_inventory IN SHARE ROW EXCLUSIVE MODE"

@@ -83,3 +83,34 @@ func TestProfiles_CatalogProfileAndProvisioning(t *testing.T) {
 		t.Fatal("deleting a referenced account must fail")
 	}
 }
+
+func TestCatalogCredentials_CLI(t *testing.T) {
+	h := newHarness(t)
+	tok := h.SignJWT("00000000-0000-0000-0000-000000000000", "e2e-admin", "E2E Admin", []string{"admin"})
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := runHiveAs(t, h, tok, append([]string{"catalog", "credentials"}, args...)...)
+		if err != nil {
+			t.Fatalf("catalog credentials %v: %v\n%s", args, err, out)
+		}
+		return out
+	}
+
+	run("sync", "--source", "secret", "gemini-api-key", "openai")
+	run("sync", "--source", "auth_share", "claude-work")
+	if out := run("list"); !strings.Contains(out, "gemini-api-key") || !strings.Contains(out, "claude-work") {
+		t.Fatalf("list = %s", out)
+	}
+	if out := run("list", "--source", "auth_share"); strings.Contains(out, "openai") {
+		t.Fatalf("filtered list = %s", out)
+	}
+	// No refs clears the source only.
+	run("sync", "--source", "secret")
+	refs, err := h.Client.ListCredentials(ctx(), "")
+	if err != nil || len(refs) != 1 || refs[0].Ref != "claude-work" {
+		t.Fatalf("after clear = %+v, %v", refs, err)
+	}
+	if out, err := runHiveAs(t, h, tok, "catalog", "credentials", "sync", "openai"); err == nil {
+		t.Fatalf("sync without --source must fail: %s", out)
+	}
+}

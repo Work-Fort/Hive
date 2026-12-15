@@ -3,6 +3,8 @@ package domain
 
 import (
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -141,5 +143,38 @@ func TestSettingsRoundTrip(t *testing.T) {
 	}
 	if m["context_window"] != int64(200000) || m["temperature"] != 0.5 {
 		t.Errorf("round trip = %v", m)
+	}
+}
+
+func TestNormalizeCredentialRefs(t *testing.T) {
+	got, err := NormalizeCredentialRefs([]string{"b", "a.b_c-1", "b"})
+	if err != nil || strings.Join(got, ",") != "a.b_c-1,b" {
+		t.Fatalf("normalize = %v, %v", got, err)
+	}
+	if got, err := NormalizeCredentialRefs(nil); err != nil || len(got) != 0 {
+		t.Fatalf("nil refs = %v, %v", got, err)
+	}
+	for _, bad := range []string{"", "sk-ant-RAWKEY", "../x", "a/b", ".hidden", "a b", "a\n", strings.Repeat("a", 129)} {
+		_, err := NormalizeCredentialRefs([]string{"ok", bad})
+		if !errors.Is(err, ErrInvalidProfile) {
+			t.Errorf("%q: err = %v", bad, err)
+		} else if len(bad) > 5 && strings.Contains(err.Error(), bad) {
+			t.Errorf("error echoes the rejected value: %v", err)
+		}
+	}
+	full := slices.Repeat([]string{"a"}, MaxCredentialRefsPerSource)
+	if _, err := NormalizeCredentialRefs(full); err != nil {
+		t.Errorf("at cap: %v", err)
+	}
+	if _, err := NormalizeCredentialRefs(append(full, "a")); !errors.Is(err, ErrInvalidProfile) {
+		t.Errorf("over cap: err = %v", err)
+	}
+}
+
+func TestValidateCredentialSource(t *testing.T) {
+	for source, ok := range map[string]bool{"secret": true, "auth_share": true, "": false, "vault": false, "Secret": false} {
+		if err := ValidateCredentialSource(source); (err == nil) != ok || (!ok && !errors.Is(err, ErrInvalidProfile)) {
+			t.Errorf("%q: err = %v", source, err)
+		}
 	}
 }

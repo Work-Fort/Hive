@@ -66,6 +66,19 @@ hive profile card hive-dev                      # public view, no base_url/crede
 hive get-provisioning --project hive --work-item wi_123 --json
 ```
 
+#### Credential inventory
+
+`hive catalog credentials` (`agent:manage`) tracks which names can be used as
+`--credential-ref`. `sync` replaces the whole list of one source and leaves the
+other alone, so always pass every ref; with no refs it clears the source. Send
+file or directory names only, never secret values.
+
+```bash
+hive catalog credentials sync --source secret gemini-api-key openai-api-key     # /run/secrets/<ref>
+ls /run/workfort-auth | hive catalog credentials sync --source auth_share --refs-stdin
+hive catalog credentials list --source secret
+```
+
 Deploy a Hive build that knows `agent:configure` before granting it in policy.
 
 ### Base prompt profiles

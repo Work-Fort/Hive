@@ -240,6 +240,13 @@ Enforced in two places:
   the lowest-priority match applies unless a profile names a preset explicitly.
 - **Discovered models** (`PUT /v1/catalog/accounts/{account}/models`) are additive only, capped at
   200 per request and 1000 per account, and never touch accounts or presets.
+- **Credential inventory** (migration 012, `/v1/catalog/credentials`, `agent:manage` for both reads and
+  writes) lists the bare names usable as `credential_ref`, so new keys show up without hardcoding.
+  Each entry is `{source, ref, last_seen_at}`; `source` is `secret` (API keys, `/run/secrets/<ref>`) or
+  `auth_share` (ACP/OAuth directories, `/run/workfort-auth/<ref>`). `GET` takes an optional `?source=`.
+  `PUT {"source", "refs"}` atomically replaces that source only (max 500 refs, deduplicated; `[]` clears
+  it). Hive never receives secret values, and errors name a rejected ref by index, not by value.
+  The inventory is informational: accounts may reference names that are not listed.
 - **Profiles**: `/v1/agents/{id}/profile` (the `<project>-dev` agent's profile is the project's default
   worker profile) layered over the optional `/v1/teams/{id}/profile` default. Settings merge
   discovered metadata < preset < team < agent; `extra_body` merges per key and may not set

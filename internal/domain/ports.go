@@ -128,8 +128,8 @@ type BasePromptStore interface {
 }
 
 // ProfileStore persists provider accounts, curated model presets, the
-// discovered-models catalog, agent/team worker profiles and per-agent
-// profile revisions.
+// discovered-models catalog, the keyless credential inventory, agent/team
+// worker profiles and per-agent profile revisions.
 type ProfileStore interface {
 	CreateProviderAccount(ctx context.Context, a *ProviderAccount) error
 	GetProviderAccount(ctx context.Context, name string) (*ProviderAccount, error)
@@ -155,6 +155,16 @@ type ProfileStore interface {
 	// ErrInvalidProfile is returned. Returns the number of new IDs.
 	AddDiscoveredModels(ctx context.Context, account string, models []DiscoveredModel, maxTotal int) (int, error)
 	ListDiscoveredModels(ctx context.Context, account string) ([]*DiscoveredModel, error)
+
+	// ReplaceCredentialInventory atomically replaces every entry of source
+	// with refs (deduplicated; empty clears the source) and returns the new
+	// entries ordered by ref. Other sources are untouched. Unknown sources,
+	// malformed refs or more than MaxCredentialRefsPerSource refs return
+	// ErrInvalidProfile and write nothing.
+	ReplaceCredentialInventory(ctx context.Context, source string, refs []string, seenAt time.Time) ([]*CredentialRefEntry, error)
+	// ListCredentialInventory returns entries ordered by (source, ref). An
+	// empty source returns all of them.
+	ListCredentialInventory(ctx context.Context, source string) ([]*CredentialRefEntry, error)
 
 	GetAgentProfile(ctx context.Context, agentID string) (*AgentProfile, error)
 	PutAgentProfile(ctx context.Context, p *AgentProfile) error
