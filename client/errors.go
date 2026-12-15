@@ -25,6 +25,10 @@ var (
 	// ErrConflict is returned when the server responds with 409.
 	ErrConflict = errors.New("conflict")
 
+	// ErrNotModified is returned by conditional reads when the caller's ETag
+	// is still current.
+	ErrNotModified = errors.New("not modified")
+
 	// ErrUnprocessable is returned when the server responds with 422.
 	ErrUnprocessable = errors.New("unprocessable entity")
 )
@@ -70,6 +74,8 @@ func decodeAPIError(resp *http.Response) *APIError {
 
 	ae := &APIError{StatusCode: resp.StatusCode, Message: msg}
 	switch resp.StatusCode {
+	case http.StatusNotModified:
+		ae.sentinel = ErrNotModified
 	case http.StatusBadRequest:
 		ae.sentinel = ErrBadRequest
 	case http.StatusUnauthorized:

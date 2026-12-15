@@ -5,10 +5,63 @@ import "time"
 
 // Team is an organisational unit returned by the Teams endpoints.
 type Team struct {
-	ID        string    `json:"ID"`
-	Name      string    `json:"Name"`
-	CreatedAt time.Time `json:"CreatedAt"`
-	UpdatedAt time.Time `json:"UpdatedAt"`
+	ID   string `json:"ID"`
+	Name string `json:"Name"`
+	// Slug is the immutable cross-service identifier; it is never reused.
+	Slug           string    `json:"Slug"`
+	DisplayName    string    `json:"DisplayName"`
+	SharkfinHandle string    `json:"SharkfinHandle"`
+	CreatedAt      time.Time `json:"CreatedAt"`
+	UpdatedAt      time.Time `json:"UpdatedAt"`
+}
+
+// CreateTeamInput holds the fields of a new team. An empty Slug or DisplayName
+// is derived from Name.
+type CreateTeamInput struct {
+	Name           string `json:"name"`
+	Slug           string `json:"slug,omitempty"`
+	DisplayName    string `json:"display_name,omitempty"`
+	SharkfinHandle string `json:"sharkfin_handle,omitempty"`
+}
+
+// UpdateTeamInput changes the fields that are set; nil leaves a field
+// unchanged and a pointer to "" clears SharkfinHandle.
+type UpdateTeamInput struct {
+	Name           *string `json:"name,omitempty"`
+	DisplayName    *string `json:"display_name,omitempty"`
+	SharkfinHandle *string `json:"sharkfin_handle,omitempty"`
+}
+
+// DirectoryMember is an effective team member. Kind is "agent" (Principal is
+// the agent name) or "user" (Principal is the OIDC sub).
+type DirectoryMember struct {
+	Kind          string `json:"kind"`
+	Principal     string `json:"principal"`
+	Username      string `json:"username"`
+	CanHoldHandle bool   `json:"can_hold_handle"`
+}
+
+// TeamMember is a DirectoryMember as listed for one team. Explicit is false
+// when the member only comes from the agent's primary team.
+type TeamMember struct {
+	DirectoryMember
+	Explicit bool `json:"explicit"`
+}
+
+// DirectoryTeam is one team of the TeamDirectory.
+type DirectoryTeam struct {
+	ID             string            `json:"id"`
+	Slug           string            `json:"slug"`
+	DisplayName    string            `json:"display_name"`
+	SharkfinHandle *string           `json:"sharkfin_handle"`
+	Members        []DirectoryMember `json:"members"`
+}
+
+// TeamDirectory lists all live teams ordered by slug. ETag is opaque: compare
+// it for equality only.
+type TeamDirectory struct {
+	ETag  string          `json:"etag"`
+	Teams []DirectoryTeam `json:"teams"`
 }
 
 // Role is a capability definition with optional single-parent inheritance.

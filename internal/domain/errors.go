@@ -18,6 +18,9 @@ var (
 	// exceed the configured max depth.
 	ErrDepthExceeded = errors.New("role depth exceeded")
 
+	// ErrInvalidTeam is returned when a team or team member field is malformed.
+	ErrInvalidTeam = errors.New("invalid team")
+
 	// ErrCycleDetected is returned when a role parent assignment or an
 	// agent lead assignment would create a cycle in the hierarchy.
 	ErrCycleDetected = errors.New("cycle detected")

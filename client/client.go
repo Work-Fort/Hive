@@ -106,6 +106,11 @@ func NewWithMTLS(baseURL, certFile, keyFile, caCertFile string, opts ...Option) 
 // response body into out (if non-nil). Returns an *APIError for non-2xx
 // responses.
 func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
+	return c.doWithHeader(ctx, method, path, nil, body, out)
+}
+
+// doWithHeader is like do but adds extra request headers.
+func (c *Client) doWithHeader(ctx context.Context, method, path string, header http.Header, body, out any) error {
 	var bodyReader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -118,6 +123,9 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bodyReader)
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
+	}
+	for k, v := range header {
+		req.Header[k] = v
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")

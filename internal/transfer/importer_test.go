@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/sqlite"
 	"github.com/Work-Fort/Hive/internal/transfer"
 )
@@ -189,5 +190,50 @@ func TestImportValidationFailure(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "status") {
 		t.Errorf("error should mention 'status': %v", err)
+	}
+}
+
+func TestImportKeepsTeamSlugAndHandle(t *testing.T) {
+	ctx := context.Background()
+	src, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	if err := src.CreateTeam(ctx, &domain.Team{ID: "t1", Name: "Core", Slug: "legacy", DisplayName: "Core Team", SharkfinHandle: "core"}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if _, err := transfer.Export(ctx, transfer.NewDBDataSource(src), dir); err != nil {
+		t.Fatal(err)
+	}
+
+	dst, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dst.Close()
+	for _, opts := range []transfer.ImportOptions{{}, {Upsert: true}} {
+		if _, err := transfer.Import(ctx, transfer.NewDBDataSource(dst), dir, opts); err != nil {
+			t.Fatal(err)
+		}
+		got, err := dst.LookupTeamByName(ctx, "Core")
+		if err != nil || got.Slug != "legacy" || got.DisplayName != "Core Team" || got.SharkfinHandle != "core" {
+			t.Fatalf("imported team = %+v, %v", got, err)
+		}
+	}
+
+	// A slug cannot be changed by an import.
+	other, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if err := other.CreateTeam(ctx, &domain.Team{ID: "t2", Name: "Core"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = transfer.Import(ctx, transfer.NewDBDataSource(other), dir, transfer.ImportOptions{Upsert: true})
+	if err == nil || !strings.Contains(err.Error(), "immutable") {
+		t.Fatalf("slug mismatch err = %v", err)
 	}
 }

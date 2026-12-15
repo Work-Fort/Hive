@@ -16,36 +16,6 @@ type IDPathInput struct {
 	ID string `path:"id" doc:"Resource ID"`
 }
 
-// --- teams ---
-
-type CreateTeamInput struct {
-	Body struct {
-		Name string `json:"name" doc:"Team name" minLength:"1"`
-	}
-}
-
-type UpdateTeamInput struct {
-	ID   string `path:"id" doc:"Team ID"`
-	Body struct {
-		Name string `json:"name" doc:"Team name" minLength:"1"`
-	}
-}
-
-type TeamOutput struct {
-	Body teamResponse
-}
-
-type TeamListOutput struct {
-	Body []teamResponse
-}
-
-type teamResponse struct {
-	ID        string    `json:"ID" doc:"Team ID"`
-	Name      string    `json:"Name" doc:"Team name"`
-	CreatedAt time.Time `json:"CreatedAt" doc:"Creation timestamp"`
-	UpdatedAt time.Time `json:"UpdatedAt" doc:"Last update timestamp"`
-}
-
 // --- roles ---
 
 type ListRolesInput struct {

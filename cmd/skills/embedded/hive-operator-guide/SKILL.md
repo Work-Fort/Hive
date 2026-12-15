@@ -11,7 +11,8 @@ Operators and orchestrators manage team topology, role inheritance, agent pool l
 
 ```bash
 hive teams list --json
-hive teams create engineering --json
+hive teams create Engineering --slug engineering --sharkfin-handle eng --json
+hive teams update <team-id> --display-name "Engineering" --sharkfin-handle ""   # "" clears the handle
 
 hive roles create base-agent --json
 hive roles create backend-engineer --parent <base-role-id> --json
@@ -19,6 +20,33 @@ hive roles create backend-engineer --parent <base-role-id> --json
 cat standards.md | hive docs create --role <role-id> --title "Coding Standards" --content-file -
 hive docs list --role <role-id>
 ```
+
+### Team slugs, members and the directory
+
+- The slug is derived from the name unless you pass `--slug`. Choose it with care:
+  it is immutable, and a deleted team keeps its name and slug reserved forever.
+- An agent has one primary team (`--team`) and may be a member of more teams.
+  Primary-team agents are members automatically; add them explicitly only to
+  grant `--can-hold-handle`.
+- For users, `--principal` is the immutable OIDC `sub` and `--username` the exact
+  Sharkfin username. For agents, the principal is the agent name.
+
+```bash
+hive teams members add <team-id> --kind agent --principal agent-eng-worker --can-hold-handle
+hive teams members add <team-id> --kind user --principal <oidc-sub> --username alice
+hive teams members list <team-id>
+hive teams members remove <team-id> --kind agent --principal agent-eng-worker
+hive teams directory --json                      # every team with its effective members
+hive teams directory --if-none-match <etag>      # "Not modified" when unchanged
+```
+
+Reading needs `team:read` (implied by `team:manage`); changes need `team:manage`.
+Creating an agent, moving it to another team or renaming it changes membership, so
+it needs `team:manage` as well as `agent:manage`. Before upgrading, add `team:manage`
+to the rules of operators who do this. Deploy a Hive build that knows `team:read`
+before granting it. Every change is written to the daemon log as an `audit` entry.
+
+`hive export` keeps team slugs, display names and handles, but not explicit members.
 
 ## 2. Agents and Role Composition
 

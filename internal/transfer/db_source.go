@@ -25,8 +25,8 @@ func (d *dbDataSource) CreateTeam(ctx context.Context, t *domain.Team) error {
 	return d.store.CreateTeam(ctx, t)
 }
 
-func (d *dbDataSource) UpdateTeam(ctx context.Context, id, name string) error {
-	return d.store.UpdateTeam(ctx, id, name)
+func (d *dbDataSource) UpdateTeam(ctx context.Context, id string, u domain.TeamUpdate) error {
+	return d.store.UpdateTeam(ctx, id, u)
 }
 
 func (d *dbDataSource) LookupTeamByName(ctx context.Context, name string) (*domain.Team, error) {

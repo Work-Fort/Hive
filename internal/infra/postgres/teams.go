@@ -6,12 +6,91 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
+// This file is shared verbatim (modulo package clause) between the sqlite and
+// postgres stores; only the dialect hooks differ.
+
+const teamCols = "id, name, slug, display_name, sharkfin_handle, created_at, updated_at"
+
+func scanTeam(row interface{ Scan(dest ...any) error }) (*domain.Team, error) {
+	var t domain.Team
+	var handle sql.NullString
+	if err := row.Scan(&t.ID, &t.Name, &t.Slug, &t.DisplayName, &handle,
+		tsScan{&t.CreatedAt}, tsScan{&t.UpdatedAt}); err != nil {
+		return nil, err
+	}
+	t.SharkfinHandle = handle.String
+	return &t, nil
+}
+
+// lockDirectory serializes directory writers. Take it before any other lock in
+// the transaction so that writers cannot deadlock.
+func lockDirectory(ctx context.Context, tx *sql.Tx) error {
+	var rev int64
+	if err := tx.QueryRowContext(ctx,
+		"SELECT revision FROM directory_meta WHERE id = 1"+profileForUpdate).Scan(&rev); err != nil {
+		return fmt.Errorf("lock team directory: %w", err)
+	}
+	return nil
+}
+
+// bumpDirectory increments the directory revision, which also locks it.
+func bumpDirectory(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, "UPDATE directory_meta SET revision = revision + 1 WHERE id = 1"); err != nil {
+		return fmt.Errorf("bump directory revision: %w", err)
+	}
+	return nil
+}
+
+// withDirectoryTx runs fn in a transaction that bumps the directory revision.
+func (s *Store) withDirectoryTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if err := bumpDirectory(ctx, tx); err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit team directory change: %w", err)
+	}
+	return nil
+}
+
+// requireLiveTeam returns ErrNotFound when the team is missing or deleted.
+func requireLiveTeam(ctx context.Context, q policyQuerier, id string) error {
+	var one int
+	err := q.QueryRowContext(ctx,
+		policySQL("SELECT 1 FROM teams WHERE id = ? AND deleted_at IS NULL"), id).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: team %q", domain.ErrNotFound, id)
+	}
+	if err != nil {
+		return fmt.Errorf("check team: %w", err)
+	}
+	return nil
+}
+
+func teamConflict(err error, action string) error {
+	if isUniqueViolation(err) {
+		return fmt.Errorf("%w: team name, slug or sharkfin handle is taken (deleted teams keep their name and slug)", domain.ErrAlreadyExists)
+	}
+	return fmt.Errorf("%s team: %w", action, err)
+}
+
 func (s *Store) CreateTeam(ctx context.Context, t *domain.Team) error {
+	if err := t.Normalize(); err != nil {
+		return err
+	}
 	now := time.Now().UTC()
 	if t.CreatedAt.IsZero() {
 		t.CreatedAt = now
@@ -19,35 +98,39 @@ func (s *Store) CreateTeam(ctx context.Context, t *domain.Team) error {
 	if t.UpdatedAt.IsZero() {
 		t.UpdatedAt = now
 	}
-	_, err := s.db.ExecContext(ctx,
-		"INSERT INTO teams (id, name, created_at, updated_at) VALUES ($1, $2, $3, $4)",
-		t.ID, t.Name, t.CreatedAt.UTC(), t.UpdatedAt.UTC())
-	if err != nil {
-		if isUniqueViolation(err) {
-			return fmt.Errorf("%w: team %q", domain.ErrAlreadyExists, t.Name)
+	return s.withDirectoryTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx,
+			policySQL("INSERT INTO teams ("+teamCols+") VALUES (?, ?, ?, ?, ?, ?, ?)"),
+			t.ID, t.Name, t.Slug, t.DisplayName, nullableString(t.SharkfinHandle),
+			t.CreatedAt.UTC(), t.UpdatedAt.UTC()); err != nil {
+			return teamConflict(err, "insert")
 		}
-		return fmt.Errorf("insert team: %w", err)
+		return nil
+	})
+}
+
+func (s *Store) getTeamBy(ctx context.Context, col, value string) (*domain.Team, error) {
+	t, err := scanTeam(s.db.QueryRowContext(ctx,
+		policySQL("SELECT "+teamCols+" FROM teams WHERE "+col+" = ? AND deleted_at IS NULL"), value))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("%w: team with %s %q", domain.ErrNotFound, col, value)
 	}
-	return nil
+	if err != nil {
+		return nil, fmt.Errorf("get team by %s: %w", col, err)
+	}
+	return t, nil
 }
 
 func (s *Store) GetTeam(ctx context.Context, id string) (*domain.Team, error) {
-	var t domain.Team
-	err := s.db.QueryRowContext(ctx,
-		"SELECT id, name, created_at, updated_at FROM teams WHERE id = $1", id,
-	).Scan(&t.ID, &t.Name, &t.CreatedAt, &t.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("%w: team %q", domain.ErrNotFound, id)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get team: %w", err)
-	}
-	return &t, nil
+	return s.getTeamBy(ctx, "id", id)
 }
 
-func (s *Store) ListTeams(ctx context.Context) ([]*domain.Team, error) {
-	rows, err := s.db.QueryContext(ctx,
-		"SELECT id, name, created_at, updated_at FROM teams ORDER BY name")
+func (s *Store) LookupTeamByName(ctx context.Context, name string) (*domain.Team, error) {
+	return s.getTeamBy(ctx, "name", name)
+}
+
+func listTeams(ctx context.Context, q policyQuerier, orderBy string) ([]*domain.Team, error) {
+	rows, err := q.QueryContext(ctx, "SELECT "+teamCols+" FROM teams WHERE deleted_at IS NULL ORDER BY "+orderBy)
 	if err != nil {
 		return nil, fmt.Errorf("list teams: %w", err)
 	}
@@ -55,79 +138,202 @@ func (s *Store) ListTeams(ctx context.Context) ([]*domain.Team, error) {
 
 	var teams []*domain.Team
 	for rows.Next() {
-		var t domain.Team
-		if err := rows.Scan(&t.ID, &t.Name, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		t, err := scanTeam(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan team: %w", err)
 		}
-		teams = append(teams, &t)
+		teams = append(teams, t)
 	}
 	return teams, rows.Err()
 }
 
-func (s *Store) UpdateTeam(ctx context.Context, id, name string) error {
-	res, err := s.db.ExecContext(ctx,
-		"UPDATE teams SET name = $1, updated_at = NOW() WHERE id = $2",
-		name, id)
-	if err != nil {
-		if isUniqueViolation(err) {
-			return fmt.Errorf("%w: team %q", domain.ErrAlreadyExists, name)
+func (s *Store) ListTeams(ctx context.Context) ([]*domain.Team, error) {
+	return listTeams(ctx, s.db, "name")
+}
+
+func (s *Store) UpdateTeam(ctx context.Context, id string, u domain.TeamUpdate) error {
+	if err := u.Validate(); err != nil {
+		return err
+	}
+	set := []string{"updated_at = ?"}
+	args := []any{time.Now().UTC()}
+	if u.Name != nil {
+		set, args = append(set, "name = ?"), append(args, *u.Name)
+	}
+	if u.DisplayName != nil {
+		set, args = append(set, "display_name = ?"), append(args, *u.DisplayName)
+	}
+	if u.SharkfinHandle != nil {
+		set, args = append(set, "sharkfin_handle = ?"), append(args, nullableString(*u.SharkfinHandle))
+	}
+	return s.withDirectoryTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			policySQL("UPDATE teams SET "+strings.Join(set, ", ")+" WHERE id = ? AND deleted_at IS NULL"),
+			append(args, id)...)
+		if err != nil {
+			return teamConflict(err, "update")
 		}
-		return fmt.Errorf("update team: %w", err)
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return fmt.Errorf("%w: team %q", domain.ErrNotFound, id)
-	}
-	return nil
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("%w: team %q", domain.ErrNotFound, id)
+		}
+		return nil
+	})
 }
 
 func (s *Store) DeleteTeam(ctx context.Context, id string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback()
-
-	var count int
-	if err := tx.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM agents WHERE team_id = $1", id,
-	).Scan(&count); err != nil {
-		return fmt.Errorf("count agents for team: %w", err)
-	}
-	if count > 0 {
-		return fmt.Errorf("%w: team has %d agents", domain.ErrHasDependencies, count)
-	}
-
-	if err := tx.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM tasks WHERE team_id = $1", id,
-	).Scan(&count); err != nil {
-		return fmt.Errorf("count tasks for team: %w", err)
-	}
-	if count > 0 {
-		return fmt.Errorf("%w: team has %d tasks", domain.ErrHasDependencies, count)
-	}
-
-	res, err := tx.ExecContext(ctx, "DELETE FROM teams WHERE id = $1", id)
-	if err != nil {
-		return fmt.Errorf("delete team: %w", err)
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return fmt.Errorf("%w: team %q", domain.ErrNotFound, id)
-	}
-	return tx.Commit()
+	return s.withDirectoryTx(ctx, func(tx *sql.Tx) error {
+		// Lock the row so in-flight inserts that reference it finish first.
+		var locked string
+		err := tx.QueryRowContext(ctx,
+			policySQL("SELECT id FROM teams WHERE id = ? AND deleted_at IS NULL"+profileForUpdate), id).Scan(&locked)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: team %q", domain.ErrNotFound, id)
+		}
+		if err != nil {
+			return fmt.Errorf("lock team: %w", err)
+		}
+		for _, table := range []string{"agents", "tasks"} {
+			var count int
+			if err := tx.QueryRowContext(ctx,
+				policySQL("SELECT COUNT(*) FROM "+table+" WHERE team_id = ?"), id).Scan(&count); err != nil {
+				return fmt.Errorf("count %s for team: %w", table, err)
+			}
+			if count > 0 {
+				return fmt.Errorf("%w: team has %d %s", domain.ErrHasDependencies, count, table)
+			}
+		}
+		// The row stays as a tombstone, so nothing cascades by itself.
+		for _, q := range []string{
+			"DELETE FROM team_members WHERE team_id = ?",
+			"DELETE FROM team_profiles WHERE team_id = ?",
+			"DELETE FROM agent_permissions WHERE scope_team_id = ?",
+		} {
+			if _, err := tx.ExecContext(ctx, policySQL(q), id); err != nil {
+				return fmt.Errorf("clear team data: %w", err)
+			}
+		}
+		now := time.Now().UTC()
+		if _, err := tx.ExecContext(ctx,
+			policySQL("UPDATE teams SET deleted_at = ?, updated_at = ?, sharkfin_handle = NULL WHERE id = ?"),
+			now, now, id); err != nil {
+			return fmt.Errorf("delete team: %w", err)
+		}
+		return nil
+	})
 }
 
-func (s *Store) LookupTeamByName(ctx context.Context, name string) (*domain.Team, error) {
-	var t domain.Team
-	err := s.db.QueryRowContext(ctx,
-		"SELECT id, name, created_at, updated_at FROM teams WHERE name = $1", name,
-	).Scan(&t.ID, &t.Name, &t.CreatedAt, &t.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("%w: team named %q", domain.ErrNotFound, name)
-	}
+// effectiveMembersSQL unions explicit members with agents whose primary team
+// has no explicit row for them, for all live teams.
+const effectiveMembersSQL = `
+SELECT team_id, kind, principal, username, can_hold_handle, explicit FROM (
+    SELECT m.team_id, m.kind, m.principal, m.username, m.can_hold_handle, 1 AS explicit
+    FROM team_members m
+    UNION ALL
+    SELECT a.team_id, 'agent', a.name, a.name, NULL, 0
+    FROM agents a
+    WHERE NOT EXISTS (
+        SELECT 1 FROM team_members m
+        WHERE m.team_id = a.team_id AND m.kind = 'agent' AND m.principal = a.name)
+) AS members
+WHERE team_id IN (SELECT id FROM teams WHERE deleted_at IS NULL)`
+
+func queryMembers(ctx context.Context, q policyQuerier, query string, args ...any) ([]domain.TeamMember, error) {
+	rows, err := q.QueryContext(ctx, policySQL(query), args...)
 	if err != nil {
-		return nil, fmt.Errorf("lookup team by name: %w", err)
+		return nil, fmt.Errorf("list team members: %w", err)
 	}
-	return &t, nil
+	defer rows.Close()
+	var out []domain.TeamMember
+	for rows.Next() {
+		var m domain.TeamMember
+		if err := rows.Scan(&m.TeamID, &m.Kind, &m.Principal, &m.Username,
+			boolScan{&m.CanHoldHandle}, boolScan{&m.Explicit}); err != nil {
+			return nil, fmt.Errorf("scan team member: %w", err)
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListTeamMembers(ctx context.Context, teamID string) ([]domain.TeamMember, error) {
+	if err := requireLiveTeam(ctx, s.db, teamID); err != nil {
+		return nil, err
+	}
+	return queryMembers(ctx, s.db, effectiveMembersSQL+" AND team_id = ? ORDER BY kind, principal", teamID)
+}
+
+func (s *Store) UpsertTeamMember(ctx context.Context, m *domain.TeamMember) error {
+	if err := m.Normalize(); err != nil {
+		return err
+	}
+	return s.withDirectoryTx(ctx, func(tx *sql.Tx) error {
+		if err := requireLiveTeam(ctx, tx, m.TeamID); err != nil {
+			return err
+		}
+		if m.Kind == domain.MemberKindAgent {
+			var one int
+			err := tx.QueryRowContext(ctx, policySQL("SELECT 1 FROM agents WHERE name = ?"), m.Principal).Scan(&one)
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("%w: agent named %q", domain.ErrNotFound, m.Principal)
+			}
+			if err != nil {
+				return fmt.Errorf("check member agent: %w", err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, policySQL(
+			`INSERT INTO team_members (team_id, kind, principal, username, can_hold_handle, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?)
+			 ON CONFLICT (team_id, kind, principal) DO UPDATE
+			 SET username = excluded.username, can_hold_handle = excluded.can_hold_handle`),
+			m.TeamID, string(m.Kind), m.Principal, m.Username, policyBool(m.CanHoldHandle), time.Now().UTC()); err != nil {
+			return fmt.Errorf("upsert team member: %w", err)
+		}
+		m.Explicit = true
+		return nil
+	})
+}
+
+func (s *Store) RemoveTeamMember(ctx context.Context, teamID string, kind domain.MemberKind, principal string) error {
+	return s.withDirectoryTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			policySQL("DELETE FROM team_members WHERE team_id = ? AND kind = ? AND principal = ?"),
+			teamID, string(kind), principal)
+		if err != nil {
+			return fmt.Errorf("remove team member: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("%w: explicit %s member %q of team %q", domain.ErrNotFound, kind, principal, teamID)
+		}
+		return nil
+	})
+}
+
+func (s *Store) GetTeamDirectory(ctx context.Context) (*domain.TeamDirectory, error) {
+	tx, err := s.db.BeginTx(ctx, policySnapshotTxOptions())
+	if err != nil {
+		return nil, fmt.Errorf("begin directory snapshot: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	dir := &domain.TeamDirectory{}
+	if err := tx.QueryRowContext(ctx,
+		"SELECT epoch, revision FROM directory_meta WHERE id = 1").Scan(&dir.Epoch, &dir.Revision); err != nil {
+		return nil, fmt.Errorf("get directory revision: %w", err)
+	}
+	teams, err := listTeams(ctx, tx, "slug")
+	if err != nil {
+		return nil, err
+	}
+	members, err := queryMembers(ctx, tx, effectiveMembersSQL+" ORDER BY kind, principal")
+	if err != nil {
+		return nil, err
+	}
+	byTeam := make(map[string][]domain.TeamMember, len(teams))
+	for _, m := range members {
+		byTeam[m.TeamID] = append(byTeam[m.TeamID], m)
+	}
+	for _, t := range teams {
+		dir.Teams = append(dir.Teams, domain.DirectoryTeam{Team: *t, Members: byTeam[t.ID]})
+	}
+	return dir, nil
 }

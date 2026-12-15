@@ -19,6 +19,13 @@ func NewRESTDataSource(c *client.Client) DataSource {
 	return &restDataSource{c: c}
 }
 
+func teamFromClient(t client.Team) *domain.Team {
+	return &domain.Team{
+		ID: t.ID, Name: t.Name, Slug: t.Slug, DisplayName: t.DisplayName, SharkfinHandle: t.SharkfinHandle,
+		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
+	}
+}
+
 func (r *restDataSource) ListTeams(ctx context.Context) ([]*domain.Team, error) {
 	teams, err := r.c.ListTeams(ctx)
 	if err != nil {
@@ -26,7 +33,7 @@ func (r *restDataSource) ListTeams(ctx context.Context) ([]*domain.Team, error) 
 	}
 	out := make([]*domain.Team, len(teams))
 	for i, t := range teams {
-		out[i] = &domain.Team{ID: t.ID, Name: t.Name, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
+		out[i] = teamFromClient(t)
 	}
 	return out, nil
 }
@@ -34,7 +41,9 @@ func (r *restDataSource) ListTeams(ctx context.Context) ([]*domain.Team, error) 
 func (r *restDataSource) CreateTeam(ctx context.Context, t *domain.Team) error {
 	// The server assigns the ID; write it back so the importer maps the
 	// team name to the real ID.
-	created, err := r.c.CreateTeam(ctx, t.Name)
+	created, err := r.c.CreateTeamWithInput(ctx, client.CreateTeamInput{
+		Name: t.Name, Slug: t.Slug, DisplayName: t.DisplayName, SharkfinHandle: t.SharkfinHandle,
+	})
 	if err != nil {
 		return err
 	}
@@ -42,8 +51,8 @@ func (r *restDataSource) CreateTeam(ctx context.Context, t *domain.Team) error {
 	return nil
 }
 
-func (r *restDataSource) UpdateTeam(ctx context.Context, id, name string) error {
-	_, err := r.c.UpdateTeam(ctx, id, name)
+func (r *restDataSource) UpdateTeam(ctx context.Context, id string, u domain.TeamUpdate) error {
+	_, err := r.c.UpdateTeamWithInput(ctx, id, client.UpdateTeamInput(u))
 	return err
 }
 
@@ -54,7 +63,7 @@ func (r *restDataSource) LookupTeamByName(ctx context.Context, name string) (*do
 	}
 	for _, t := range teams {
 		if t.Name == name {
-			return &domain.Team{ID: t.ID, Name: t.Name, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}, nil
+			return teamFromClient(t), nil
 		}
 	}
 	return nil, fmt.Errorf("%w: team named %q", domain.ErrNotFound, name)

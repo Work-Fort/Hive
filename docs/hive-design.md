@@ -53,10 +53,30 @@ Team, role, document, and task IDs are randomly generated text IDs (`tm_`, `rl_`
 ### Teams
 
 ```sql
-teams (id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, created_at, updated_at)
+teams (id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, slug TEXT UNIQUE, display_name,
+       sharkfin_handle NULLABLE, deleted_at NULLABLE, created_at, updated_at)
+team_members (team_id REFERENCES teams, kind 'agent'|'user', principal, username, can_hold_handle, created_at,
+              PRIMARY KEY (team_id, kind, principal))
+directory_meta (id = 1, epoch, revision)
 ```
 
-Organizational unit. Agents belong to exactly one team.
+Organizational unit. Every agent has exactly one primary team (`agents.team_id`)
+and may be an explicit member (`team_members`) of others.
+
+- `slug` (`^[a-z0-9][a-z0-9-]*$`) identifies the team across services. It is
+  derived from the name unless given, immutable, and never reused: deleting a
+  team only sets `deleted_at`, so a new team cannot inherit policy grants
+  written for the old slug. The name stays reserved too, because Hive policy
+  rules match team names.
+- `sharkfin_handle` (`^[a-z0-9][a-z0-9_-]*$`) is unique among live teams.
+- A member's `principal` is the agent's name (its mTLS certificate CN) or the
+  user's immutable OIDC `sub`. Agent principals must be existing agents; explicit
+  memberships follow an agent rename and go away when the agent is deleted.
+- **Effective members** are the explicit rows plus every agent whose primary
+  team it is. The latter have `can_hold_handle: false` unless an explicit row
+  grants it.
+- `directory_meta.revision` is bumped in the same transaction as every team,
+  membership, `agents.team_id` or agent name change.
 
 ### Roles
 
@@ -154,7 +174,8 @@ Seeded permissions:
 | `agent:read` | List and look up agents (`GET /v1/agents`, `/v1/agents/{id}`, `/v1/agents/me`); read-only |
 | `agent:manage` | Create, update, and delete agents; assign roles; pool claims; mint API keys; manage provider accounts, curated presets, team default profiles and all agent profiles |
 | `agent:configure` | Team Leads: set worker profiles (select existing accounts/presets, adjust settings, apply immediately) of agents whose `lead_id` is the caller; read the catalog without `base_url`/`credential_ref` |
-| `team:manage` | Manage target teams |
+| `team:read` | Read teams, team members and the team directory |
+| `team:manage` | Everything in `team:read`, plus manage target teams and their members. Also needed, on top of `agent:manage`, to create an agent, change its `team_id` (on both teams) or rename it, since these change team membership |
 
 ```sql
 agent_permissions (
@@ -319,7 +340,7 @@ documents/tasks). Pagination will be added if needed.
 
 All deletes reject when dependencies exist (no cascading):
 
-- **Delete team** → rejected if team has agents or tasks
+- **Delete team** → rejected if team has agents or tasks; otherwise a soft delete that clears the Sharkfin handle, members, team default profile and permissions scoped to the team
 - **Delete role** → rejected if role has child roles or agent assignments
 - **Delete agent** → rejected if agent has tasks assigned; cascades
   agent_roles, agent_permissions and the agent's handoff
@@ -330,8 +351,22 @@ All deletes reject when dependencies exist (no cascading):
 - `GET /v1/teams` — list teams
 - `POST /v1/teams` — create team
 - `GET /v1/teams/:id` — get team
-- `PUT /v1/teams/:id` — update team
-- `DELETE /v1/teams/:id` — delete team
+- `PUT /v1/teams/:id` — update team (`name` required)
+- `PATCH /v1/teams/:id` — change `name`, `display_name` or `sharkfin_handle`; the slug is immutable
+- `DELETE /v1/teams/:id` — soft-delete team
+- `GET /v1/teams/:id/members` — effective members; `explicit: false` marks agents that belong only through their primary team
+- `PUT /v1/teams/:id/members` — add or replace `{kind, principal, username, can_hold_handle}`
+- `DELETE /v1/teams/:id/members/:kind/:principal` — remove an explicit member (percent-encode the principal)
+- `GET /v1/directory/teams` — all live teams with effective members, ordered by slug
+
+The directory returns an `ETag` and answers `304` when `If-None-Match` equals it.
+Treat the value (`<epoch>-<revision>-<content hash>`) as opaque and compare it for
+equality only: after a database restore the revision can go backwards. The hash
+separates directories that share an epoch and revision after a restore.
+
+Every team and membership change, including agent create, reassign, rename and
+delete, writes an `audit` log entry with `actor`, `action`, `team_id`, `principal`
+and `timestamp`.
 
 ### Roles
 
