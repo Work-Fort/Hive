@@ -1,12 +1,12 @@
-import { Show, createEffect, createMemo, createResource, createSignal, on } from 'solid-js';
+import { For, Show, createEffect, createMemo, createResource, createSignal, on } from 'solid-js';
 import { SetStoreFunction, createStore } from 'solid-js/store';
 import { toast } from '@voidable/ui';
 import type { ProfileSpec, Settings } from '../api';
 import {
   AgentRow,
   CATEGORY_LABEL,
-  CUSTOM_MODEL,
   Errors,
+  ModelOption,
   NO_MODEL,
   ProfileForm,
   SettingsForm,
@@ -19,9 +19,11 @@ import {
   matchPreset,
   mergeSettings,
   modelChoices,
+  modelFromText,
+  modelOptions,
   specToForm,
 } from './model';
-import { ApplyImmediately, Choice, ErrorAlert, FormDrawer, SettingsFields, Text } from './shared';
+import { ApplyImmediately, Choice, ErrorAlert, FormDrawer, SettingsFields } from './shared';
 import { ProfilesStore, TeamRow, errorText } from './store';
 
 export type EditorTarget =
@@ -69,25 +71,40 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
     modelChoices(account(), store.state.presets, discovered(), store.modelsInUse(accountName())),
   );
 
+  const options = createMemo(() => modelOptions(choices(), team?.model));
+
+  // Text in the model field that is not committed yet. It counts for a save.
+  const [draft, setDraft] = createSignal<string>();
+  const model = () => {
+    const text = draft();
+    return text === undefined ? form.model : modelFromText(text, options(), form.model);
+  };
+  /** The account the model was chosen for. */
+  let modelAccount = accountName();
+  const commitModel = (text: string) => {
+    modelAccount = accountName();
+    setForm('model', modelFromText(text, options(), form.model));
+    setDraft(undefined);
+  };
+
   // A model rarely exists on two accounts. After a switch, keep the model only
-  // if the new account is known to have it; otherwise ask again.
+  // if the new account is known to have it; otherwise ask again. A model chosen
+  // since the switch, or before any account, stays.
   createEffect(
     on(
       () => catalog.latest?.name === accountName() && catalog.latest.name,
-      (ready, before) => {
-        if (!ready || before === undefined || ready === before) return;
-        const model = form.model === CUSTOM_MODEL ? form.customModel.trim() : form.model || team?.model || '';
-        if (form.model === '' && accountName() === team?.account) return;
-        setForm(hasModel(choices(), model) ? { model, customModel: '' } : { model: NO_MODEL, customModel: '' });
+      (ready) => {
+        if (!ready || ready === modelAccount) return;
+        const switched = modelAccount !== '';
+        modelAccount = ready;
+        if (!switched || (form.model === '' && ready === team?.account)) return;
+        const kept = form.model || team?.model || '';
+        setForm('model', hasModel(choices(), kept) ? kept : NO_MODEL);
       },
     ),
   );
 
-  const modelID = () => {
-    if (form.model === CUSTOM_MODEL) return form.customModel.trim();
-    if (form.model === NO_MODEL) return '';
-    return form.model || team?.model || '';
-  };
+  const modelID = () => (model() === NO_MODEL ? '' : model() || team?.model || '');
 
   const autoPreset = createMemo(() => {
     const a = account();
@@ -106,7 +123,7 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
     );
   });
 
-  const result = createMemo(() => formToInput(form, { team, account: account(), applyImmediately: apply() }));
+  const result = createMemo(() => formToInput({ ...form, model: model() }, { team, account: account(), applyImmediately: apply() }));
   const errors = (): Errors => (submitted() ? result().errors : {});
 
   const save = async () => {
@@ -222,13 +239,14 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
         onChange={(v) => setForm('account', v)}
       />
       <ModelPicker
-        form={form}
-        set={setForm}
+        model={form.model}
+        options={options()}
         error={errors().model}
         inheritedModel={team?.model}
-        choices={choices()}
         loading={catalog.loading}
         catalogError={catalog.latest?.error}
+        onDraft={setDraft}
+        onCommit={commitModel}
       />
       <Choice
         label="Preset"
@@ -275,70 +293,58 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
   );
 }
 
+/** One field to pick a known model or type any model ID. */
 function ModelPicker(props: {
-  form: ProfileForm;
-  set: SetStoreFunction<ProfileForm>;
+  /** A model ID, empty to inherit, or NO_MODEL. */
+  model: string;
+  options: ModelOption[];
   error?: string;
   inheritedModel?: string;
-  choices: ReturnType<typeof modelChoices>;
   loading: boolean;
   catalogError?: string;
+  /** The text being typed, or undefined once it is committed or discarded. */
+  onDraft: (text: string | undefined) => void;
+  /** An option value or the typed text. */
+  onCommit: (text: string) => void;
 }) {
-  const custom = () => props.form.model === CUSTOM_MODEL;
-  const listed = () =>
-    [CUSTOM_MODEL, NO_MODEL, ''].includes(props.form.model) || hasModel(props.choices, props.form.model);
-  const ids = (list: string[]) => list.map((id) => ({ value: id, label: id }));
+  const value = () => (props.model === NO_MODEL ? '' : props.model);
+  const placeholder = () => {
+    if (!props.inheritedModel) return 'Choose or type a model ID';
+    return props.model === NO_MODEL ? 'Choose a model for this account' : `Team default (${props.inheritedModel})`;
+  };
 
   return (
-    <void-stack gap="inside">
-      <Choice
-        label="Model"
-        required
-        value={props.form.model}
-        error={custom() ? undefined : props.error}
-        helper={
-          props.loading
-            ? 'Loading models...'
-            : props.catalogError
-              ? `Discovered models are unavailable: ${props.catalogError}`
-              : undefined
-        }
-        groups={[
-          {
-            options: [
-              props.inheritedModel
-                ? { value: '', label: `Team default (${props.inheritedModel})` }
-                : { value: NO_MODEL, label: 'Choose a model' },
-              ...(props.inheritedModel && props.form.model === NO_MODEL
-                ? [{ value: NO_MODEL, label: 'Choose a model for this account' }]
-                : []),
-              ...(listed() ? [] : ids([props.form.model])),
-            ],
-          },
-          { label: 'Curated', options: ids(props.choices.curated) },
-          {
-            label: 'Discovered on this account',
-            options: props.choices.discovered.map((m) => ({
-              value: m.id,
-              label: m.display_name && m.display_name !== m.id ? `${m.display_name} (${m.id})` : m.id,
-            })),
-          },
-          { label: 'Used by other agents', options: ids(props.choices.inUse) },
-          { label: 'Other', options: [{ value: CUSTOM_MODEL, label: 'Custom...' }] },
-        ]}
-        onChange={(v) => props.set('model', v)}
-      />
-      <Show when={custom()}>
-        <Text
-          label="Custom model ID"
-          required
-          value={props.form.customModel}
-          error={props.error}
-          helper="Exactly as the provider names it."
-          placeholder="vendor/model-name"
-          onChange={(v) => props.set('customModel', v)}
-        />
-      </Show>
-    </void-stack>
+    <void-field
+      label="Model"
+      required
+      error={props.error ?? ''}
+      helper={
+        props.loading
+          ? 'Loading models...'
+          : props.catalogError
+            ? `Discovered models are unavailable: ${props.catalogError}`
+            : 'Pick a model, or type an ID exactly as the provider names it.'
+      }
+    >
+      <void-combobox
+        attr:allow-custom=""
+        value={value()}
+        placeholder={placeholder()}
+        on:void-input={(ev) => props.onDraft(ev.detail.value)}
+        on:void-change={(ev) => {
+          const field = ev.currentTarget as HTMLElement & { value: string };
+          props.onCommit(ev.detail.value);
+          // The field holds what was typed or the inherit option's value; show
+          // the model even if the form already had it.
+          field.value = value();
+        }}
+        // Escape discards the text without a void-change.
+        on:void-close={() => props.onDraft(undefined)}
+      >
+        <void-combobox-content>
+          <For each={props.options}>{(o) => <void-option value={o.value}>{o.label}</void-option>}</For>
+        </void-combobox-content>
+      </void-combobox>
+    </void-field>
   );
 }

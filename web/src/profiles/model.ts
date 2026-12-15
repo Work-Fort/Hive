@@ -434,16 +434,16 @@ export function mergeSettings(...layers: (Settings | undefined)[]): Settings {
 
 // --- profile form ---
 
-/** Sentinels for the model picker. Spaces keep them out of the model ID space. */
-export const CUSTOM_MODEL = ' custom';
+/** Sentinel: a model must still be chosen. The space keeps it out of the model ID space. */
 export const NO_MODEL = ' none';
+/** Value of the option that returns to the team default. The line break cannot be typed. */
+export const INHERIT_OPTION = '\ninherit';
 
 export interface ProfileForm {
   /** Empty inherits the team default. */
   account: string;
-  /** A model ID, empty to inherit, CUSTOM_MODEL or NO_MODEL. */
+  /** A model ID, empty to inherit, or NO_MODEL. */
   model: string;
-  customModel: string;
   preset: string;
   settings: SettingsForm;
 }
@@ -452,10 +452,46 @@ export function specToForm(spec: ProfileSpec | undefined, team: ProfileSpec | un
   return {
     account: spec?.account ?? '',
     model: spec?.model || (team?.model ? '' : NO_MODEL),
-    customModel: '',
     preset: spec?.preset ?? '',
     settings: settingsToForm(spec?.settings),
   };
+}
+
+export interface ModelOption {
+  value: string;
+  label: string;
+}
+
+/**
+ * Options of the model field in one flat list: team default, curated,
+ * discovered, then used by other agents.
+ */
+export function modelOptions(c: ModelChoices, inheritedModel?: string): ModelOption[] {
+  const ids = (list: string[]) => list.map((id) => ({ value: id, label: id }));
+  return [
+    ...(inheritedModel ? [{ value: INHERIT_OPTION, label: `Team default (${inheritedModel})` }] : []),
+    ...ids(c.curated),
+    ...c.discovered.map((m) => ({
+      value: m.id,
+      label: m.display_name && m.display_name !== m.id ? `${m.display_name} (${m.id})` : m.id,
+    })),
+    ...ids(c.inUse),
+  ];
+}
+
+/**
+ * The form's model for an option value or typed text. A typed label means its
+ * option, and an emptied field returns to the team default if there is one.
+ */
+export function modelFromText(text: string, options: ModelOption[], current: string): string {
+  const inheritable = options.some((o) => o.value === INHERIT_OPTION);
+  if (text === INHERIT_OPTION) return '';
+  const typed = text.trim();
+  if (typed === '') return inheritable && current !== NO_MODEL ? '' : NO_MODEL;
+  const option =
+    options.find((o) => o.value === typed) ?? options.find((o) => o.label.toLowerCase() === typed.toLowerCase());
+  if (!option) return typed;
+  return option.value === INHERIT_OPTION ? '' : option.value;
 }
 
 export function validateModelID(id: string): string | undefined {
@@ -472,12 +508,11 @@ export function formToInput(
   const { settings, errors } = formToSettings(form.settings, isACP(opts.account));
   if (!form.account && !opts.team?.account) errors.account = 'Choose an account.';
   let model = form.model;
-  if (model === CUSTOM_MODEL) {
-    model = form.customModel.trim();
-    errors.model = validateModelID(model);
-  } else if (model === NO_MODEL || (model === '' && !opts.team?.model)) {
+  if (model === NO_MODEL || (model === '' && !opts.team?.model)) {
     model = '';
     errors.model = 'Choose a model.';
+  } else if (model !== '') {
+    errors.model = validateModelID(model);
   }
   if (errors.model === undefined) delete errors.model;
   return {
