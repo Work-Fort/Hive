@@ -7,6 +7,7 @@ import {
   CATEGORY_LABEL,
   Errors,
   ModelOption,
+  ModelOptionGroup,
   NO_MODEL,
   ProfileForm,
   SettingsForm,
@@ -20,7 +21,7 @@ import {
   mergeSettings,
   modelChoices,
   modelFromText,
-  modelOptions,
+  modelOptionGroups,
   specToForm,
 } from './model';
 import { ApplyImmediately, Choice, ErrorAlert, FormDrawer, SettingsFields } from './shared';
@@ -71,7 +72,8 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
     modelChoices(account(), store.state.presets, discovered(), store.modelsInUse(accountName())),
   );
 
-  const options = createMemo(() => modelOptions(choices(), team?.model));
+  const optionGroups = createMemo(() => modelOptionGroups(choices(), team?.model));
+  const options = () => optionGroups().flatMap((g) => g.options);
 
   // Text in the model field that is not committed yet. It counts for a save.
   const [draft, setDraft] = createSignal<string>();
@@ -240,7 +242,7 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
       />
       <ModelPicker
         model={form.model}
-        options={options()}
+        groups={optionGroups()}
         error={errors().model}
         inheritedModel={team?.model}
         loading={catalog.loading}
@@ -297,7 +299,7 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
 function ModelPicker(props: {
   /** A model ID, empty to inherit, or NO_MODEL. */
   model: string;
-  options: ModelOption[];
+  groups: ModelOptionGroup[];
   error?: string;
   inheritedModel?: string;
   loading: boolean;
@@ -342,9 +344,22 @@ function ModelPicker(props: {
         on:void-close={() => props.onDraft(undefined)}
       >
         <void-combobox-content>
-          <For each={props.options}>{(o) => <void-option value={o.value}>{o.label}</void-option>}</For>
+          <For each={props.groups}>
+            {(g) => (
+              <Show when={g.label} fallback={<ModelOptions options={g.options} />}>
+                <void-option-group>
+                  <void-option-group-label>{g.label}</void-option-group-label>
+                  <ModelOptions options={g.options} />
+                </void-option-group>
+              </Show>
+            )}
+          </For>
         </void-combobox-content>
       </void-combobox>
     </void-field>
   );
+}
+
+function ModelOptions(props: { options: ModelOption[] }) {
+  return <For each={props.options}>{(o) => <void-option value={o.value}>{o.label}</void-option>}</For>;
 }

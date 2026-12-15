@@ -21,7 +21,7 @@ import {
   matchPreset,
   mergeSettings,
   modelFromText,
-  modelOptions,
+  modelOptionGroups,
   modelChoices,
   profileState,
   rowCredential,
@@ -270,10 +270,36 @@ describe('profile form', () => {
     expect(Object.keys(formToInput(form, { applyImmediately: false }).errors).sort()).toEqual(['account', 'model']);
   });
 
+  it('groups model options and leaves out empty groups', () => {
+    const groups = (c: object, inherited?: string) =>
+      modelOptionGroups({ curated: [], discovered: [], inUse: [], ...c }, inherited).map((g) => [
+        g.label,
+        ...g.options.map((o) => o.label),
+      ]);
+    expect(
+      groups({ curated: ['cur'], discovered: [{ id: 'd/1', display_name: 'Dee One' }], inUse: ['used'] }, 'team/m'),
+    ).toEqual([
+      [undefined, 'Team default (team/m)'],
+      ['Curated', 'cur'],
+      ['Discovered on this account', 'Dee One (d/1)'],
+      ['Used by other agents', 'used'],
+    ]);
+    expect(groups({ inUse: ['used'] })).toEqual([['Used by other agents', 'used']]);
+    expect(groups({})).toEqual([]);
+  });
+
+  it('keeps the case of a typed model ID', () => {
+    const discovered = [{ id: 'GPT-5' }, { id: 'v/Big', display_name: 'Big' }];
+    const options = modelOptionGroups({ curated: [], discovered, inUse: [] } as never).flatMap((g) => g.options);
+    expect(modelFromText('gpt-5', options, '')).toBe('gpt-5');
+    expect(modelFromText('GPT-5', options, '')).toBe('GPT-5');
+    expect(modelFromText('v/big', options, '')).toBe('v/big');
+    expect(modelFromText('big (v/big)', options, '')).toBe('v/Big');
+  });
+
   it('turns option values, labels and typed text into a model', () => {
     const choices = { curated: ['cur'], discovered: [{ id: 'd/1', display_name: 'Dee One' }], inUse: ['used'] };
-    const options = modelOptions(choices as never, 'team/m');
-    expect(options.map((o) => o.label)).toEqual(['Team default (team/m)', 'cur', 'Dee One (d/1)', 'used']);
+    const options = modelOptionGroups(choices as never, 'team/m').flatMap((g) => g.options);
     expect(modelFromText(' v/m ', options, '')).toBe('v/m');
     expect(modelFromText('dee one (d/1)', options, '')).toBe('d/1');
     expect(modelFromText(INHERIT_OPTION, options, NO_MODEL)).toBe('');
@@ -281,7 +307,7 @@ describe('profile form', () => {
     expect(modelFromText(' ', options, 'x')).toBe('');
     // Typing and deleting does not turn "must choose" into "inherit".
     expect(modelFromText('', options, NO_MODEL)).toBe(NO_MODEL);
-    expect(modelFromText('', modelOptions(choices as never), 'x')).toBe(NO_MODEL);
+    expect(modelFromText('', modelOptionGroups(choices as never).flatMap((g) => g.options), 'x')).toBe(NO_MODEL);
   });
 
   it('validates the model ID', () => {

@@ -72,6 +72,10 @@ describe('model field', () => {
   const input = () => combobox()?.querySelector('input')!;
   const field = () => combobox().closest('void-field') as HTMLElement & { error: string; helper: string };
   const options = () => [...combobox().querySelectorAll('void-option')].map((o) => o.textContent);
+  const headings = () => [...combobox().querySelectorAll('void-option-group-label')].map((l) => l.textContent);
+  /** Text of the elements that are neither hidden nor in a hidden group. */
+  const visible = (tag: string) =>
+    [...combobox().querySelectorAll(tag)].filter((e) => !e.closest('[hidden]')).map((e) => e.textContent);
   const loaded = () => vi.waitFor(() => expect(field().helper).not.toBe('Loading models...'));
   const type = (text: string) => {
     input().focus();
@@ -130,11 +134,59 @@ describe('model field', () => {
     expect((await save()).model).toBe('my/model');
   });
 
-  it('saves the ID when a label is typed', async () => {
+  const commits: [string, () => void][] = [
+    ['Enter', () => key('Enter')],
+    ['blur', () => input().blur()],
+    ['Save alone', () => {}],
+  ];
+
+  it.each(commits)('keeps the typed case of an ID through %s', async (_, commit) => {
+    await open('Edit One', { own });
+    await loaded();
+    type('CURATED');
+    commit();
+    expect(await shown()).toBe('CURATED');
+    expect((await save()).model).toBe('CURATED');
+  });
+
+  it.each(commits)('turns a typed label into its ID through %s', async (_, commit) => {
     await open('Edit One', { own });
     await loaded();
     type('big model (vendor/big)');
+    commit();
     expect((await save()).model).toBe('vendor/big');
+  });
+
+  it('groups the options under headings, also those that load later', async () => {
+    await open('Edit One', { own, team, hold: ['one'] });
+    expect(headings()).toEqual(['Curated', 'Used by other agents']);
+    type('big');
+    release.one();
+    await loaded();
+    await combobox().updateComplete;
+    expect(headings()).toEqual(['Curated', 'Discovered on this account', 'Used by other agents']);
+    // The team default comes first, outside the groups.
+    expect(options()[0]).toBe('Team default (team-model)');
+    expect(combobox().querySelector('void-combobox-content')!.firstElementChild!.localName).toBe('void-option');
+    // The text typed before the models loaded filters them, with their groups.
+    expect(visible('void-option')).toEqual(['Big Model (vendor/big)']);
+    expect(visible('void-option-group-label')).toEqual(['Discovered on this account']);
+    key('ArrowDown');
+    key('Enter');
+    expect((await save()).model).toBe('vendor/big');
+  });
+
+  it('shows every group again after Escape', async () => {
+    await open('Edit One', { own });
+    await loaded();
+    type('big');
+    await combobox().updateComplete;
+    expect(visible('void-option-group-label')).toEqual(['Discovered on this account']);
+    key('Escape');
+    expect(await shown()).toBe('shared');
+    key('ArrowDown');
+    await combobox().updateComplete;
+    expect(visible('void-option-group-label')).toEqual(headings());
   });
 
   it('drops typed text on Escape and keeps the editor open', async () => {
