@@ -28,6 +28,8 @@ var (
 	ErrDisabled = errors.New("agent replacement is disabled: no Nexus URL is configured")
 	// ErrNoVM is returned for agents without a registered VM.
 	ErrNoVM = errors.New("the agent has no nexus_vm_id; an operator must register its VM first")
+
+	errKeepsRunning = errors.New("nexus accepted the stop, but the VM kept running")
 )
 
 const (
@@ -380,19 +382,31 @@ func (s *Service) drain(ctx context.Context, r *domain.AgentReplacement) error {
 // stop stops the idle agent and records what the update will change.
 func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
 	var lastErr error
-	for failures := 0; ; {
+	held := false
+	for attempts := 0; ; {
 		vm, err := s.vm(ctx, r)
 		if err != nil {
 			return s.vmGone(ctx, r, err)
 		}
-		if vm.State != nexus.StateRunning {
+		switch {
+		case vm.StoppedItself() && !held && attempts < maxAttempts:
+			// Keep Nexus from restarting it during the update.
+			attempts++
+			if err := s.VMs.Stop(ctx, r.NexusVMID, stopGraceSec); err != nil {
+				lastErr = err
+				log.Warn("replacement: hold stopped VM", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
+				break
+			}
+			held = true
+			continue
+		case vm.State != nexus.StateRunning:
 			r.PrevImage = vm.Image
 			r.PrevEnv = s.changedEnv(r.TargetRuntime, vm.Env)
 			return s.advance(ctx, r, domain.ReplacementUpdating)
-		}
-		if !vm.Draining {
+		case vm.Draining: // wait for the stop to finish
+		default:
 			// The VM is known to run here, so giving up leaves a working agent.
-			if failures >= maxAttempts {
+			if attempts >= maxAttempts {
 				return s.abort(ctx, r, "The VM could not be stopped: "+lastErr.Error())
 			}
 			if err := s.lock(ctx, r); err != nil {
@@ -407,12 +421,14 @@ func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
 			if err == nil {
 				err = s.VMs.Stop(ctx, r.NexusVMID, stopGraceSec)
 			}
-			if err == nil {
-				continue
+			// An accepted stop counts too: getting here again means that the VM
+			// did not stop.
+			attempts++
+			lastErr = errKeepsRunning
+			if err != nil {
+				lastErr = err
+				log.Warn("replacement: stop", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
 			}
-			failures++
-			lastErr = err
-			log.Warn("replacement: stop", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
 		}
 		if err := sleep(ctx, s.Timing.Retry); err != nil {
 			return err
@@ -538,6 +554,8 @@ func (s *Service) wantedRevision(ctx context.Context, r *domain.AgentReplacement
 // rollBack restores the previous image and environment and starts the VM. It
 // keeps trying while Nexus is unreachable.
 func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) error {
+	held := false
+	stops := 0 // accepted stops of the running VM
 	for failures := 0; ; {
 		if err := s.awaitLock(ctx, r); err != nil {
 			return err
@@ -547,6 +565,12 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 			return s.vmGone(ctx, r, err)
 		}
 		switch {
+		case vm.StoppedItself() && !held && failures < maxRollbackErrors:
+			// Keep Nexus from restarting it while it is restored.
+			if err = s.VMs.Stop(ctx, r.NexusVMID, stopGraceSec); err == nil {
+				held = true
+				continue
+			}
 		case vm.State != nexus.StateRunning:
 			err = s.restore(ctx, r)
 			giveUp := err != nil && failures >= maxRollbackErrors
@@ -585,9 +609,12 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 				return s.finish(ctx, r, domain.ReplacementFailed, r.Error+" The agent is at work, so it was left on the new image and environment.")
 			}
 			if err = s.VMs.Stop(ctx, r.NexusVMID, stopGraceSec); err == nil {
-				continue
+				// Getting here again means that the VM did not stop.
+				if stops++; stops > maxRollbackErrors {
+					err = errKeepsRunning
+				}
 			}
-			if failures >= maxRollbackErrors {
+			if err != nil && (failures >= maxRollbackErrors || stops > maxRollbackErrors) {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}

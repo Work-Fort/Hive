@@ -48,6 +48,9 @@ type fakeVMs struct {
 	images    []string
 
 	polls      int   // status polls until a drain completes; <0 = never
+	stopPolls  int   // VM reads that still show an accepted stop as draining
+	stopLeft   int   // what is left of them
+	keepsUp    bool  // accepts a stop but keeps running
 	bootRev    int64 // revision reported after a start
 	brokenBoot map[string]bool
 	calls      []string
@@ -89,6 +92,11 @@ func (f *fakeVMs) GetVM(_ context.Context, id string) (*nexus.VM, error) {
 	defer done()
 	if err != nil {
 		return nil, err
+	}
+	if f.vm.Draining {
+		if f.stopLeft--; f.stopLeft < 0 {
+			f.vm.State, f.vm.Draining, f.vm.ExitReason = "stopped", false, "stopped"
+		}
 	}
 	vm := f.vm
 	vm.Env = maps.Clone(f.vm.Env)
@@ -143,8 +151,8 @@ func (f *fakeVMs) DrainStatus(_ context.Context, id string) (*nexus.DrainStatus,
 func (f *fakeVMs) Stop(_ context.Context, id string, _ int) error {
 	done, err := f.call("stop", id)
 	defer done()
-	if err == nil {
-		f.vm.State = "stopped"
+	if err == nil && f.vm.State == "running" && !f.vm.Draining && !f.keepsUp {
+		f.vm.Draining, f.stopLeft = true, f.stopPolls
 	}
 	return err
 }
@@ -158,7 +166,7 @@ func (f *fakeVMs) Start(_ context.Context, id string) error {
 	if f.vm.State == "running" || !f.container {
 		return errState
 	}
-	f.vm.State, f.drain = "running", "running"
+	f.vm.State, f.vm.ExitReason, f.drain = "running", "", "running"
 	f.ready, f.rev, f.bootError = true, f.bootRev, ""
 	if f.brokenBoot[f.vm.Image] {
 		f.ready, f.rev, f.bootError = false, 0, "credential folder is not mounted"
@@ -167,10 +175,12 @@ func (f *fakeVMs) Start(_ context.Context, id string) error {
 }
 
 func (f *fakeVMs) SetImage(_ context.Context, id, image string) error {
-	if f.state() == "running" {
+	f.mu.Lock()
+	if f.vm.State == "running" {
+		f.calls = append(f.calls, "image while running")
+		f.mu.Unlock()
 		return errState
 	}
-	f.mu.Lock()
 	f.container = false
 	f.mu.Unlock()
 	done, err := f.call("image "+image, id)
@@ -184,6 +194,9 @@ func (f *fakeVMs) SetImage(_ context.Context, id, image string) error {
 func (f *fakeVMs) PatchEnv(_ context.Context, id string, set map[string]string, unset []string) error {
 	done, err := f.call("env", id)
 	defer done()
+	if err == nil && f.vm.State == "running" {
+		return errState
+	}
 	if err == nil {
 		maps.Copy(f.vm.Env, set)
 		for _, k := range unset {
@@ -239,7 +252,7 @@ func newEnv(t *testing.T) *env {
 	e.vms = &fakeVMs{
 		vm: nexus.VM{ID: "vm1", NodeID: "node-1", Name: "dev", State: "running", Image: acpImage,
 			Env: map[string]string{"TOKEN": oldSecret, "KEEP": "unrelated-secret"}},
-		container: true, drain: "running", ready: true, rev: 4, bootRev: 5, polls: 2,
+		container: true, drain: "running", ready: true, rev: 4, bootRev: 5, polls: 2, stopPolls: 2,
 		images: []string{acpImage, openaiImage, openaiAllotImage}, fail: map[string]error{}, failTimes: map[string]int{}, brokenBoot: map[string]bool{},
 	}
 	images, err := NewImages(map[string]map[string]string{
@@ -391,7 +404,7 @@ func TestReplace_PreflightLeavesAgentAlone(t *testing.T) {
 	}{
 		"gone":          {func(e *env) { e.vms.gone = true }, "must update the agent's nexus_vm_id"},
 		"renamed":       {func(e *env) { e.vms.vm.Name = "other" }, "not this agent"},
-		"vm draining":   {func(e *env) { e.vms.vm.Draining = true }, "stopped or stopping"},
+		"vm draining":   {func(e *env) { e.vms.vm.Draining, e.vms.stopLeft = true, 10 }, "stopped or stopping"},
 		"agent drained": {func(e *env) { e.vms.drain = "drained" }, "already drained"},
 		"old adjutant":  {func(e *env) { e.vms.old = true }, "older Adjutant"},
 		"exec fails":    {func(e *env) { e.vms.fail["status"] = errors.New("exited with code 1") }, "exited with code 1"},
@@ -492,6 +505,126 @@ func TestReplace_StopFails(t *testing.T) {
 		e.request(domain.ReplacementSourceManual)
 		e.finished(domain.ReplacementFailed, "could not be stopped")
 		e.calls("drain", "stop", "stop", "stop", "cancel")
+	})
+}
+
+// Nexus accepts a stop at once, and the VM keeps running until it has exited.
+// Hive, even a restarted one, asks once and touches nothing before that.
+func TestReplace_WaitsForAsyncStop(t *testing.T) {
+	const polls = 4
+	forward := []string{"drain", "stop", "image " + openaiImage, "env", "start"}
+	back := []string{"stop", "image " + acpImage, "env", "start"}
+	for name, tc := range map[string]struct {
+		rollBack bool
+		restart  bool
+	}{
+		"replace":                  {},
+		"roll back":                {rollBack: true},
+		"replace, Hive restarts":   {restart: true},
+		"roll back, Hive restarts": {rollBack: true, restart: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t)
+				e.vms.stopPolls = polls
+				e.vms.brokenBoot[openaiImage] = tc.rollBack
+				e.request(domain.ReplacementSourceManual)
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				wantStops := 1
+				if tc.rollBack {
+					wantStops = 2
+				}
+				var stops, reads int
+				var stoppedAt time.Time
+				e.vms.hook = func(op string) {
+					switch {
+					case op == "stop":
+						stops, reads, stoppedAt = stops+1, 0, time.Now()
+					case op == "get":
+						if reads++; tc.restart && stops == wantStops && reads == 2 {
+							cancel()
+						}
+					case strings.HasPrefix(op, "image"):
+						if !tc.restart && (reads != polls+1 || time.Since(stoppedAt) != (polls+1)*e.svc.Timing.Retry) {
+							t.Errorf("%s after %d reads in %s", op, reads, time.Since(stoppedAt))
+						}
+					}
+				}
+				e.svc.RunPending(ctx)
+				if tc.restart {
+					if e.latest().State.Terminal() || !e.vms.vm.Draining {
+						t.Fatalf("not interrupted while draining: %s", e.latest().State)
+					}
+				}
+				if tc.rollBack {
+					e.finished(domain.ReplacementFailed, "credential folder")
+					e.calls(slices.Concat(forward, back)...)
+					e.config(acpImage, oldSecret, false)
+				} else {
+					e.finished(domain.ReplacementApplied, "")
+					e.calls(forward...)
+					e.config(openaiImage, newSecret, true)
+				}
+			})
+		})
+	}
+}
+
+// Nexus may be about to restart a VM that went down by itself, so it is told to
+// keep the VM stopped before anything is changed.
+func TestReplace_HoldsCrashedVM(t *testing.T) {
+	forward := []string{"drain", "stop", "image " + openaiImage, "env", "start"}
+	for state, want := range map[domain.ReplacementState][]string{
+		domain.ReplacementStopping:    forward,
+		domain.ReplacementRollingBack: slices.Concat(forward, []string{"stop", "image " + acpImage, "env", "start"}),
+	} {
+		t.Run(string(state), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t)
+				rollBack := state == domain.ReplacementRollingBack
+				e.vms.brokenBoot[openaiImage] = rollBack
+				e.request(domain.ReplacementSourceManual)
+				crashed := false
+				e.vms.hook = func(op string) {
+					if op == "get" && !crashed && e.latest().State == state {
+						crashed = true
+						e.vms.mu.Lock()
+						e.vms.vm.State, e.vms.vm.ExitReason = "stopped", "crashed"
+						e.vms.mu.Unlock()
+					}
+				}
+				if rollBack {
+					e.finished(domain.ReplacementFailed, "previous configuration")
+				} else {
+					e.finished(domain.ReplacementApplied, "")
+				}
+				e.calls(want...)
+			})
+		})
+	}
+}
+
+// Nexus reports a failed stop only by the VM running on.
+func TestReplace_AcceptedStopFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.vms.keepsUp = true
+		e.request(domain.ReplacementSourceManual)
+		e.finished(domain.ReplacementFailed, "kept running")
+		e.calls("drain", "stop", "stop", "stop", "cancel")
+
+		e = newEnv(t)
+		e.vms.brokenBoot[openaiImage] = true
+		e.vms.hook = func(op string) {
+			if op == "start" {
+				e.vms.mu.Lock()
+				e.vms.keepsUp = true
+				e.vms.mu.Unlock()
+			}
+		}
+		e.request(domain.ReplacementSourceManual)
+		e.finished(domain.ReplacementFailed, "does not stop")
 	})
 }
 

@@ -45,13 +45,21 @@ const (
 
 // VM is the part of a Nexus VM that Hive reads. Env may hold secrets.
 type VM struct {
-	ID       string            `json:"id"`
-	NodeID   string            `json:"node_id"`
-	Name     string            `json:"name"`
-	State    string            `json:"state"`
-	Draining bool              `json:"draining"`
-	Image    string            `json:"image"`
-	Env      map[string]string `json:"env"`
+	ID       string `json:"id"`
+	NodeID   string `json:"node_id"`
+	Name     string `json:"name"`
+	State    string `json:"state"`
+	Draining bool   `json:"draining"`
+	// ExitReason says why the VM last stopped: exited, crashed or stopped.
+	ExitReason string            `json:"exit_reason"`
+	Image      string            `json:"image"`
+	Env        map[string]string `json:"env"`
+}
+
+// StoppedItself reports whether the VM is down without having been told to
+// stop. Nexus may then be about to restart it; Stop prevents that.
+func (vm *VM) StoppedItself() bool {
+	return vm.State != StateRunning && (vm.ExitReason == "exited" || vm.ExitReason == "crashed")
 }
 
 // DrainStatus is the output of `adjutant drain --status --json`.
@@ -255,9 +263,13 @@ func (c *Client) DrainStatus(ctx context.Context, id string) (*DrainStatus, erro
 	return &st, nil
 }
 
-// Stop stops the VM and waits for it. It succeeds when the VM is stopped already.
+// Stop tells the VM to stop and returns once Nexus accepted that, without
+// waiting: the VM is running and draining until it has exited, and is killed
+// after graceSec. Because the stop is async, the VM then stays stopped until
+// Start, whatever its restart policy, even if Nexus restarts. It succeeds when
+// the VM is stopped already, which then stays stopped too. Needs Nexus v0.34.0.
 func (c *Client) Stop(ctx context.Context, id string, graceSec int) error {
-	return c.do(ctx, "stop VM", http.MethodPost, vmPath(id, "/stop"), false, map[string]int{"grace_sec": graceSec}, nil)
+	return c.do(ctx, "stop VM", http.MethodPost, vmPath(id, "/stop"), false, map[string]any{"async": true, "grace_sec": graceSec}, nil)
 }
 
 // Start starts a stopped VM.
