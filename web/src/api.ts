@@ -62,6 +62,120 @@ export interface Task {
   UpdatedAt: string;
 }
 
+/** Free-form settings; a JSON null clears an inherited key. */
+export type Settings = Record<string, unknown>;
+
+export interface ProviderAccount {
+  name: string;
+  kind: string;
+  /** Returned to agent:manage holders only. */
+  base_url?: string;
+  /** Bare secret name, never a key. Returned to agent:manage holders only. */
+  credential_ref?: string;
+  runtime: string;
+  harness: string;
+  provider: string;
+  description?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProviderAccountInput {
+  kind: string;
+  base_url: string;
+  credential_ref: string;
+  runtime: string;
+  harness: string;
+  provider: string;
+  description: string;
+}
+
+export interface ModelPreset {
+  name: string;
+  provider_pattern: string;
+  model_pattern: string;
+  priority: number;
+  settings: Settings;
+  description?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ModelPresetInput {
+  provider_pattern: string;
+  model_pattern: string;
+  priority: number;
+  settings: Settings;
+  description: string;
+}
+
+export interface DiscoveredModel {
+  id: string;
+  display_name?: string;
+  context_window?: number;
+  preset?: string;
+  settings: Settings;
+  discovered_at: string;
+  last_seen_at: string;
+}
+
+export interface DiscoveredModelInput {
+  id: string;
+  display_name?: string;
+  context_window?: number;
+}
+
+export interface CatalogModels {
+  account: string;
+  added: number;
+  models: DiscoveredModel[];
+}
+
+export interface ProfileSpec {
+  account?: string;
+  preset?: string;
+  model?: string;
+  settings: Settings;
+  updated_by?: string;
+  updated_at?: string;
+}
+
+export interface ProfileInput {
+  account?: string;
+  preset?: string;
+  model?: string;
+  settings: Settings;
+  apply_immediately: boolean;
+}
+
+export interface EffectiveProfile {
+  account: string;
+  account_kind: string;
+  runtime: string;
+  harness: string;
+  provider: string;
+  model: string;
+  preset?: string;
+  base_url?: string;
+  credential_ref?: string;
+  settings: Settings;
+  profile_revision: number;
+  restart_requested_revision: number;
+}
+
+export interface AgentProfile {
+  agent_id: string;
+  team_id: string;
+  profile?: ProfileSpec;
+  team_default?: ProfileSpec;
+  effective?: EffectiveProfile;
+}
+
+export interface TeamProfile {
+  team_id: string;
+  profile?: ProfileSpec;
+}
+
 export class APIError extends Error {
   constructor(
     public readonly status: number,
@@ -78,22 +192,40 @@ export class HiveClient {
     this.base = apiBase.replace(/\/+$/, '');
   }
 
-  private async get<T>(path: string): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
     const resp = await fetch(`${this.base}${path}`, {
+      method,
       credentials: 'include',
-      headers: { Accept: 'application/json' },
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (!resp.ok) {
       let detail = `HTTP ${resp.status}`;
       try {
-        const body = (await resp.json()) as { detail?: string; error?: string; title?: string };
-        detail = body.detail ?? body.error ?? body.title ?? detail;
+        const problem = (await resp.json()) as {
+          detail?: string;
+          error?: string;
+          title?: string;
+          errors?: { message?: string; location?: string }[];
+        };
+        detail = problem.detail ?? problem.error ?? problem.title ?? detail;
+        const causes = (problem.errors ?? [])
+          .map((e) => [e.location, e.message].filter(Boolean).join(': '))
+          .filter(Boolean);
+        if (causes.length > 0) detail = `${detail} (${causes.join('; ')})`;
       } catch {
         // leave default HTTP status message
       }
       throw new APIError(resp.status, detail);
     }
+    if (resp.status === 204) return undefined as T;
     return (await resp.json()) as T;
+  }
+
+  private get<T>(path: string): Promise<T> {
+    return this.request<T>('GET', path);
   }
 
   health(): Promise<HealthReport> {
@@ -123,4 +255,115 @@ export class HiveClient {
   listTeamTasks(teamID: string): Promise<Task[]> {
     return this.get<Task[]>(`/v1/teams/${encodeURIComponent(teamID)}/tasks`);
   }
+
+  /** The caller's own agent record; 404 for callers that are not agents. */
+  getMe(): Promise<Agent> {
+    return this.get<Agent>('/v1/agents/me');
+  }
+
+  /** Resolves true only for holders of agent:manage across all teams. */
+  canManageCatalog(): Promise<boolean> {
+    return this.allowed('/v1/api-keys');
+  }
+
+  /** Resolves true only for holders of agent:manage on the agent's team. */
+  canManageAgent(agentID: string): Promise<boolean> {
+    return this.allowed(`/v1/agents/${encodeURIComponent(agentID)}/permissions`);
+  }
+
+  /**
+   * Reports whether a read guarded by agent:manage is permitted. Other
+   * failures count as permitted: the server still authorizes every write, so
+   * an unrelated error must not lock an admin out of switching accounts.
+   */
+  private async allowed(path: string): Promise<boolean> {
+    try {
+      await this.get<unknown>(path);
+      return true;
+    } catch (err) {
+      return !(err instanceof APIError && (err.status === 401 || err.status === 403));
+    }
+  }
+
+  listAccounts(): Promise<ProviderAccount[]> {
+    return this.get<ProviderAccount[]>('/v1/catalog/accounts');
+  }
+
+  createAccount(name: string, input: ProviderAccountInput): Promise<ProviderAccount> {
+    return this.request<ProviderAccount>('POST', '/v1/catalog/accounts', { name, ...input });
+  }
+
+  updateAccount(name: string, input: ProviderAccountInput): Promise<ProviderAccount> {
+    return this.request<ProviderAccount>('PATCH', accountPath(name), input);
+  }
+
+  deleteAccount(name: string): Promise<void> {
+    return this.request<void>('DELETE', accountPath(name));
+  }
+
+  listModels(account: string): Promise<CatalogModels> {
+    return this.get<CatalogModels>(`${accountPath(account)}/models`);
+  }
+
+  addModels(account: string, models: DiscoveredModelInput[]): Promise<CatalogModels> {
+    return this.request<CatalogModels>('PUT', `${accountPath(account)}/models`, { models });
+  }
+
+  listPresets(): Promise<ModelPreset[]> {
+    return this.get<ModelPreset[]>('/v1/catalog/presets');
+  }
+
+  createPreset(name: string, input: ModelPresetInput): Promise<ModelPreset> {
+    return this.request<ModelPreset>('POST', '/v1/catalog/presets', { name, ...input });
+  }
+
+  updatePreset(name: string, input: ModelPresetInput): Promise<ModelPreset> {
+    return this.request<ModelPreset>('PATCH', presetPath(name), input);
+  }
+
+  deletePreset(name: string): Promise<void> {
+    return this.request<void>('DELETE', presetPath(name));
+  }
+
+  getAgentProfile(agentID: string): Promise<AgentProfile> {
+    return this.get<AgentProfile>(profilePath('agents', agentID));
+  }
+
+  putAgentProfile(agentID: string, input: ProfileInput): Promise<AgentProfile> {
+    return this.request<AgentProfile>('PUT', profilePath('agents', agentID), input);
+  }
+
+  deleteAgentProfile(agentID: string, applyImmediately: boolean): Promise<AgentProfile> {
+    return this.request<AgentProfile>(
+      'DELETE',
+      `${profilePath('agents', agentID)}?apply_immediately=${applyImmediately}`,
+    );
+  }
+
+  getTeamProfile(teamID: string): Promise<TeamProfile> {
+    return this.get<TeamProfile>(profilePath('teams', teamID));
+  }
+
+  putTeamProfile(teamID: string, input: ProfileInput): Promise<TeamProfile> {
+    return this.request<TeamProfile>('PUT', profilePath('teams', teamID), input);
+  }
+
+  deleteTeamProfile(teamID: string, applyImmediately: boolean): Promise<TeamProfile> {
+    return this.request<TeamProfile>(
+      'DELETE',
+      `${profilePath('teams', teamID)}?apply_immediately=${applyImmediately}`,
+    );
+  }
+}
+
+function accountPath(name: string): string {
+  return `/v1/catalog/accounts/${encodeURIComponent(name)}`;
+}
+
+function presetPath(name: string): string {
+  return `/v1/catalog/presets/${encodeURIComponent(name)}`;
+}
+
+function profilePath(scope: 'agents' | 'teams', id: string): string {
+  return `/v1/${scope}/${encodeURIComponent(id)}/profile`;
 }

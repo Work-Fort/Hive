@@ -52,6 +52,7 @@ jobs:
           cd web
           npm ci
           npm run typecheck
+          npm test
           npm run build
       - name: Test Go UI build (-tags ui)
         run: go test -tags ui -race ./web/... ./internal/daemon

@@ -1,0 +1,197 @@
+import { describe, expect, it } from 'vitest';
+import type { Agent, AgentProfile, ModelPreset, ProviderAccount, ProviderAccountInput } from '../api';
+import {
+  CUSTOM_MODEL,
+  NO_MODEL,
+  bulkInput,
+  categorize,
+  formToInput,
+  formToSettings,
+  isACP,
+  mapLimit,
+  matchPattern,
+  matchPreset,
+  mergeSettings,
+  modelChoices,
+  profileState,
+  settingsToForm,
+  specToForm,
+  validateAccount,
+  validateBaseURL,
+  validateModelID,
+} from './model';
+
+const agent = (ID: string, LeadID = ''): Agent => ({ ID, Name: ID, TeamID: 't', LeadID, CreatedAt: '', UpdatedAt: '' });
+const account = (name: string, kind: string, provider: string, runtime = 'adjutant-openai'): ProviderAccount => ({
+  name, kind, provider, runtime, harness: 'h', created_at: '', updated_at: '',
+});
+const preset = (name: string, provider_pattern: string, model_pattern: string, priority = 100): ModelPreset => ({
+  name, provider_pattern, model_pattern, priority, settings: {}, created_at: '', updated_at: '',
+});
+const claude = account('claude-work', 'claude-acp', 'anthropic', 'adjutant-acp');
+const local = account('local', 'openai-compatible', 'openai-compatible');
+const everySetting = {
+  context_window: 1000,
+  temperature: 0.5,
+  top_p: 0.9,
+  echo_reasoning_content: false,
+  extra_body: { top_k: 4 },
+  custom: 'kept',
+};
+
+describe('agents', () => {
+  it('groups project defaults, leads and others', () => {
+    const leads = new Set(['boss']);
+    expect(categorize(agent('hive-dev'), leads)).toBe('project');
+    expect(categorize(agent('hive-lead'), leads)).toBe('lead');
+    expect(categorize(agent('boss'), leads)).toBe('lead');
+    expect(categorize(agent('editor'), leads)).toBe('other');
+  });
+
+  it('tells own, partial, inherited and broken profiles apart', () => {
+    const team_default = { account: 'a', model: 'm', settings: {} };
+    const effective = {} as AgentProfile['effective'];
+    const base = { agent_id: 'x', team_id: 't' };
+    expect(profileState({ ...base })).toBe('none');
+    expect(profileState({ ...base, team_default, effective })).toBe('inherited');
+    expect(profileState({ ...base, team_default, effective, profile: { model: 'n', settings: {} } })).toBe('partial');
+    expect(profileState({ ...base, effective, profile: team_default })).toBe('own');
+    expect(profileState({ ...base, profile: team_default })).toBe('unresolved');
+  });
+
+  it('limits concurrency and keeps order', async () => {
+    let active = 0;
+    let peak = 0;
+    const out = await mapLimit([1, 2, 3, 4, 5], 2, async (n) => {
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      return n * 2;
+    });
+    expect(out).toEqual([2, 4, 6, 8, 10]);
+    expect(peak).toBe(2);
+  });
+});
+
+describe('presets and models', () => {
+  it('matches globs like the server', () => {
+    expect(matchPattern('', 'anything')).toBe(true);
+    expect(matchPattern('*kimi*', 'moonshot/Kimi-K3')).toBe(true);
+    expect(matchPattern('gpt-? | claude-*', 'claude-opus-5-5')).toBe(true);
+    expect(matchPattern('gpt-?', 'gpt-55')).toBe(false);
+    expect(matchPattern('m[1-3]', 'm2')).toBe(true);
+    expect(matchPattern('a.b', 'axb')).toBe(false);
+    expect(matchPattern('[', '[')).toBe(false);
+  });
+
+  it('prefers the lowest priority, then the name', () => {
+    const presets = [preset('b', '', '*'), preset('a', '', '*'), preset('z', '', 'x', 1)];
+    expect(matchPreset(presets, 'p', 'x')?.name).toBe('z');
+    expect(matchPreset(presets, 'p', 'y')?.name).toBe('a');
+  });
+
+  it('offers each model once, with globs left out', () => {
+    const choices = modelChoices(
+      claude,
+      [preset('o', 'anthropic', 'claude-opus-5-5|claude-*'), preset('k', 'openai-compatible', 'kimi')],
+      [{ id: 'claude-x', settings: {}, discovered_at: '', last_seen_at: '' }],
+      ['claude-x', 'claude-opus-5-5', 'mine'],
+    );
+    expect(choices.curated).toEqual(['claude-opus-5-5']);
+    expect(choices.inUse).toEqual(['mine']);
+  });
+});
+
+describe('settings', () => {
+  it('round-trips every setting, unknown keys and nulls', () => {
+    expect(formToSettings(settingsToForm(everySetting), false)).toEqual({ settings: everySetting, errors: {} });
+    const cleared = { temperature: null, echo_reasoning_content: null, extra_body: null };
+    expect(formToSettings(settingsToForm(cleared), false).settings).toEqual(cleared);
+    expect(formToSettings(settingsToForm(undefined), false).settings).toEqual({});
+  });
+
+  it('drops API-only settings for ACP accounts', () => {
+    expect(isACP(claude)).toBe(true);
+    expect(isACP(local)).toBe(false);
+    expect(formToSettings(settingsToForm(everySetting), true).settings).toEqual({ context_window: 1000, custom: 'kept' });
+  });
+
+  it('rejects what the server rejects', () => {
+    const form = settingsToForm({ context_window: 1.5, temperature: 3, top_p: -1 });
+    form.extraBody = '{"model":"x"}';
+    expect(Object.keys(formToSettings(form, false).errors).sort()).toEqual([
+      'context_window', 'extra_body', 'temperature', 'top_p',
+    ]);
+    for (const bad of ['[1]', 'null', '{']) {
+      expect(formToSettings({ ...settingsToForm({}), extraBody: bad }, false).errors.extra_body).toBeTruthy();
+    }
+  });
+
+  it('merges layers like the server', () => {
+    expect(
+      mergeSettings(
+        { temperature: 1, top_p: 1, extra_body: { a: 1, b: 2 } },
+        undefined,
+        { temperature: null, top_p: 0.5, extra_body: { a: null, c: 3 } },
+      ),
+    ).toEqual({ top_p: 0.5, extra_body: { b: 2, c: 3 } });
+  });
+});
+
+describe('profile form', () => {
+  const team = { account: 'claude-work', model: 'claude-opus-5-5', settings: {} };
+
+  it('leaves inherited fields out of the saved profile', () => {
+    const { input, errors } = formToInput(specToForm(undefined, team), { team, account: claude, applyImmediately: true });
+    expect(errors).toEqual({});
+    expect(input).toEqual({ settings: {}, apply_immediately: true });
+  });
+
+  it('requires an account and a model without a team default', () => {
+    const form = specToForm(undefined, undefined);
+    expect(form.model).toBe(NO_MODEL);
+    expect(Object.keys(formToInput(form, { applyImmediately: false }).errors).sort()).toEqual(['account', 'model']);
+  });
+
+  it('accepts a trimmed custom model ID', () => {
+    const form = { ...specToForm(undefined, undefined), account: 'local', model: CUSTOM_MODEL, customModel: ' v/m ' };
+    expect(formToInput(form, { account: local, applyImmediately: false }).input.model).toBe('v/m');
+    expect(validateModelID('a b')).toBeTruthy();
+    expect(validateModelID('')).toBeTruthy();
+  });
+
+  it('carries supported overrides through a bulk switch', () => {
+    const current = { account: 'local', model: 'kimi', preset: 'k', settings: everySetting };
+    const target = { account: claude, model: 'claude-opus-5-5', preset: '', keepSettings: true, applyImmediately: true };
+    expect(bulkInput(current, target)).toEqual({
+      account: 'claude-work',
+      model: 'claude-opus-5-5',
+      settings: { context_window: 1000, custom: 'kept' },
+      apply_immediately: true,
+    });
+    expect(bulkInput(current, { ...target, keepSettings: false }).settings).toEqual({});
+    expect(current.settings).toEqual(everySetting);
+  });
+});
+
+describe('provider accounts', () => {
+  const input = (over: Partial<ProviderAccountInput>): ProviderAccountInput => ({
+    kind: 'claude-acp', base_url: '', credential_ref: '', runtime: '', harness: '', provider: '', description: '', ...over,
+  });
+
+  it('applies the rules of each kind', () => {
+    expect(validateAccount('a', input({})).credential_ref).toBeTruthy();
+    expect(validateAccount('a', input({ kind: 'agy-acp' }))).toEqual({});
+    expect(validateAccount('a', input({ kind: 'openai-compatible' })).base_url).toBeTruthy();
+    expect(validateAccount('a', input({ kind: 'openai-compatible', base_url: 'http://10.0.0.5:8000' }))).toEqual({});
+    expect(Object.keys(validateAccount('a', input({ kind: 'github-copilot' }))).sort()).toEqual(['harness', 'provider', 'runtime']);
+    expect(validateAccount('Bad Name', input({ kind: 'agy-acp' })).name).toBeTruthy();
+  });
+
+  it('rejects keys and URLs that embed credentials', () => {
+    expect(validateAccount('a', input({ credential_ref: 'sk-ant-123' })).credential_ref).toMatch(/raw key/);
+    expect(validateBaseURL('https://u:p@host')).toBeTruthy();
+    expect(validateBaseURL('ftp://host')).toBeTruthy();
+    expect(validateBaseURL('host:8000')).toBeTruthy();
+  });
+});

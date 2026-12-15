@@ -1,0 +1,310 @@
+import { For, JSX, Show, createSignal } from 'solid-js';
+import { SetStoreFunction } from 'solid-js/store';
+import type { Settings } from '../api';
+import { Errors, NumberKnob, SettingsForm, Toggle, formatSetting } from './model';
+import { errorText } from './store';
+
+export interface ChoiceOption {
+  value: string;
+  label: string;
+}
+
+export interface ChoiceGroup {
+  label?: string;
+  options: ChoiceOption[];
+}
+
+/** A labelled native select. */
+export function Choice(props: {
+  label: string;
+  value: string;
+  groups: ChoiceGroup[];
+  onChange: (value: string) => void;
+  helper?: string;
+  error?: string;
+  required?: boolean;
+}) {
+  return (
+    <void-field label={props.label} helper={props.helper ?? ''} error={props.error ?? ''} required={!!props.required}>
+      <void-select value={props.value} on:void-change={(ev) => props.onChange(ev.detail.value)}>
+        <select>
+          <For each={props.groups.filter((g) => g.options.length > 0)}>
+            {(g) => (
+              <Show when={g.label} fallback={<Options options={g.options} />}>
+                <optgroup label={g.label}>
+                  <Options options={g.options} />
+                </optgroup>
+              </Show>
+            )}
+          </For>
+        </select>
+      </void-select>
+    </void-field>
+  );
+}
+
+function Options(props: { options: ChoiceOption[] }) {
+  return <For each={props.options}>{(o) => <option value={o.value}>{o.label}</option>}</For>;
+}
+
+/** A labelled text input. */
+export function Text(props: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  helper?: string;
+  error?: string;
+  placeholder?: string;
+  required?: boolean;
+}) {
+  return (
+    <void-field label={props.label} helper={props.helper ?? ''} error={props.error ?? ''} required={!!props.required}>
+      <void-input
+        value={props.value}
+        placeholder={props.placeholder ?? ''}
+        autocomplete="off"
+        on:void-input={(ev) => props.onChange(ev.detail.value)}
+      />
+    </void-field>
+  );
+}
+
+export const APPLY_HELP =
+  'Unchecked, running agents switch at their next turn. Checked, active sessions stop and restart with the new profile.';
+
+export function ApplyImmediately(props: { checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <void-field helper={APPLY_HELP}>
+      <void-checkbox checked={props.checked} on:void-change={(ev) => props.onChange(ev.detail.checked)}>
+        Apply immediately
+      </void-checkbox>
+    </void-field>
+  );
+}
+
+export function ErrorAlert(props: { title: string; message: string }) {
+  return (
+    <Show when={props.message}>
+      <void-alert color="error">
+        <void-alert-title>{props.title}</void-alert-title>
+        <void-alert-description>{props.message}</void-alert-description>
+      </void-alert>
+    </Show>
+  );
+}
+
+/** Asks before a destructive change; stays open and shows the error if it fails. */
+export function ConfirmDialog(props: {
+  title: string;
+  description: string;
+  action: string;
+  /** Offer "Apply immediately" and pass the choice to onConfirm. */
+  offerApply?: boolean;
+  onConfirm: (applyImmediately: boolean) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [apply, setApply] = createSignal(false);
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal('');
+
+  const confirm = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await props.onConfirm(apply());
+    } catch (err) {
+      setError(errorText(err));
+      setBusy(false);
+      return;
+    }
+    props.onClose();
+  };
+
+  return (
+    <void-dialog open size="sm" on:void-close={(ev) => (busy() ? ev.preventDefault() : props.onClose())}>
+      <void-dialog-title>{props.title}</void-dialog-title>
+      <void-dialog-description>{props.description}</void-dialog-description>
+      <void-dialog-body>
+        <void-stack gap="inside">
+          <ErrorAlert title="Nothing was changed" message={error()} />
+          <Show when={props.offerApply}>
+            <ApplyImmediately checked={apply()} onChange={setApply} />
+          </Show>
+        </void-stack>
+      </void-dialog-body>
+      <void-dialog-actions>
+        <void-button disabled={busy()} on:void-click={() => props.onClose()}>
+          Cancel
+        </void-button>
+        <void-button variant="filled" color="error" disabled={busy()} on:void-click={() => void confirm()}>
+          {props.action}
+        </void-button>
+      </void-dialog-actions>
+    </void-dialog>
+  );
+}
+
+/** Drawer holding a form, with its buttons always in view; cannot close while saving. */
+export function FormDrawer(props: {
+  title: string;
+  description: string;
+  busy: boolean;
+  submitLabel: string;
+  closeLabel?: string;
+  onSubmit: () => void;
+  onClose: () => void;
+  /** Shown beside the buttons. */
+  footer?: JSX.Element;
+  children: JSX.Element;
+}) {
+  const submit = () => {
+    if (!props.busy) props.onSubmit();
+  };
+  return (
+    <void-drawer open size="lg" on:void-close={(ev) => (props.busy ? ev.preventDefault() : props.onClose())}>
+      <void-drawer-title>{props.title}</void-drawer-title>
+      <void-drawer-description>{props.description}</void-drawer-description>
+      <void-drawer-body>
+        <form
+          noValidate
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            submit();
+          }}
+        >
+          <void-stack gap="stack">{props.children}</void-stack>
+          {/* Lets Enter submit: the visible button is outside the form. */}
+          <button type="submit" hidden />
+        </form>
+      </void-drawer-body>
+      <void-drawer-actions>
+        {props.footer}
+        <void-button disabled={props.busy} on:void-click={() => props.onClose()}>
+          {props.closeLabel ?? 'Cancel'}
+        </void-button>
+        <void-button variant="filled" disabled={props.busy} on:void-click={submit}>
+          {props.busy ? 'Saving...' : props.submitLabel}
+        </void-button>
+      </void-drawer-actions>
+    </void-drawer>
+  );
+}
+
+/** Controls for the settings Hive knows; `acp` hides the API-only ones. */
+export function SettingsFields(props: {
+  form: SettingsForm;
+  set: SetStoreFunction<SettingsForm>;
+  errors: Errors;
+  acp: boolean;
+  /** Values that apply where this form leaves a setting empty. */
+  inherited?: Settings;
+}) {
+  const inherits = (key: string) => props.inherited?.[key] !== undefined;
+  const hint = (key: string, fallback: string) =>
+    inherits(key) ? `Empty inherits ${formatSetting(props.inherited![key])}.` : fallback;
+
+  const number = (
+    label: string,
+    key: string,
+    field: 'contextWindow' | 'temperature' | 'topP',
+    fallback: string,
+    range: { min: number; max?: number; step: number },
+  ) => {
+    const knob = (): NumberKnob => props.form[field];
+    return (
+      <void-stack gap="tight">
+        <void-field label={label} helper={hint(key, fallback)} error={props.errors[key] ?? ''}>
+          <void-number-input
+            value={knob().value}
+            min={range.min}
+            max={range.max ?? Number.POSITIVE_INFINITY}
+            step={range.step}
+            controls="right"
+            disabled={knob().clear}
+            on:void-input={(ev) => props.set(field, 'value', ev.detail.value)}
+            on:void-change={(ev) => props.set(field, 'value', ev.detail.value)}
+          />
+        </void-field>
+        <ClearInherited
+          show={inherits(key) || knob().clear}
+          checked={knob().clear}
+          onChange={(clear) => props.set(field, 'clear', clear)}
+        />
+      </void-stack>
+    );
+  };
+
+  return (
+    <void-stack gap="stack">
+      {number('Context window', 'context_window', 'contextWindow', 'Tokens. Empty uses the model default.', { min: 1, step: 1000 })}
+      <Show when={!props.acp}>
+        <void-split>
+          {number('Temperature', 'temperature', 'temperature', '0 to 2. Empty uses the provider default.', { min: 0, max: 2, step: 0.1 })}
+          {number('Top P', 'top_p', 'topP', '0 to 1. Empty uses the provider default.', { min: 0, max: 1, step: 0.05 })}
+        </void-split>
+        <Choice
+          label="Echo reasoning content"
+          value={props.form.echo}
+          helper="Send the model's earlier reasoning back to it. Some models require this."
+          groups={[
+            {
+              options: [
+                {
+                  value: 'inherit',
+                  label: inherits('echo_reasoning_content')
+                    ? `Inherit (${formatSetting(props.inherited!.echo_reasoning_content)})`
+                    : 'Not set',
+                },
+                { value: 'on', label: 'On' },
+                { value: 'off', label: 'Off' },
+                ...(inherits('echo_reasoning_content') || props.form.echo === 'clear'
+                  ? [{ value: 'clear', label: 'Provider default' }]
+                  : []),
+              ],
+            },
+          ]}
+          onChange={(v) => props.set('echo', v as Toggle)}
+        />
+        <void-stack gap="tight">
+          <void-field
+            label="Extra request body"
+            helper={
+              inherits('extra_body')
+                ? `JSON object merged over the inherited ${formatSetting(props.inherited!.extra_body)}.`
+                : 'JSON object added to every request, such as {"top_k": 40}.'
+            }
+            error={props.errors.extra_body ?? ''}
+          >
+            <void-textarea
+              value={props.form.extraBody}
+              rows={3}
+              spellcheck="false"
+              disabled={props.form.extraBodyClear}
+              on:void-input={(ev) => props.set('extraBody', ev.detail.value)}
+            />
+          </void-field>
+          <ClearInherited
+            show={inherits('extra_body') || props.form.extraBodyClear}
+            checked={props.form.extraBodyClear}
+            onChange={(clear) => props.set('extraBodyClear', clear)}
+          />
+        </void-stack>
+      </Show>
+      <Show when={Object.keys(props.form.other).length > 0}>
+        <p data-void-type="caption">
+          Other settings kept as they are: {Object.keys(props.form.other).join(', ')}
+        </p>
+      </Show>
+    </void-stack>
+  );
+}
+
+function ClearInherited(props: { show: boolean; checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <Show when={props.show}>
+      <void-checkbox size="sm" checked={props.checked} on:void-change={(ev) => props.onChange(ev.detail.checked)}>
+        Ignore the inherited value
+      </void-checkbox>
+    </Show>
+  );
+}

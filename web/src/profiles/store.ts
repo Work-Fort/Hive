@@ -1,0 +1,158 @@
+import { createStore, reconcile } from 'solid-js/store';
+import {
+  APIError,
+  Agent,
+  AgentProfile,
+  HiveClient,
+  ModelPreset,
+  ProviderAccount,
+  Team,
+  TeamProfile,
+} from '../api';
+import { AgentRow, categorize, mapLimit, sortRows } from './model';
+
+type TeamRef = Pick<Team, 'ID' | 'Name'>;
+
+export interface TeamRow {
+  team: TeamRef;
+  editable: boolean;
+  profile?: TeamProfile;
+  error?: string;
+}
+
+interface ProfilesState {
+  loading: boolean;
+  loaded: boolean;
+  error: string;
+  /** agent:manage across all teams: accounts and presets can be changed. */
+  catalogAdmin: boolean;
+  accounts: ProviderAccount[];
+  presets: ModelPreset[];
+  agents: AgentRow[];
+  teams: TeamRow[];
+}
+
+/** Profile reads in flight at once while the agent list loads. */
+const CONCURRENCY = 8;
+
+export function errorText(err: unknown): string {
+  if (err instanceof APIError && err.status === 403) return `Permission denied: ${err.message}`;
+  return err instanceof Error ? err.message : 'Request failed';
+}
+
+const denied = (err: unknown) => err instanceof APIError && err.status === 403;
+
+export function createProfilesStore(client: () => HiveClient) {
+  const [state, setState] = createStore<ProfilesState>({
+    loading: false,
+    loaded: false,
+    error: '',
+    catalogAdmin: false,
+    accounts: [],
+    presets: [],
+    agents: [],
+    teams: [],
+  });
+  let generation = 0;
+
+  async function load(): Promise<void> {
+    const gen = ++generation;
+    const c = client();
+    setState({ loading: true, error: '' });
+    try {
+      // Reading the catalog needs more than agent:read, so a caller without it
+      // still gets a read-only agent list.
+      const optional = <T,>(p: Promise<T[]>) =>
+        p.catch((err: unknown) => {
+          if (denied(err)) return [] as T[];
+          throw err;
+        });
+      const [accounts, presets, listedTeams, agents, me, catalogAdmin] = await Promise.all([
+        optional(c.listAccounts()),
+        optional(c.listPresets()),
+        optional(c.listTeams()),
+        c.listAgents(),
+        c.getMe().catch(() => undefined),
+        c.canManageCatalog(),
+      ]);
+
+      // Listing teams needs team:manage; Team Leads see the teams of the agents
+      // they can read, by ID.
+      const teams: TeamRef[] =
+        listedTeams.length > 0
+          ? listedTeams
+          : [...new Set(agents.map((a) => a.TeamID).filter(Boolean))].map((id) => ({ ID: id, Name: id }));
+      const managed = await managedTeams(c, agents, catalogAdmin);
+      const canManage = (teamID: string) => catalogAdmin || managed.has(teamID);
+      const leadIDs = new Set(agents.map((a) => a.LeadID).filter((id): id is string => !!id));
+      const teamNames = new Map(teams.map((t) => [t.ID, t.Name]));
+
+      const [agentRows, teamRows] = await Promise.all([
+        mapLimit(agents, CONCURRENCY, async (agent): Promise<AgentRow> => {
+          const row = {
+            agent,
+            teamName: teamNames.get(agent.TeamID) ?? agent.TeamID,
+            category: categorize(agent, leadIDs),
+            editable: canManage(agent.TeamID) || (!!me && agent.LeadID === me.ID),
+          };
+          try {
+            return { ...row, profile: await c.getAgentProfile(agent.ID) };
+          } catch (err) {
+            return { ...row, error: errorText(err) };
+          }
+        }),
+        mapLimit(teams, CONCURRENCY, async (team): Promise<TeamRow> => {
+          const row = { team, editable: canManage(team.ID) };
+          try {
+            return { ...row, profile: await c.getTeamProfile(team.ID) };
+          } catch (err) {
+            return { ...row, error: errorText(err) };
+          }
+        }),
+      ]);
+      if (gen !== generation) return;
+      setState('accounts', reconcile(accounts, { key: 'name' }));
+      setState('presets', reconcile(presets, { key: 'name' }));
+      setState({ catalogAdmin, agents: sortRows(agentRows), teams: teamRows, loaded: true });
+    } catch (err) {
+      if (gen === generation) setState('error', errorText(err));
+    } finally {
+      if (gen === generation) setState('loading', false);
+    }
+  }
+
+  /** Replaces one agent's profile after a save, without a full reload. */
+  function applyAgentProfile(profile: AgentProfile): void {
+    setState('agents', (r) => r.agent.ID === profile.agent_id, (r) => ({ ...r, profile, error: undefined }));
+  }
+
+  const account = (name: string | undefined) => state.accounts.find((a) => a.name === name);
+
+  /** Models that agents already run on an account. */
+  const modelsInUse = (name: string): string[] => [
+    ...new Set(
+      state.agents
+        .map((r) => r.profile?.effective)
+        .filter((e) => e?.account === name)
+        .map((e) => e!.model),
+    ),
+  ];
+
+  return { state, client, load, applyAgentProfile, account, modelsInUse };
+}
+
+/** Team IDs the caller manages, found by probing one agent in each team. */
+async function managedTeams(
+  c: HiveClient,
+  agents: Agent[],
+  catalogAdmin: boolean,
+): Promise<Set<string>> {
+  if (catalogAdmin) return new Set();
+  const sample = new Map(agents.map((a) => [a.TeamID, a.ID]));
+  const checks = await mapLimit([...sample], CONCURRENCY, async ([teamID, agentID]) =>
+    (await c.canManageAgent(agentID)) ? teamID : undefined,
+  );
+  return new Set(checks.filter((id): id is string => id !== undefined));
+}
+
+export type ProfilesStore = ReturnType<typeof createProfilesStore>;
