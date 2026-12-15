@@ -3,8 +3,8 @@ import type { Agent, AgentProfile, Credential, ModelPreset, ProviderAccount, Pro
 import {
   AgentFilters,
   AgentRow,
-  CUSTOM_MODEL,
   NO_FILTERS,
+  INHERIT_OPTION,
   NO_MODEL,
   bulkInput,
   categorize,
@@ -20,6 +20,8 @@ import {
   matchPattern,
   matchPreset,
   mergeSettings,
+  modelFromText,
+  modelOptions,
   modelChoices,
   profileState,
   rowCredential,
@@ -268,9 +270,23 @@ describe('profile form', () => {
     expect(Object.keys(formToInput(form, { applyImmediately: false }).errors).sort()).toEqual(['account', 'model']);
   });
 
-  it('accepts a trimmed custom model ID', () => {
-    const form = { ...specToForm(undefined, undefined), account: 'local', model: CUSTOM_MODEL, customModel: ' v/m ' };
-    expect(formToInput(form, { account: local, applyImmediately: false }).input.model).toBe('v/m');
+  it('turns option values, labels and typed text into a model', () => {
+    const choices = { curated: ['cur'], discovered: [{ id: 'd/1', display_name: 'Dee One' }], inUse: ['used'] };
+    const options = modelOptions(choices as never, 'team/m');
+    expect(options.map((o) => o.label)).toEqual(['Team default (team/m)', 'cur', 'Dee One (d/1)', 'used']);
+    expect(modelFromText(' v/m ', options, '')).toBe('v/m');
+    expect(modelFromText('dee one (d/1)', options, '')).toBe('d/1');
+    expect(modelFromText(INHERIT_OPTION, options, NO_MODEL)).toBe('');
+    expect(modelFromText('team default (team/m)', options, 'x')).toBe('');
+    expect(modelFromText(' ', options, 'x')).toBe('');
+    // Typing and deleting does not turn "must choose" into "inherit".
+    expect(modelFromText('', options, NO_MODEL)).toBe(NO_MODEL);
+    expect(modelFromText('', modelOptions(choices as never), 'x')).toBe(NO_MODEL);
+  });
+
+  it('validates the model ID', () => {
+    const form = { ...specToForm(undefined, undefined), account: 'local', model: 'a b' };
+    expect(formToInput(form, { account: local, applyImmediately: false }).errors.model).toMatch(/spaces/);
     expect(validateModelID('a b')).toBeTruthy();
     expect(validateModelID('')).toBeTruthy();
   });
