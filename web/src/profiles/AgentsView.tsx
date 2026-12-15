@@ -13,10 +13,12 @@ import {
   filterRows,
   hasFilters,
   isReplacing,
+  isSwitching,
   profileState,
   rowCredential,
   rowProvider,
 } from './model';
+import { AgentSwitchCell, DisableDialog } from './AgentSwitch';
 import { EditorTarget, ProfileEditor } from './ProfileEditor';
 import { ConfirmDialog } from './shared';
 import type { ProfilesStore } from './store';
@@ -43,10 +45,12 @@ export function AgentsView(props: {
   const [selected, setSelected] = createSignal<string[]>([]);
   const [editing, setEditing] = createSignal<EditorTarget>();
   const [resetting, setResetting] = createSignal<AgentRow>();
+  const [disabling, setDisabling] = createSignal<AgentRow>();
   const [replacing, setReplacing] = createSignal<AgentRow>();
   let table: HTMLElementTagNameMap['void-table'] | undefined;
 
   const choices = createMemo(() => filterChoices(store.state.agents, store.state.accounts));
+  const showSwitch = () => store.state.agents.some((r) => r.agent.Switch);
   const showCredentials = () => choices().credentials.length > 0;
   // A reload can drop the chosen value; a filter that is no longer offered must not apply.
   const offered = (value: string, list: string[]) => (list.includes(value) ? value : '');
@@ -199,6 +203,9 @@ export function AgentsView(props: {
                   <void-checkbox />
                 </th>
                 <th data-stack="title">Agent</th>
+                <Show when={showSwitch()}>
+                  <th>Enabled</th>
+                </Show>
                 <th>Account</th>
                 <Show when={showCredentials()}>
                   <th>Credential name</th>
@@ -214,12 +221,15 @@ export function AgentsView(props: {
               <For each={visible()}>
                 {(row) => (
                   <Row
+                    store={store}
                     row={row}
+                    showSwitch={showSwitch()}
                     showCredential={showCredentials()}
                     credential={rowCredential(row, store.state.accounts)}
                     onEdit={() => setEditing({ type: 'agent', row })}
                     onReset={() => setResetting(row)}
                     onReplace={() => setReplacing(row)}
+                    onDisable={() => setDisabling(row)}
                   />
                 )}
               </For>
@@ -246,6 +256,15 @@ export function AgentsView(props: {
           />
         )}
       </Show>
+      <Show when={disabling()} keyed>
+        {(row) => (
+          <DisableDialog
+            name={row.agent.Name}
+            onDisable={(now) => store.switchAgent(row.agent.ID, false, now)}
+            onClose={() => setDisabling(undefined)}
+          />
+        )}
+      </Show>
       <Show when={replacing()} keyed>
         {(row) => (
           <ConfirmDialog
@@ -263,12 +282,15 @@ export function AgentsView(props: {
 }
 
 function Row(props: {
+  store: ProfilesStore;
   row: AgentRow;
+  showSwitch: boolean;
   showCredential: boolean;
   credential: string | undefined;
   onEdit: () => void;
   onReset: () => void;
   onReplace: () => void;
+  onDisable: () => void;
 }) {
   const agent = () => props.row.agent;
   const eff = () => props.row.profile?.effective;
@@ -289,6 +311,13 @@ function Row(props: {
         </Show>
         <div data-void-type="caption">{props.row.teamName}</div>
       </td>
+      <Show when={props.showSwitch}>
+        <td>
+          <Show when={agent().Switch} fallback="-">
+            <AgentSwitchCell store={props.store} row={props.row} onDisable={props.onDisable} />
+          </Show>
+        </td>
+      </Show>
       <td>
         {eff()?.account ?? '-'}
         <div data-void-type="caption">
@@ -349,7 +378,7 @@ function Row(props: {
               variant="ghost"
               size="sm"
               aria-label={`Replace ${agent().Name}`}
-              disabled={isReplacing(props.row)}
+              disabled={isReplacing(props.row) || isSwitching(props.row) || agent().Switch?.enabled === false}
               on:void-click={props.onReplace}
             >
               Replace

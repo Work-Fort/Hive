@@ -134,3 +134,120 @@ describe('agent replacement', () => {
     expect(reads()).toBe(before);
   });
 });
+
+describe('agent switch', () => {
+  let el: HTMLElement;
+  afterEach(() => {
+    unmount(el);
+    el.remove();
+    vi.useRealTimers();
+  });
+
+  type Sw = { enabled: boolean; step: string; now?: boolean; error?: string; changed_by?: string; changed_at?: string };
+  const on: Sw = { enabled: true, step: 'on' };
+  const at = (n: number) => `2026-01-01T00:00:0${n}Z`;
+
+  /** a1 can be switched; a2 has no VM and a3's VM is out of reach. */
+  async function open(initial: Sw = on) {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const server = { sw: initial, calls: [] as string[], fail: '' };
+    const agent = (id: string, Name: string, vm?: string) => ({ ID: id, Name, TeamID: 't1', NexusVMID: vm, Switch: id === 'a1' ? server.sw : on });
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        server.calls.push(`${url} ${init.body}`);
+        if (server.fail) return new Response(JSON.stringify({ detail: server.fail }), { status: 422 });
+        const body = JSON.parse(init.body as string);
+        server.sw = { ...body, step: body.enabled ? 'resuming' : 'queued', changed_by: 'kim', changed_at: at(server.calls.length) };
+      }
+      const responses: Record<string, unknown> = {
+        '/v1/health': { status: 'healthy', checks: [] },
+        '/v1/agents': [agent('a1', 'One', 'vm1'), agent('a2', 'Two'), agent('a3', 'Three', 'vm3')],
+        '/v1/agents/a1': agent('a1', 'One', 'vm1'),
+        '/v1/agents/a1/switch': agent('a1', 'One', 'vm1'),
+        '/v1/agents/a1/replacements?limit=1': { available: true, replacements: [] },
+        '/v1/agents/a3/replacements?limit=1': { available: false, replacements: [] },
+      };
+      for (const id of ['a1', 'a2', 'a3']) responses[`/v1/agents/${id}/profile`] = { agent_id: id, team_id: 't1' };
+      return new Response(JSON.stringify(responses[url] ?? []));
+    });
+    el = document.createElement('div');
+    document.body.append(el);
+    mount(el, { apiBase: '', route: '/hive/profiles' });
+    await vi.waitFor(() => expect(el.querySelectorAll('void-switch')).toHaveLength(3));
+    return server;
+  }
+
+  const row = (id: string) => el.querySelector(`tr[data-value="${id}"]`)!;
+  const toggle = (id: string) => row(id).querySelector('void-switch')! as HTMLElement & { checked: boolean; disabled: boolean };
+  const button = (label: string) =>
+    [...document.querySelectorAll('void-button')].find((b) => b.textContent?.trim() === label) as
+      | (HTMLElement & { disabled: boolean })
+      | undefined;
+  const click = (label: string) => button(label)!.dispatchEvent(new CustomEvent('void-click'));
+  const shows = (text: string) => vi.waitFor(() => expect(row('a1').textContent).toContain(text));
+  const poll = () => vi.advanceTimersByTime(10_000);
+
+  it('says why an agent cannot be switched', async () => {
+    await open();
+    expect([toggle('a1').disabled, toggle('a2').disabled, toggle('a3').disabled]).toEqual([false, true, true]);
+    expect(row('a2').textContent).toContain('No registered VM');
+    expect(row('a3').textContent).toContain('No Nexus access');
+  });
+
+  it('asks before it disables, and cancelling leaves the switch on', async () => {
+    const server = await open();
+    toggle('a1').click();
+    await vi.waitFor(() => expect(button('Cancel')).toBeDefined());
+    expect(toggle('a1').checked).toBe(true);
+    click('Cancel');
+    await vi.waitFor(() => expect(button('Cancel')).toBeUndefined());
+    expect(server.calls).toEqual([]);
+    expect(toggle('a1').checked).toBe(true);
+  });
+
+  it('waits for the turn, offers to stop now, and enables without asking', async () => {
+    const server = await open();
+    toggle('a1').click();
+    await vi.waitFor(() => expect(button('Wait for the current turn')).toBeDefined());
+    click('Wait for the current turn');
+    await shows('Waiting to stop');
+    expect(toggle('a1').checked).toBe(false);
+    expect(button('Cancel')).toBeUndefined();
+    expect(button('Replace')!.disabled).toBe(true);
+
+    server.sw = { ...server.sw, step: 'draining' };
+    poll();
+    await shows('Finishing turn');
+    click('Stop now');
+    await vi.waitFor(() => expect(button('Stop now')).toBeUndefined());
+
+    server.sw = { ...server.sw, step: 'off' };
+    poll();
+    await shows('Disabled');
+    expect(row('a1').textContent).toContain('By kim');
+
+    toggle('a1').click();
+    await shows('Returning to work');
+    expect(button('Cancel')).toBeUndefined();
+    server.sw = { ...server.sw, step: 'failed', error: 'It did not start: credential folder is not mounted' };
+    poll();
+    await shows('credential folder is not mounted');
+    click('Try again');
+    await vi.waitFor(() => expect(server.calls).toHaveLength(4));
+    expect(server.calls).toEqual(
+      ['{"enabled":false}', '{"enabled":false,"now":true}', '{"enabled":true}', '{"enabled":true}'].map((b) => `/v1/agents/a1/switch ${b}`),
+    );
+  });
+
+  it('stays open and shows why disabling was refused', async () => {
+    const server = await open();
+    server.fail = 'an operator must tag it do-not-reap first';
+    toggle('a1').click();
+    await vi.waitFor(() => expect(button('Stop immediately')).toBeDefined());
+    click('Stop immediately');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('do-not-reap'));
+    expect(server.calls).toEqual(['/v1/agents/a1/switch {"enabled":false,"now":true}']);
+    expect(toggle('a1').checked).toBe(true);
+    click('Cancel');
+  });
+});
