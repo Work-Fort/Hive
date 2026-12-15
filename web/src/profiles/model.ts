@@ -462,34 +462,44 @@ export interface ModelOption {
   label: string;
 }
 
-/**
- * Options of the model field in one flat list: team default, curated,
- * discovered, then used by other agents.
- */
-export function modelOptions(c: ModelChoices, inheritedModel?: string): ModelOption[] {
+export interface ModelOptionGroup {
+  /** The group's heading. The team default stands alone, without one. */
+  label?: string;
+  options: ModelOption[];
+}
+
+/** Options of the model field in display order, without empty groups. */
+export function modelOptionGroups(c: ModelChoices, inheritedModel?: string): ModelOptionGroup[] {
   const ids = (list: string[]) => list.map((id) => ({ value: id, label: id }));
-  return [
-    ...(inheritedModel ? [{ value: INHERIT_OPTION, label: `Team default (${inheritedModel})` }] : []),
-    ...ids(c.curated),
-    ...c.discovered.map((m) => ({
-      value: m.id,
-      label: m.display_name && m.display_name !== m.id ? `${m.display_name} (${m.id})` : m.id,
-    })),
-    ...ids(c.inUse),
+  const groups: ModelOptionGroup[] = [
+    { options: inheritedModel ? [{ value: INHERIT_OPTION, label: `Team default (${inheritedModel})` }] : [] },
+    { label: 'Curated', options: ids(c.curated) },
+    {
+      label: 'Discovered on this account',
+      options: c.discovered.map((m) => ({
+        value: m.id,
+        label: m.display_name && m.display_name !== m.id ? `${m.display_name} (${m.id})` : m.id,
+      })),
+    },
+    { label: 'Used by other agents', options: ids(c.inUse) },
   ];
+  return groups.filter((g) => g.options.length > 0);
 }
 
 /**
  * The form's model for an option value or typed text. A typed label means its
- * option, and an emptied field returns to the team default if there is one.
+ * option in any case, but text that differs from a model ID only by case is an
+ * ID of its own. An emptied field returns to the team default if there is one.
  */
 export function modelFromText(text: string, options: ModelOption[], current: string): string {
   const inheritable = options.some((o) => o.value === INHERIT_OPTION);
   if (text === INHERIT_OPTION) return '';
   const typed = text.trim();
   if (typed === '') return inheritable && current !== NO_MODEL ? '' : NO_MODEL;
+  const folded = typed.toLowerCase();
   const option =
-    options.find((o) => o.value === typed) ?? options.find((o) => o.label.toLowerCase() === typed.toLowerCase());
+    options.find((o) => o.value === typed) ??
+    options.find((o) => o.label.toLowerCase() === folded && o.value.toLowerCase() !== folded);
   if (!option) return typed;
   return option.value === INHERIT_OPTION ? '' : option.value;
 }
