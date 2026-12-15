@@ -106,9 +106,23 @@ func (s *ProfileService) Resolve(ctx context.Context, agent *domain.Agent) (*dom
 }
 
 func (s *ProfileService) sync(ctx context.Context, agentID string, r *domain.ResolvedProfile, force, restart bool) (*domain.ResolvedProfile, error) {
-	rev, err := s.store.AdvanceProfileRevision(ctx, agentID, r.Hash(), force, restart)
-	if err != nil {
-		return nil, err
+	hash := r.Hash()
+	var rev *domain.ProfileRevision
+	if !force {
+		// Fast path: avoid a write transaction when nothing changed.
+		cur, err := s.store.GetProfileRevision(ctx, agentID)
+		if err != nil {
+			return nil, err
+		}
+		if cur.ResolvedHash == hash {
+			rev = cur
+		}
+	}
+	if rev == nil {
+		var err error
+		if rev, err = s.store.AdvanceProfileRevision(ctx, agentID, hash, force, restart); err != nil {
+			return nil, err
+		}
 	}
 	if r != nil {
 		r.ProfileRevision = rev.ProfileRevision
