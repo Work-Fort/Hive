@@ -66,7 +66,7 @@ type UpsertTeamMemberInput struct {
 	ID   string `path:"id" doc:"Team ID"`
 	Body struct {
 		Kind          string `json:"kind" enum:"agent,user" doc:"Member kind"`
-		Principal     string `json:"principal" minLength:"1" doc:"Agent name (mTLS certificate CN) or the user's OIDC sub"`
+		Principal     string `json:"principal" minLength:"1" doc:"Agent ID (its mTLS certificate name), not its display name, or the user's OIDC sub"`
 		Username      string `json:"username,omitempty" doc:"Exact Sharkfin username; for agents it equals principal and may be omitted"`
 		CanHoldHandle bool   `json:"can_hold_handle,omitempty" doc:"Whether the member may hold the team's Sharkfin handle"`
 	}
@@ -80,8 +80,8 @@ type RemoveTeamMemberInput struct {
 
 type directoryMember struct {
 	Kind          string `json:"kind" enum:"agent,user" doc:"Member kind"`
-	Principal     string `json:"principal" doc:"Agent name or OIDC sub"`
-	Username      string `json:"username" doc:"Exact Sharkfin username"`
+	Principal     string `json:"principal" doc:"Agent ID or OIDC sub"`
+	Username      string `json:"username" doc:"Exact Sharkfin username; the agent ID for agents"`
 	CanHoldHandle bool   `json:"can_hold_handle" doc:"Whether the member may hold the team's Sharkfin handle"`
 }
 
@@ -89,8 +89,8 @@ type directoryMember struct {
 // fields of unexported embedded structs.
 type teamMemberResponse struct {
 	Kind          string `json:"kind" enum:"agent,user" doc:"Member kind"`
-	Principal     string `json:"principal" doc:"Agent name or OIDC sub"`
-	Username      string `json:"username" doc:"Exact Sharkfin username"`
+	Principal     string `json:"principal" doc:"Agent ID or OIDC sub"`
+	Username      string `json:"username" doc:"Exact Sharkfin username; the agent ID for agents"`
 	CanHoldHandle bool   `json:"can_hold_handle" doc:"Whether the member may hold the team's Sharkfin handle"`
 	Explicit      bool   `json:"explicit" doc:"False when the member only comes from the agent's primary team"`
 }

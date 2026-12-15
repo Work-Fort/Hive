@@ -256,11 +256,11 @@ SELECT team_id, kind, principal, username, can_hold_handle, explicit FROM (
     SELECT m.team_id, m.kind, m.principal, m.username, m.can_hold_handle, 1 AS explicit
     FROM team_members m
     UNION ALL
-    SELECT a.team_id, 'agent', a.name, a.name, NULL, 0
+    SELECT a.team_id, 'agent', a.id, a.id, NULL, 0
     FROM agents a
     WHERE NOT EXISTS (
         SELECT 1 FROM team_members m
-        WHERE m.team_id = a.team_id AND m.kind = 'agent' AND m.principal = a.name)
+        WHERE m.team_id = a.team_id AND m.kind = 'agent' AND m.principal = a.id)
 ) AS members
 WHERE team_id IN (SELECT id FROM teams WHERE deleted_at IS NULL)`
 
@@ -303,9 +303,9 @@ func (s *Store) UpsertTeamMember(ctx context.Context, m *domain.TeamMember) erro
 		}
 		if m.Kind == domain.MemberKindAgent {
 			var one int
-			err := tx.QueryRowContext(ctx, policySQL("SELECT 1 FROM agents WHERE name = ?"), m.Principal).Scan(&one)
+			err := tx.QueryRowContext(ctx, policySQL("SELECT 1 FROM agents WHERE id = ?"), m.Principal).Scan(&one)
 			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("%w: agent named %q", domain.ErrNotFound, m.Principal)
+				return fmt.Errorf("%w: agent %q", domain.ErrNotFound, m.Principal)
 			}
 			if err != nil {
 				return fmt.Errorf("check member agent: %w", err)

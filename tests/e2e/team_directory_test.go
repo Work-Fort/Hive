@@ -20,10 +20,13 @@ func TestTeamDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTeam: %v", err)
 	}
-	if _, err := c.CreateAgent(ctx(), "infra-bot", "infra-bot", infra.ID, "", ""); err != nil {
+	if _, err := c.CreateAgent(ctx(), "infrastructure-ops", "Infrastructure Ops (boxite)", infra.ID, "", ""); err != nil {
 		t.Fatalf("CreateAgent: %v", err)
 	}
-	if _, err := c.UpsertTeamMember(ctx(), other.ID, client.DirectoryMember{Kind: "agent", Principal: "infra-bot", CanHoldHandle: true}); err != nil {
+	if _, err := c.UpsertTeamMember(ctx(), other.ID, client.DirectoryMember{Kind: "agent", Principal: "Infrastructure Ops (boxite)"}); !errors.Is(err, client.ErrNotFound) {
+		t.Fatalf("UpsertTeamMember by agent name err = %v, want ErrNotFound", err)
+	}
+	if _, err := c.UpsertTeamMember(ctx(), other.ID, client.DirectoryMember{Kind: "agent", Principal: "infrastructure-ops", CanHoldHandle: true}); err != nil {
 		t.Fatalf("UpsertTeamMember agent: %v", err)
 	}
 	alice := client.DirectoryMember{Kind: "user", Principal: "idp|a/1", Username: "alice"}
@@ -37,7 +40,8 @@ func TestTeamDirectory(t *testing.T) {
 	}
 	if len(dir.Teams) != 2 || dir.Teams[0].Slug != "infrastructure" || dir.Teams[0].SharkfinHandle == nil ||
 		*dir.Teams[0].SharkfinHandle != "infra" || len(dir.Teams[0].Members) != 1 || len(dir.Teams[1].Members) != 2 ||
-		!dir.Teams[1].Members[0].CanHoldHandle || dir.Teams[1].Members[1] != alice {
+		dir.Teams[0].Members[0] != (client.DirectoryMember{Kind: "agent", Principal: "infrastructure-ops", Username: "infrastructure-ops"}) ||
+		dir.Teams[1].Members[0] != (client.DirectoryMember{Kind: "agent", Principal: "infrastructure-ops", Username: "infrastructure-ops", CanHoldHandle: true}) || dir.Teams[1].Members[1] != alice {
 		t.Fatalf("directory = %+v", dir)
 	}
 	if _, err := c.GetTeamDirectory(ctx(), dir.ETag); !errors.Is(err, client.ErrNotModified) {

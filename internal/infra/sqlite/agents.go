@@ -155,20 +155,18 @@ func (s *Store) UpdateAgent(ctx context.Context, a *domain.Agent) error {
 	if err := lockDirectory(ctx, tx); err != nil {
 		return err
 	}
-	var oldName, oldTeam string
-	err = tx.QueryRowContext(ctx, "SELECT name, team_id FROM agents WHERE id = ?", a.ID).Scan(&oldName, &oldTeam)
+	var oldTeam string
+	err = tx.QueryRowContext(ctx, "SELECT team_id FROM agents WHERE id = ?", a.ID).Scan(&oldTeam)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("%w: agent %q", domain.ErrNotFound, a.ID)
 	}
 	if err != nil {
 		return fmt.Errorf("get agent: %w", err)
 	}
-	if a.Name != oldName || a.TeamID != oldTeam {
+	if a.TeamID != oldTeam {
 		if err := bumpDirectory(ctx, tx); err != nil {
 			return err
 		}
-	}
-	if a.TeamID != oldTeam {
 		if err := requireLiveTeam(ctx, tx, a.TeamID); err != nil {
 			return err
 		}
@@ -191,15 +189,6 @@ func (s *Store) UpdateAgent(ctx context.Context, a *domain.Agent) error {
 	n, _ := res.RowsAffected()
 	if n == 0 {
 		return fmt.Errorf("%w: agent %q", domain.ErrNotFound, a.ID)
-	}
-	if a.Name != oldName {
-		// Explicit memberships follow the agent, so that a later agent that
-		// takes the old name does not inherit them.
-		if _, err := tx.ExecContext(ctx,
-			"UPDATE team_members SET principal = ?, username = ? WHERE kind = 'agent' AND principal = ?",
-			a.Name, a.Name, oldName); err != nil {
-			return fmt.Errorf("rename team member: %w", err)
-		}
 	}
 	return tx.Commit()
 }
@@ -291,7 +280,7 @@ func (s *Store) DeleteAgent(ctx context.Context, id string) error {
 	}
 
 	if _, err := tx.ExecContext(ctx,
-		"DELETE FROM team_members WHERE kind = 'agent' AND principal = (SELECT name FROM agents WHERE id = ?)", id); err != nil {
+		"DELETE FROM team_members WHERE kind = 'agent' AND principal = ?", id); err != nil {
 		return fmt.Errorf("remove team memberships: %w", err)
 	}
 

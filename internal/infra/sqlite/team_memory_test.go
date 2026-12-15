@@ -84,15 +84,18 @@ func TestBasePromptTeamAndMemberships(t *testing.T) {
 	ctx := context.Background()
 	mustDo(t, s.CreateTeam(ctx, &domain.Team{ID: "t1", Name: "one"}), s.CreateTeam(ctx, &domain.Team{ID: "t2", Name: "two"}),
 		s.CreateAgent(ctx, &domain.Agent{ID: "a-id", Name: "a", TeamID: "t1"}),
-		s.UpsertTeamMember(ctx, &domain.TeamMember{TeamID: "t2", Kind: domain.MemberKindAgent, Principal: "a"}))
+		s.UpsertTeamMember(ctx, &domain.TeamMember{TeamID: "t2", Kind: domain.MemberKindAgent, Principal: "a-id"}))
 
-	ms, err := s.ListTeamMemberships(ctx, domain.MemberKindAgent, "a")
+	ms, err := s.ListTeamMemberships(ctx, domain.MemberKindAgent, "a-id")
 	mustDo(t, err)
 	if len(ms) != 2 || ms[0].TeamID != "t1" || ms[0].Explicit || ms[1].TeamID != "t2" || !ms[1].Explicit {
 		t.Errorf("memberships = %+v", ms)
 	}
-	if ms, err := s.ListTeamMemberships(ctx, domain.MemberKindUser, "a"); err != nil || len(ms) != 0 {
+	if ms, err := s.ListTeamMemberships(ctx, domain.MemberKindUser, "a-id"); err != nil || len(ms) != 0 {
 		t.Errorf("user memberships = %+v, %v", ms, err)
+	}
+	if ms, err := s.ListTeamMemberships(ctx, domain.MemberKindAgent, "a"); err != nil || len(ms) != 0 {
+		t.Errorf("memberships by agent name = %+v, %v", ms, err)
 	}
 
 	b := &domain.BasePrompt{ID: "bp1", Name: "p1", Content: "c", TeamID: "t1", Enabled: true}

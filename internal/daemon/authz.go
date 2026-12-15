@@ -423,5 +423,5 @@ func (a *AuthzService) isTeamMember(ctx context.Context, teamID string) (bool, e
 	if err != nil {
 		return false, fmt.Errorf("resolve caller agent: %w", err)
 	}
-	return isMember(domain.MemberKindAgent, agent.Name)
+	return isMember(domain.MemberKindAgent, agent.ID)
 }

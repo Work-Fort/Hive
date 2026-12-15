@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/pressly/goose/v3"
 
@@ -136,25 +137,27 @@ func TestEffectiveMembersAndRevision(t *testing.T) {
 	step("initial", true, nil)
 	step("team z", true, s.CreateTeam(ctx, &domain.Team{ID: "z", Name: "z", Slug: "a-first"}))
 	step("team b", true, s.CreateTeam(ctx, &domain.Team{ID: "b", Name: "b"}))
-	step("create agent", true, s.CreateAgent(ctx, &domain.Agent{ID: "id1", Name: "bot", TeamID: "z"}))
-	members("z", "agent:bot:bot:false:false")
+	step("create agent", true, s.CreateAgent(ctx, &domain.Agent{ID: "infrastructure-ops", Name: "Infrastructure Ops (boxite)", TeamID: "z"}))
+	members("z", "agent:infrastructure-ops:infrastructure-ops:false:false")
 
 	add := func(team string, kind domain.MemberKind, principal, username string, hold bool) error {
 		return s.UpsertTeamMember(ctx, &domain.TeamMember{TeamID: team, Kind: kind, Principal: principal, Username: username, CanHoldHandle: hold})
 	}
-	step("grant handle", true, add("z", domain.MemberKindAgent, "bot", "", true))
-	step("second team", true, add("b", domain.MemberKindAgent, "bot", "bot", false))
+	step("grant handle", true, add("z", domain.MemberKindAgent, "infrastructure-ops", "", true))
+	step("second team", true, add("b", domain.MemberKindAgent, "infrastructure-ops", "infrastructure-ops", false))
 	step("user", true, add("z", domain.MemberKindUser, "iss|1/2", "alice", false))
 	step("user changed", true, add("z", domain.MemberKindUser, "iss|1/2", "alicia", true))
-	members("z", "agent:bot:bot:true:true", "user:iss|1/2:alicia:true:true")
-	members("b", "agent:bot:bot:false:true")
+	members("z", "agent:infrastructure-ops:infrastructure-ops:true:true", "user:iss|1/2:alicia:true:true")
+	members("b", "agent:infrastructure-ops:infrastructure-ops:false:true")
 
-	if err := add("z", domain.MemberKindAgent, "ghost", "", false); !errors.Is(err, domain.ErrNotFound) {
-		t.Errorf("unknown agent err = %v", err)
+	for _, principal := range []string{"ghost", "Infrastructure Ops (boxite)"} {
+		if err := add("z", domain.MemberKindAgent, principal, "", false); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("unknown agent %q err = %v", principal, err)
+		}
 	}
 	for _, err := range []error{
 		add("z", "robot", "x", "", false), add("z", domain.MemberKindUser, "", "", false),
-		add("z", domain.MemberKindUser, "x ", "", false), add("z", domain.MemberKindAgent, "bot", "other", false),
+		add("z", domain.MemberKindUser, "x ", "", false), add("z", domain.MemberKindAgent, "infrastructure-ops", "other", false),
 	} {
 		if !errors.Is(err, domain.ErrInvalidTeam) {
 			t.Errorf("invalid member err = %v", err)
@@ -162,22 +165,22 @@ func TestEffectiveMembersAndRevision(t *testing.T) {
 	}
 	step("failed changes", false, nil)
 
-	step("agent metadata", false, s.UpdateAgent(ctx, &domain.Agent{ID: "id1", Name: "bot", TeamID: "z", Model: "m"}))
-	step("rename agent", true, s.UpdateAgent(ctx, &domain.Agent{ID: "id1", Name: "bot2", TeamID: "z"}))
-	members("z", "agent:bot2:bot2:true:true", "user:iss|1/2:alicia:true:true")
-	step("move agent", true, s.UpdateAgent(ctx, &domain.Agent{ID: "id1", Name: "bot2", TeamID: "b"}))
-	step("remove member", true, s.RemoveTeamMember(ctx, "z", domain.MemberKindAgent, "bot2"))
+	step("agent metadata", false, s.UpdateAgent(ctx, &domain.Agent{ID: "infrastructure-ops", Name: "Infrastructure Ops (boxite)", TeamID: "z", Model: "m"}))
+	step("rename agent", false, s.UpdateAgent(ctx, &domain.Agent{ID: "infrastructure-ops", Name: "Infrastructure Ops", TeamID: "z"}))
+	members("z", "agent:infrastructure-ops:infrastructure-ops:true:true", "user:iss|1/2:alicia:true:true")
+	step("move agent", true, s.UpdateAgent(ctx, &domain.Agent{ID: "infrastructure-ops", Name: "Infrastructure Ops", TeamID: "b"}))
+	step("remove member", true, s.RemoveTeamMember(ctx, "z", domain.MemberKindAgent, "infrastructure-ops"))
 	members("z", "user:iss|1/2:alicia:true:true")
-	step("remove explicit row", true, s.RemoveTeamMember(ctx, "b", domain.MemberKindAgent, "bot2"))
-	members("b", "agent:bot2:bot2:false:false")
-	if err := s.RemoveTeamMember(ctx, "b", domain.MemberKindAgent, "bot2"); !errors.Is(err, domain.ErrNotFound) {
+	step("remove explicit row", true, s.RemoveTeamMember(ctx, "b", domain.MemberKindAgent, "infrastructure-ops"))
+	members("b", "agent:infrastructure-ops:infrastructure-ops:false:false")
+	if err := s.RemoveTeamMember(ctx, "b", domain.MemberKindAgent, "infrastructure-ops"); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("remove implicit member err = %v", err)
 	}
 
-	// A new agent with a deleted agent's name does not inherit memberships.
-	step("grant again", true, add("z", domain.MemberKindAgent, "bot2", "", true))
-	step("delete agent", true, s.DeleteAgent(ctx, "id1"))
-	step("same name", true, s.CreateAgent(ctx, &domain.Agent{ID: "id2", Name: "bot2", TeamID: "b"}))
+	// A new agent with a deleted agent's ID does not inherit memberships.
+	step("grant again", true, add("z", domain.MemberKindAgent, "infrastructure-ops", "", true))
+	step("delete agent", true, s.DeleteAgent(ctx, "infrastructure-ops"))
+	step("same ID", true, s.CreateAgent(ctx, &domain.Agent{ID: "infrastructure-ops", Name: "Infrastructure Ops", TeamID: "b"}))
 	members("z", "user:iss|1/2:alicia:true:true")
 
 	dir := step("update team", true, s.UpdateTeam(ctx, "b", domain.TeamUpdate{SharkfinHandle: ptr("bees")}))
@@ -262,4 +265,81 @@ func TestTeamDirectoryMigration(t *testing.T) {
 	if first.Epoch == second.Epoch {
 		t.Error("epoch did not change after re-creating the directory")
 	}
+}
+
+func TestTeamMemberAgentIDMigration(t *testing.T) {
+	s := openPolicyTestStore(t)
+	ctx := context.Background()
+	goose.SetBaseFS(embedMigrations)
+	mustDo(t, goose.SetDialect(gooseDialect), goose.DownTo(s.db, "migrations", 17))
+
+	// "b" and "c" are both IDs and other agents' names: a -> b -> c -> a.
+	mustDo(t, s.CreateTeam(ctx, &domain.Team{ID: "t1", Name: "t1"}), s.CreateTeam(ctx, &domain.Team{ID: "t2", Name: "t2"}),
+		s.CreateAgent(ctx, &domain.Agent{ID: "infrastructure-ops", Name: "Infrastructure Ops (boxite)", TeamID: "t1"}),
+		s.CreateAgent(ctx, &domain.Agent{ID: "a", Name: "b", TeamID: "t1"}),
+		s.CreateAgent(ctx, &domain.Agent{ID: "b", Name: "c", TeamID: "t1"}),
+		s.CreateAgent(ctx, &domain.Agent{ID: "c", Name: "a", TeamID: "t1"}))
+	insert := func(team, kind, principal, username string, hold bool, day int) {
+		t.Helper()
+		_, err := s.db.Exec(policySQL("INSERT INTO team_members (team_id, kind, principal, username, can_hold_handle, created_at) VALUES (?, ?, ?, ?, ?, ?)"),
+			team, kind, principal, username, policyBool(hold), time.Date(2026, 1, day, 0, 0, 0, 0, time.UTC))
+		mustDo(t, err)
+	}
+	insert("t1", "agent", "Infrastructure Ops (boxite)", "Infrastructure Ops (boxite)", true, 1)
+	insert("t2", "agent", "Infrastructure Ops (boxite)", "Infrastructure Ops (boxite)", false, 2)
+	insert("t2", "agent", "b", "b", true, 3)  // agent a
+	insert("t2", "agent", "c", "c", false, 4) // agent b
+	insert("t2", "agent", "gone", "gone", true, 5)
+	insert("t2", "user", "b", "bob", true, 6) // users are not touched
+
+	rows := func() []string {
+		t.Helper()
+		rs, err := s.db.Query("SELECT team_id, kind, principal, username, can_hold_handle, created_at FROM team_members")
+		mustDo(t, err)
+		defer rs.Close()
+		var out []string
+		for rs.Next() {
+			var team, kind, principal, username string
+			var hold bool
+			var created time.Time
+			mustDo(t, rs.Scan(&team, &kind, &principal, &username, boolScan{&hold}, tsScan{&created}))
+			out = append(out, fmt.Sprintf("%s/%s/%s/%s/%t/%d", team, kind, principal, username, hold, created.UTC().Day()))
+		}
+		mustDo(t, rs.Err())
+		slices.Sort(out)
+		return out
+	}
+	revision := func() (rev int64) {
+		t.Helper()
+		mustDo(t, s.db.QueryRow("SELECT revision FROM directory_meta WHERE id = 1").Scan(&rev))
+		return rev
+	}
+	check := func(step string, oldRev int64, want ...string) {
+		t.Helper()
+		if got := rows(); !slices.Equal(got, want) {
+			t.Errorf("%s: rows = %q\nwant %q", step, got, want)
+		}
+		if rev := revision(); rev <= oldRev {
+			t.Errorf("%s: revision %d -> %d, want a bump", step, oldRev, rev)
+		}
+	}
+
+	rev := revision()
+	mustDo(t, goose.UpTo(s.db, "migrations", 18))
+	check("up", rev,
+		"t1/agent/infrastructure-ops/infrastructure-ops/true/1",
+		"t2/agent/a/a/true/3",
+		"t2/agent/b/b/false/4",
+		"t2/agent/infrastructure-ops/infrastructure-ops/false/2",
+		"t2/user/b/bob/true/6")
+
+	rev = revision()
+	mustDo(t, goose.DownTo(s.db, "migrations", 17))
+	check("down", rev,
+		"t1/agent/Infrastructure Ops (boxite)/Infrastructure Ops (boxite)/true/1",
+		"t2/agent/Infrastructure Ops (boxite)/Infrastructure Ops (boxite)/false/2",
+		"t2/agent/b/b/true/3",
+		"t2/agent/c/c/false/4",
+		"t2/user/b/bob/true/6")
+	mustDo(t, goose.Up(s.db, "migrations"))
 }

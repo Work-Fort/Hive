@@ -33,7 +33,7 @@ type UpdateTeamInput struct {
 }
 
 // DirectoryMember is an effective team member. Kind is "agent" (Principal is
-// the agent name) or "user" (Principal is the OIDC sub).
+// the agent ID, not its name) or "user" (Principal is the OIDC sub).
 type DirectoryMember struct {
 	Kind          string `json:"kind"`
 	Principal     string `json:"principal"`

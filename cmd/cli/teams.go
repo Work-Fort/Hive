@@ -287,7 +287,7 @@ func newTeamMembersCmd(opts *cliclient.Options, jsonOut *bool) *cobra.Command {
 
 	for _, c := range []*cobra.Command{addCmd, removeCmd} {
 		c.Flags().StringVar(&in.Kind, "kind", "agent", "Member kind: agent or user")
-		c.Flags().StringVar(&in.Principal, "principal", "", "Agent name, or the user's OIDC sub (required)")
+		c.Flags().StringVar(&in.Principal, "principal", "", "Agent ID (not its display name), or the user's OIDC sub (required)")
 		_ = c.MarkFlagRequired("principal")
 	}
 

@@ -69,14 +69,17 @@ and may be an explicit member (`team_members`) of others.
   written for the old slug. The name stays reserved too, because Hive policy
   rules match team names.
 - `sharkfin_handle` (`^[a-z0-9][a-z0-9_-]*$`) is unique among live teams.
-- A member's `principal` is the agent's name (its mTLS certificate CN) or the
-  user's immutable OIDC `sub`. Agent principals must be existing agents; explicit
-  memberships follow an agent rename and go away when the agent is deleted.
+- A member's `principal` is the agent's ID (`agents.id`, its mTLS certificate name) or
+  the user's immutable OIDC `sub`. An agent's `username` equals its principal. The
+  display name (`agents.name`) is never used, so a rename does not affect
+  memberships. Agent principals must be existing agents, and explicit memberships
+  go away when the agent is deleted.
 - **Effective members** are the explicit rows plus every agent whose primary
   team it is. The latter have `can_hold_handle: false` unless an explicit row
   grants it.
 - `directory_meta.revision` is bumped in the same transaction as every team,
-  membership, `agents.team_id` or agent name change.
+  membership or `agents.team_id` change, including agent create and delete. An
+  agent rename does not bump it.
 
 ### Roles
 
@@ -462,7 +465,7 @@ separates directories that share an epoch and revision after a restore.
 
 Every team and membership change, including agent create, reassign, rename and
 delete, writes an `audit` log entry with `actor`, `action`, `team_id`, `principal`
-and `timestamp`.
+(the agent ID for agents) and `timestamp`.
 
 ### Roles
 
