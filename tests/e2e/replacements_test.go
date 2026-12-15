@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: Apache-2.0
+package e2e_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Work-Fort/Hive/client"
+)
+
+// stubNexus serves one VM whose agent is idle as soon as it is asked to drain.
+type stubNexus struct {
+	*httptest.Server
+	mu       sync.Mutex
+	state    string
+	image    string
+	drained  bool
+	revision int
+	bootErr  string   // reported by images other than the first
+	calls    []string // changes and commands, without repeated status reads
+}
+
+const stubOldImage, stubNewImage = "localhost/old:1", "localhost/new:1"
+
+func newStubNexus(t *testing.T) *stubNexus {
+	s := &stubNexus{state: "running", image: stubOldImage}
+	reply := func(w http.ResponseWriter, v any) { _ = json.NewEncoder(w).Encode(v) }
+	mux := http.NewServeMux()
+	handle := func(pattern string, fn func(w http.ResponseWriter, r *http.Request)) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			fn(w, r)
+		})
+	}
+	call := func(c string) {
+		if len(s.calls) == 0 || s.calls[len(s.calls)-1] != c {
+			s.calls = append(s.calls, c)
+		}
+	}
+	handle("GET /v1/peers", func(w http.ResponseWriter, _ *http.Request) { reply(w, map[string]any{"self": "n1"}) })
+	handle("GET /v1/images", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, map[string]any{"images": []map[string]any{{"ref": stubOldImage}, {"ref": stubNewImage}}})
+	})
+	handle("GET /v1/vms/vm1", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, map[string]any{"id": "vm1", "node_id": "n1", "name": "dev", "state": s.state, "image": s.image, "env": map[string]string{}})
+	})
+	handle("POST /v1/vms/vm1/exec", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Cmd []string `json:"cmd"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		cmd, out := strings.Join(in.Cmd, " "), ""
+		call(cmd)
+		switch cmd {
+		case "adjutant drain":
+			s.drained = true
+		case "adjutant drain --cancel":
+			s.drained = false
+		case "adjutant drain --status --json":
+			st := map[string]any{"state": "running", "ready": true, "profile_revision": s.revision}
+			if s.drained {
+				st["state"] = "drained"
+			}
+			if s.bootErr != "" && s.image != stubOldImage {
+				st["ready"], st["error"] = false, s.bootErr
+			}
+			b, _ := json.Marshal(st)
+			out = string(b)
+		}
+		reply(w, map[string]any{"exit_code": 0, "stdout": out})
+	})
+	handle("POST /v1/vms/vm1/stop", func(w http.ResponseWriter, _ *http.Request) {
+		call("stop")
+		s.state = "stopped"
+		w.WriteHeader(http.StatusNoContent)
+	})
+	handle("POST /v1/vms/vm1/start", func(w http.ResponseWriter, _ *http.Request) {
+		call("start")
+		s.state, s.drained, s.revision = "running", false, 1
+		w.WriteHeader(http.StatusNoContent)
+	})
+	handle("PUT /v1/vms/vm1/image", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Image string `json:"image"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		call("image " + in.Image)
+		s.image = in.Image
+		reply(w, map[string]any{"id": "vm1"})
+	})
+	s.Server = httptest.NewServer(mux)
+	t.Cleanup(s.Close)
+	return s
+}
+
+func awaitReplacement(t *testing.T, c *client.Client, agentID string) client.AgentReplacement {
+	t.Helper()
+	var last client.AgentReplacement
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		list, err := c.ListAgentReplacements(context.Background(), agentID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(list.Replacements) > 0 {
+			if last = list.Replacements[0]; last.State == "applied" || last.State == "failed" {
+				return last
+			}
+		}
+	}
+	t.Fatalf("replacement did not finish: %+v", last)
+	return last
+}
+
+// A profile change with apply_immediately moves the agent to the image of its
+// new runtime, and a VM that does not come up is rolled back.
+func TestAgentReplacement(t *testing.T) {
+	for _, tc := range []struct {
+		name, bootErr, wantState, wantImage string
+	}{
+		{"applied", "", "applied", stubNewImage},
+		{"rolled back", "credential not found", "failed", stubOldImage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nexus := newStubNexus(t)
+			nexus.bootErr = tc.bootErr
+			h := newHarnessWithOpts(t, harnessOptions{ExtraArgs: []string{
+				"--nexus-url", nexus.URL, "--runtime-images", `{"adjutant-acp":{"base":"` + stubNewImage + `"},"old":{"base":"` + stubOldImage + `"}}`,
+			}})
+			ctx := context.Background()
+			team, err := h.Client.CreateTeam(ctx, "platform")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.Client.CreateAgentWithInput(ctx, client.CreateAgentInput{ID: "dev", Name: "dev", TeamID: team.ID, NexusVMID: "vm1"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.Client.CreateProviderAccount(ctx, client.CreateProviderAccountRequest{Name: "work", Kind: "claude-acp", CredentialRef: "work"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.Client.SetAgentProfile(ctx, "dev", client.SetProfileRequest{Account: "work", Model: "m1", ApplyImmediately: true}); err != nil {
+				t.Fatal(err)
+			}
+			r := awaitReplacement(t, h.Client, "dev")
+			nexus.mu.Lock()
+			image, state, calls := nexus.image, nexus.state, slices.Clone(nexus.calls)
+			nexus.mu.Unlock()
+			if r.State != tc.wantState || image != tc.wantImage || state != "running" || r.TargetRevision != 1 || r.Source != "profile" {
+				t.Errorf("replacement = %+v; image = %s, VM %s, calls %q", r, image, state, calls)
+			}
+			if !strings.Contains(r.Error, tc.bootErr) || (tc.bootErr == "") != (r.Error == "") {
+				t.Errorf("error = %q", r.Error)
+			}
+			want := []string{"adjutant drain", "adjutant drain --status --json", "stop", "image " + stubNewImage, "start"}
+			if i := slices.Index(calls, want[0]); i < 0 || len(calls) < i+len(want) || !slices.Equal(calls[i:i+len(want)], want) {
+				t.Errorf("calls = %q, want %q in order", calls, want)
+			}
+			// The lock is free again.
+			if _, err := h.Client.AcquireReplacementLock(ctx, "dev", client.ReplacementLockRequest{Holder: "rollout"}); err != nil {
+				t.Errorf("acquire lock: %v", err)
+			}
+			if err := h.Client.ReleaseReplacementLock(ctx, "dev", "rollout", false); err != nil {
+				t.Errorf("release lock: %v", err)
+			}
+
+			ws := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(ws, ".hive", "identities"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(ws, ".hive", "config.yaml"), fmt.Appendf(nil, "url: http://127.0.0.1:%d\nidentity: admin\n", h.port), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			runHiveCLI(t, "", "", "admin", "key", "create", "--db", h.DBDSN, "--principal", "e2e-admin", "--output-file", filepath.Join(ws, ".hive", "identities", "admin"))
+			if out := runHiveCLI(t, ws, "", "agents", "replacements", "dev"); !strings.Contains(out, r.ID+"\t"+tc.wantState) {
+				t.Errorf("agents replacements = %q", out)
+			}
+			if out := runHiveCLI(t, ws, "", "agents", "replace", "dev"); !strings.Contains(out, "\tpending\t") {
+				t.Errorf("agents replace = %q", out)
+			}
+		})
+	}
+}

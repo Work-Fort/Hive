@@ -142,7 +142,7 @@ func (r *restDataSource) LookupPermissionByName(ctx context.Context, name string
 func agentFromClient(a client.Agent) *domain.Agent {
 	return &domain.Agent{
 		ID: a.ID, Name: a.Name, TeamID: a.TeamID,
-		Model: a.Model, Runtime: a.Runtime, LeadID: a.LeadID,
+		Model: a.Model, Runtime: a.Runtime, LeadID: a.LeadID, NexusVMID: a.NexusVMID,
 		AssignedRole: a.AssignedRole, CurrentProject: a.CurrentProject,
 		CurrentWorkflowID: a.CurrentWorkflowID, LeaseExpiresAt: a.LeaseExpiresAt,
 		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,

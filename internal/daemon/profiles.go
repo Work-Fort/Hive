@@ -20,6 +20,15 @@ import (
 // the resolved content changes (e.g. after an account or preset edit).
 type ProfileService struct {
 	store domain.Store
+	// onRestart, if set, runs after a change with apply_immediately bumped the
+	// agent's revision.
+	onRestart func(ctx context.Context, agentID string) error
+}
+
+// OnRestart sets the hook that carries out requested restarts. Call it before
+// the service is used.
+func (s *ProfileService) OnRestart(hook func(ctx context.Context, agentID string) error) {
+	s.onRestart = hook
 }
 
 // NewProfileService creates a ProfileService.
@@ -122,6 +131,11 @@ func (s *ProfileService) sync(ctx context.Context, agentID string, r *domain.Res
 		var err error
 		if rev, err = s.store.AdvanceProfileRevision(ctx, agentID, hash, force, restart); err != nil {
 			return nil, err
+		}
+		if restart && s.onRestart != nil {
+			if err := s.onRestart(ctx, agentID); err != nil {
+				return nil, fmt.Errorf("profile saved, but the agent's replacement was not queued: %w", err)
+			}
 		}
 	}
 	if r != nil {

@@ -71,7 +71,7 @@ export function Text(props: {
 }
 
 export const APPLY_HELP =
-  'Unchecked, running agents switch at their next turn. Checked, active sessions stop and restart with the new profile.';
+  'Unchecked, running agents switch at their next turn. Checked, they finish their current turn and are then replaced.';
 
 export function ApplyImmediately(props: { checked: boolean; onChange: (checked: boolean) => void }) {
   return (
@@ -101,6 +101,8 @@ export function ConfirmDialog(props: {
   action: string;
   /** Offer "Apply immediately" and pass the choice to onConfirm. */
   offerApply?: boolean;
+  /** Title of the alert shown when it fails. */
+  failure?: string;
   onConfirm: (applyImmediately: boolean) => Promise<void>;
   onClose: () => void;
 }) {
@@ -128,7 +130,7 @@ export function ConfirmDialog(props: {
       <void-dialog-description>{props.description}</void-dialog-description>
       <void-dialog-body>
         <void-stack gap="inside">
-          <ErrorAlert title="Nothing was changed" message={error()} />
+          <ErrorAlert title={props.failure ?? 'Nothing was changed'} message={error()} />
           <Show when={props.offerApply}>
             <ApplyImmediately checked={apply()} onChange={setApply} />
           </Show>

@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: Apache-2.0
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/charmbracelet/log"
+	"github.com/spf13/pflag"
+	"github.com/spf13/viper"
+
+	hiveDaemon "github.com/Work-Fort/Hive/internal/daemon"
+	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/infra/nexus"
+	"github.com/Work-Fort/Hive/internal/replace"
+)
+
+var nexusKeys = []string{
+	"nexus-url", "nexus-client-cert", "nexus-client-key", "nexus-ca-cert", "nexus-token-file", "runtime-images", "runtime-env",
+}
+
+func addNexusFlags(flags *pflag.FlagSet) {
+	flags.String("nexus-url", "", "Nexus base URL; enables graceful agent replacement")
+	flags.String("nexus-client-cert", "", "Path to Hive's client certificate PEM for Nexus mTLS")
+	flags.String("nexus-client-key", "", "Path to Hive's client private key PEM for Nexus mTLS")
+	flags.String("nexus-ca-cert", "", "Path to CA bundle PEM for verifying Nexus")
+	flags.String("nexus-token-file", "", "Path to a file with Hive's Bearer token for Nexus")
+	flags.String("runtime-images", "", `JSON object of runtime to variant to image, e.g. {"adjutant-acp":{"sharkfin":"localhost/adjutant-acp-sharkfin:v1"}}. List every image agents run on`)
+	flags.String("runtime-env", "", `JSON object of runtime to the VM environment variables it needs, e.g. {"adjutant-acp":{"KEY":"value"}}`)
+}
+
+// runtimeImages reads runtime-images: a JSON string, or a map in the config file.
+func runtimeImages() (replace.Images, error) {
+	v := viper.Get("runtime-images")
+	raw, ok := v.(string)
+	if !ok {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return nil, errors.New("runtime-images must map a runtime to an object of variant to image")
+		}
+		raw = string(b)
+	}
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	var m map[string]map[string]string
+	if json.Unmarshal([]byte(raw), &m) != nil {
+		return nil, errors.New("runtime-images must map a runtime to an object of variant to image")
+	}
+	images, err := replace.NewImages(m)
+	if err != nil {
+		return nil, fmt.Errorf("runtime-images: %w", err)
+	}
+	return images, nil
+}
+
+// runtimeEnv reads runtime-env. It is always a JSON string, because the config
+// file reader lowercases map keys. Errors never quote the values.
+func runtimeEnv() (map[string]map[string]string, error) {
+	raw := strings.TrimSpace(viper.GetString("runtime-env"))
+	if raw == "" {
+		return nil, nil
+	}
+	var env map[string]map[string]string
+	if json.Unmarshal([]byte(raw), &env) != nil {
+		return nil, errors.New("runtime-env must be a JSON object of runtime to an object of string values")
+	}
+	for runtime, vars := range env {
+		for k := range vars {
+			if k == "" || strings.ContainsAny(k, "=\x00") {
+				return nil, fmt.Errorf("runtime-env: invalid variable name %q for runtime %q", k, runtime)
+			}
+		}
+	}
+	return env, nil
+}
+
+// newReplacements builds the replacement service, or returns nil without a
+// nexus-url. Profile changes with apply_immediately then only raise
+// restart_requested_revision.
+func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaemon.ProfileService) (*replace.Service, error) {
+	url := strings.TrimSpace(viper.GetString("nexus-url"))
+	if url == "" {
+		if open, err := store.ListOpenReplacements(ctx); err == nil && len(open) > 0 {
+			log.Warn("agent replacements are unfinished, but no --nexus-url is configured; their VMs may be stopped", "count", len(open))
+		}
+		return nil, nil
+	}
+	client, err := nexus.New(nexus.Config{
+		URL:        url,
+		ClientCert: strings.TrimSpace(viper.GetString("nexus-client-cert")),
+		ClientKey:  strings.TrimSpace(viper.GetString("nexus-client-key")),
+		CACert:     strings.TrimSpace(viper.GetString("nexus-ca-cert")),
+		TokenFile:  strings.TrimSpace(viper.GetString("nexus-token-file")),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init nexus client: %w", err)
+	}
+	images, err := runtimeImages()
+	if err != nil {
+		return nil, err
+	}
+	env, err := runtimeEnv()
+	if err != nil {
+		return nil, err
+	}
+	svc := replace.New(replace.Config{
+		Store: store, VMs: client, Resolve: profiles.Resolve, Images: images, Env: env,
+		NewID:  func() string { return hiveDaemon.NewID("rp") },
+		Timing: replace.DefaultTiming(),
+	})
+	profiles.OnRestart(hiveDaemon.ReplaceOnRestart(store, svc))
+	return svc, nil
+}

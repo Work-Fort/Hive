@@ -14,6 +14,7 @@ import (
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/policy"
+	"github.com/Work-Fort/Hive/internal/replace"
 )
 
 // ServerConfig holds configuration for the HTTP server(s).
@@ -33,6 +34,8 @@ type ServerConfig struct {
 	Store           domain.Store
 	Provisioning    *ProvisioningService
 	UIAssets        fs.FS
+	// Replacements replaces agents through Nexus; nil disables it.
+	Replacements *replace.Service
 }
 
 // buildMux constructs the shared HTTP handler mux (REST, health, and MCP) and
@@ -68,6 +71,7 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 		profiles = cfg.Provisioning.Profiles()
 	}
 	registerProfileRoutes(api, cfg.Store, profiles, authz)
+	registerReplacementRoutes(api, cfg.Store, cfg.Replacements, authz)
 
 	// Health & Micro-UI discovery/assets
 	mux.HandleFunc("GET /v1/health", HandleHealth(cfg.Health))

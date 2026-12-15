@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: Apache-2.0
+package daemon
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/charmbracelet/log"
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/replace"
+)
+
+const defaultLockTTLSeconds = 600
+
+// replacementResponse never includes the previous environment.
+type replacementResponse struct {
+	ID             string     `json:"id"`
+	AgentID        string     `json:"agent_id"`
+	NexusVMID      string     `json:"nexus_vm_id"`
+	TargetRevision int64      `json:"target_revision" doc:"Profile revision the restarted agent must report (0 = no profile)"`
+	State          string     `json:"state" enum:"pending,draining,stopping,updating,starting,verifying,applied,rolling_back,failed"`
+	PrevImage      string     `json:"prev_image,omitempty"`
+	TargetImage    string     `json:"target_image,omitempty" doc:"Absent when the image does not change"`
+	Error          string     `json:"error,omitempty" doc:"Why it failed or is being rolled back"`
+	Actor          string     `json:"actor,omitempty" doc:"Who requested it"`
+	Source         string     `json:"source" doc:"profile (apply_immediately) or manual"`
+	DrainStartedAt *time.Time `json:"drain_started_at,omitempty"`
+	DrainedAt      *time.Time `json:"drained_at,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
+type replacementLockResponse struct {
+	AgentID   string    `json:"agent_id"`
+	Holder    string    `json:"holder"`
+	Reason    string    `json:"reason,omitempty"`
+	ExpiresAt time.Time `json:"expires_at"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type ReplacementOutput struct {
+	Body replacementResponse
+}
+
+type ListReplacementsInput struct {
+	ID    string `path:"id" doc:"Agent ID"`
+	Limit int    `query:"limit" default:"20" minimum:"1" maximum:"100" doc:"Newest entries to return"`
+}
+
+type ReplacementListOutput struct {
+	Body struct {
+		Available    bool                     `json:"available" doc:"Hive can replace this agent: Nexus is configured and the agent has a nexus_vm_id"`
+		Lock         *replacementLockResponse `json:"lock,omitempty" doc:"Current replacement lock"`
+		Replacements []replacementResponse    `json:"replacements" doc:"Newest first"`
+	}
+}
+
+type AcquireReplacementLockInput struct {
+	ID   string `path:"id" doc:"Agent ID"`
+	Body struct {
+		Holder     string `json:"holder,omitempty" maxLength:"128" doc:"Tells apart several runs of one caller; the lock holder is <caller> or <caller>/<holder>"`
+		Reason     string `json:"reason,omitempty" maxLength:"256" doc:"Shown to others who want the lock"`
+		TTLSeconds int    `json:"ttl_seconds,omitempty" minimum:"30" maximum:"7200" doc:"Lease duration (default 600); renew before it ends"`
+	}
+}
+
+type ReleaseReplacementLockInput struct {
+	ID     string `path:"id" doc:"Agent ID"`
+	Holder string `query:"holder" maxLength:"128" doc:"The holder sent when acquiring"`
+	Force  bool   `query:"force" doc:"Release whoever holds it (agent:manage only)"`
+}
+
+type ReplacementLockOutput struct {
+	Body replacementLockResponse
+}
+
+// lockedError is a 409 problem that also says who holds the lock.
+type lockedError struct {
+	huma.ErrorModel
+	Holder    string    `json:"holder"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func timePtr(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+func replacementToResponse(r *domain.AgentReplacement) replacementResponse {
+	return replacementResponse{
+		ID: r.ID, AgentID: r.AgentID, NexusVMID: r.NexusVMID, TargetRevision: r.TargetRevision, State: string(r.State),
+		PrevImage: r.PrevImage, TargetImage: r.TargetImage, Error: r.Error, Actor: r.Actor, Source: r.Source,
+		DrainStartedAt: timePtr(r.DrainStartedAt), DrainedAt: timePtr(r.DrainedAt), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+	}
+}
+
+func lockToResponse(l *domain.ReplacementLock) replacementLockResponse {
+	return replacementLockResponse(*l)
+}
+
+func auditLock(ctx context.Context, action, agentID, holder string, extra ...any) {
+	log.Info("audit", append([]any{
+		"actor", callerName(ctx), "action", action, "agent_id", agentID, "holder", holder,
+		"timestamp", time.Now().UTC().Format(time.RFC3339Nano),
+	}, extra...)...)
+}
+
+// registerReplacementRoutes exposes agent replacements and the replacement
+// lock that Hive shares with rollout tools. Replacing and locking need the same
+// rights as changing the agent's profile with apply_immediately.
+func registerReplacementRoutes(api huma.API, store domain.Store, svc *replace.Service, authz *AuthzService) {
+	tags := []string{"Replacements"}
+
+	// target loads the agent and authorizes the caller to replace it.
+	target := func(ctx context.Context, id string) (*domain.Agent, error) {
+		agent, err := store.GetAgent(ctx, id)
+		if err != nil {
+			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
+				if authErr := authorizeAnyTeam(ctx, store, authz, "agent:manage", "agent:configure"); authErr != nil {
+					return nil, mapDomainErr(authErr)
+				}
+			}
+			return nil, mapDomainErr(err)
+		}
+		return agent, mapDomainErr(authorizeConfigureAgent(ctx, store, authz, agent))
+	}
+	// holderName prefixes the caller, so nobody can pose as another holder.
+	holderName := func(ctx context.Context, label string) string {
+		name := callerName(ctx)
+		if name == "" {
+			name = "anonymous"
+		}
+		if label != "" {
+			name += "/" + label
+		}
+		return name
+	}
+
+	huma.Register(api, huma.Operation{
+		OperationID:   "replace-agent",
+		Method:        http.MethodPost,
+		Path:          "/v1/agents/{id}/replace",
+		Summary:       "Replace an agent gracefully",
+		Description:   "Queues a drain, stop, in-place update, start and verification of the agent's Nexus VM. The current turn is finished first. An already pending replacement is returned unchanged. Follow it at /v1/agents/{id}/replacements.",
+		DefaultStatus: http.StatusAccepted,
+		Tags:          tags,
+	}, func(ctx context.Context, input *IDPathInput) (*ReplacementOutput, error) {
+		agent, err := target(ctx, input.ID)
+		if err != nil {
+			return nil, err
+		}
+		r, err := svc.Request(ctx, agent, callerName(ctx), domain.ReplacementSourceManual)
+		switch {
+		case errors.Is(err, replace.ErrDisabled):
+			return nil, huma.Error503ServiceUnavailable(err.Error())
+		case errors.Is(err, replace.ErrNoVM):
+			return nil, huma.Error422UnprocessableEntity(err.Error())
+		case err != nil:
+			return nil, mapDomainErr(err)
+		}
+		return &ReplacementOutput{Body: replacementToResponse(r)}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "list-agent-replacements",
+		Method:      http.MethodGet,
+		Path:        "/v1/agents/{id}/replacements",
+		Summary:     "List an agent's replacements",
+		Tags:        tags,
+	}, func(ctx context.Context, input *ListReplacementsInput) (*ReplacementListOutput, error) {
+		agent, err := store.GetAgent(ctx, input.ID)
+		if err != nil {
+			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
+				if authErr := authorizeAnyTeam(ctx, store, authz, "agent:manage", "agent:configure", "agent:read"); authErr != nil {
+					return nil, mapDomainErr(authErr)
+				}
+			}
+			return nil, mapDomainErr(err)
+		}
+		if err := authz.AuthorizeRESTAny(ctx, agent.TeamID, "agent:manage", "agent:configure", "agent:read"); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		list, err := store.ListAgentReplacements(ctx, agent.ID, input.Limit)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		out := &ReplacementListOutput{}
+		out.Body.Available = svc != nil && agent.NexusVMID != ""
+		out.Body.Replacements = make([]replacementResponse, len(list))
+		for i, r := range list {
+			out.Body.Replacements[i] = replacementToResponse(r)
+		}
+		lock, err := store.GetReplacementLock(ctx, agent.ID)
+		if err == nil {
+			l := lockToResponse(lock)
+			out.Body.Lock = &l
+		} else if !errors.Is(err, domain.ErrNotFound) {
+			return nil, mapDomainErr(err)
+		}
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "acquire-agent-replacement-lock",
+		Method:      http.MethodPost,
+		Path:        "/v1/agents/{id}/replacement-lock",
+		Summary:     "Acquire or renew an agent's replacement lock",
+		Description: "Whoever drains, stops or updates the agent's VM must hold this expiring lock. The same holder renews it by calling again. Returns 409 with holder and expires_at while someone else holds it.",
+		Tags:        tags,
+	}, func(ctx context.Context, input *AcquireReplacementLockInput) (*ReplacementLockOutput, error) {
+		agent, err := target(ctx, input.ID)
+		if err != nil {
+			return nil, err
+		}
+		ttl := input.Body.TTLSeconds
+		if ttl == 0 {
+			ttl = defaultLockTTLSeconds
+		}
+		lock, err := store.AcquireReplacementLock(ctx, agent.ID, holderName(ctx, input.Body.Holder), input.Body.Reason, time.Duration(ttl)*time.Second)
+		if errors.Is(err, domain.ErrReplacementLocked) && lock != nil {
+			return nil, &lockedError{
+				ErrorModel: huma.ErrorModel{Status: http.StatusConflict, Title: http.StatusText(http.StatusConflict), Detail: err.Error()},
+				Holder:     lock.Holder, ExpiresAt: lock.ExpiresAt,
+			}
+		}
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		auditLock(ctx, "agent.replacement_lock.acquire", agent.ID, lock.Holder, "reason", lock.Reason, "expires_at", lock.ExpiresAt.Format(time.RFC3339))
+		return &ReplacementLockOutput{Body: lockToResponse(lock)}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID:   "release-agent-replacement-lock",
+		Method:        http.MethodDelete,
+		Path:          "/v1/agents/{id}/replacement-lock",
+		Summary:       "Release an agent's replacement lock",
+		Description:   "Succeeds when there is no lock and returns 409 when someone else holds it. With force, agent:manage holders can release any lock.",
+		DefaultStatus: http.StatusNoContent,
+		Tags:          tags,
+	}, func(ctx context.Context, input *ReleaseReplacementLockInput) (*struct{}, error) {
+		agent, err := target(ctx, input.ID)
+		if err != nil {
+			return nil, err
+		}
+		if input.Force {
+			if err := authz.AuthorizeREST(ctx, "agent:manage", agent.TeamID); err != nil {
+				return nil, mapDomainErr(err)
+			}
+		}
+		holder := holderName(ctx, input.Holder)
+		if err := store.ReleaseReplacementLock(ctx, agent.ID, holder, input.Force); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		auditLock(ctx, "agent.replacement_lock.release", agent.ID, holder, "force", input.Force)
+		return nil, nil
+	})
+}
+
+// ReplaceOnRestart returns a ProfileService hook that replaces agents with a
+// registered VM when a profile change asks for a restart.
+func ReplaceOnRestart(store domain.Store, svc *replace.Service) func(ctx context.Context, agentID string) error {
+	return func(ctx context.Context, agentID string) error {
+		agent, err := store.GetAgent(ctx, agentID)
+		if err != nil {
+			return err
+		}
+		_, err = svc.Request(ctx, agent, callerName(ctx), domain.ReplacementSourceProfile)
+		if errors.Is(err, replace.ErrNoVM) || errors.Is(err, replace.ErrDisabled) {
+			return nil
+		}
+		return err
+	}
+}

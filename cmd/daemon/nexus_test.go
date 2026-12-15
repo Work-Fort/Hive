@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+package daemon
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/spf13/viper"
+)
+
+func TestRuntimeConfig(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	set := func(key string, v any) { viper.Reset(); viper.Set(key, v) }
+
+	const json = `{"Adjutant-ACP":{"Sharkfin":"localhost/ACP:v1","allot":"localhost/acp-allot:v1"}}`
+	check := func(form string) {
+		t.Helper()
+		m, err := runtimeImages()
+		if err != nil || len(m) != 1 || m["adjutant-acp"]["sharkfin"] != "localhost/ACP:v1" || m["adjutant-acp"]["allot"] != "localhost/acp-allot:v1" {
+			t.Errorf("%s: %v, %v", form, m, err)
+		}
+	}
+	set("runtime-images", json)
+	check("JSON string")
+	for form, file := range map[string]string{
+		"config file map":    "runtime-images:\n  Adjutant-ACP:\n    Sharkfin: localhost/ACP:v1\n    allot: localhost/acp-allot:v1\n",
+		"config file string": "runtime-images: '" + json + "'\n",
+	} {
+		viper.Reset()
+		viper.SetConfigType("yaml")
+		viper.SetDefault("runtime-images", "")
+		if err := viper.ReadConfig(strings.NewReader(file)); err != nil {
+			t.Fatal(err)
+		}
+		check(form)
+	}
+	for _, v := range []any{
+		"nope", `{"a":"img:v1"}`, map[string]any{"a": "img:v1"}, map[string]any{"a": map[string]any{"b": 1}},
+		`{"a":{}}`, `{"a":{"b":""}}`, `{"a":{"b":"c","d":"c"}}`,
+	} {
+		set("runtime-images", v)
+		if _, err := runtimeImages(); err == nil {
+			t.Errorf("accepted images %v", v)
+		}
+	}
+	set("runtime-env", `{"adjutant-acp":{"MixedCase":"v"}}`)
+	if m, err := runtimeEnv(); err != nil || m["adjutant-acp"]["MixedCase"] != "v" {
+		t.Errorf("env = %v, %v", m, err)
+	}
+	for _, v := range []string{`{"a":{"K":hunter22}}`, `{"a":{"K=":"hunter22"}}`} {
+		set("runtime-env", v)
+		if _, err := runtimeEnv(); err == nil || strings.Contains(err.Error(), "hunter22") {
+			t.Errorf("%s: err = %v", v, err)
+		}
+	}
+	viper.Reset()
+	if m, err := runtimeImages(); err != nil || len(m) != 0 {
+		t.Errorf("unset = %v, %v", m, err)
+	}
+}

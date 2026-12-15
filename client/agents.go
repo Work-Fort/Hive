@@ -48,6 +48,8 @@ type CreateAgentInput struct {
 	Model   string `json:"model,omitempty"`
 	Runtime string `json:"runtime,omitempty"`
 	LeadID  string `json:"lead_id,omitempty"`
+	// NexusVMID registers the Nexus VM the agent runs in.
+	NexusVMID string `json:"nexus_vm_id,omitempty"`
 }
 
 // CreateAgentWithInput creates a new agent from in, including the optional
@@ -123,6 +125,8 @@ type UpdateAgentInput struct {
 	Model   string  `json:"model"`
 	Runtime string  `json:"runtime"`
 	LeadID  *string `json:"lead_id,omitempty"`
+	// NexusVMID is tri-state like LeadID.
+	NexusVMID *string `json:"nexus_vm_id,omitempty"`
 }
 
 // UpdateAgentWithInput updates the agent with the given ID from in.

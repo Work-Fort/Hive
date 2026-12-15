@@ -33,11 +33,13 @@ func mapDomainErr(err error) error {
 		return huma.NewError(http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrDepthExceeded):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
-	case errors.Is(err, domain.ErrInvalidProfile), errors.Is(err, domain.ErrInvalidTeam):
+	case errors.Is(err, domain.ErrInvalidProfile), errors.Is(err, domain.ErrInvalidTeam), errors.Is(err, domain.ErrInvalidAgent):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, domain.ErrCycleDetected):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, domain.ErrPoolExhausted):
+		return huma.NewError(http.StatusConflict, err.Error())
+	case errors.Is(err, domain.ErrReplacementLocked), errors.Is(err, domain.ErrReplacementConflict):
 		return huma.NewError(http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrWorkflowMismatch):
 		return huma.NewError(http.StatusConflict, err.Error())
@@ -66,7 +68,7 @@ func docToResponse(d *domain.Document) documentResponse {
 func agentToResponse(a *domain.Agent) agentResponse {
 	return agentResponse{
 		ID: a.ID, Name: a.Name, TeamID: a.TeamID,
-		Model: a.Model, Runtime: a.Runtime, LeadID: a.LeadID,
+		Model: a.Model, Runtime: a.Runtime, LeadID: a.LeadID, NexusVMID: a.NexusVMID,
 		AssignedRole: a.AssignedRole, CurrentProject: a.CurrentProject,
 		CurrentWorkflowID: a.CurrentWorkflowID, LeaseExpiresAt: a.LeaseExpiresAt,
 		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
@@ -444,6 +446,18 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 
 // --- agent routes ---
 
+// authorizeNexusVMID checks a change of an agent's VM mapping. The mapping
+// decides which VM Hive drains and stops, so it needs org-wide agent:manage.
+func authorizeNexusVMID(ctx context.Context, authz *AuthzService, old, id string) error {
+	if id == old {
+		return nil
+	}
+	if err := domain.ValidateNexusVMID(id); err != nil {
+		return err
+	}
+	return authz.AuthorizeREST(ctx, "agent:manage", "")
+}
+
 func registerAgentRoutes(api huma.API, store domain.Store, provisioning *ProvisioningService, authz *AuthzService) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-agents",
@@ -606,6 +620,10 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 			Model: input.Body.Model, Runtime: input.Body.Runtime,
 			LeadID: input.Body.LeadID,
 		}
+		agent.NexusVMID = input.Body.NexusVMID
+		if err := authorizeNexusVMID(ctx, authz, "", agent.NexusVMID); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		if err := store.CreateAgent(ctx, agent); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -645,7 +663,7 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		}
 		return &AgentDetailOutput{Body: agentDetailResponse{
 			ID: agent.ID, Name: agent.Name, TeamID: agent.TeamID,
-			Model: agent.Model, Runtime: agent.Runtime, LeadID: agent.LeadID,
+			Model: agent.Model, Runtime: agent.Runtime, LeadID: agent.LeadID, NexusVMID: agent.NexusVMID,
 			AssignedRole: agent.AssignedRole, CurrentProject: agent.CurrentProject,
 			CurrentWorkflowID: agent.CurrentWorkflowID, LeaseExpiresAt: agent.LeaseExpiresAt,
 			CreatedAt: agent.CreatedAt, UpdatedAt: agent.UpdatedAt,
@@ -703,6 +721,12 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if input.Body.LeadID != nil {
 			agent.LeadID = *input.Body.LeadID
 		}
+		if input.Body.NexusVMID != nil {
+			agent.NexusVMID = *input.Body.NexusVMID
+		}
+		if err := authorizeNexusVMID(ctx, authz, existing.NexusVMID, agent.NexusVMID); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		if err := store.UpdateAgent(ctx, &agent); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -711,6 +735,9 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		}
 		if renamed {
 			auditTeam(ctx, "agent.rename", agent.TeamID, agent.Name, "agent_id", agent.ID, "from_principal", existing.Name)
+		}
+		if agent.NexusVMID != existing.NexusVMID {
+			auditTeam(ctx, "agent.nexus_vm_id", agent.TeamID, agent.Name, "agent_id", agent.ID, "nexus_vm_id", agent.NexusVMID, "from_nexus_vm_id", existing.NexusVMID)
 		}
 		updated, err := store.GetAgent(ctx, input.ID)
 		if err != nil {

@@ -108,6 +108,35 @@ hive profile card hive-dev                      # public view, no base_url/crede
 hive get-provisioning --project hive --work-item wi_123 --json
 ```
 
+#### Replacing agents through Nexus
+
+With `--nexus-url` set on the daemon, `--apply-now` also replaces the agent: it finishes its turn, then its VM is
+stopped, updated in place and started again. Register the VM first (needs `agent:manage` across all teams). The
+VM must have the agent's name.
+
+```bash
+hive agents update hive-dev --nexus-vm-id <vm-id>   # "" clears it
+hive agents replace hive-dev                        # replace without a profile change
+hive agents replacements hive-dev                   # progress, failure reasons and the current lock
+```
+
+- One agent is replaced at a time. An agent that does not become idle within 35 minutes keeps running and the
+  replacement fails. If the new version does not come up, Hive restores the previous image and environment.
+- Daemon settings: `--nexus-client-cert`, `--nexus-client-key` and `--nexus-ca-cert` (or `--nexus-token-file`),
+  `--runtime-images`, and `--runtime-env` for variables a runtime needs.
+- `--runtime-images` maps runtime to variant to image. Give the images with the same tools the same variant name
+  under each runtime, and list every image agents run on:
+  `'{"adjutant-acp":{"sharkfin":"localhost/adjutant-acp-sharkfin:v1","allot":"localhost/adjutant-acp-allot:v1"},"adjutant-openai":{"sharkfin":"localhost/adjutant-openai-sharkfin:v1"}}'`.
+  An agent keeps its image unless its runtime changes; then it gets the same variant of the new runtime. Tags are
+  ignored when Hive looks up the current image. The new image must already be on the VM's node.
+- "is not listed in --runtime-images" or "no image is configured for variant": add the image and restart Hive. The
+  agent was left running.
+- "nexus has no VM with this ID" or a wrong VM name: correct the mapping with `--nexus-vm-id`. Hive never
+  searches by name.
+- Rollout tools must hold the agent's lock before they drain, stop or update its VM:
+  `POST /v1/agents/<id>/replacement-lock` with `{"holder":"<run>","ttl_seconds":600}`. Repeat the call to renew,
+  and `DELETE` with `?holder=<run>` when done. A 409 names the holder and `expires_at`.
+
 #### Credential inventory
 
 `hive catalog credentials` (`agent:manage`) tracks which names can be used as

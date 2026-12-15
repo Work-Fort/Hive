@@ -91,10 +91,11 @@ Examples: `developer`, `frontend-developer` (parent: `developer`),
 ### Agents
 
 ```sql
-agents (id, name, team_id REFERENCES teams, created_at, updated_at)
+agents (id, name, team_id REFERENCES teams, nexus_vm_id, created_at, updated_at)
 ```
 
-A provisioned identity. Belongs to one team.
+A provisioned identity. Belongs to one team. `nexus_vm_id` (optional, unique, migration 017) registers the
+Nexus VM the agent runs in; see [Agent Replacement](#agent-replacement-migration-017).
 
 ### Agent-Role Assignments
 
@@ -328,6 +329,8 @@ Enforced in two places:
 - **Revisions** (int64, per agent, from 0): every agent-profile save bumps `profile_revision`;
   `apply_immediately` also sets `restart_requested_revision` to it. Any other change of the resolved
   profile (team default, account or preset edits) bumps `profile_revision` (lazily, via a stored hash).
+  With Nexus configured, `apply_immediately` also queues a replacement of every affected agent that has a
+  `nexus_vm_id`.
 - Provisioning carries the resolved `profile` block (absent when none resolves).
   `GET /v1/agents/me/provisioning?project=<p>&work_item=<wi>`: `project` must match the caller's lead
   (`<p>-lead`), else 403; `work_item` is logged only.
@@ -359,6 +362,65 @@ Both provisioning fields are optional. `handoff` is absent when there is none. `
 the content of the `bp_shutdown_handoff` base prompt, absent when that row is missing or disabled. Edit it live
 with `PATCH /v1/base-prompts/bp_shutdown_handoff`; its patterns and priority have no effect, and it never
 appears in `base_prompts`.
+
+### Agent Replacement (migration 017)
+
+Hive can restart an agent with its current profile, and with another image when its runtime changes, without
+cutting off a turn. It updates the agent's existing Nexus VM in place. The feature is off unless `--nexus-url`
+is set; `apply_immediately` then only sets `restart_requested_revision`.
+
+A replacement starts from a profile change with `apply_immediately` (`source: profile`) or from
+`POST /v1/agents/:id/replace` (`source: manual`). `internal/replace` works off one replacement at a time across
+all agents, which a unique index enforces, and stores every step in `agent_replacements`:
+
+| State | What Hive does |
+|---|---|
+| `pending` | Waits for its turn and the agent's lock. Then checks, while the agent still works: the VM exists, has the agent's name, runs, reports its profile, and its node has the target image |
+| `draining` | `adjutant drain`, then reads the status once a minute. After 35 minutes it cancels the drain and fails |
+| `stopping` | Checks again that the agent is drained (it resumes by itself after 15 minutes), then stops the VM with 10 s grace |
+| `updating` | `PUT /image` and `PATCH /env`, only for what differs |
+| `starting` | Starts the VM |
+| `verifying` | Waits up to 10 minutes for `ready == true` and `profile_revision >= target_revision` |
+| `rolling_back` | Drains the agent first if it may be in a turn. Restores the previous image and environment, starts the VM, and keeps trying while Nexus is unreachable |
+| `applied`, `failed` | Final. `error` says why it failed |
+
+Hive saves each step before it acts and every step can be repeated, so a restarted Hive continues where it
+stopped. A failure before the stop leaves the agent running as it was.
+
+- **Guardrails**: the Nexus client (`internal/infra/nexus`) can run only `adjutant drain`,
+  `adjutant drain --status --json` and `adjutant drain --cancel`, and checks their `exit_code`. It has no calls for
+  drives or for creating and deleting VMs. Hive targets only the registered `nexus_vm_id` and never looks a VM up
+  by name: an unknown ID or another name fails until an operator corrects the mapping. Changing the mapping
+  needs `agent:manage` across all teams.
+- **Secrets**: `prev_env` holds the previous values of the changed keys only. It never appears in logs, responses or
+  `error`, and a CHECK constraint keeps it out of finished rows.
+- **Images**: one runtime runs on several images with different tools, so `--runtime-images` maps a runtime to
+  variants and each variant to its image. It must list every image that agents run on. Hive decides before the drain:
+
+  | The agent's current image is | Hive |
+  |---|---|
+  | a variant of the wanted runtime | keeps it |
+  | a variant of another runtime | changes to the same variant of the wanted runtime, or fails if that is not listed |
+  | not listed | fails, because it cannot tell which runtime the image is for |
+
+  An exact match counts first, then the repository alone, so Hive keeps a newer tag that a rollout installed.
+  Without `--runtime-images`, or when neither the profile nor the agent names a runtime, Hive never changes the
+  image. An image may be listed only once. Runtime and variant names are case-insensitive.
+- **Lock**: whoever drains, stops or updates an agent's VM, Hive or a rollout tool, holds its expiring lock in
+  `agent_replacement_locks`. Hive waits while someone else holds it.
+- **Audit**: requests, final outcomes, lock changes and mapping changes are written to the log as `audit` entries.
+- **Requirements**: the agent's Adjutant must report `state`, `ready` and `profile_revision` in its drain status.
+  Hive refuses to replace an agent whose Adjutant cannot.
+- **Web UI**: the agent list shows the latest replacement with its failure reason, refreshes it while it runs,
+  and offers Replace.
+
+| Flag (`HIVE_*` env or config file) | Purpose |
+|---|---|
+| `--nexus-url` | Nexus base URL; enables the feature |
+| `--nexus-client-cert`, `--nexus-client-key`, `--nexus-ca-cert` | mTLS identity (`service-hive`) and CA |
+| `--nexus-token-file` | Bearer token file, as an alternative to mTLS |
+| `--runtime-images` | Runtime to variant to image, as a JSON object or a map in the config file |
+| `--runtime-env` | JSON object of runtime to the VM environment variables it needs |
 
 ## REST API
 
@@ -460,6 +522,19 @@ change that team's prompts; moving a prompt needs access to both its old and new
 - `POST /v1/agents/claim` — atomically claim a free agent for a workflow (returns agent or 409 on pool exhaustion)
 - `POST /v1/agents/:id/release` — release a claim (CAS on `workflow_id`)
 - `POST /v1/agents/:id/renew` — renew a claim's lease (CAS on `workflow_id`)
+
+### Agent Replacement
+
+Changes need the same rights as the agent's profile: `agent:manage`, or `agent:configure` for the agent's lead.
+
+- `POST /v1/agents/:id/replace` — queue a replacement (202); an already pending one is returned. 503 when Nexus is
+  not configured, 422 without a `nexus_vm_id`
+- `GET /v1/agents/:id/replacements` — `{available, lock?, replacements}`, newest first (`?limit=`, also `agent:read`)
+- `POST /v1/agents/:id/replacement-lock` — acquire or renew the lock: `{holder?, reason?, ttl_seconds?}` (30 to 7200,
+  default 600). The stored holder is `<caller>` or `<caller>/<holder>`. 409 with `holder` and `expires_at` while
+  someone else holds it
+- `DELETE /v1/agents/:id/replacement-lock` — release it (`?holder=`; `?force=true` releases anyone's and needs
+  `agent:manage`)
 
 ### Tasks
 
@@ -581,8 +656,10 @@ hive/
 │   │   ├── provisioning.go       # Role composition + document resolution logic
 │   │   ├── session.go            # Agent session management
 │   │   └── health.go             # Health service + checks
+│   ├── replace/                  # Agent replacement state machine
 │   └── infra/
 │       ├── open.go               # DSN → Store router
+│       ├── nexus/                # Nexus client: fixed drain commands, stop, start, image, env
 │       ├── sqlite/
 │       │   ├── store.go
 │       │   ├── teams.go, roles.go, agents.go
