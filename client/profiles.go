@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: Apache-2.0
+package client
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+)
+
+// ResolvedProfile is the effective worker profile in a provisioning
+// response (frozen Hive -> Adjutant contract). Runtimes should restart when
+// RestartRequestedRevision exceeds the applied revision, otherwise switch at
+// the next turn boundary when ProfileRevision exceeds it.
+type ResolvedProfile struct {
+	Account                  string         `json:"account"`
+	AccountKind              string         `json:"account_kind"`
+	Runtime                  string         `json:"runtime"`
+	Harness                  string         `json:"harness"`
+	Provider                 string         `json:"provider"`
+	Model                    string         `json:"model"`
+	BaseURL                  string         `json:"base_url,omitempty"`
+	CredentialRef            string         `json:"credential_ref,omitempty"`
+	Settings                 map[string]any `json:"settings"`
+	ProfileRevision          int64          `json:"profile_revision"`
+	RestartRequestedRevision int64          `json:"restart_requested_revision"`
+}
+
+// ProviderAccount is a keyless provider account. BaseURL and CredentialRef
+// are only returned to agent:manage holders.
+type ProviderAccount struct {
+	Name          string    `json:"name"`
+	Kind          string    `json:"kind"`
+	BaseURL       string    `json:"base_url,omitempty"`
+	CredentialRef string    `json:"credential_ref,omitempty"`
+	Runtime       string    `json:"runtime"`
+	Harness       string    `json:"harness"`
+	Provider      string    `json:"provider"`
+	Description   string    `json:"description,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// CreateProviderAccountRequest is the body for CreateProviderAccount.
+// Runtime/Harness/Provider are required only for custom kinds.
+type CreateProviderAccountRequest struct {
+	Name          string `json:"name"`
+	Kind          string `json:"kind"`
+	BaseURL       string `json:"base_url,omitempty"`
+	CredentialRef string `json:"credential_ref,omitempty"`
+	Runtime       string `json:"runtime,omitempty"`
+	Harness       string `json:"harness,omitempty"`
+	Provider      string `json:"provider,omitempty"`
+	Description   string `json:"description,omitempty"`
+}
+
+// UpdateProviderAccountRequest is the PATCH body; nil fields are unchanged.
+type UpdateProviderAccountRequest struct {
+	Kind          *string `json:"kind,omitempty"`
+	BaseURL       *string `json:"base_url,omitempty"`
+	CredentialRef *string `json:"credential_ref,omitempty"`
+	Runtime       *string `json:"runtime,omitempty"`
+	Harness       *string `json:"harness,omitempty"`
+	Provider      *string `json:"provider,omitempty"`
+	Description   *string `json:"description,omitempty"`
+}
+
+// ModelPreset is a curated settings bundle matched by provider/model globs.
+type ModelPreset struct {
+	Name            string         `json:"name"`
+	ProviderPattern string         `json:"provider_pattern"`
+	ModelPattern    string         `json:"model_pattern"`
+	Priority        int            `json:"priority"`
+	Settings        map[string]any `json:"settings"`
+	Description     string         `json:"description,omitempty"`
+	CreatedAt       time.Time      `json:"created_at"`
+	UpdatedAt       time.Time      `json:"updated_at"`
+}
+
+// CreateModelPresetRequest is the body for CreateModelPreset (nil Priority = 100).
+type CreateModelPresetRequest struct {
+	Name            string         `json:"name"`
+	ProviderPattern string         `json:"provider_pattern,omitempty"`
+	ModelPattern    string         `json:"model_pattern,omitempty"`
+	Priority        *int           `json:"priority,omitempty"`
+	Settings        map[string]any `json:"settings,omitempty"`
+	Description     string         `json:"description,omitempty"`
+}
+
+// UpdateModelPresetRequest is the PATCH body; nil fields are unchanged and a
+// non-nil Settings replaces the preset settings.
+type UpdateModelPresetRequest struct {
+	ProviderPattern *string        `json:"provider_pattern,omitempty"`
+	ModelPattern    *string        `json:"model_pattern,omitempty"`
+	Priority        *int           `json:"priority,omitempty"`
+	Settings        map[string]any `json:"settings,omitempty"`
+	Description     *string        `json:"description,omitempty"`
+}
+
+// DiscoveredModel is a catalog entry with its auto-matched preset.
+type DiscoveredModel struct {
+	ID            string         `json:"id"`
+	DisplayName   string         `json:"display_name,omitempty"`
+	ContextWindow int64          `json:"context_window,omitempty"`
+	Preset        string         `json:"preset,omitempty"`
+	Settings      map[string]any `json:"settings"`
+	DiscoveredAt  time.Time      `json:"discovered_at"`
+	LastSeenAt    time.Time      `json:"last_seen_at"`
+}
+
+// DiscoveredModelInput is one model reported to PutCatalogModels.
+type DiscoveredModelInput struct {
+	ID            string `json:"id"`
+	DisplayName   string `json:"display_name,omitempty"`
+	ContextWindow int64  `json:"context_window,omitempty"`
+}
+
+// CatalogModels lists an account's discovered models.
+type CatalogModels struct {
+	Account string            `json:"account"`
+	Added   int               `json:"added"`
+	Models  []DiscoveredModel `json:"models"`
+}
+
+// ProfileSpec is a stored agent or team profile.
+type ProfileSpec struct {
+	Account   string         `json:"account,omitempty"`
+	Preset    string         `json:"preset,omitempty"`
+	Model     string         `json:"model,omitempty"`
+	Settings  map[string]any `json:"settings"`
+	UpdatedBy string         `json:"updated_by,omitempty"`
+	UpdatedAt time.Time      `json:"updated_at"`
+}
+
+// EffectiveProfile is the resolved profile as shown by the profile API.
+// BaseURL and CredentialRef are only returned to agent:manage holders.
+type EffectiveProfile struct {
+	ResolvedProfile
+	Preset string `json:"preset,omitempty"`
+}
+
+// AgentProfile is returned by the agent profile endpoints.
+type AgentProfile struct {
+	AgentID     string            `json:"agent_id"`
+	TeamID      string            `json:"team_id"`
+	Profile     *ProfileSpec      `json:"profile,omitempty"`
+	TeamDefault *ProfileSpec      `json:"team_default,omitempty"`
+	Effective   *EffectiveProfile `json:"effective,omitempty"`
+}
+
+// TeamProfile is returned by the team profile endpoints.
+type TeamProfile struct {
+	TeamID  string       `json:"team_id"`
+	Profile *ProfileSpec `json:"profile,omitempty"`
+}
+
+// SetProfileRequest is the PUT body for agent and team profiles.
+type SetProfileRequest struct {
+	Account          string         `json:"account,omitempty"`
+	Preset           string         `json:"preset,omitempty"`
+	Model            string         `json:"model,omitempty"`
+	Settings         map[string]any `json:"settings,omitempty"`
+	ApplyImmediately bool           `json:"apply_immediately,omitempty"`
+}
+
+// AgentCardProfile is the public subset of a resolved profile.
+type AgentCardProfile struct {
+	AccountKind     string         `json:"account_kind"`
+	Runtime         string         `json:"runtime"`
+	Harness         string         `json:"harness"`
+	Provider        string         `json:"provider"`
+	Model           string         `json:"model"`
+	Settings        map[string]any `json:"settings"`
+	ProfileRevision int64          `json:"profile_revision"`
+}
+
+// AgentCard is public agent metadata (never includes base_url or credential_ref).
+type AgentCard struct {
+	ID      string            `json:"id"`
+	Name    string            `json:"name"`
+	TeamID  string            `json:"team_id"`
+	LeadID  string            `json:"lead_id,omitempty"`
+	Profile *AgentCardProfile `json:"profile,omitempty"`
+}
+
+// --- provider accounts ---
+
+// ListProviderAccounts lists provider accounts.
+func (c *Client) ListProviderAccounts(ctx context.Context) ([]ProviderAccount, error) {
+	var out []ProviderAccount
+	return out, c.doWithQuery(ctx, http.MethodGet, "/v1/catalog/accounts", url.Values{}, &out)
+}
+
+// CreateProviderAccount creates a provider account (agent:manage).
+func (c *Client) CreateProviderAccount(ctx context.Context, req CreateProviderAccountRequest) (*ProviderAccount, error) {
+	var out ProviderAccount
+	return &out, c.do(ctx, http.MethodPost, "/v1/catalog/accounts", req, &out)
+}
+
+// GetProviderAccount returns the named account.
+func (c *Client) GetProviderAccount(ctx context.Context, name string) (*ProviderAccount, error) {
+	var out ProviderAccount
+	return &out, c.do(ctx, http.MethodGet, "/v1/catalog/accounts/"+url.PathEscape(name), nil, &out)
+}
+
+// UpdateProviderAccount partially updates the named account (agent:manage).
+func (c *Client) UpdateProviderAccount(ctx context.Context, name string, req UpdateProviderAccountRequest) (*ProviderAccount, error) {
+	var out ProviderAccount
+	return &out, c.do(ctx, http.MethodPatch, "/v1/catalog/accounts/"+url.PathEscape(name), req, &out)
+}
+
+// DeleteProviderAccount deletes the named account (agent:manage).
+func (c *Client) DeleteProviderAccount(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/catalog/accounts/"+url.PathEscape(name), nil, nil)
+}
+
+// --- catalog models ---
+
+// ListCatalogModels lists the discovered models of an account.
+func (c *Client) ListCatalogModels(ctx context.Context, account string) (*CatalogModels, error) {
+	var out CatalogModels
+	return &out, c.do(ctx, http.MethodGet, "/v1/catalog/accounts/"+url.PathEscape(account)+"/models", nil, &out)
+}
+
+// PutCatalogModels adds discovered models to an account (additive only).
+func (c *Client) PutCatalogModels(ctx context.Context, account string, models []DiscoveredModelInput) (*CatalogModels, error) {
+	var out CatalogModels
+	body := struct {
+		Models []DiscoveredModelInput `json:"models"`
+	}{Models: models}
+	return &out, c.do(ctx, http.MethodPut, "/v1/catalog/accounts/"+url.PathEscape(account)+"/models", body, &out)
+}
+
+// --- presets ---
+
+// ListModelPresets lists curated presets ordered by priority then name.
+func (c *Client) ListModelPresets(ctx context.Context) ([]ModelPreset, error) {
+	var out []ModelPreset
+	return out, c.doWithQuery(ctx, http.MethodGet, "/v1/catalog/presets", url.Values{}, &out)
+}
+
+// CreateModelPreset creates a curated preset (agent:manage).
+func (c *Client) CreateModelPreset(ctx context.Context, req CreateModelPresetRequest) (*ModelPreset, error) {
+	var out ModelPreset
+	return &out, c.do(ctx, http.MethodPost, "/v1/catalog/presets", req, &out)
+}
+
+// GetModelPreset returns the named preset.
+func (c *Client) GetModelPreset(ctx context.Context, name string) (*ModelPreset, error) {
+	var out ModelPreset
+	return &out, c.do(ctx, http.MethodGet, "/v1/catalog/presets/"+url.PathEscape(name), nil, &out)
+}
+
+// UpdateModelPreset partially updates the named preset (agent:manage).
+func (c *Client) UpdateModelPreset(ctx context.Context, name string, req UpdateModelPresetRequest) (*ModelPreset, error) {
+	var out ModelPreset
+	return &out, c.do(ctx, http.MethodPatch, "/v1/catalog/presets/"+url.PathEscape(name), req, &out)
+}
+
+// DeleteModelPreset deletes the named preset (agent:manage).
+func (c *Client) DeleteModelPreset(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/catalog/presets/"+url.PathEscape(name), nil, nil)
+}
+
+// --- profiles ---
+
+// GetAgentProfile returns an agent's profile, team default and effective profile.
+func (c *Client) GetAgentProfile(ctx context.Context, agentID string) (*AgentProfile, error) {
+	var out AgentProfile
+	return &out, c.do(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(agentID)+"/profile", nil, &out)
+}
+
+// SetAgentProfile replaces an agent's own profile.
+func (c *Client) SetAgentProfile(ctx context.Context, agentID string, req SetProfileRequest) (*AgentProfile, error) {
+	var out AgentProfile
+	return &out, c.do(ctx, http.MethodPut, "/v1/agents/"+url.PathEscape(agentID)+"/profile", req, &out)
+}
+
+// DeleteAgentProfile removes an agent's own profile.
+func (c *Client) DeleteAgentProfile(ctx context.Context, agentID string, applyImmediately bool) (*AgentProfile, error) {
+	var out AgentProfile
+	path := "/v1/agents/" + url.PathEscape(agentID) + "/profile?apply_immediately=" + strconv.FormatBool(applyImmediately)
+	return &out, c.do(ctx, http.MethodDelete, path, nil, &out)
+}
+
+// GetTeamProfile returns a team's default profile.
+func (c *Client) GetTeamProfile(ctx context.Context, teamID string) (*TeamProfile, error) {
+	var out TeamProfile
+	return &out, c.do(ctx, http.MethodGet, "/v1/teams/"+url.PathEscape(teamID)+"/profile", nil, &out)
+}
+
+// SetTeamProfile replaces a team's default profile (agent:manage).
+func (c *Client) SetTeamProfile(ctx context.Context, teamID string, req SetProfileRequest) (*TeamProfile, error) {
+	var out TeamProfile
+	return &out, c.do(ctx, http.MethodPut, "/v1/teams/"+url.PathEscape(teamID)+"/profile", req, &out)
+}
+
+// DeleteTeamProfile removes a team's default profile (agent:manage).
+func (c *Client) DeleteTeamProfile(ctx context.Context, teamID string, applyImmediately bool) (*TeamProfile, error) {
+	var out TeamProfile
+	path := "/v1/teams/" + url.PathEscape(teamID) + "/profile?apply_immediately=" + strconv.FormatBool(applyImmediately)
+	return &out, c.do(ctx, http.MethodDelete, path, nil, &out)
+}
+
+// GetAgentCard returns the public card of the agent with the given ID or name.
+func (c *Client) GetAgentCard(ctx context.Context, handle string) (*AgentCard, error) {
+	var out AgentCard
+	return &out, c.do(ctx, http.MethodGet, "/v1/agents/by-identity/"+url.PathEscape(handle)+"/card", nil, &out)
+}

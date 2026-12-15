@@ -60,6 +60,12 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 	registerPermissionEntityRoutes(api, cfg.Store, authz)
 	registerAPIKeyRoutes(api, cfg.Store, authz)
 	registerPolicyRoutes(api, cfg.Store, authz)
+	registerCatalogRoutes(api, cfg.Store, authz)
+	profiles := NewProfileService(cfg.Store)
+	if cfg.Provisioning != nil {
+		profiles = cfg.Provisioning.Profiles()
+	}
+	registerProfileRoutes(api, cfg.Store, profiles, authz)
 
 	// Health & Micro-UI discovery/assets
 	mux.HandleFunc("GET /v1/health", HandleHealth(cfg.Health))

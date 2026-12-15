@@ -266,6 +266,13 @@ type AgentDetailOutput struct {
 	Body agentDetailResponse
 }
 
+// MyProvisioningInput carries the optional worker context for
+// GET /v1/agents/me/provisioning.
+type MyProvisioningInput struct {
+	Project  string `query:"project" doc:"Project the worker acts for; must match the caller's lead (<project>-lead)"`
+	WorkItem string `query:"work_item" doc:"Flow work item ID (audit/log only)"`
+}
+
 type ProvisioningOutput struct {
 	Body *domain.ProvisioningResponse
 }

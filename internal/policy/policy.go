@@ -26,7 +26,10 @@ var KnownCapabilities = map[string]struct{}{
 	"task:write":   {},
 	"agent:read":   {},
 	"agent:manage": {},
-	"team:manage":  {},
+	// agent:configure lets Team Leads select accounts/presets and adjust
+	// worker profiles of agents whose lead_id is the caller.
+	"agent:configure": {},
+	"team:manage":     {},
 	// Policy administration (Decision 0047).
 	"policy:read":   {},
 	"policy:manage": {},

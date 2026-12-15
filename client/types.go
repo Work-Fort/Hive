@@ -171,6 +171,9 @@ type ProvisioningResponse struct {
 	BasePrompts       []ProvisioningBasePrompt `json:"base_prompts"`
 	Roles             []ProvisioningRoleGroup  `json:"roles"`
 	Memory            []Document               `json:"memory"`
+	// Profile is the resolved worker profile; nil when none resolves (the
+	// runtime keeps its env-based configuration).
+	Profile *ResolvedProfile `json:"profile,omitempty"`
 }
 
 // PolicyGroup is a DB-backed authorization group (referenced as group:<name>).

@@ -127,6 +127,52 @@ type BasePromptStore interface {
 	DeleteBasePrompt(ctx context.Context, id string) error
 }
 
+// ProfileStore persists provider accounts, curated model presets, the
+// discovered-models catalog, agent/team worker profiles and per-agent
+// profile revisions.
+type ProfileStore interface {
+	CreateProviderAccount(ctx context.Context, a *ProviderAccount) error
+	GetProviderAccount(ctx context.Context, name string) (*ProviderAccount, error)
+	ListProviderAccounts(ctx context.Context) ([]*ProviderAccount, error)
+	// UpdateProviderAccount replaces every mutable field of account a.Name.
+	UpdateProviderAccount(ctx context.Context, a *ProviderAccount) error
+	// DeleteProviderAccount returns ErrHasDependencies when a profile
+	// references the account.
+	DeleteProviderAccount(ctx context.Context, name string) error
+
+	CreateModelPreset(ctx context.Context, p *ModelPreset) error
+	GetModelPreset(ctx context.Context, name string) (*ModelPreset, error)
+	// ListModelPresets returns presets ordered by priority, then name.
+	ListModelPresets(ctx context.Context) ([]*ModelPreset, error)
+	UpdateModelPreset(ctx context.Context, p *ModelPreset) error
+	// DeleteModelPreset returns ErrHasDependencies when a profile
+	// references the preset explicitly.
+	DeleteModelPreset(ctx context.Context, name string) error
+
+	// AddDiscoveredModels inserts new model IDs for account and refreshes
+	// metadata/last_seen_at of existing ones. It never deletes. When the
+	// account would exceed maxTotal models, nothing is written and
+	// ErrInvalidProfile is returned. Returns the number of new IDs.
+	AddDiscoveredModels(ctx context.Context, account string, models []DiscoveredModel, maxTotal int) (int, error)
+	ListDiscoveredModels(ctx context.Context, account string) ([]*DiscoveredModel, error)
+
+	GetAgentProfile(ctx context.Context, agentID string) (*AgentProfile, error)
+	PutAgentProfile(ctx context.Context, p *AgentProfile) error
+	DeleteAgentProfile(ctx context.Context, agentID string) error
+	GetTeamProfile(ctx context.Context, teamID string) (*TeamProfile, error)
+	PutTeamProfile(ctx context.Context, p *TeamProfile) error
+	DeleteTeamProfile(ctx context.Context, teamID string) error
+
+	// GetProfileRevision returns the agent's revision state (zero value
+	// when none was recorded yet).
+	GetProfileRevision(ctx context.Context, agentID string) (*ProfileRevision, error)
+	// AdvanceProfileRevision atomically bumps profile_revision when force
+	// is set or hash differs from the stored resolved hash, storing hash.
+	// When it bumps and restart is set, restart_requested_revision is set
+	// to the new profile_revision. Returns the resulting state.
+	AdvanceProfileRevision(ctx context.Context, agentID, hash string, force, restart bool) (*ProfileRevision, error)
+}
+
 // Store combines all storage interfaces.
 type Store interface {
 	TeamStore
@@ -138,6 +184,7 @@ type Store interface {
 	APIKeyStore
 	BasePromptStore
 	PolicyStore
+	ProfileStore
 	// Ping verifies that the underlying storage is reachable.
 	Ping(ctx context.Context) error
 	io.Closer

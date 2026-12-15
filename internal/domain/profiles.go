@@ -1,0 +1,598 @@
+// SPDX-License-Identifier: Apache-2.0
+package domain
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/url"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// ErrInvalidProfile is returned when a provider account, preset or worker
+// profile fails validation (mapped to HTTP 422).
+var ErrInvalidProfile = errors.New("invalid profile")
+
+// Well-known provider account kinds. Kind is an open-ended string: unknown
+// kinds are accepted as long as the account supplies explicit runtime,
+// harness and provider values, so new kinds (e.g. github-copilot) need no
+// schema migration.
+const (
+	AccountKindClaudeACP        = "claude-acp"
+	AccountKindAgyACP           = "agy-acp"
+	AccountKindAnthropicAPI     = "anthropic-api"
+	AccountKindGoogleAPI        = "google-api"
+	AccountKindOpenAICompatible = "openai-compatible"
+)
+
+// AccountKindDefaults is the provisioning mapping for a well-known kind.
+type AccountKindDefaults struct {
+	Runtime  string
+	Harness  string
+	Provider string
+	// CredentialRequired reports whether credential_ref is mandatory.
+	CredentialRequired bool
+	// BaseURLRequired reports whether base_url is mandatory.
+	BaseURLRequired bool
+}
+
+// KnownAccountKinds maps well-known account kinds to their runtime, harness
+// and provider.
+var KnownAccountKinds = map[string]AccountKindDefaults{
+	AccountKindClaudeACP:        {Runtime: "adjutant-acp", Harness: "claude-agent-acp", Provider: "anthropic", CredentialRequired: true},
+	AccountKindAgyACP:           {Runtime: "adjutant-acp", Harness: "agy", Provider: "google"},
+	AccountKindAnthropicAPI:     {Runtime: "adjutant-openai", Harness: "anthropic-loop", Provider: "anthropic", CredentialRequired: true},
+	AccountKindGoogleAPI:        {Runtime: "adjutant-openai", Harness: "openai-loop", Provider: "google", CredentialRequired: true},
+	AccountKindOpenAICompatible: {Runtime: "adjutant-openai", Harness: "openai-loop", Provider: "openai-compatible", BaseURLRequired: true},
+}
+
+// ProviderAccount is a keyless reference to model-provider credentials.
+// Hive never stores raw keys and never contacts the provider: CredentialRef
+// is the bare name of a secret the runtime resolves locally.
+type ProviderAccount struct {
+	Name          string // unique, immutable handle (e.g. "claude-work")
+	Kind          string
+	BaseURL       string
+	CredentialRef string
+	// Runtime, Harness and Provider override the kind defaults. Required
+	// for kinds not in KnownAccountKinds.
+	Runtime     string
+	Harness     string
+	Provider    string
+	Description string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+// Effective returns the runtime, harness and provider for the account.
+func (a *ProviderAccount) Effective() (runtime, harness, provider string) {
+	d := KnownAccountKinds[a.Kind]
+	runtime, harness, provider = d.Runtime, d.Harness, d.Provider
+	if a.Runtime != "" {
+		runtime = a.Runtime
+	}
+	if a.Harness != "" {
+		harness = a.Harness
+	}
+	if a.Provider != "" {
+		provider = a.Provider
+	}
+	return runtime, harness, provider
+}
+
+// ModelPreset is a curated settings bundle matched to models by provider
+// and model glob (see MatchPromptPattern). Presets are kept separate from
+// discovered models and are applied to them at read time.
+type ModelPreset struct {
+	Name            string
+	ProviderPattern string
+	ModelPattern    string
+	// Priority orders auto-matching: the lowest-priority matching preset
+	// wins; ties break by Name.
+	Priority    int
+	Settings    map[string]any
+	Description string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+// Matches reports whether the preset applies to provider/model. Unlike
+// path globs, `*` also matches `/` so "*kimi*" matches "moonshot/kimi-k3".
+func (p *ModelPreset) Matches(provider, model string) bool {
+	return MatchPromptPattern(slashless(p.ProviderPattern), slashless(provider)) &&
+		MatchPromptPattern(slashless(p.ModelPattern), slashless(model))
+}
+
+func slashless(s string) string { return strings.ReplaceAll(s, "/", "\x1f") }
+
+// MatchPreset returns the first preset matching provider/model ordered by
+// (Priority, Name), or nil.
+func MatchPreset(presets []*ModelPreset, provider, model string) *ModelPreset {
+	sorted := make([]*ModelPreset, 0, len(presets))
+	for _, p := range presets {
+		if p != nil && p.Matches(provider, model) {
+			sorted = append(sorted, p)
+		}
+	}
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].Priority != sorted[j].Priority {
+			return sorted[i].Priority < sorted[j].Priority
+		}
+		return sorted[i].Name < sorted[j].Name
+	})
+	if len(sorted) == 0 {
+		return nil
+	}
+	return sorted[0]
+}
+
+// DiscoveredModel is a model ID reported as available on an account. The
+// catalog is additive-only: entries are inserted or refreshed, never removed
+// through the discovery API.
+type DiscoveredModel struct {
+	Account       string
+	ModelID       string
+	DisplayName   string
+	ContextWindow int64 // 0 = unknown
+	DiscoveredAt  time.Time
+	LastSeenAt    time.Time
+}
+
+// ProfileSpec is the stored (unresolved) worker profile attached to an
+// agent or a team. Empty fields inherit from the next layer.
+type ProfileSpec struct {
+	Account   string
+	Preset    string // explicit preset; empty = auto-match
+	Model     string
+	Settings  map[string]any
+	UpdatedBy string
+	UpdatedAt time.Time
+}
+
+// AgentProfile is the per-agent profile. The profile attached to a
+// `<project>-dev` agent is that project's default worker profile.
+type AgentProfile struct {
+	AgentID string
+	ProfileSpec
+}
+
+// TeamProfile is the optional team-wide fallback profile.
+type TeamProfile struct {
+	TeamID string
+	ProfileSpec
+}
+
+// ProfileRevision is the per-agent revision state of the resolved profile.
+type ProfileRevision struct {
+	AgentID                  string
+	ProfileRevision          int64
+	RestartRequestedRevision int64
+	ResolvedHash             string
+}
+
+// ResolvedProfile is the effective profile delivered to a runtime in the
+// provisioning response (frozen contract, #adjutant#237).
+type ResolvedProfile struct {
+	Account                  string         `json:"account"`
+	AccountKind              string         `json:"account_kind"`
+	Runtime                  string         `json:"runtime"`
+	Harness                  string         `json:"harness"`
+	Provider                 string         `json:"provider"`
+	Model                    string         `json:"model"`
+	BaseURL                  string         `json:"base_url,omitempty"`
+	CredentialRef            string         `json:"credential_ref,omitempty"`
+	Settings                 map[string]any `json:"settings"`
+	ProfileRevision          int64          `json:"profile_revision"`
+	RestartRequestedRevision int64          `json:"restart_requested_revision"`
+
+	// Preset is the applied preset name (not part of the provisioning
+	// contract; surfaced by the profile API only).
+	Preset string `json:"-"`
+}
+
+// Hash returns a stable digest of the resolved content (revisions
+// excluded). A nil profile hashes to "".
+func (r *ResolvedProfile) Hash() string {
+	if r == nil {
+		return ""
+	}
+	c := *r
+	c.ProfileRevision, c.RestartRequestedRevision = 0, 0
+	b, err := json.Marshal(c)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(append(b, []byte("\x00preset="+r.Preset)...))
+	return hex.EncodeToString(sum[:])
+}
+
+// ComputeProfile resolves the effective profile from the layers. agent and
+// team may be nil; acct is the provider account named by the merged
+// account (nil when none). It returns nil when no account/model resolves.
+// Settings merge order (lowest first): discovered model metadata, preset,
+// team default, agent override.
+func ComputeProfile(agent, team *ProfileSpec, acct *ProviderAccount, presets []*ModelPreset, discovered *DiscoveredModel) (*ResolvedProfile, error) {
+	if agent == nil && team == nil {
+		return nil, nil
+	}
+	account, model, presetName := MergedSelection(agent, team)
+	if account == "" || model == "" || acct == nil {
+		return nil, nil
+	}
+	runtime, harness, provider := acct.Effective()
+
+	var preset *ModelPreset
+	if presetName != "" {
+		for _, p := range presets {
+			if p != nil && p.Name == presetName {
+				preset = p
+				break
+			}
+		}
+		if preset == nil {
+			return nil, fmt.Errorf("%w: preset %q", ErrNotFound, presetName)
+		}
+	} else {
+		preset = MatchPreset(presets, provider, model)
+	}
+
+	var layers []map[string]any
+	if discovered != nil && discovered.ContextWindow > 0 {
+		layers = append(layers, map[string]any{"context_window": discovered.ContextWindow})
+	}
+	if preset != nil {
+		layers = append(layers, preset.Settings)
+	}
+	if team != nil {
+		layers = append(layers, team.Settings)
+	}
+	if agent != nil {
+		layers = append(layers, agent.Settings)
+	}
+	settings := MergeSettings(layers...)
+	if err := ValidateSettings(settings); err != nil {
+		return nil, err
+	}
+
+	r := &ResolvedProfile{
+		Account:       acct.Name,
+		AccountKind:   acct.Kind,
+		Runtime:       runtime,
+		Harness:       harness,
+		Provider:      provider,
+		Model:         model,
+		BaseURL:       acct.BaseURL,
+		CredentialRef: acct.CredentialRef,
+		Settings:      settings,
+	}
+	if preset != nil {
+		r.Preset = preset.Name
+	}
+	return r, nil
+}
+
+// MergedSelection returns the account, model and explicit preset after
+// layering agent over team.
+func MergedSelection(agent, team *ProfileSpec) (account, model, preset string) {
+	for _, l := range []*ProfileSpec{team, agent} {
+		if l == nil {
+			continue
+		}
+		if l.Account != "" {
+			account = l.Account
+		}
+		if l.Model != "" {
+			model = l.Model
+		}
+		if l.Preset != "" {
+			preset = l.Preset
+		}
+	}
+	return account, model, preset
+}
+
+// MergeSettings merges settings layers (later wins). extra_body is merged
+// key-by-key. A JSON null in a later layer removes the key.
+func MergeSettings(layers ...map[string]any) map[string]any {
+	out := map[string]any{}
+	extra := map[string]any{}
+	for _, l := range layers {
+		for k, v := range l {
+			if k == "extra_body" {
+				if v == nil {
+					extra = map[string]any{}
+					continue
+				}
+				if m, ok := v.(map[string]any); ok {
+					for ek, ev := range m {
+						if ev == nil {
+							delete(extra, ek)
+						} else {
+							extra[ek] = ev
+						}
+					}
+				}
+				continue
+			}
+			if v == nil {
+				delete(out, k)
+				continue
+			}
+			out[k] = v
+		}
+	}
+	if len(extra) > 0 {
+		out["extra_body"] = extra
+	}
+	return out
+}
+
+// --- validation ---
+
+var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+
+// MaxSettingsBytes bounds the serialized size of a settings object.
+const MaxSettingsBytes = 16 * 1024
+
+// ReservedExtraBodyKeys may not be overridden through extra_body.
+var ReservedExtraBodyKeys = []string{"model", "messages", "tools"}
+
+func invalid(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalidProfile, fmt.Sprintf(format, args...))
+}
+
+// ValidateSlug validates account, preset and credential_ref names.
+func ValidateSlug(field, v string, maxLen int) error {
+	if len(v) > maxLen {
+		return invalid("%s must be at most %d characters", field, maxLen)
+	}
+	if !slugRe.MatchString(v) {
+		return invalid("%s %q must match ^[a-z0-9][a-z0-9._-]*$", field, v)
+	}
+	return nil
+}
+
+// ValidateBaseURL accepts any http(s) URL with a host. There is no
+// host/port allowlist. Embedded credentials (user:pass@) are rejected.
+func ValidateBaseURL(raw string) error {
+	if len(raw) > 2048 {
+		return invalid("base_url too long")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return invalid("base_url: %v", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return invalid("base_url must use http or https")
+	}
+	if u.Host == "" || u.Hostname() == "" {
+		return invalid("base_url must include a host")
+	}
+	if u.User != nil {
+		return invalid("base_url must not embed credentials")
+	}
+	return nil
+}
+
+// ValidateModelID validates a free-text model ID (custom IDs allowed).
+func ValidateModelID(id string) error {
+	if id == "" {
+		return invalid("model id must not be empty")
+	}
+	if len(id) > 256 {
+		return invalid("model id must be at most 256 characters")
+	}
+	for _, r := range id {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return invalid("model id %q must not contain whitespace or control characters", id)
+		}
+	}
+	return nil
+}
+
+// ValidateProviderAccount validates an account (kind rules included).
+func ValidateProviderAccount(a *ProviderAccount) error {
+	if err := ValidateSlug("name", a.Name, 64); err != nil {
+		return err
+	}
+	if err := ValidateSlug("kind", a.Kind, 64); err != nil {
+		return err
+	}
+	d, known := KnownAccountKinds[a.Kind]
+	if !known && (a.Runtime == "" || a.Harness == "" || a.Provider == "") {
+		return invalid("kind %q is not a well-known kind: runtime, harness and provider are required", a.Kind)
+	}
+	if a.CredentialRef != "" {
+		if err := ValidateSlug("credential_ref", a.CredentialRef, 128); err != nil {
+			return err
+		}
+	} else if d.CredentialRequired {
+		return invalid("credential_ref is required for kind %q", a.Kind)
+	}
+	if a.BaseURL != "" {
+		if err := ValidateBaseURL(a.BaseURL); err != nil {
+			return err
+		}
+	} else if d.BaseURLRequired {
+		return invalid("base_url is required for kind %q", a.Kind)
+	}
+	for field, v := range map[string]string{"runtime": a.Runtime, "harness": a.Harness, "provider": a.Provider} {
+		if v != "" {
+			if err := ValidateSlug(field, v, 64); err != nil {
+				return err
+			}
+		}
+	}
+	if len(a.Description) > 1024 {
+		return invalid("description must be at most 1024 characters")
+	}
+	return nil
+}
+
+// ValidateModelPreset validates a preset.
+func ValidateModelPreset(p *ModelPreset) error {
+	if err := ValidateSlug("name", p.Name, 64); err != nil {
+		return err
+	}
+	for field, pat := range map[string]string{"provider_pattern": p.ProviderPattern, "model_pattern": p.ModelPattern} {
+		if err := ValidatePromptPattern(pat); err != nil {
+			return invalid("%s %q: %v", field, pat, err)
+		}
+	}
+	if len(p.Description) > 1024 {
+		return invalid("description must be at most 1024 characters")
+	}
+	return ValidateSettings(p.Settings)
+}
+
+// ValidateProfileSpec validates the stored fields of an agent/team profile
+// (references are checked by the caller).
+func ValidateProfileSpec(s *ProfileSpec) error {
+	if s.Account != "" {
+		if err := ValidateSlug("account", s.Account, 64); err != nil {
+			return err
+		}
+	}
+	if s.Preset != "" {
+		if err := ValidateSlug("preset", s.Preset, 64); err != nil {
+			return err
+		}
+	}
+	if s.Model != "" {
+		if err := ValidateModelID(s.Model); err != nil {
+			return err
+		}
+	}
+	return ValidateSettings(s.Settings)
+}
+
+// ValidateSettings checks the known knobs' types and the extra_body
+// restrictions. Unknown keys are passed through opaquely. JSON null values
+// are allowed (they clear an inherited key).
+func ValidateSettings(s map[string]any) error {
+	if s == nil {
+		return nil
+	}
+	b, err := json.Marshal(s)
+	if err != nil {
+		return invalid("settings: %v", err)
+	}
+	if len(b) > MaxSettingsBytes {
+		return invalid("settings must be at most %d bytes", MaxSettingsBytes)
+	}
+	for k, v := range s {
+		if v == nil {
+			continue
+		}
+		switch k {
+		case "context_window":
+			f, ok := asNumber(v)
+			if !ok || f <= 0 || f != math.Trunc(f) {
+				return invalid("settings.context_window must be a positive integer")
+			}
+		case "temperature":
+			f, ok := asNumber(v)
+			if !ok || f < 0 || f > 2 {
+				return invalid("settings.temperature must be a number in [0, 2]")
+			}
+		case "top_p":
+			f, ok := asNumber(v)
+			if !ok || f < 0 || f > 1 {
+				return invalid("settings.top_p must be a number in [0, 1]")
+			}
+		case "echo_reasoning_content":
+			if _, ok := v.(bool); !ok {
+				return invalid("settings.echo_reasoning_content must be a boolean")
+			}
+		case "extra_body":
+			m, ok := v.(map[string]any)
+			if !ok {
+				return invalid("settings.extra_body must be an object")
+			}
+			for _, r := range ReservedExtraBodyKeys {
+				if _, bad := m[r]; bad {
+					return invalid("settings.extra_body must not set %q", r)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func asNumber(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case int32:
+		return float64(n), true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	}
+	return 0, false
+}
+
+// EncodeSettings serializes settings for storage ("{}" for nil).
+func EncodeSettings(s map[string]any) (string, error) {
+	if s == nil {
+		return "{}", nil
+	}
+	b, err := json.Marshal(s)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// DecodeSettings parses stored settings ("" or "{}" yield an empty map).
+// Integral numbers decode as int64 so context_window round-trips exactly.
+func DecodeSettings(raw string) (map[string]any, error) {
+	out := map[string]any{}
+	if strings.TrimSpace(raw) == "" {
+		return out, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader([]byte(raw)))
+	dec.UseNumber()
+	if err := dec.Decode(&out); err != nil {
+		return nil, err
+	}
+	return normalizeNumbers(out).(map[string]any), nil
+}
+
+func normalizeNumbers(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, e := range t {
+			t[k] = normalizeNumbers(e)
+		}
+		return t
+	case []any:
+		for i, e := range t {
+			t[i] = normalizeNumbers(e)
+		}
+		return t
+	case json.Number:
+		if i, err := t.Int64(); err == nil {
+			return i
+		}
+		if f, err := t.Float64(); err == nil {
+			return f
+		}
+		return t.String()
+	}
+	return v
+}

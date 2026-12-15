@@ -17,6 +17,7 @@ import (
 type ProvisioningService struct {
 	store        domain.Store
 	health       *HealthService
+	profiles     *ProfileService
 	maxRoleDepth int
 }
 
@@ -28,8 +29,14 @@ func NewProvisioningService(store domain.Store, health *HealthService, maxRoleDe
 	return &ProvisioningService{
 		store:        store,
 		health:       health,
+		profiles:     NewProfileService(store),
 		maxRoleDepth: maxRoleDepth,
 	}
+}
+
+// Profiles returns the profile service used for provisioning.
+func (ps *ProvisioningService) Profiles() *ProfileService {
+	return ps.profiles
 }
 
 // Resolve builds the complete provisioning response for an agent.
@@ -150,7 +157,13 @@ func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*do
 		}
 	}
 
+	profile, err := ps.profiles.Resolve(ctx, agent)
+	if err != nil {
+		return nil, fmt.Errorf("resolve profile: %w", err)
+	}
+
 	return &domain.ProvisioningResponse{
+		Profile: profile,
 		Agent: domain.AgentIdentity{
 			ID:       agent.ID,
 			Name:     agent.Name,

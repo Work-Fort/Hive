@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/log"
 	"github.com/danielgtaylor/huma/v2"
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
@@ -31,6 +32,8 @@ func mapDomainErr(err error) error {
 	case errors.Is(err, domain.ErrHasDependencies):
 		return huma.NewError(http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrDepthExceeded):
+		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
+	case errors.Is(err, domain.ErrInvalidProfile):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, domain.ErrCycleDetected):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
@@ -603,9 +606,10 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		Method:      http.MethodGet,
 		Path:        "/v1/agents/me/provisioning",
 		Summary:     "Get composed provisioning for the caller",
-		Description: "Resolves the caller's identity and returns composed role hierarchy documents, current pool assignment, and personal memory documents.",
-		Tags:        []string{"Agents"},
-	}, func(ctx context.Context, _ *struct{}) (*ProvisioningOutput, error) {
+		Description: "Resolves the caller's identity and returns composed role hierarchy documents, current pool assignment, personal memory documents and the resolved worker profile. " +
+			"When project is set it must be the project of the caller's lead (lead_id == <project>-lead), else 403; work_item is recorded for audit only.",
+		Tags: []string{"Agents"},
+	}, func(ctx context.Context, input *MyProvisioningInput) (*ProvisioningOutput, error) {
 		id, ok := hiveauth.IdentityFromContext(ctx)
 		if !ok || id.CanonicalName() == "" {
 			return nil, huma.Error401Unauthorized("no authenticated identity")
@@ -619,6 +623,12 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		}
 		if err := authz.AuthorizeREST(ctx, "memory:read", agent.TeamID); err != nil {
 			return nil, mapDomainErr(err)
+		}
+		if err := authorizeCallerProject(ctx, store, agent, input.Project); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if input.Project != "" || input.WorkItem != "" {
+			log.Info("provisioning requested", "agent_id", agent.ID, "project", input.Project, "work_item", input.WorkItem)
 		}
 		resp, err := provisioning.Resolve(ctx, agent.ID)
 		if err != nil {

@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0
+package postgres
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// profileQ rewrites "?" placeholders to PostgreSQL "$n" placeholders.
+func profileQ(q string) string {
+	var b strings.Builder
+	n := 0
+	for _, r := range q {
+		if r == '?' {
+			n++
+			b.WriteString("$" + strconv.Itoa(n))
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// profileTS converts a time to its storage representation.
+func profileTS(t time.Time) any { return t.UTC() }
+
+// profileTime scans a stored timestamp into *t.
+type profileTime struct{ t *time.Time }
+
+func (p profileTime) Scan(src any) error {
+	switch v := src.(type) {
+	case time.Time:
+		*p.t = v.UTC()
+	default:
+		return fmt.Errorf("unsupported timestamp type %T", src)
+	}
+	return nil
+}
+
+// isForeignKeyViolation reports a PostgreSQL foreign key violation (23503).
+func isForeignKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23503"
+}
+
+const profileForUpdate = " FOR UPDATE"

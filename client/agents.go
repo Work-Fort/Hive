@@ -78,6 +78,22 @@ func (c *Client) GetMyProvisioning(ctx context.Context) (*ProvisioningResponse, 
 	return &out, c.do(ctx, http.MethodGet, "/v1/agents/me/provisioning", nil, &out)
 }
 
+// GetMyProvisioningFor is GetMyProvisioning with the worker context: when
+// project is set it must be the project of the caller's lead
+// (lead_id == "<project>-lead"), else the server returns 403. workItem is
+// recorded for audit only. Empty values are omitted.
+func (c *Client) GetMyProvisioningFor(ctx context.Context, project, workItem string) (*ProvisioningResponse, error) {
+	params := url.Values{}
+	if project != "" {
+		params.Set("project", project)
+	}
+	if workItem != "" {
+		params.Set("work_item", workItem)
+	}
+	var out ProvisioningResponse
+	return &out, c.doWithQuery(ctx, http.MethodGet, "/v1/agents/me/provisioning", params, &out)
+}
+
 // GetAgentProvisioning returns the composed provisioning payload for agent id.
 func (c *Client) GetAgentProvisioning(ctx context.Context, id string) (*ProvisioningResponse, error) {
 	var out ProvisioningResponse

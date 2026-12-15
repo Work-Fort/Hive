@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: Apache-2.0
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/charmbracelet/log"
+
+	"github.com/Work-Fort/Hive/internal/domain"
+)
+
+// ProfileService resolves effective worker profiles (account + model +
+// settings) and keeps the per-agent profile revisions in sync.
+//
+// Resolution: agent profile layered over the team default profile; the
+// profile attached to a `<project>-dev` agent is that project's default
+// worker profile. Revisions bump on every explicit save and lazily whenever
+// the resolved content changes (e.g. after an account or preset edit).
+type ProfileService struct {
+	store domain.Store
+}
+
+// NewProfileService creates a ProfileService.
+func NewProfileService(store domain.Store) *ProfileService {
+	return &ProfileService{store: store}
+}
+
+func (s *ProfileService) loadLayers(ctx context.Context, agent *domain.Agent) (agentP, teamP *domain.ProfileSpec, err error) {
+	ap, err := s.store.GetAgentProfile(ctx, agent.ID)
+	switch {
+	case err == nil:
+		agentP = &ap.ProfileSpec
+	case !errors.Is(err, domain.ErrNotFound):
+		return nil, nil, err
+	}
+	if agent.TeamID != "" {
+		tp, err := s.store.GetTeamProfile(ctx, agent.TeamID)
+		switch {
+		case err == nil:
+			teamP = &tp.ProfileSpec
+		case !errors.Is(err, domain.ErrNotFound):
+			return nil, nil, err
+		}
+	}
+	return agentP, teamP, nil
+}
+
+// computeLayers resolves the profile for the given layers (no revisions).
+func (s *ProfileService) computeLayers(ctx context.Context, agentP, teamP *domain.ProfileSpec) (*domain.ResolvedProfile, error) {
+	if agentP == nil && teamP == nil {
+		return nil, nil
+	}
+	account, model, _ := domain.MergedSelection(agentP, teamP)
+	var acct *domain.ProviderAccount
+	var discovered *domain.DiscoveredModel
+	if account != "" {
+		a, err := s.store.GetProviderAccount(ctx, account)
+		if err != nil {
+			return nil, err
+		}
+		acct = a
+		models, err := s.store.ListDiscoveredModels(ctx, account)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range models {
+			if m.ModelID == model {
+				discovered = m
+				break
+			}
+		}
+	}
+	presets, err := s.store.ListModelPresets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return domain.ComputeProfile(agentP, teamP, acct, presets, discovered)
+}
+
+// Compute resolves the agent's effective profile without touching revisions.
+func (s *ProfileService) Compute(ctx context.Context, agent *domain.Agent) (*domain.ResolvedProfile, error) {
+	agentP, teamP, err := s.loadLayers(ctx, agent)
+	if err != nil {
+		return nil, err
+	}
+	return s.computeLayers(ctx, agentP, teamP)
+}
+
+// Resolve returns the agent's effective profile with current revisions,
+// bumping profile_revision when the resolved content changed since it was
+// last recorded. Returns nil when no profile resolves. A profile that fails
+// to resolve (dangling preset, invalid merged settings) is logged and
+// treated as absent so provisioning keeps working.
+func (s *ProfileService) Resolve(ctx context.Context, agent *domain.Agent) (*domain.ResolvedProfile, error) {
+	r, err := s.Compute(ctx, agent)
+	if err != nil {
+		if !errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrInvalidProfile) {
+			return nil, err
+		}
+		log.Warn("profile: cannot resolve agent profile", "agent_id", agent.ID, "err", err)
+		r = nil
+	}
+	return s.sync(ctx, agent.ID, r, false, false)
+}
+
+func (s *ProfileService) sync(ctx context.Context, agentID string, r *domain.ResolvedProfile, force, restart bool) (*domain.ResolvedProfile, error) {
+	rev, err := s.store.AdvanceProfileRevision(ctx, agentID, r.Hash(), force, restart)
+	if err != nil {
+		return nil, err
+	}
+	if r != nil {
+		r.ProfileRevision = rev.ProfileRevision
+		r.RestartRequestedRevision = rev.RestartRequestedRevision
+	}
+	return r, nil
+}
+
+// validateRefs checks the spec and that its account/preset exist.
+func (s *ProfileService) validateRefs(ctx context.Context, spec *domain.ProfileSpec) error {
+	if err := domain.ValidateProfileSpec(spec); err != nil {
+		return err
+	}
+	if spec.Account != "" {
+		if _, err := s.store.GetProviderAccount(ctx, spec.Account); err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return fmt.Errorf("%w: unknown account %q", domain.ErrInvalidProfile, spec.Account)
+			}
+			return err
+		}
+	}
+	if spec.Preset != "" {
+		if _, err := s.store.GetModelPreset(ctx, spec.Preset); err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return fmt.Errorf("%w: unknown preset %q", domain.ErrInvalidProfile, spec.Preset)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// SaveAgentProfile stores the agent's profile and bumps its revision
+// (restart requested when applyImmediately). The merged result (agent over
+// team default) must resolve an account and a model.
+func (s *ProfileService) SaveAgentProfile(ctx context.Context, agent *domain.Agent, spec domain.ProfileSpec, applyImmediately bool) (*domain.ResolvedProfile, error) {
+	if err := s.validateRefs(ctx, &spec); err != nil {
+		return nil, err
+	}
+	_, teamP, err := s.loadLayers(ctx, agent)
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.computeLayers(ctx, &spec, teamP)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil, fmt.Errorf("%w: %v", domain.ErrInvalidProfile, err)
+		}
+		return nil, err
+	}
+	if r == nil {
+		return nil, fmt.Errorf("%w: profile must select an account and a model (directly or via the team default)", domain.ErrInvalidProfile)
+	}
+	if err := s.store.PutAgentProfile(ctx, &domain.AgentProfile{AgentID: agent.ID, ProfileSpec: spec}); err != nil {
+		return nil, err
+	}
+	return s.sync(ctx, agent.ID, r, true, applyImmediately)
+}
+
+// DeleteAgentProfile removes the agent's own profile (the team default, if
+// any, then applies) and bumps the revision.
+func (s *ProfileService) DeleteAgentProfile(ctx context.Context, agent *domain.Agent, applyImmediately bool) (*domain.ResolvedProfile, error) {
+	if err := s.store.DeleteAgentProfile(ctx, agent.ID); err != nil {
+		return nil, err
+	}
+	r, err := s.Compute(ctx, agent)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrInvalidProfile) {
+		return nil, err
+	}
+	if err != nil {
+		r = nil
+	}
+	return s.sync(ctx, agent.ID, r, true, applyImmediately)
+}
+
+// SaveTeamProfile stores the team default profile and re-syncs the
+// revisions of every agent in the team whose resolved profile changed.
+func (s *ProfileService) SaveTeamProfile(ctx context.Context, teamID string, spec domain.ProfileSpec, applyImmediately bool) error {
+	if err := s.validateRefs(ctx, &spec); err != nil {
+		return err
+	}
+	if spec.Account == "" || spec.Model == "" {
+		return fmt.Errorf("%w: team default profile requires account and model", domain.ErrInvalidProfile)
+	}
+	if r, err := s.computeLayers(ctx, nil, &spec); err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return fmt.Errorf("%w: %v", domain.ErrInvalidProfile, err)
+		}
+		return err
+	} else if r == nil {
+		return fmt.Errorf("%w: team default profile does not resolve", domain.ErrInvalidProfile)
+	}
+	if err := s.store.PutTeamProfile(ctx, &domain.TeamProfile{TeamID: teamID, ProfileSpec: spec}); err != nil {
+		return err
+	}
+	return s.resyncTeam(ctx, teamID, applyImmediately)
+}
+
+// DeleteTeamProfile removes the team default profile and re-syncs revisions.
+func (s *ProfileService) DeleteTeamProfile(ctx context.Context, teamID string, applyImmediately bool) error {
+	if err := s.store.DeleteTeamProfile(ctx, teamID); err != nil {
+		return err
+	}
+	return s.resyncTeam(ctx, teamID, applyImmediately)
+}
+
+func (s *ProfileService) resyncTeam(ctx context.Context, teamID string, restart bool) error {
+	agents, err := s.store.ListAgents(ctx, teamID)
+	if err != nil {
+		return err
+	}
+	for _, a := range agents {
+		r, err := s.Compute(ctx, a)
+		if err != nil {
+			if !errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrInvalidProfile) {
+				return err
+			}
+			r = nil
+		}
+		if _, err := s.sync(ctx, a.ID, r, false, restart); err != nil {
+			return err
+		}
+	}
+	return nil
+}

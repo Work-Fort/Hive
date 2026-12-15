@@ -144,6 +144,10 @@ type ProvisioningResponse struct {
 	BasePrompts []ProvisioningBasePrompt `json:"base_prompts"`
 	Roles       []ProvisioningRoleGroup  `json:"roles"`
 	Memory      []Document               `json:"memory"`
+	// Profile is the resolved effective worker profile (account, model,
+	// settings, revisions). Absent when no agent/team profile resolves;
+	// the runtime then keeps its env-based configuration.
+	Profile *ResolvedProfile `json:"profile,omitempty"`
 }
 
 // AgentIdentity is the subset of agent fields returned in a provisioning
