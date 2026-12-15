@@ -151,3 +151,19 @@ func TestNewValidatesConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestStopIsAsync(t *testing.T) {
+	c, got := serve(t, map[string]reply{
+		"POST /v1/vms/vm1/stop":  {202, ""}, // also when the VM is stopped already
+		"POST /v1/vms/down/stop": {503, `{"detail":"daemon is shutting down"}`},
+	})
+	if err := c.Stop(context.Background(), "vm1", 10); err != nil {
+		t.Fatal(err)
+	}
+	if (*got)[0] != `POST /v1/vms/vm1/stop {"async":true,"grace_sec":10}` {
+		t.Errorf("request = %s", (*got)[0])
+	}
+	if err := c.Stop(context.Background(), "down", 10); err == nil || !strings.Contains(err.Error(), "503") {
+		t.Errorf("err = %v", err)
+	}
+}

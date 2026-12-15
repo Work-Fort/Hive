@@ -380,7 +380,7 @@ all agents, which a unique index enforces, and stores every step in `agent_repla
 |---|---|
 | `pending` | Waits for its turn and the agent's lock. Then checks, while the agent still works: the VM exists, has the agent's name, runs, reports its profile, and its node has the target image |
 | `draining` | `adjutant drain`, then reads the status once a minute. After 35 minutes it cancels the drain and fails |
-| `stopping` | Checks again that the agent is drained (it resumes by itself after 15 minutes), then stops the VM with 10 s grace |
+| `stopping` | Checks again that the agent is drained (it resumes by itself after 15 minutes), then stops the VM with 10 s grace and waits until it is `stopped` |
 | `updating` | `PUT /image` and `PATCH /env`, only for what differs |
 | `starting` | Starts the VM |
 | `verifying` | Waits up to 10 minutes for `ready == true` and `profile_revision >= target_revision` |
@@ -395,6 +395,11 @@ stopped. A failure before the stop leaves the agent running as it was.
   drives or for creating and deleting VMs. Hive targets only the registered `nexus_vm_id` and never looks a VM up
   by name: an unknown ID or another name fails until an operator corrects the mapping. Changing the mapping
   needs `agent:manage` across all teams.
+- **Stops are async**: Hive sends `{"async": true, "grace_sec": 10}`, gets a 202 and reads the VM until it is no longer
+  `draining` but `stopped`; only then it changes or starts it. Nexus kills the VM after the grace period. A VM stopped
+  this way stays stopped until it is started explicitly, whatever its restart policy. After a plain stop, a VM with
+  restart policy `always` starts again when Nexus or its host restarts, which could be in the middle of a
+  replacement. A VM that exited or crashed by itself gets the same stop, so that Nexus does not restart it meanwhile.
 - **Secrets**: `prev_env` holds the previous values of the changed keys only. It never appears in logs, responses or
   `error`, and a CHECK constraint keeps it out of finished rows.
 - **Images**: one runtime runs on several images with different tools, so `--runtime-images` maps a runtime to
@@ -413,7 +418,7 @@ stopped. A failure before the stop leaves the agent running as it was.
   `agent_replacement_locks`. Hive waits while someone else holds it.
 - **Audit**: requests, final outcomes, lock changes and mapping changes are written to the log as `audit` entries.
 - **Requirements**: the agent's Adjutant must report `state`, `ready` and `profile_revision` in its drain status.
-  Hive refuses to replace an agent whose Adjutant cannot.
+  Hive refuses to replace an agent whose Adjutant cannot. Async stops need Nexus `v0.34.0` or later.
 - **Web UI**: the agent list shows the latest replacement with its failure reason, refreshes it while it runs,
   and offers Replace.
 

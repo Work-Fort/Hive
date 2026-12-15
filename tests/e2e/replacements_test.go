@@ -80,10 +80,18 @@ func newStubNexus(t *testing.T) *stubNexus {
 		}
 		reply(w, map[string]any{"exit_code": 0, "stdout": out})
 	})
-	handle("POST /v1/vms/vm1/stop", func(w http.ResponseWriter, _ *http.Request) {
+	handle("POST /v1/vms/vm1/stop", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Async bool `json:"async"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if !in.Async {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		call("stop")
 		s.state = "stopped"
-		w.WriteHeader(http.StatusNoContent)
+		w.WriteHeader(http.StatusAccepted)
 	})
 	handle("POST /v1/vms/vm1/start", func(w http.ResponseWriter, _ *http.Request) {
 		call("start")
