@@ -78,6 +78,14 @@ func TestREST_SwitchAgent(t *testing.T) {
 	}
 	e.expect(http.StatusConflict, http.MethodDelete, base, "root-tok", nil)
 
+	// Its VM must not change meanwhile; other fields may.
+	update := map[string]any{"name": e.agentA.Name, "team_id": e.agentA.TeamID}
+	e.expect(http.StatusOK, http.MethodPut, base, "root-tok", update)
+	for _, id := range []string{"", "other-vm"} {
+		update["nexus_vm_id"] = id
+		e.expect(http.StatusConflict, http.MethodPut, base, "root-tok", update)
+	}
+
 	got = decodeJSON[agentResponse](t, e.expect(http.StatusAccepted, http.MethodPut, path, "lead-tok", on)).Switch
 	if !got.Enabled || got.Step != string(domain.SwitchResuming) || got.Now {
 		t.Errorf("back on = %+v", got)

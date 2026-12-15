@@ -735,6 +735,10 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if err := authorizeNexusVMID(ctx, authz, existing.NexusVMID, agent.NexusVMID); err != nil {
 			return nil, mapDomainErr(err)
 		}
+		// Hive would lose track of the VM it is stopping or starting.
+		if agent.NexusVMID != existing.NexusVMID && !existing.Switch.Step.Settled() {
+			return nil, huma.Error409Conflict("the agent is being switched on or off; change its nexus_vm_id afterwards")
+		}
 		if err := store.UpdateAgent(ctx, &agent); err != nil {
 			return nil, mapDomainErr(err)
 		}

@@ -465,7 +465,8 @@ back on.
 - **Restarts and outages**: each step is saved before it acts, can be repeated and starts from the real VM state.
   While Nexus cannot be reached, Hive waits.
 - **Pool**: `POST /v1/agents/claim` only returns agents in step `on`.
-- **Deletion**: an agent can be deleted while it is off, but not while it is being switched.
+- **Deletion**: an agent can be deleted while it is off, but not while it is being switched. Its `nexus_vm_id` cannot
+  be changed then either (409).
 - **Audit**: every request and step is an `audit` log entry (`agent.switch.*`).
 
 ## REST API
