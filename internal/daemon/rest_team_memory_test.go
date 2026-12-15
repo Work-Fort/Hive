@@ -24,7 +24,7 @@ func TestREST_TeamMemory(t *testing.T) {
 	e := newDBPolicyEnv(t, []string{"root-admin"})
 	ctx := context.Background()
 	teamB := &domain.Team{ID: NewID("tm"), Name: "team-b"}
-	outsider := &domain.Agent{ID: "outsider", Name: "outsider", TeamID: teamB.ID}
+	outsider := &domain.Agent{ID: "outsider", Name: "Out Sider (boxite)", TeamID: teamB.ID}
 	for _, err := range []error{e.store.CreateTeam(ctx, teamB), e.store.CreateAgent(ctx, outsider)} {
 		if err != nil {
 			t.Fatal(err)
@@ -170,7 +170,7 @@ func TestREST_TeamBasePrompts(t *testing.T) {
 	if got := names(); len(got) != 2 || got[0] != "global-bounded-execution" || got[1] != "a" {
 		t.Errorf("prompts = %v", got)
 	}
-	if err := e.store.UpsertTeamMember(ctx, &domain.TeamMember{TeamID: teamB.ID, Kind: domain.MemberKindAgent, Principal: e.agentA.Name}); err != nil {
+	if err := e.store.UpsertTeamMember(ctx, &domain.TeamMember{TeamID: teamB.ID, Kind: domain.MemberKindAgent, Principal: e.agentA.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if got := names(); len(got) != 3 || got[1] != "a" || got[2] != "b" {

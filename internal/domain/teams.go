@@ -45,8 +45,8 @@ const (
 type TeamMember struct {
 	TeamID string
 	Kind   MemberKind
-	// Principal is the agent name (its mTLS certificate CN) or the user's
-	// immutable OIDC sub.
+	// Principal is the agent ID (its mTLS certificate name), not its display
+	// name, or the user's immutable OIDC sub.
 	Principal string
 	// Username is the exact Sharkfin username; for agents it equals Principal.
 	Username      string

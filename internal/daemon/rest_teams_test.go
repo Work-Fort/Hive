@@ -51,7 +51,7 @@ func TestREST_TeamDirectoryETag(t *testing.T) {
 		t.Fatalf("ETag header %q, body %q", etag, dir.ETag)
 	}
 	if len(dir.Teams) != 1 || dir.Teams[0].Slug != "team-a" || len(dir.Teams[0].Members) != 2 ||
-		dir.Teams[0].Members[0] != (directoryMember{Kind: "agent", Principal: "agent-alpha", Username: "agent-alpha"}) {
+		dir.Teams[0].Members[0] != (directoryMember{Kind: "agent", Principal: "agent-alpha-claude", Username: "agent-alpha-claude"}) {
 		t.Fatalf("directory = %+v", dir)
 	}
 	if !strings.Contains(rr.Body.String(), `"sharkfin_handle":null`) {
@@ -117,6 +117,13 @@ func TestREST_TeamManagement(t *testing.T) {
 	}
 	e.expect(http.StatusUnprocessableEntity, http.MethodPut, path+"/members", root, map[string]any{"kind": "robot", "principal": "x"})
 	e.expect(http.StatusNotFound, http.MethodPut, path+"/members", root, map[string]any{"kind": "agent", "principal": "ghost"})
+	e.expect(http.StatusNotFound, http.MethodPut, path+"/members", root, map[string]any{"kind": "agent", "principal": e.agentA.Name})
+	out = e.expect(http.StatusOK, http.MethodPut, path+"/members", root, map[string]any{"kind": "agent", "principal": e.agentA.ID})
+	if m := decode[teamMemberResponse](t, out); m.Principal != e.agentA.ID || m.Username != e.agentA.ID || !m.Explicit {
+		t.Errorf("upserted agent = %+v", m)
+	}
+	e.expect(http.StatusNotFound, http.MethodDelete, path+"/members/agent/"+e.agentA.Name, root, nil)
+	e.expect(http.StatusNoContent, http.MethodDelete, path+"/members/agent/"+e.agentA.ID, root, nil)
 
 	// team:read may read, and nothing else.
 	var members []teamMemberResponse
@@ -185,11 +192,11 @@ func TestREST_TeamAuditLog(t *testing.T) {
 	member := map[string]any{"kind": "agent", "principal": "n"}
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/teams", root, map[string]any{"name": "c"})
 	e.expect(http.StatusOK, http.MethodPatch, b, root, map[string]any{"display_name": "B"})
-	e.expect(http.StatusCreated, http.MethodPost, "/v1/agents", root, map[string]any{"id": "n", "name": "n", "team_id": e.teamA.ID})
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/agents", root, map[string]any{"id": "n", "name": "N one", "team_id": e.teamA.ID})
 	e.expect(http.StatusOK, http.MethodPut, b+"/members", root, member)
 	e.expect(http.StatusNoContent, http.MethodDelete, b+"/members/agent/n", root, nil)
-	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/n", root, map[string]any{"name": "n", "team_id": teamB.ID})
-	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/n", root, map[string]any{"name": "n2", "team_id": teamB.ID})
+	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/n", root, map[string]any{"name": "N one", "team_id": teamB.ID})
+	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/n", root, map[string]any{"name": "N two", "team_id": teamB.ID})
 	e.expect(http.StatusNoContent, http.MethodDelete, "/v1/agents/n", root, nil)
 	e.expect(http.StatusNoContent, http.MethodDelete, b, root, nil)
 	// Denied and failed changes are not logged as changes.
@@ -207,7 +214,7 @@ func TestREST_TeamAuditLog(t *testing.T) {
 		}
 		got = append(got, entry["action"].(string)+"="+entry["principal"].(string))
 	}
-	want := "team.create= team.update= agent.create=n team.member.upsert=n team.member.remove=n agent.reassign=n agent.rename=n2 agent.delete=n2 team.delete="
+	want := "team.create= team.update= agent.create=n team.member.upsert=n team.member.remove=n agent.reassign=n agent.rename=n agent.delete=n team.delete="
 	if strings.Join(got, " ") != want {
 		t.Errorf("audit log = %v\nwant %v", got, want)
 	}

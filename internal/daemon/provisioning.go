@@ -158,7 +158,7 @@ func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*do
 	if err != nil {
 		return nil, fmt.Errorf("list base prompts: %w", err)
 	}
-	memberships, err := ps.store.ListTeamMemberships(ctx, domain.MemberKindAgent, agent.Name)
+	memberships, err := ps.store.ListTeamMemberships(ctx, domain.MemberKindAgent, agent.ID)
 	if err != nil {
 		return nil, fmt.Errorf("list agent teams: %w", err)
 	}

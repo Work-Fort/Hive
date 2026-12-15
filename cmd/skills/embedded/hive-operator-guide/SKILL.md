@@ -29,7 +29,8 @@ hive docs list --role <role-id>
   Primary-team agents are members automatically; add them explicitly only to
   grant `--can-hold-handle`.
 - For users, `--principal` is the immutable OIDC `sub` and `--username` the exact
-  Sharkfin username. For agents, the principal is the agent name.
+  Sharkfin username. For agents, the principal is the agent ID (the name in its
+  certificate), not the display name; renaming an agent keeps its memberships.
 
 ```bash
 hive teams members add <team-id> --kind agent --principal agent-eng-worker --can-hold-handle
@@ -41,10 +42,10 @@ hive teams directory --if-none-match <etag>      # "Not modified" when unchanged
 ```
 
 Reading needs `team:read` (implied by `team:manage`); changes need `team:manage`.
-Creating an agent, moving it to another team or renaming it changes membership, so
-it needs `team:manage` as well as `agent:manage`. Before upgrading, add `team:manage`
-to the rules of operators who do this. Deploy a Hive build that knows `team:read`
-before granting it. Every change is written to the daemon log as an `audit` entry.
+Creating an agent or moving it to another team changes membership, so it needs
+`team:manage` as well as `agent:manage`. Renaming an agent needs both too. Before
+upgrading, add `team:manage` to the rules of operators who do this. Deploy a Hive
+build that knows `team:read` before granting it. Every change is written to the daemon log as an `audit` entry.
 
 `hive export` keeps team slugs, display names and handles, but not explicit members,
 team memory or base prompts.

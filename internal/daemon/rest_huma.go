@@ -627,7 +627,7 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if err := store.CreateAgent(ctx, agent); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		auditTeam(ctx, "agent.create", agent.TeamID, agent.Name, "agent_id", agent.ID)
+		auditTeam(ctx, "agent.create", agent.TeamID, agent.ID, "agent_id", agent.ID)
 		created, err := store.GetAgent(ctx, agent.ID)
 		if err != nil {
 			return nil, mapDomainErr(err)
@@ -697,8 +697,8 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 				}
 			}
 		}
-		// Changing the primary team, or the name that identifies the member,
-		// changes team membership.
+		// Changing the primary team changes team membership. A rename does not
+		// (members are identified by ID), but needs the same permission.
 		moved := input.Body.TeamID != existing.TeamID
 		renamed := input.Body.Name != existing.Name
 		if moved || renamed {
@@ -731,13 +731,13 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 			return nil, mapDomainErr(err)
 		}
 		if moved {
-			auditTeam(ctx, "agent.reassign", agent.TeamID, agent.Name, "agent_id", agent.ID, "from_team_id", existing.TeamID)
+			auditTeam(ctx, "agent.reassign", agent.TeamID, agent.ID, "agent_id", agent.ID, "from_team_id", existing.TeamID)
 		}
 		if renamed {
-			auditTeam(ctx, "agent.rename", agent.TeamID, agent.Name, "agent_id", agent.ID, "from_principal", existing.Name)
+			auditTeam(ctx, "agent.rename", agent.TeamID, agent.ID, "agent_id", agent.ID, "name", agent.Name, "from_name", existing.Name)
 		}
 		if agent.NexusVMID != existing.NexusVMID {
-			auditTeam(ctx, "agent.nexus_vm_id", agent.TeamID, agent.Name, "agent_id", agent.ID, "nexus_vm_id", agent.NexusVMID, "from_nexus_vm_id", existing.NexusVMID)
+			auditTeam(ctx, "agent.nexus_vm_id", agent.TeamID, agent.ID, "agent_id", agent.ID, "nexus_vm_id", agent.NexusVMID, "from_nexus_vm_id", existing.NexusVMID)
 		}
 		updated, err := store.GetAgent(ctx, input.ID)
 		if err != nil {
@@ -769,7 +769,7 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if err := store.DeleteAgent(ctx, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		auditTeam(ctx, "agent.delete", existing.TeamID, existing.Name, "agent_id", existing.ID)
+		auditTeam(ctx, "agent.delete", existing.TeamID, existing.ID, "agent_id", existing.ID)
 		return nil, nil
 	})
 

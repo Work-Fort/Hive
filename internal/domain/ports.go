@@ -28,10 +28,10 @@ type TeamStore interface {
 	// principal: explicit rows plus agents whose primary team is teamID.
 	ListTeamMembers(ctx context.Context, teamID string) ([]TeamMember, error)
 	// ListTeamMemberships returns the effective memberships of one principal
-	// in live teams, ordered by team ID.
+	// (an agent ID or OIDC sub) in live teams, ordered by team ID.
 	ListTeamMemberships(ctx context.Context, kind MemberKind, principal string) ([]TeamMember, error)
 	// UpsertTeamMember creates or replaces an explicit member. Agent
-	// principals must name an existing agent, else ErrNotFound.
+	// principals must be the ID of an existing agent, else ErrNotFound.
 	UpsertTeamMember(ctx context.Context, m *TeamMember) error
 	// RemoveTeamMember deletes an explicit member, or returns ErrNotFound.
 	RemoveTeamMember(ctx context.Context, teamID string, kind MemberKind, principal string) error
