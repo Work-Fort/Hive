@@ -19,7 +19,7 @@ type TeamStore interface {
 	ListTeams(ctx context.Context) ([]*Team, error)
 	UpdateTeam(ctx context.Context, id string, u TeamUpdate) error
 	// DeleteTeam tombstones the team: it clears the Sharkfin handle and
-	// removes its members and default profile. Returns ErrHasDependencies
+	// removes its members, default profile, base prompts and memory. Returns ErrHasDependencies
 	// while the team still has agents or tasks.
 	DeleteTeam(ctx context.Context, id string) error
 	LookupTeamByName(ctx context.Context, name string) (*Team, error)
@@ -27,6 +27,9 @@ type TeamStore interface {
 	// ListTeamMembers returns the effective members ordered by kind, then
 	// principal: explicit rows plus agents whose primary team is teamID.
 	ListTeamMembers(ctx context.Context, teamID string) ([]TeamMember, error)
+	// ListTeamMemberships returns the effective memberships of one principal
+	// in live teams, ordered by team ID.
+	ListTeamMemberships(ctx context.Context, kind MemberKind, principal string) ([]TeamMember, error)
 	// UpsertTeamMember creates or replaces an explicit member. Agent
 	// principals must name an existing agent, else ErrNotFound.
 	UpsertTeamMember(ctx context.Context, m *TeamMember) error
@@ -86,7 +89,7 @@ type AgentStore interface {
 	SweepExpiredLeases(ctx context.Context, now time.Time) ([]*Agent, error)
 }
 
-// DocumentStore persists markdown documents for roles and agents.
+// DocumentStore persists markdown documents for roles, agents and teams.
 type DocumentStore interface {
 	CreateDocument(ctx context.Context, d *Document) error
 	GetDocument(ctx context.Context, id string) (*Document, error)
@@ -95,6 +98,12 @@ type DocumentStore interface {
 
 	ListRoleDocuments(ctx context.Context, roleID string) ([]*Document, error)
 	ListAgentMemory(ctx context.Context, agentID string) ([]*Document, error)
+	// ListTeamMemory returns the team's memory documents, most recently
+	// updated first, then by ID.
+	ListTeamMemory(ctx context.Context, teamID string) ([]*Document, error)
+	// UpdateTeamMemory is UpdateDocument for a document of teamID that also
+	// records who changed it. ErrNotFound when the team does not own it.
+	UpdateTeamMemory(ctx context.Context, teamID, id, title, content, updatedBy string) error
 	LookupDocumentByOwnerAndTitle(ctx context.Context, ownerID, title string) (*Document, error)
 }
 

@@ -3,6 +3,7 @@ package domain
 
 import (
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -25,9 +26,11 @@ type BasePrompt struct {
 	ModelPattern    string
 	// Priority orders matching profiles: lower values are emitted first.
 	// Ties are broken by Name so the order is deterministic.
-	Priority  int
-	Enabled   bool
-	Content   string
+	Priority int
+	Enabled  bool
+	Content  string
+	// TeamID limits the prompt to members of one team; empty = system-level.
+	TeamID    string
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -112,16 +115,21 @@ func InferProvider(model string) string {
 }
 
 // SelectBasePrompts returns the enabled profiles matching the agent
-// attributes, ordered by (Priority, Name, ID). The shutdown handoff prompt is
+// attributes: system-level ones first, then those of teamIDs, each group
+// ordered by (Priority, Name, ID). The shutdown handoff prompt is
 // always excluded: it is delivered separately, not at boot.
-func SelectBasePrompts(all []*BasePrompt, provider, runtime, model string) []*BasePrompt {
+func SelectBasePrompts(all []*BasePrompt, provider, runtime, model string, teamIDs ...string) []*BasePrompt {
 	out := make([]*BasePrompt, 0, len(all))
 	for _, b := range all {
-		if b != nil && b.ID != ShutdownHandoffPromptID && b.Matches(provider, runtime, model) {
+		if b != nil && b.ID != ShutdownHandoffPromptID && b.Matches(provider, runtime, model) &&
+			(b.TeamID == "" || slices.Contains(teamIDs, b.TeamID)) {
 			out = append(out, b)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
+		if iTeam, jTeam := out[i].TeamID != "", out[j].TeamID != ""; iTeam != jTeam {
+			return jTeam
+		}
 		if out[i].Priority != out[j].Priority {
 			return out[i].Priority < out[j].Priority
 		}
@@ -140,4 +148,22 @@ type ProvisioningBasePrompt struct {
 	Name     string `json:"name"`
 	Priority int    `json:"priority"`
 	Content  string `json:"content"`
+}
+
+// ComposeBasePrompts renders SelectBasePrompts for a provisioning response.
+// Runtimes sort prompts by priority, so team prompts are renumbered to come
+// after every system prompt while keeping their relative order.
+func ComposeBasePrompts(all []*BasePrompt, provider, runtime, model string, teamIDs ...string) []ProvisioningBasePrompt {
+	matched := SelectBasePrompts(all, provider, runtime, model, teamIDs...)
+	out := make([]ProvisioningBasePrompt, len(matched))
+	last := 0
+	for i, b := range matched {
+		priority := b.Priority
+		if b.TeamID != "" {
+			priority = last + 1
+		}
+		last = max(last, priority)
+		out[i] = ProvisioningBasePrompt{ID: b.ID, Name: b.Name, Priority: priority, Content: b.Content}
+	}
+	return out
 }

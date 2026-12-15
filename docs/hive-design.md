@@ -119,15 +119,35 @@ documents (
   id, kind TEXT, title TEXT, content TEXT,
   role_id NULLABLE REFERENCES roles,
   agent_id NULLABLE REFERENCES agents,
+  team_id NULLABLE REFERENCES teams,
+  author_id, updated_by,
   created_at, updated_at
 )
 ```
 
-- `kind`: `role` (attached to a role via `role_id`) or `memory` (attached to an
-  agent via `agent_id`)
+- `kind`: `role` (attached to a role via `role_id`), `memory` (attached to an
+  agent via `agent_id`) or `team_memory` (shared by a team via `team_id`,
+  migration 016)
 - `content` is markdown text
-- CHECK constraint: exactly one of `role_id` or `agent_id` must be set
-  (`(role_id IS NULL) != (agent_id IS NULL)`)
+- CHECK constraints: exactly one of `role_id`, `agent_id` or `team_id` is set, and
+  `team_id` only for `team_memory`
+- `author_id` and `updated_by` hold the canonical names of the callers who created
+  and last changed a `team_memory` document; they are empty for other kinds
+
+### Base Prompts
+
+```sql
+base_prompts (
+  id, name UNIQUE, provider_pattern, runtime_pattern, model_pattern,
+  priority, enabled, content,
+  team_id NULLABLE REFERENCES teams,  -- migration 016
+  created_at, updated_at
+)
+```
+
+Guardrails for every agent whose provider, runtime and model match. A prompt with
+no `team_id` is system-level; one with a `team_id` applies only to effective
+members of that team. Names are unique across all teams.
 
 ### Agent Handoffs (migration 014)
 
@@ -175,7 +195,8 @@ Seeded permissions:
 | `agent:manage` | Create, update, and delete agents; assign roles; pool claims; mint API keys; manage provider accounts, curated presets, team default profiles and all agent profiles |
 | `agent:configure` | Team Leads: set worker profiles (select existing accounts/presets, adjust settings, apply immediately) of agents whose `lead_id` is the caller; read the catalog without `base_url`/`credential_ref` |
 | `team:read` | Read teams, team members and the team directory |
-| `team:manage` | Everything in `team:read`, plus manage target teams and their members. Also needed, on top of `agent:manage`, to create an agent, change its `team_id` (on both teams) or rename it, since these change team membership |
+| `team:memory:write` | Create, change and delete the shared memory of target teams (implied by `team:manage`). Members need no permission to read it |
+| `team:manage` | Everything in `team:read`, plus manage target teams, their members, memory and base prompts. Also needed, on top of `agent:manage`, to create an agent, change its `team_id` (on both teams) or rename it, since these change team membership |
 
 ```sql
 agent_permissions (
@@ -200,8 +221,16 @@ role documents and memory into a hierarchical response.
 1. Resolve agent's role assignments ordered by priority
 2. For each role, walk the inheritance chain to root (recursive CTE)
 3. Collect documents per role, grouped hierarchically
-4. Append agent's own memory documents
-5. Return structured response
+4. Add the base prompts that match the agent: system-level ones first, then those
+   of every team the agent is a member of, each group by `(priority, name)`
+5. Add the memory of the agent's primary team (`team_memory`, most recently updated
+   first) and the agent's own memory documents (`memory`)
+6. Return structured response
+
+Runtimes sort `base_prompts` by `priority`, so the `priority` returned for a team
+prompt is not the stored one: team prompts are numbered from one above the highest
+system priority (at least 1), in order. `team_memory` is absent when empty and
+carries every document in full; like `memory`, it has no size cap in Hive.
 
 ### Depth Limit
 
@@ -242,6 +271,9 @@ Enforced in two places:
         }
       ]
     }
+  ],
+  "team_memory": [
+    {"ID": "doc_...", "Kind": "team_memory", "Title": "Conventions", "Content": "...", "TeamID": "tm_...", "AuthorID": "eng-lead", "UpdatedBy": "eng-lead"}
   ],
   "memory": [
     {"title": "Learned Patterns", "content": "..."},
@@ -340,7 +372,7 @@ documents/tasks). Pagination will be added if needed.
 
 All deletes reject when dependencies exist (no cascading):
 
-- **Delete team** → rejected if team has agents or tasks; otherwise a soft delete that clears the Sharkfin handle, members, team default profile and permissions scoped to the team
+- **Delete team** → rejected if team has agents or tasks; otherwise a soft delete that clears the Sharkfin handle, members, team default profile, team memory, team base prompts and permissions scoped to the team
 - **Delete role** → rejected if role has child roles or agent assignments
 - **Delete agent** → rejected if agent has tasks assigned; cascades
   agent_roles, agent_permissions and the agent's handoff
@@ -385,6 +417,26 @@ and `timestamp`.
 - `DELETE /v1/documents/:id` — delete document
 - `GET /v1/agents/:id/memory` — list agent's memory docs
 - `POST /v1/agents/:id/memory` — add memory doc to agent
+- `GET /v1/memory/:id` — get an agent or team memory document
+- `GET /v1/teams/:id/memory` — list team memory, most recently updated first
+- `POST /v1/teams/:id/memory` — add team memory doc; `AuthorID` and `UpdatedBy` come from the caller
+- `PUT /v1/teams/:id/memory/:doc_id` — update team memory doc; sets `UpdatedBy`
+- `DELETE /v1/teams/:id/memory/:doc_id` — delete team memory doc
+
+Effective members of the team, and holders of `team:read` or `team:manage` on it, can read team memory.
+A scoped API key also needs `memory:read` to read as a member. Changes need `team:memory:write` or
+`team:manage` on the team and are audit logged. `/v1/documents/:id` follows the same rules for team memory.
+
+### Base Prompts
+
+- `GET /v1/base-prompts` — list all prompts (`?team_id=` for those of one team)
+- `POST /v1/base-prompts` — create prompt (optional `team_id`)
+- `GET /v1/base-prompts/:id` — get prompt
+- `PATCH /v1/base-prompts/:id` — change fields; `team_id: ""` makes the prompt system-level
+- `DELETE /v1/base-prompts/:id` — delete prompt
+
+Reading needs `role:read` and changing needs global `role:write`. `team:manage` on a team is enough to read and
+change that team's prompts; moving a prompt needs access to both its old and new scope.
 
 ### Handoff
 

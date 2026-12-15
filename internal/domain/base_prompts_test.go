@@ -102,3 +102,33 @@ func TestSelectBasePrompts_ExcludesShutdownHandoff(t *testing.T) {
 		t.Fatalf("selected = %+v", got)
 	}
 }
+
+func TestComposeBasePrompts_TeamAfterSystem(t *testing.T) {
+	all := []*domain.BasePrompt{
+		{ID: "t-late", Name: "z", Priority: 5, Enabled: true, TeamID: "t1"},
+		{ID: "t-neg", Name: "a", Priority: -50, Enabled: true, TeamID: "t2"},
+		{ID: "t-tie", Name: "b", Priority: 5, Enabled: true, TeamID: "t1"},
+		{ID: "t-other", Name: "c", Priority: 1, Enabled: true, TeamID: "t3"},
+		{ID: "t-off", Name: "d", Priority: 1, TeamID: "t1"},
+		{ID: "t-model", Name: "e", Priority: 1, Enabled: true, TeamID: "t1", ModelPattern: "gpt*"},
+		{ID: "s-high", Name: "s2", Priority: 900, Enabled: true},
+		{ID: "s-low", Name: "s1", Priority: -3, Enabled: true},
+	}
+	check := func(all []*domain.BasePrompt, want ...domain.ProvisioningBasePrompt) {
+		t.Helper()
+		got := domain.ComposeBasePrompts(all, "anthropic", "acp", "claude-opus-5-5", "t1", "t2")
+		if len(got) != len(want) {
+			t.Fatalf("got %+v, want %+v", got, want)
+		}
+		for i := range want {
+			if got[i].ID != want[i].ID || got[i].Priority != want[i].Priority {
+				t.Errorf("prompt %d = %+v, want %+v", i, got[i], want[i])
+			}
+		}
+	}
+	p := func(id string, priority int) domain.ProvisioningBasePrompt {
+		return domain.ProvisioningBasePrompt{ID: id, Priority: priority}
+	}
+	check(all, p("s-low", -3), p("s-high", 900), p("t-neg", 901), p("t-tie", 902), p("t-late", 903))
+	check(all[:3], p("t-neg", 1), p("t-tie", 2), p("t-late", 3))
+}

@@ -22,7 +22,7 @@ func TestPrintProvisioningMarkdown_Handoff(t *testing.T) {
 	p.Handoff = &client.ProvisioningHandoff{Content: "resume here\n", UpdatedAt: time.Date(2026, 12, 15, 5, 0, 0, 0, time.UTC)}
 	buf.Reset()
 	printProvisioningMarkdown(&buf, p)
-	want := "\n## Pending Handoff\n_Saved 2026-12-15T05:00:00Z_\n\nresume here\n\n## Memory (1)\n"
+	want := "\n## Pending Handoff\n_Saved 2026-12-15T05:00:00Z_\n\nresume here\n\n## Agent Memory (1)\n"
 	if !strings.Contains(buf.String(), want) {
 		t.Fatalf("output missing %q:\n%s", want, buf.String())
 	}

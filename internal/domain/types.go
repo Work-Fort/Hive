@@ -16,12 +16,15 @@ const (
 	TaskStatusCompleted  TaskStatus = "completed"
 )
 
-// DocumentKind identifies whether a document belongs to a role or an agent.
+// DocumentKind identifies whether a document belongs to a role, an agent or a
+// team.
 type DocumentKind string
 
 const (
 	DocumentKindRole   DocumentKind = "role"
 	DocumentKindMemory DocumentKind = "memory"
+	// DocumentKindTeamMemory is memory shared by the members of a team.
+	DocumentKindTeamMemory DocumentKind = "team_memory"
 )
 
 // Role is a reusable capability definition with optional single-parent
@@ -74,15 +77,20 @@ type AgentRole struct {
 	Priority int
 }
 
-// Document holds markdown content attached to either a role or an agent.
-// Exactly one of RoleID or AgentID must be set.
+// Document holds markdown content attached to a role, an agent or a team.
+// Exactly one of RoleID, AgentID or TeamID must be set.
 type Document struct {
-	ID        string
-	Kind      DocumentKind
-	Title     string
-	Content   string
-	RoleID    string // set when Kind == DocumentKindRole
-	AgentID   string // set when Kind == DocumentKindMemory
+	ID      string
+	Kind    DocumentKind
+	Title   string
+	Content string
+	RoleID  string // set when Kind == DocumentKindRole
+	AgentID string // set when Kind == DocumentKindMemory
+	TeamID  string `json:"TeamID,omitempty"` // set when Kind == DocumentKindTeamMemory
+	// AuthorID and UpdatedBy are the canonical names of the callers who created
+	// and last changed a team memory document.
+	AuthorID  string `json:"AuthorID,omitempty"`
+	UpdatedBy string `json:"UpdatedBy,omitempty"`
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -131,11 +139,15 @@ type ProvisioningResponse struct {
 	Agent             AgentIdentity      `json:"agent"`
 	CurrentAssignment *CurrentAssignment `json:"current_assignment,omitempty"`
 	// BasePrompts are the enabled base_prompts profiles matching the
-	// agent's provider/runtime/model, in priority order. They apply
-	// regardless of whether the agent is free or claimed.
+	// agent's provider/runtime/model, system-level ones first, then those of
+	// the agent's teams (see ComposeBasePrompts). They apply regardless of
+	// whether the agent is free or claimed.
 	BasePrompts []ProvisioningBasePrompt `json:"base_prompts"`
 	Roles       []ProvisioningRoleGroup  `json:"roles"`
-	Memory      []Document               `json:"memory"`
+	// TeamMemory is the shared memory of the agent's primary team, most
+	// recently updated first.
+	TeamMemory []Document `json:"team_memory,omitempty"`
+	Memory     []Document `json:"memory"`
 	// Profile is the resolved effective worker profile (account, model,
 	// settings, revisions). Absent when no agent/team profile resolves;
 	// the runtime then keeps its env-based configuration.

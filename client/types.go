@@ -103,14 +103,19 @@ type AgentWithRoles struct {
 	Roles []AgentRole `json:"roles"`
 }
 
-// Document holds markdown content attached to a role or an agent.
+// Document holds markdown content attached to a role, an agent or a team.
 type Document struct {
-	ID        string    `json:"ID"`
-	Kind      string    `json:"Kind"` // "role" or "memory"
-	Title     string    `json:"Title"`
-	Content   string    `json:"Content"`
-	RoleID    string    `json:"RoleID"`  // set when Kind == "role"
-	AgentID   string    `json:"AgentID"` // set when Kind == "memory"
+	ID      string `json:"ID"`
+	Kind    string `json:"Kind"` // "role", "memory" or "team_memory"
+	Title   string `json:"Title"`
+	Content string `json:"Content"`
+	RoleID  string `json:"RoleID"`           // set when Kind == "role"
+	AgentID string `json:"AgentID"`          // set when Kind == "memory"
+	TeamID  string `json:"TeamID,omitempty"` // set when Kind == "team_memory"
+	// AuthorID and UpdatedBy are the callers who created and last changed a
+	// team memory document.
+	AuthorID  string    `json:"AuthorID,omitempty"`
+	UpdatedBy string    `json:"UpdatedBy,omitempty"`
 	CreatedAt time.Time `json:"CreatedAt"`
 	UpdatedAt time.Time `json:"UpdatedAt"`
 }
@@ -188,7 +193,8 @@ type AgentIdentity struct {
 }
 
 // ProvisioningBasePrompt is a matched base_prompts profile in a
-// provisioning response, in priority order.
+// provisioning response, in priority order. Team-scoped prompts get a Priority
+// above every system-level one, so it can differ from BasePrompt.Priority.
 type ProvisioningBasePrompt struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
@@ -236,7 +242,10 @@ type ProvisioningResponse struct {
 	CurrentAssignment *CurrentAssignment       `json:"current_assignment,omitempty"`
 	BasePrompts       []ProvisioningBasePrompt `json:"base_prompts"`
 	Roles             []ProvisioningRoleGroup  `json:"roles"`
-	Memory            []Document               `json:"memory"`
+	// TeamMemory is the shared memory of the agent's primary team, most
+	// recently updated first.
+	TeamMemory []Document `json:"team_memory,omitempty"`
+	Memory     []Document `json:"memory"`
 	// Profile is the resolved worker profile; nil when none resolves (the
 	// runtime keeps its env-based configuration).
 	Profile *ResolvedProfile `json:"profile,omitempty"`

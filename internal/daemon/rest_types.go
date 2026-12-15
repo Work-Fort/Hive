@@ -142,11 +142,14 @@ type DocumentListOutput struct {
 
 type documentResponse struct {
 	ID        string    `json:"ID" doc:"Document ID"`
-	Kind      string    `json:"Kind" doc:"Document kind: role or memory"`
+	Kind      string    `json:"Kind" doc:"Document kind: role, memory or team_memory"`
 	Title     string    `json:"Title" doc:"Document title"`
 	Content   string    `json:"Content" doc:"Markdown content"`
 	RoleID    string    `json:"RoleID" doc:"Owning role ID (set when kind=role)"`
 	AgentID   string    `json:"AgentID" doc:"Owning agent ID (set when kind=memory)"`
+	TeamID    string    `json:"TeamID,omitempty" doc:"Owning team ID (set when kind=team_memory)"`
+	AuthorID  string    `json:"AuthorID,omitempty" doc:"Caller who created the document (team_memory only)"`
+	UpdatedBy string    `json:"UpdatedBy,omitempty" doc:"Caller who last changed the document (team_memory only)"`
 	CreatedAt time.Time `json:"CreatedAt" doc:"Creation timestamp"`
 	UpdatedAt time.Time `json:"UpdatedAt" doc:"Last update timestamp"`
 }
@@ -436,6 +439,7 @@ type CreateBasePromptInput struct {
 		Priority        *int   `json:"priority,omitempty" doc:"Lower values are emitted first (default 100)"`
 		Enabled         *bool  `json:"enabled,omitempty" doc:"Whether the profile is active (default true)"`
 		Content         string `json:"content" doc:"Markdown prompt content" minLength:"1"`
+		TeamID          string `json:"team_id,omitempty" doc:"Limit the profile to members of this team; empty = system-level"`
 	}
 }
 
@@ -449,7 +453,12 @@ type UpdateBasePromptInput struct {
 		Priority        *int    `json:"priority,omitempty" doc:"Ordering priority"`
 		Enabled         *bool   `json:"enabled,omitempty" doc:"Whether the profile is active"`
 		Content         *string `json:"content,omitempty" doc:"Markdown prompt content" minLength:"1"`
+		TeamID          *string `json:"team_id,omitempty" doc:"Move the profile to this team; empty string makes it system-level"`
 	}
+}
+
+type ListBasePromptsInput struct {
+	TeamID string `query:"team_id" doc:"Only profiles of this team"`
 }
 
 type BasePromptOutput struct {
@@ -469,6 +478,7 @@ type basePromptResponse struct {
 	Priority        int       `json:"priority" doc:"Ordering priority (lower first)"`
 	Enabled         bool      `json:"enabled" doc:"Whether the profile is active"`
 	Content         string    `json:"content" doc:"Markdown prompt content"`
+	TeamID          string    `json:"team_id,omitempty" doc:"Owning team ID (absent for system-level profiles)"`
 	CreatedAt       time.Time `json:"created_at" doc:"Creation timestamp"`
 	UpdatedAt       time.Time `json:"updated_at" doc:"Last update timestamp"`
 }

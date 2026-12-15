@@ -2,14 +2,32 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
 )
+
+// This file is shared verbatim (modulo package clause) between the sqlite and
+// postgres stores.
+
+const documentCols = "id, kind, title, content, role_id, agent_id, team_id, author_id, updated_by, created_at, updated_at"
+
+func scanDocument(row interface{ Scan(dest ...any) error }) (*domain.Document, error) {
+	var d domain.Document
+	var roleID, agentID, teamID sql.NullString
+	if err := row.Scan(&d.ID, &d.Kind, &d.Title, &d.Content, &roleID, &agentID, &teamID,
+		&d.AuthorID, &d.UpdatedBy, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		return nil, err
+	}
+	d.RoleID, d.AgentID, d.TeamID = roleID.String, agentID.String, teamID.String
+	return &d, nil
+}
 
 func (s *Store) CreateDocument(ctx context.Context, d *domain.Document) error {
 	now := time.Now().UTC()
@@ -19,85 +37,83 @@ func (s *Store) CreateDocument(ctx context.Context, d *domain.Document) error {
 	if d.UpdatedAt.IsZero() {
 		d.UpdatedAt = now
 	}
-
-	var roleID, agentID *string
-	if d.RoleID != "" {
-		roleID = &d.RoleID
-	}
-	if d.AgentID != "" {
-		agentID = &d.AgentID
-	}
-
-	_, err := s.db.ExecContext(ctx,
-		"INSERT INTO documents (id, kind, title, content, role_id, agent_id, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-		d.ID, d.Kind, d.Title, d.Content, roleID, agentID, d.CreatedAt.UTC(), d.UpdatedAt.UTC())
-	if err != nil {
-		return fmt.Errorf("insert document: %w", err)
-	}
-	return nil
+	return s.withLiveTeamTx(ctx, d.TeamID, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx,
+			policySQL("INSERT INTO documents ("+documentCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+			d.ID, d.Kind, d.Title, d.Content, nullableString(d.RoleID), nullableString(d.AgentID), nullableString(d.TeamID),
+			d.AuthorID, d.UpdatedBy, d.CreatedAt.UTC(), d.UpdatedAt.UTC())
+		if err != nil {
+			return fmt.Errorf("insert document: %w", err)
+		}
+		return nil
+	})
 }
 
 func (s *Store) GetDocument(ctx context.Context, id string) (*domain.Document, error) {
-	var d domain.Document
-	var roleID, agentID sql.NullString
-	err := s.db.QueryRowContext(ctx,
-		"SELECT id, kind, title, content, role_id, agent_id, created_at, updated_at FROM documents WHERE id = $1", id,
-	).Scan(&d.ID, &d.Kind, &d.Title, &d.Content, &roleID, &agentID, &d.CreatedAt, &d.UpdatedAt)
+	d, err := scanDocument(s.db.QueryRowContext(ctx,
+		policySQL("SELECT "+documentCols+" FROM documents WHERE id = ?"), id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: document %q", domain.ErrNotFound, id)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get document: %w", err)
 	}
-	if roleID.Valid {
-		d.RoleID = roleID.String
+	return d, nil
+}
+
+// execDocument runs a statement that must affect document id.
+func (s *Store) execDocument(ctx context.Context, action, id, query string, args ...any) error {
+	res, err := s.db.ExecContext(ctx, policySQL(query), args...)
+	if err != nil {
+		return fmt.Errorf("%s document: %w", action, err)
 	}
-	if agentID.Valid {
-		d.AgentID = agentID.String
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("%w: document %q", domain.ErrNotFound, id)
 	}
-	return &d, nil
+	return nil
 }
 
 func (s *Store) UpdateDocument(ctx context.Context, id, title, content string) error {
-	res, err := s.db.ExecContext(ctx,
-		"UPDATE documents SET title = $1, content = $2, updated_at = NOW() WHERE id = $3",
-		title, content, id)
-	if err != nil {
-		return fmt.Errorf("update document: %w", err)
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return fmt.Errorf("%w: document %q", domain.ErrNotFound, id)
-	}
-	return nil
+	return s.execDocument(ctx, "update", id,
+		"UPDATE documents SET title = ?, content = ?, updated_at = ? WHERE id = ?",
+		title, content, time.Now().UTC(), id)
+}
+
+func (s *Store) UpdateTeamMemory(ctx context.Context, teamID, id, title, content, updatedBy string) error {
+	return s.execDocument(ctx, "update", id,
+		"UPDATE documents SET title = ?, content = ?, updated_by = ?, updated_at = ? WHERE id = ? AND team_id = ?",
+		title, content, updatedBy, time.Now().UTC(), id, teamID)
 }
 
 func (s *Store) DeleteDocument(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, "DELETE FROM documents WHERE id = $1", id)
-	if err != nil {
-		return fmt.Errorf("delete document: %w", err)
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return fmt.Errorf("%w: document %q", domain.ErrNotFound, id)
-	}
-	return nil
+	return s.execDocument(ctx, "delete", id, "DELETE FROM documents WHERE id = ?", id)
 }
 
 func (s *Store) ListRoleDocuments(ctx context.Context, roleID string) ([]*domain.Document, error) {
-	return s.listDocuments(ctx,
-		"SELECT id, kind, title, content, role_id, agent_id, created_at, updated_at FROM documents WHERE role_id = $1 ORDER BY title",
-		roleID)
+	return s.listDocuments(ctx, "role_id", roleID)
 }
 
 func (s *Store) ListAgentMemory(ctx context.Context, agentID string) ([]*domain.Document, error) {
-	return s.listDocuments(ctx,
-		"SELECT id, kind, title, content, role_id, agent_id, created_at, updated_at FROM documents WHERE agent_id = $1 ORDER BY title",
-		agentID)
+	return s.listDocuments(ctx, "agent_id", agentID)
 }
 
-func (s *Store) listDocuments(ctx context.Context, query string, arg string) ([]*domain.Document, error) {
-	rows, err := s.db.QueryContext(ctx, query, arg)
+func (s *Store) ListTeamMemory(ctx context.Context, teamID string) ([]*domain.Document, error) {
+	docs, err := s.listDocuments(ctx, "team_id", teamID)
+	if err != nil {
+		return nil, err
+	}
+	// Sorted here because SQLite stores timestamps as text that does not
+	// always sort chronologically.
+	slices.SortFunc(docs, func(a, b *domain.Document) int {
+		return cmp.Or(b.UpdatedAt.Compare(a.UpdatedAt), cmp.Compare(a.ID, b.ID))
+	})
+	return docs, nil
+}
+
+// listDocuments returns the documents whose ownerCol is ownerID, by title.
+func (s *Store) listDocuments(ctx context.Context, ownerCol, ownerID string) ([]*domain.Document, error) {
+	rows, err := s.db.QueryContext(ctx,
+		policySQL("SELECT "+documentCols+" FROM documents WHERE "+ownerCol+" = ? ORDER BY title"), ownerID)
 	if err != nil {
 		return nil, fmt.Errorf("list documents: %w", err)
 	}
@@ -105,40 +121,24 @@ func (s *Store) listDocuments(ctx context.Context, query string, arg string) ([]
 
 	var docs []*domain.Document
 	for rows.Next() {
-		var d domain.Document
-		var roleID, agentID sql.NullString
-		if err := rows.Scan(&d.ID, &d.Kind, &d.Title, &d.Content, &roleID, &agentID, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		d, err := scanDocument(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan document: %w", err)
 		}
-		if roleID.Valid {
-			d.RoleID = roleID.String
-		}
-		if agentID.Valid {
-			d.AgentID = agentID.String
-		}
-		docs = append(docs, &d)
+		docs = append(docs, d)
 	}
 	return docs, rows.Err()
 }
 
 func (s *Store) LookupDocumentByOwnerAndTitle(ctx context.Context, ownerID, title string) (*domain.Document, error) {
-	var d domain.Document
-	var roleID, agentID sql.NullString
-	err := s.db.QueryRowContext(ctx,
-		"SELECT id, kind, title, content, role_id, agent_id, created_at, updated_at FROM documents WHERE (role_id = $1 OR agent_id = $2) AND title = $3",
-		ownerID, ownerID, title,
-	).Scan(&d.ID, &d.Kind, &d.Title, &d.Content, &roleID, &agentID, &d.CreatedAt, &d.UpdatedAt)
+	d, err := scanDocument(s.db.QueryRowContext(ctx,
+		policySQL("SELECT "+documentCols+" FROM documents WHERE (role_id = ? OR agent_id = ?) AND title = ?"),
+		ownerID, ownerID, title))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: document titled %q for owner %q", domain.ErrNotFound, title, ownerID)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("lookup document by owner and title: %w", err)
 	}
-	if roleID.Valid {
-		d.RoleID = roleID.String
-	}
-	if agentID.Valid {
-		d.AgentID = agentID.String
-	}
-	return &d, nil
+	return d, nil
 }
