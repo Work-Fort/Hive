@@ -100,20 +100,25 @@ type UpdateModelPresetRequest struct {
 
 // DiscoveredModel is a catalog entry with its auto-matched preset.
 type DiscoveredModel struct {
-	ID            string         `json:"id"`
-	DisplayName   string         `json:"display_name,omitempty"`
-	ContextWindow int64          `json:"context_window,omitempty"`
-	Preset        string         `json:"preset,omitempty"`
-	Settings      map[string]any `json:"settings"`
-	DiscoveredAt  time.Time      `json:"discovered_at"`
-	LastSeenAt    time.Time      `json:"last_seen_at"`
+	ID              string         `json:"id"`
+	DisplayName     string         `json:"display_name,omitempty"`
+	ContextWindow   int64          `json:"context_window,omitempty"`
+	DefaultSettings map[string]any `json:"default_settings,omitempty"`
+	Features        []string       `json:"features,omitempty"`
+	Preset          string         `json:"preset,omitempty"`
+	Settings        map[string]any `json:"settings"`
+	DiscoveredAt    time.Time      `json:"discovered_at"`
+	LastSeenAt      time.Time      `json:"last_seen_at"`
 }
 
-// DiscoveredModelInput is one model reported to PutCatalogModels.
+// DiscoveredModelInput is one model reported to PutCatalogModels. It replaces
+// the metadata of an already known ID: omitted fields are reset.
 type DiscoveredModelInput struct {
-	ID            string `json:"id"`
-	DisplayName   string `json:"display_name,omitempty"`
-	ContextWindow int64  `json:"context_window,omitempty"`
+	ID              string         `json:"id"`
+	DisplayName     string         `json:"display_name,omitempty"`
+	ContextWindow   int64          `json:"context_window,omitempty"`
+	DefaultSettings map[string]any `json:"default_settings,omitempty"`
+	Features        []string       `json:"features,omitempty"`
 }
 
 // CatalogModels lists an account's discovered models.
@@ -237,7 +242,8 @@ func (c *Client) ListCatalogModels(ctx context.Context, account string) (*Catalo
 	return &out, c.do(ctx, http.MethodGet, "/v1/catalog/accounts/"+url.PathEscape(account)+"/models", nil, &out)
 }
 
-// PutCatalogModels adds discovered models to an account (additive only).
+// PutCatalogModels adds discovered models to an account and replaces the
+// metadata of those already known; it never removes a model.
 func (c *Client) PutCatalogModels(ctx context.Context, account string, models []DiscoveredModelInput) (*CatalogModels, error) {
 	var out CatalogModels
 	body := struct {

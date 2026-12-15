@@ -96,8 +96,14 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
   const inherited = createMemo((): Settings => {
     const named = form.preset || team?.preset;
     const preset = named ? store.state.presets.find((p) => p.name === named) : autoPreset();
-    const window = discovered().find((m) => m.id === modelID())?.context_window;
-    return mergeSettings(window ? { context_window: window } : undefined, preset?.settings, team?.settings);
+    const model = discovered().find((m) => m.id === modelID());
+    const window = model?.context_window;
+    return mergeSettings(
+      model?.default_settings,
+      window ? { context_window: window } : undefined,
+      preset?.settings,
+      team?.settings,
+    );
   });
 
   const result = createMemo(() => formToInput(form, { team, account: account(), applyImmediately: apply() }));

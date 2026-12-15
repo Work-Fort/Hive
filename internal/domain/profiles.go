@@ -143,8 +143,29 @@ type DiscoveredModel struct {
 	ModelID       string
 	DisplayName   string
 	ContextWindow int64 // 0 = unknown
-	DiscoveredAt  time.Time
-	LastSeenAt    time.Time
+	// DefaultSettings are the provider-reported defaults, the lowest
+	// settings layer (max_output_tokens lives here, context_window does not).
+	DefaultSettings map[string]any
+	// Features are provider-reported capability slugs (e.g. "vision").
+	Features     []string
+	DiscoveredAt time.Time
+	LastSeenAt   time.Time
+}
+
+// MaxModelFeatures caps the features of one discovered model.
+const MaxModelFeatures = 32
+
+// SettingsLayers returns the model's contribution to the settings merge,
+// lowest first. It is safe to call on nil.
+func (m *DiscoveredModel) SettingsLayers() []map[string]any {
+	if m == nil {
+		return nil
+	}
+	layers := []map[string]any{m.DefaultSettings}
+	if m.ContextWindow > 0 {
+		layers = append(layers, map[string]any{"context_window": m.ContextWindow})
+	}
+	return layers
 }
 
 // Credential inventory sources: where a runtime resolves a credential_ref.
@@ -238,8 +259,8 @@ func (r *ResolvedProfile) Hash() string {
 // ComputeProfile resolves the effective profile from the layers. agent and
 // team may be nil; acct is the provider account named by the merged
 // account (nil when none). It returns nil when no account/model resolves.
-// Settings merge order (lowest first): discovered model metadata, preset,
-// team default, agent override.
+// Settings merge order (lowest first): discovered model defaults and
+// context window, preset, team default, agent override.
 func ComputeProfile(agent, team *ProfileSpec, acct *ProviderAccount, presets []*ModelPreset, discovered *DiscoveredModel) (*ResolvedProfile, error) {
 	if agent == nil && team == nil {
 		return nil, nil
@@ -265,10 +286,7 @@ func ComputeProfile(agent, team *ProfileSpec, acct *ProviderAccount, presets []*
 		preset = MatchPreset(presets, provider, model)
 	}
 
-	var layers []map[string]any
-	if discovered != nil && discovered.ContextWindow > 0 {
-		layers = append(layers, map[string]any{"context_window": discovered.ContextWindow})
-	}
+	layers := discovered.SettingsLayers()
 	if preset != nil {
 		layers = append(layers, preset.Settings)
 	}
@@ -445,6 +463,31 @@ func ValidateModelID(id string) error {
 	return nil
 }
 
+// ValidateDiscoveredModel validates a model reported to the catalog.
+func ValidateDiscoveredModel(m *DiscoveredModel) error {
+	if err := ValidateModelID(m.ModelID); err != nil {
+		return err
+	}
+	if m.ContextWindow < 0 {
+		return invalid("model %q: context_window must be >= 0", m.ModelID)
+	}
+	if _, ok := m.DefaultSettings["context_window"]; ok {
+		return invalid("model %q: report context_window as a top-level field, not in default_settings", m.ModelID)
+	}
+	if err := ValidateSettings(m.DefaultSettings); err != nil {
+		return fmt.Errorf("model %q default_settings: %w", m.ModelID, err)
+	}
+	if len(m.Features) > MaxModelFeatures {
+		return invalid("model %q: at most %d features", m.ModelID, MaxModelFeatures)
+	}
+	for i, f := range m.Features {
+		if err := ValidateSlug(fmt.Sprintf("features[%d]", i), f, 64); err != nil {
+			return fmt.Errorf("model %q: %w", m.ModelID, err)
+		}
+	}
+	return nil
+}
+
 // ValidateProviderAccount validates an account (kind rules included).
 func ValidateProviderAccount(a *ProviderAccount) error {
 	if err := ValidateSlug("name", a.Name, 64); err != nil {
@@ -540,10 +583,15 @@ func ValidateSettings(s map[string]any) error {
 			continue
 		}
 		switch k {
-		case "context_window":
+		case "context_window", "max_output_tokens":
 			f, ok := asNumber(v)
 			if !ok || f <= 0 || f != math.Trunc(f) {
-				return invalid("settings.context_window must be a positive integer")
+				return invalid("settings.%s must be a positive integer", k)
+			}
+		case "compact_threshold":
+			f, ok := asNumber(v)
+			if !ok || f <= 0 || f > 1 {
+				return invalid("settings.compact_threshold must be a number above 0, up to 1")
 			}
 		case "temperature":
 			f, ok := asNumber(v)
@@ -618,6 +666,25 @@ func DecodeSettings(raw string) (map[string]any, error) {
 		return nil, err
 	}
 	return normalizeNumbers(out).(map[string]any), nil
+}
+
+// EncodeFeatures serializes model features for storage ("[]" for none).
+func EncodeFeatures(features []string) (string, error) {
+	if len(features) == 0 {
+		return "[]", nil
+	}
+	b, err := json.Marshal(features)
+	return string(b), err
+}
+
+// DecodeFeatures parses stored model features ("" yields none).
+func DecodeFeatures(raw string) ([]string, error) {
+	out := []string{}
+	if strings.TrimSpace(raw) == "" {
+		return out, nil
+	}
+	err := json.Unmarshal([]byte(raw), &out)
+	return out, err
 }
 
 func normalizeNumbers(v any) any {

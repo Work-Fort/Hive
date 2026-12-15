@@ -253,3 +253,78 @@ func TestCredentialInventory_REST(t *testing.T) {
 	e.expect(http.StatusOK, http.MethodPut, path, root, put("secret"))
 	check("", "auth_share/claude-work")
 }
+
+func TestCatalogModelDefaults_REST(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	const root, path = "root-tok", "/v1/catalog/accounts/local/models"
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/catalog/accounts", root,
+		map[string]any{"name": "local", "kind": "openai-compatible", "base_url": "http://127.0.0.1:8000/v1"})
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/catalog/presets", root,
+		map[string]any{"name": "kimi", "model_pattern": "*kimi*",
+			"settings": map[string]any{"temperature": 0.6, "extra_body": map[string]any{"top_k": 5}}})
+	e.expect(http.StatusOK, http.MethodPut, "/v1/teams/"+e.teamA.ID+"/profile", root,
+		map[string]any{"account": "local", "model": "kimi-k3"})
+	if err := e.store.CreateAgent(context.Background(), &domain.Agent{ID: "hive-dev", Name: "hive-dev", TeamID: e.teamA.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	body := func(fields map[string]any) map[string]any {
+		fields["id"] = "kimi-k3"
+		return map[string]any{"models": []map[string]any{fields}}
+	}
+	put := func(fields map[string]any) discoveredModelResponse {
+		t.Helper()
+		cat := decodeJSON[catalogModelsResponse](t, e.expect(http.StatusOK, http.MethodPut, path, root, body(fields)))
+		if len(cat.Models) != 1 {
+			t.Fatalf("catalog = %+v", cat)
+		}
+		return cat.Models[0]
+	}
+	effective := func() map[string]any {
+		t.Helper()
+		p := decodeJSON[agentProfileResponse](t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/hive-dev/profile", root, nil))
+		if p.Effective == nil {
+			t.Fatal("no effective profile")
+		}
+		return p.Effective.Settings
+	}
+
+	m := put(map[string]any{"display_name": "Kimi", "context_window": 1000, "features": []string{"vision", "tools"},
+		"default_settings": map[string]any{"max_output_tokens": 8192, "temperature": 1, "extra_body": map[string]any{"top_k": 1, "min_p": 0.1}}})
+	if m.DefaultSettings["max_output_tokens"] != float64(8192) || m.DefaultSettings["temperature"] != float64(1) ||
+		!slices.Equal(m.Features, []string{"vision", "tools"}) {
+		t.Errorf("model = %+v", m)
+	}
+	for _, s := range []map[string]any{m.Settings, effective()} {
+		extra, _ := s["extra_body"].(map[string]any)
+		if s["max_output_tokens"] != float64(8192) || s["context_window"] != float64(1000) || s["temperature"] != 0.6 ||
+			extra["top_k"] != float64(5) || extra["min_p"] != 0.1 {
+			t.Errorf("merged settings = %v", s)
+		}
+	}
+
+	// Rejected pushes leave the entry alone.
+	for _, bad := range []map[string]any{
+		{"default_settings": map[string]any{"max_output_tokens": 0}},
+		{"default_settings": map[string]any{"compact_threshold": 2}},
+		{"default_settings": map[string]any{"context_window": 1000}},
+		{"default_settings": map[string]any{"extra_body": []any{}}},
+		{"features": []string{""}},
+		{"features": slices.Repeat([]string{"a"}, 33)},
+		{"max_output_tokens": 8192},
+	} {
+		e.expect(http.StatusUnprocessableEntity, http.MethodPut, path, root, body(bad))
+	}
+	if s := effective(); s["max_output_tokens"] != float64(8192) {
+		t.Errorf("after rejected pushes = %v", s)
+	}
+
+	// A refresh replaces everything it reports; omitted fields reset.
+	if m = put(map[string]any{}); m.DisplayName != "" || m.ContextWindow != 0 || len(m.DefaultSettings) != 0 || len(m.Features) != 0 {
+		t.Errorf("refreshed model = %+v", m)
+	}
+	s := effective()
+	if _, ok := s["max_output_tokens"]; ok || s["context_window"] != nil {
+		t.Errorf("dropped defaults linger: %v", s)
+	}
+}

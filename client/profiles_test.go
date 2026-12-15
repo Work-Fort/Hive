@@ -51,11 +51,14 @@ func TestProfilesClient(t *testing.T) {
 	if gotMethod != http.MethodPut || gotPath != "/v1/agents/hive-dev/profile" || gotBody["apply_immediately"] != true {
 		t.Errorf("set profile: %s %s %v", gotMethod, gotPath, gotBody)
 	}
-	if _, err := c.PutCatalogModels(ctx, "local", []DiscoveredModelInput{{ID: "kimi-k3"}}); err != nil {
+	if _, err := c.PutCatalogModels(ctx, "local", []DiscoveredModelInput{{
+		ID: "kimi-k3", DefaultSettings: map[string]any{"max_output_tokens": 8192}, Features: []string{"vision"},
+	}}); err != nil {
 		t.Fatal(err)
 	}
-	if gotPath != "/v1/catalog/accounts/local/models" || gotBody["models"] == nil {
-		t.Errorf("put models: %s %v", gotPath, gotBody)
+	if got, _ := json.Marshal(gotBody["models"]); gotPath != "/v1/catalog/accounts/local/models" ||
+		string(got) != `[{"default_settings":{"max_output_tokens":8192},"features":["vision"],"id":"kimi-k3"}]` {
+		t.Errorf("put models: %s %s", gotPath, got)
 	}
 	if _, err := c.DeleteTeamProfile(ctx, "tm-1", true); err != nil {
 		t.Fatal(err)

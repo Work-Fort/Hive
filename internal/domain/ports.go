@@ -149,8 +149,10 @@ type ProfileStore interface {
 	// references the preset explicitly.
 	DeleteModelPreset(ctx context.Context, name string) error
 
-	// AddDiscoveredModels inserts new model IDs for account and refreshes
-	// metadata/last_seen_at of existing ones. It never deletes. When the
+	// AddDiscoveredModels inserts new model IDs for account and, for
+	// existing ones, replaces all reported metadata (display name, context
+	// window, default settings, features; omitted values reset) and
+	// last_seen_at. It never deletes models. When the
 	// account would exceed maxTotal models, nothing is written and
 	// ErrInvalidProfile is returned. Returns the number of new IDs.
 	AddDiscoveredModels(ctx context.Context, account string, models []DiscoveredModel, maxTotal int) (int, error)
