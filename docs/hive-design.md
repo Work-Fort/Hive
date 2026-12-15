@@ -139,7 +139,8 @@ Seeded permissions:
 | `task:read` | Read tasks |
 | `task:write` | Create/update tasks |
 | `agent:read` | List and look up agents (`GET /v1/agents`, `/v1/agents/{id}`, `/v1/agents/me`); read-only |
-| `agent:manage` | Create, update, and delete agents; assign roles; pool claims; mint API keys |
+| `agent:manage` | Create, update, and delete agents; assign roles; pool claims; mint API keys; manage provider accounts, curated presets, team default profiles and all agent profiles |
+| `agent:configure` | Team Leads: set worker profiles (select existing accounts/presets, adjust settings, apply immediately) of agents whose `lead_id` is the caller; read the catalog without `base_url`/`credential_ref` |
 | `team:manage` | Manage target teams |
 
 ```sql
@@ -224,6 +225,33 @@ Enforced in two places:
 - **Cycle detection** — enforced on role creation/update, not at query time
 - **No deduplication** — if two role chains share an ancestor, its documents
   appear in both chains
+
+### Worker Profiles (migration 011)
+
+- **Provider accounts** (`/v1/catalog/accounts`) are keyless: `credential_ref` is the bare
+  name (`^[a-z0-9][a-z0-9._-]*$`) of a secret the runtime resolves; Hive never stores raw keys
+  and never calls providers. `kind` is open-ended; well-known kinds map to provisioning:
+  `claude-acp` → `adjutant-acp`/`claude-agent-acp`/`anthropic`, `agy-acp` → `adjutant-acp`/`agy`/`google`,
+  `anthropic-api` → `adjutant-openai`/`anthropic-loop`/`anthropic`, `google-api` →
+  `adjutant-openai`/`openai-loop`/`google`, `openai-compatible` → `adjutant-openai`/`openai-loop`/`openai-compatible`.
+  Custom kinds supply `runtime`, `harness` and `provider`. `base_url` is any http(s) URL (no allowlist,
+  no embedded credentials); required for `openai-compatible`.
+- **Curated presets** (`/v1/catalog/presets`) match `(provider, model)` globs (`*` also spans `/`);
+  the lowest-priority match applies unless a profile names a preset explicitly.
+- **Discovered models** (`PUT /v1/catalog/accounts/{account}/models`) are additive only, capped at
+  200 per request and 1000 per account, and never touch accounts or presets.
+- **Profiles**: `/v1/agents/{id}/profile` (the `<project>-dev` agent's profile is the project's default
+  worker profile) layered over the optional `/v1/teams/{id}/profile` default. Settings merge
+  discovered metadata < preset < team < agent; `extra_body` merges per key and may not set
+  `model`, `messages` or `tools`; JSON `null` clears an inherited key.
+- **Revisions** (int64, per agent, from 0): every agent-profile save bumps `profile_revision`;
+  `apply_immediately` also sets `restart_requested_revision` to it. Any other change of the resolved
+  profile (team default, account or preset edits) bumps `profile_revision` (lazily, via a stored hash).
+- Provisioning carries the resolved `profile` block (absent when none resolves).
+  `GET /v1/agents/me/provisioning?project=<p>&work_item=<wi>`: `project` must match the caller's lead
+  (`<p>-lead`), else 403; `work_item` is logged only.
+- `GET /v1/agents/by-identity/{handle}/card` (`agent:read`) returns the public card with the resolved
+  profile, never the account name, `base_url`, `credential_ref` or `extra_body`.
 
 ## REST API
 

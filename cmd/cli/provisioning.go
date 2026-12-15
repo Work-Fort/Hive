@@ -15,7 +15,7 @@ import (
 func newGetProvisioningCmd() *cobra.Command {
 	var opts cliclient.Options
 	var jsonOut bool
-	var agentID string
+	var agentID, project, workItem string
 
 	cmd := &cobra.Command{
 		Use:   "get-provisioning",
@@ -25,29 +25,35 @@ func newGetProvisioningCmd() *cobra.Command {
 			"workflow assignment, and personal memory documents.",
 		Example: "  hive get-provisioning\n" +
 			"  hive get-provisioning --json\n" +
-			"  hive get-provisioning --agent agent-alpha-claude --json",
+			"  hive get-provisioning --agent agent-alpha-claude --json\n" +
+			"  hive get-provisioning --project hive --work-item wi_123 --json",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := newClient(cmd, &opts)
 			if err != nil {
 				return err
 			}
-			return runProvisioning(cmd, c, strings.TrimSpace(agentID), jsonOut)
+			if agentID != "" && (project != "" || workItem != "") {
+				return fmt.Errorf("--project/--work-item apply only to the caller's own provisioning")
+			}
+			return runProvisioning(cmd, c, strings.TrimSpace(agentID), project, workItem, jsonOut)
 		},
 	}
 
 	bindClientFlags(cmd, &opts, &jsonOut)
 	cmd.Flags().StringVar(&agentID, "agent", "", "Target agent ID (defaults to authenticated caller)")
+	cmd.Flags().StringVar(&project, "project", "", "Project the worker acts for (must match the caller's lead)")
+	cmd.Flags().StringVar(&workItem, "work-item", "", "Flow work item ID (audit only)")
 	return cmd
 }
 
-func runProvisioning(cmd *cobra.Command, c *client.Client, agentID string, jsonOut bool) error {
+func runProvisioning(cmd *cobra.Command, c *client.Client, agentID, project, workItem string, jsonOut bool) error {
 	var resp *client.ProvisioningResponse
 	var err error
 	if agentID != "" {
 		resp, err = c.GetAgentProvisioning(cmd.Context(), agentID)
 	} else {
-		resp, err = c.GetMyProvisioning(cmd.Context())
+		resp, err = c.GetMyProvisioningFor(cmd.Context(), project, workItem)
 	}
 	if err != nil {
 		return err
@@ -71,6 +77,12 @@ func printProvisioningMarkdown(w io.Writer, p *client.ProvisioningResponse) {
 
 	if p.Agent.Provider != "" {
 		fmt.Fprintf(w, "- Provider: %s\n", p.Agent.Provider)
+	}
+
+	if pr := p.Profile; pr != nil {
+		fmt.Fprintf(w, "\n## Profile\n- Account: %s (%s)\n- Runtime: %s / %s\n- Provider: %s\n- Model: %s\n- Revision: %d (restart requested: %d)\n",
+			pr.Account, pr.AccountKind, pr.Runtime, pr.Harness, pr.Provider, pr.Model,
+			pr.ProfileRevision, pr.RestartRequestedRevision)
 	}
 
 	if len(p.BasePrompts) > 0 {

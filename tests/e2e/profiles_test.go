@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0
+package e2e_test
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/Work-Fort/Hive/client"
+)
+
+func TestProfiles_CatalogProfileAndProvisioning(t *testing.T) {
+	h := newHarness(t)
+	c := h.Client
+	tok := h.SignJWT("00000000-0000-0000-0000-000000000000", "e2e-admin", "E2E Admin", []string{"admin"})
+
+	team, err := c.CreateTeam(ctx(), "workfort")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CreateAgent(ctx(), "hive-lead", "hive-lead", team.ID, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CreateAgentWithInput(ctx(), client.CreateAgentInput{ID: "hive-dev", Name: "hive-dev", TeamID: team.ID, LeadID: "hive-lead"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := c.CreateProviderAccount(ctx(), client.CreateProviderAccountRequest{
+		Name: "claude-work", Kind: "claude-acp", CredentialRef: "claude-work",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runHiveAs(t, h, tok, "catalog", "accounts", "create", "local", "--kind", "openai-compatible",
+		"--base-url", "http://127.0.0.1:8000/v1"); err != nil {
+		t.Fatalf("catalog accounts create: %v\n%s", err, out)
+	}
+	if _, err := c.CreateModelPreset(ctx(), client.CreateModelPresetRequest{
+		Name: "kimi", ProviderPattern: "openai-compatible", ModelPattern: "*kimi*",
+		Settings: map[string]any{"echo_reasoning_content": true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := c.PutCatalogModels(ctx(), "local", []client.DiscoveredModelInput{{ID: "moonshot/kimi-k3", ContextWindow: 262144}})
+	if err != nil || cat.Added != 1 || cat.Models[0].Preset != "kimi" {
+		t.Fatalf("put catalog = %+v, %v", cat, err)
+	}
+
+	out, err := runHiveAs(t, h, tok, "profile", "set", "hive-dev", "--account", "local", "--model", "moonshot/kimi-k3",
+		"--settings", `{"temperature":0.6}`, "--apply-now", "--json")
+	if err != nil {
+		t.Fatalf("profile set: %v\n%s", err, out)
+	}
+	var ap client.AgentProfile
+	if err := json.Unmarshal([]byte(out), &ap); err != nil || ap.Effective == nil || ap.Effective.ProfileRevision != 1 ||
+		ap.Effective.RestartRequestedRevision != 1 || ap.Effective.Preset != "kimi" {
+		t.Fatalf("profile set = %+v (%v): %s", ap, err, out)
+	}
+
+	prov, err := c.GetAgentProvisioning(ctx(), "hive-dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := prov.Profile
+	if p == nil || p.Runtime != "adjutant-openai" || p.Harness != "openai-loop" || p.Provider != "openai-compatible" ||
+		p.BaseURL != "http://127.0.0.1:8000/v1" || p.CredentialRef != "" || p.Settings["echo_reasoning_content"] != true ||
+		p.Settings["context_window"] != float64(262144) || p.ProfileRevision != 1 || p.RestartRequestedRevision != 1 {
+		t.Fatalf("provisioning profile = %+v", p)
+	}
+	if lead, err := c.GetAgentProvisioning(ctx(), "hive-lead"); err != nil || lead.Profile != nil {
+		t.Fatalf("lead without profile = %+v, %v", lead.Profile, err)
+	}
+
+	card, err := c.GetAgentCard(ctx(), "hive-dev")
+	if err != nil || card.Profile == nil || card.Profile.Model != "moonshot/kimi-k3" {
+		t.Fatalf("card = %+v, %v", card, err)
+	}
+	out, err = runHiveAs(t, h, tok, "profile", "card", "hive-dev")
+	if err != nil || strings.Contains(out, "base_url") || strings.Contains(out, "credential_ref") {
+		t.Fatalf("profile card: %v\n%s", err, out)
+	}
+
+	if err := c.DeleteProviderAccount(ctx(), "local"); err == nil {
+		t.Fatal("deleting a referenced account must fail")
+	}
+}

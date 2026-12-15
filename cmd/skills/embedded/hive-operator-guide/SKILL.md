@@ -46,6 +46,28 @@ agents; every mutation stays `agent:manage`. Deploy a Hive build that knows
 `agent:read` before granting it in policy, since unknown capabilities are
 rejected.
 
+### Worker profiles (accounts, presets, agent/team profiles)
+
+Provider accounts are keyless (`--credential-ref` names a secret the runtime
+resolves; never paste a raw key). Accounts, presets and team defaults need
+`agent:manage`; Team Leads with `agent:configure` may set the profile of any
+agent whose lead is them, including `<project>-dev` (the project's default
+worker profile). Saving bumps `profile_revision`; `--apply-now` also requests
+a runtime restart.
+
+```bash
+hive catalog accounts create claude-work --kind claude-acp --credential-ref claude-work
+hive catalog accounts create local --kind openai-compatible --base-url http://127.0.0.1:8000/v1
+hive catalog presets create kimi --provider openai-compatible --model '*kimi*' --settings '{"echo_reasoning_content":true}'
+hive catalog models add local moonshot/kimi-k3
+hive profile set hive-dev --account claude-work --model claude-opus-5-5 --settings '{"context_window":200000}' --apply-now
+hive profile get hive-dev
+hive profile card hive-dev                      # public view, no base_url/credential_ref
+hive get-provisioning --project hive --work-item wi_123 --json
+```
+
+Deploy a Hive build that knows `agent:configure` before granting it in policy.
+
 ### Base prompt profiles
 
 `base_prompts` are global guardrails prepended to the provisioning of every
