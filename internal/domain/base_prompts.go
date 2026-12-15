@@ -112,11 +112,12 @@ func InferProvider(model string) string {
 }
 
 // SelectBasePrompts returns the enabled profiles matching the agent
-// attributes, ordered by (Priority, Name, ID).
+// attributes, ordered by (Priority, Name, ID). The shutdown handoff prompt is
+// always excluded: it is delivered separately, not at boot.
 func SelectBasePrompts(all []*BasePrompt, provider, runtime, model string) []*BasePrompt {
 	out := make([]*BasePrompt, 0, len(all))
 	for _, b := range all {
-		if b != nil && b.Matches(provider, runtime, model) {
+		if b != nil && b.ID != ShutdownHandoffPromptID && b.Matches(provider, runtime, model) {
 			out = append(out, b)
 		}
 	}

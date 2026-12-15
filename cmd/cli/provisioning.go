@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -112,6 +113,10 @@ func printProvisioningMarkdown(w io.Writer, p *client.ProvisioningResponse) {
 				fmt.Fprintf(w, "\n##### %s (`%s`)\n%s\n", doc.Title, doc.ID, strings.TrimSpace(doc.Content))
 			}
 		}
+	}
+
+	if h := p.Handoff; h != nil {
+		fmt.Fprintf(w, "\n## Pending Handoff\n_Saved %s_\n\n%s\n", h.UpdatedAt.Format(time.RFC3339), strings.TrimSpace(h.Content))
 	}
 
 	fmt.Fprintf(w, "\n## Memory (%d)\n", len(p.Memory))

@@ -41,7 +41,7 @@ func TestBasePrompts_CRUDAndProvisioning(t *testing.T) {
 	for _, b := range seeded {
 		seededNames = append(seededNames, b.Name)
 	}
-	if !sameNames(seededNames, []string{"global-bounded-execution", "team-lead-neon"}) {
+	if !sameNames(seededNames, []string{"global-bounded-execution", "team-lead-neon", "shutdown-handoff"}) {
 		t.Fatalf("seeded base prompts = %v", seededNames)
 	}
 

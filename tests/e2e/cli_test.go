@@ -3,6 +3,7 @@ package e2e_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -146,6 +147,35 @@ func TestBashCLI_FullWorkflowViaHiveWorkspace(t *testing.T) {
 		t.Fatalf("unexpected provisioning payload: %+v", prov)
 	}
 	runHiveCLI(t, workDir, "", "memory", "delete", "--identity", "agent-cli-worker", memDoc.ID)
+
+	// Handoff set via stdin pipe, provisioning, get, clear; admin targets it with --agent
+	asAgent := func(stdin string, args ...string) string {
+		t.Helper()
+		return runHiveCLI(t, workDir, stdin, append(args, "--identity", "agent-cli-worker")...)
+	}
+	var ho client.Handoff
+	if err := json.Unmarshal([]byte(asAgent("Resume step 3\n", "handoff", "set", "--content-file", "-", "--json")), &ho); err != nil ||
+		ho.AgentID != "agent-cli-worker" || ho.Content != "Resume step 3" || ho.UpdatedAt.IsZero() {
+		t.Fatalf("handoff set: %v %+v", err, ho)
+	}
+	prov = client.ProvisioningResponse{}
+	if err := json.Unmarshal([]byte(asAgent("", "get-provisioning", "--json")), &prov); err != nil {
+		t.Fatalf("get-provisioning: %v", err)
+	}
+	if prov.Handoff == nil || prov.Handoff.Content != "Resume step 3" || !strings.Contains(prov.ShutdownHandoffPrompt, "hive handoff set") {
+		t.Fatalf("unexpected provisioning handoff: %+v", prov)
+	}
+	if out := asAgent("", "get-provisioning"); !strings.Contains(out, "## Pending Handoff") {
+		t.Fatalf("provisioning text missing handoff: %s", out)
+	}
+	if out := runHiveCLI(t, workDir, "", "handoff", "get", "--agent", "agent-cli-worker"); !strings.Contains(out, "Resume step 3") {
+		t.Fatalf("handoff get --agent: %s", out)
+	}
+	asAgent("", "handoff", "clear")
+	asAgent("", "handoff", "clear")
+	if _, err := h.Client.GetHandoff(ctx(), "agent-cli-worker"); !errors.Is(err, client.ErrNotFound) {
+		t.Fatalf("handoff after clear err = %v, want ErrNotFound", err)
+	}
 
 	// Tasks create (auto-resolves --team via GetMe!), list, partial update preserves AgentID, delete
 	var tk client.Task

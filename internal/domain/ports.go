@@ -127,6 +127,17 @@ type BasePromptStore interface {
 	DeleteBasePrompt(ctx context.Context, id string) error
 }
 
+// HandoffStore persists the single-slot agent handoffs.
+type HandoffStore interface {
+	// PutAgentHandoff atomically creates or replaces the agent's handoff.
+	// Returns ErrNotFound when the agent does not exist.
+	PutAgentHandoff(ctx context.Context, agentID, content string) (*AgentHandoff, error)
+	// GetAgentHandoff returns ErrNotFound when the agent has no handoff.
+	GetAgentHandoff(ctx context.Context, agentID string) (*AgentHandoff, error)
+	// DeleteAgentHandoff is idempotent: it succeeds when there is no handoff.
+	DeleteAgentHandoff(ctx context.Context, agentID string) error
+}
+
 // ProfileStore persists provider accounts, curated model presets, the
 // discovered-models catalog, the keyless credential inventory, agent/team
 // worker profiles and per-agent profile revisions.
@@ -195,6 +206,7 @@ type Store interface {
 	PermissionStore
 	APIKeyStore
 	BasePromptStore
+	HandoffStore
 	PolicyStore
 	ProfileStore
 	// Ping verifies that the underlying storage is reachable.

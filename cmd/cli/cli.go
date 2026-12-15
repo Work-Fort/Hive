@@ -28,6 +28,7 @@ func Commands() []*cobra.Command {
 		newProfileCmd(),
 		newDocsCmd(),
 		newMemoryCmd(),
+		newHandoffCmd(),
 		newTasksCmd(),
 		newAgentsCmd(),
 		newPoolCmd(),

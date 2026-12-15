@@ -1,6 +1,6 @@
 ---
 name: hive-agent-quickstart
-description: Authenticate and operate Hive from Bash using zero-argv credentials, composed role provisioning, memory documents, and team tasks.
+description: Authenticate and operate Hive from Bash using zero-argv credentials, composed role provisioning, memory documents, restart handoffs, and team tasks.
 ---
 
 # Hive Agent Quickstart
@@ -41,7 +41,26 @@ hive memory update <doc-id> --content-file ./updated.md
 hive memory delete <doc-id>
 ```
 
-## 4. Team Tasks
+## 4. Restart Handoff
+
+You have one handoff slot for passing your active task to your next session. When you are told that a restart is coming, save your task, key decisions and exact next steps (max 32768 bytes, no secrets):
+
+```bash
+hive handoff set --content-file - <<'HANDOFF_EOF'
+**Active task:** ...
+**Key decisions:** ...
+**Next steps:** ...
+HANDOFF_EOF
+```
+
+Saving replaces the previous handoff. After the restart it appears under `## Pending Handoff` in `hive get-provisioning`: continue from it. Your runtime normally clears it once you have resumed.
+
+```bash
+hive handoff get --json
+hive handoff clear
+```
+
+## 5. Team Tasks
 
 Team scope defaults to your own team when `--team` is omitted:
 
