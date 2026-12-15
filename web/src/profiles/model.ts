@@ -5,6 +5,7 @@ import type {
   Agent,
   AgentProfile,
   AgentReplacements,
+  AgentSwitch,
   Credential,
   DiscoveredModel,
   ModelPreset,
@@ -15,6 +16,7 @@ import type {
   ProviderAccountInput,
   ReplacementState,
   Settings,
+  SwitchStep,
 } from '../api';
 
 export interface AccountKind {
@@ -95,6 +97,41 @@ export const REPLACEMENT_VIEW: Record<ReplacementState, { label: string; color: 
   applied: { label: 'Replaced', color: 'success' },
   rolling_back: { label: 'Rolling back', color: 'notice' },
   failed: { label: 'Replacement failed', color: 'error' },
+};
+
+/** Whether the agent is being switched on or off. */
+export function isSwitching(row: AgentRow): boolean {
+  const step = row.agent.Switch?.step;
+  return step !== undefined && step !== 'on' && step !== 'off' && step !== 'failed';
+}
+
+/** Why the agent cannot be switched, or undefined when it can. */
+export function switchBlocked(row: AgentRow): string | undefined {
+  if (!row.agent.NexusVMID) return 'No registered VM';
+  if (!row.editable) return 'No permission';
+  if (!row.replacements) return 'VM status unknown';
+  if (!row.replacements.available) return 'No Nexus access';
+  return undefined;
+}
+
+/** What the row says about its switch; nothing for an agent that is simply on. */
+export function switchView(
+  sw: AgentSwitch,
+): { label: string; color: 'default' | 'info' | 'error' } | undefined {
+  if (sw.step === 'on') return sw.error ? { label: 'Not disabled', color: 'error' } : undefined;
+  return SWITCH_VIEW[sw.step];
+}
+
+const SWITCH_VIEW: Record<Exclude<SwitchStep, 'on'>, { label: string; color: 'default' | 'info' | 'error' }> = {
+  queued: { label: 'Waiting to stop', color: 'info' },
+  draining: { label: 'Finishing turn', color: 'info' },
+  stopping: { label: 'Stopping', color: 'info' },
+  off: { label: 'Disabled', color: 'default' },
+  resuming: { label: 'Returning to work', color: 'info' },
+  updating: { label: 'Updating', color: 'info' },
+  starting: { label: 'Starting', color: 'info' },
+  verifying: { label: 'Starting', color: 'info' },
+  failed: { label: 'Failed', color: 'error' },
 };
 
 const CATEGORY_ORDER: AgentCategory[] = ['lead', 'project', 'other'];

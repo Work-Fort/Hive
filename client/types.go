@@ -88,6 +88,23 @@ type Agent struct {
 	LeaseExpiresAt    time.Time `json:"LeaseExpiresAt,omitempty"`
 	CreatedAt         time.Time `json:"CreatedAt"`
 	UpdatedAt         time.Time `json:"UpdatedAt"`
+	// Switch is nil when the server is too old to switch agents.
+	Switch *AgentSwitch `json:"Switch,omitempty"`
+}
+
+// AgentSwitch tells whether an agent is switched on. Enabled is the wanted
+// state; leave the agent's VM alone while it is false. Step is queued,
+// draining, stopping, resuming, updating, starting or verifying, or finally on,
+// off or failed (wanted on, but not ready).
+type AgentSwitch struct {
+	Enabled bool   `json:"enabled"`
+	Step    string `json:"step"`
+	// Now means that it is being stopped without waiting for its turn.
+	Now bool `json:"now,omitempty"`
+	// Error says why the last switch failed, or why this one takes longer.
+	Error     string     `json:"error,omitempty"`
+	ChangedBy string     `json:"changed_by,omitempty"`
+	ChangedAt *time.Time `json:"changed_at,omitempty"`
 }
 
 // AgentRole links an agent to a role with a priority ordering.

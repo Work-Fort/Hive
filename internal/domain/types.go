@@ -61,6 +61,10 @@ type Agent struct {
 	// Empty when unknown; Hive then cannot replace the agent.
 	NexusVMID string
 
+	// Switch takes the agent out of service. CreateAgent sets it to on and
+	// UpdateAgent ignores it; only UpdateAgentSwitch changes it.
+	Switch AgentSwitch
+
 	// Current assignment — all-or-nothing. When the agent is free, all four
 	// are zero values. When claimed by a workflow, all four are set.
 	// See docs/2026-04-18-agent-assignment-schema.md for the invariant.

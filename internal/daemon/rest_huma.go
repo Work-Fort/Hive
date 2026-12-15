@@ -72,6 +72,14 @@ func agentToResponse(a *domain.Agent) agentResponse {
 		AssignedRole: a.AssignedRole, CurrentProject: a.CurrentProject,
 		CurrentWorkflowID: a.CurrentWorkflowID, LeaseExpiresAt: a.LeaseExpiresAt,
 		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
+		Switch: switchToResponse(a.Switch),
+	}
+}
+
+func switchToResponse(sw domain.AgentSwitch) agentSwitchResponse {
+	return agentSwitchResponse{
+		Enabled: sw.Enabled, Step: string(sw.Step), Now: sw.Now, Error: sw.Error,
+		ChangedBy: sw.ChangedBy, ChangedAt: timePtr(sw.ChangedAt),
 	}
 }
 
@@ -667,7 +675,7 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 			AssignedRole: agent.AssignedRole, CurrentProject: agent.CurrentProject,
 			CurrentWorkflowID: agent.CurrentWorkflowID, LeaseExpiresAt: agent.LeaseExpiresAt,
 			CreatedAt: agent.CreatedAt, UpdatedAt: agent.UpdatedAt,
-			Roles: agentRolesToResponse(roles),
+			Roles: agentRolesToResponse(roles), Switch: switchToResponse(agent.Switch),
 		}}, nil
 	})
 
@@ -726,6 +734,10 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		}
 		if err := authorizeNexusVMID(ctx, authz, existing.NexusVMID, agent.NexusVMID); err != nil {
 			return nil, mapDomainErr(err)
+		}
+		// Hive would lose track of the VM it is stopping or starting.
+		if agent.NexusVMID != existing.NexusVMID && !existing.Switch.Step.Settled() {
+			return nil, huma.Error409Conflict("the agent is being switched on or off; change its nexus_vm_id afterwards")
 		}
 		if err := store.UpdateAgent(ctx, &agent); err != nil {
 			return nil, mapDomainErr(err)

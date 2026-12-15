@@ -60,6 +60,23 @@ func (c *Client) ReplaceAgent(ctx context.Context, agentID string) (*AgentReplac
 	return &out, c.do(ctx, http.MethodPost, "/v1/agents/"+url.PathEscape(agentID)+"/replace", nil, &out)
 }
 
+// SwitchOffAgent takes the agent offline after its current turn, or at once with
+// now. It returns immediately; follow Switch.Step with GetAgent.
+func (c *Client) SwitchOffAgent(ctx context.Context, agentID string, now bool) (*Agent, error) {
+	return c.switchAgent(ctx, agentID, map[string]bool{"enabled": false, "now": now})
+}
+
+// SwitchOnAgent brings the agent back, or tries again when it failed to start.
+// It returns immediately; follow Switch.Step with GetAgent.
+func (c *Client) SwitchOnAgent(ctx context.Context, agentID string) (*Agent, error) {
+	return c.switchAgent(ctx, agentID, map[string]bool{"enabled": true})
+}
+
+func (c *Client) switchAgent(ctx context.Context, agentID string, body map[string]bool) (*Agent, error) {
+	var out Agent
+	return &out, c.do(ctx, http.MethodPut, "/v1/agents/"+url.PathEscape(agentID)+"/switch", body, &out)
+}
+
 // ListAgentReplacements returns the agent's latest replacements.
 func (c *Client) ListAgentReplacements(ctx context.Context, agentID string) (*AgentReplacements, error) {
 	var out AgentReplacements

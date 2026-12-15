@@ -268,6 +268,18 @@ type agentResponse struct {
 	LeaseExpiresAt    time.Time `json:"LeaseExpiresAt,omitempty" doc:"Lease expiry timestamp"`
 	CreatedAt         time.Time `json:"CreatedAt" doc:"Creation timestamp"`
 	UpdatedAt         time.Time `json:"UpdatedAt" doc:"Last update timestamp"`
+
+	Switch agentSwitchResponse `json:"Switch" doc:"Whether the agent is switched on"`
+}
+
+// agentSwitchResponse tells tools that act on agents which ones to leave alone.
+type agentSwitchResponse struct {
+	Enabled   bool       `json:"enabled" doc:"Wanted state; leave an agent alone while it is false"`
+	Step      string     `json:"step" enum:"on,queued,draining,stopping,off,resuming,updating,starting,verifying,failed" doc:"Progress; on, off and failed are final. failed: wanted on, but not ready"`
+	Now       bool       `json:"now,omitempty" doc:"It is being stopped without waiting for its turn"`
+	Error     string     `json:"error,omitempty" doc:"Why the last switch failed, or why this one takes longer"`
+	ChangedBy string     `json:"changed_by,omitempty" doc:"Who last switched the agent"`
+	ChangedAt *time.Time `json:"changed_at,omitempty" doc:"When; absent if it was never switched"`
 }
 
 type agentDetailResponse struct {
@@ -285,6 +297,7 @@ type agentDetailResponse struct {
 	CreatedAt         time.Time           `json:"CreatedAt" doc:"Creation timestamp"`
 	UpdatedAt         time.Time           `json:"UpdatedAt" doc:"Last update timestamp"`
 	Roles             []agentRoleResponse `json:"roles" doc:"Assigned roles"`
+	Switch            agentSwitchResponse `json:"Switch" doc:"Whether the agent is switched on"`
 }
 
 type agentRoleResponse struct {

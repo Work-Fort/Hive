@@ -9,7 +9,7 @@ import {
   Team,
   TeamProfile,
 } from '../api';
-import { AgentRow, categorize, isReplacing, mapLimit, sortRows } from './model';
+import { AgentRow, categorize, isReplacing, isSwitching, mapLimit, sortRows } from './model';
 
 type TeamRef = Pick<Team, 'ID' | 'Name'>;
 
@@ -129,14 +129,32 @@ export function createProfilesStore(client: () => HiveClient) {
     void refreshReplacements((r) => r.agent.ID === profile.agent_id);
   }
 
-  /** Reads the replacement status again; a failed read keeps the last one. */
-  async function refreshReplacements(which: (row: AgentRow) => boolean = isReplacing): Promise<void> {
+  /** Reads the replacement and switch status again; a failed read keeps the last one. */
+  async function refreshReplacements(
+    which: (row: AgentRow) => boolean = (r) => isReplacing(r) || isSwitching(r),
+  ): Promise<void> {
     const c = client();
-    const ids = state.agents.filter((r) => r.agent.NexusVMID && which(r)).map((r) => r.agent.ID);
-    await mapLimit(ids, CONCURRENCY, async (id) => {
-      const replacements = await c.getReplacements(id).catch(() => undefined);
-      if (replacements && c === client()) setState('agents', (r) => r.agent.ID === id, (r) => ({ ...r, replacements }));
+    const rows = state.agents
+      .filter((r) => r.agent.NexusVMID && which(r))
+      .map((r) => ({ id: r.agent.ID, switchable: !!r.agent.Switch, changedAt: r.agent.Switch?.changed_at }));
+    await mapLimit(rows, CONCURRENCY, async ({ id, switchable, changedAt }) => {
+      const [replacements, agent] = await Promise.all([
+        c.getReplacements(id).catch(() => undefined),
+        switchable ? c.getAgent(id).catch(() => undefined) : undefined,
+      ]);
+      if (c !== client()) return;
+      setState('agents', (r) => r.agent.ID === id, (r) => ({
+        ...r,
+        ...(replacements && { replacements }),
+        // The user may have used the switch during the read.
+        ...(agent?.Switch && r.agent.Switch?.changed_at === changedAt && { agent: { ...r.agent, Switch: agent.Switch } }),
+      }));
     });
+  }
+
+  async function switchAgent(id: string, enabled: boolean, now = false): Promise<void> {
+    const agent = await client().switchAgent(id, enabled, now);
+    setState('agents', (r) => r.agent.ID === id, (r) => ({ ...r, agent: { ...r.agent, Switch: agent.Switch } }));
   }
 
   async function replaceAgent(id: string): Promise<void> {
@@ -156,7 +174,7 @@ export function createProfilesStore(client: () => HiveClient) {
     ),
   ];
 
-  return { state, client, load, applyAgentProfile, refreshReplacements, replaceAgent, account, modelsInUse };
+  return { state, client, load, applyAgentProfile, refreshReplacements, replaceAgent, switchAgent, account, modelsInUse };
 }
 
 /** Team IDs the caller manages, found by probing one agent in each team. */

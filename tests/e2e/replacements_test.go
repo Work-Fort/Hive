@@ -26,6 +26,9 @@ type stubNexus struct {
 	image    string
 	drained  bool
 	revision int
+	grace    int      // of the last stop
+	busy     bool     // a requested drain does not complete
+	ttl      int      // stopped_ttl_sec
 	bootErr  string   // reported by images other than the first
 	calls    []string // changes and commands, without repeated status reads
 }
@@ -53,7 +56,7 @@ func newStubNexus(t *testing.T) *stubNexus {
 		reply(w, map[string]any{"images": []map[string]any{{"ref": stubOldImage}, {"ref": stubNewImage}}})
 	})
 	handle("GET /v1/vms/vm1", func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, map[string]any{"id": "vm1", "node_id": "n1", "name": "other-name", "state": s.state, "image": s.image, "env": map[string]string{"ADJUTANT_AGENT_NAME": "dev"}})
+		reply(w, map[string]any{"id": "vm1", "node_id": "n1", "name": "other-name", "state": s.state, "image": s.image, "stopped_ttl_sec": s.ttl, "tags": []string{"agent"}, "env": map[string]string{"ADJUTANT_AGENT_NAME": "dev"}})
 	})
 	handle("POST /v1/vms/vm1/exec", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -71,6 +74,9 @@ func newStubNexus(t *testing.T) *stubNexus {
 			st := map[string]any{"state": "running", "ready": true, "profile_revision": s.revision}
 			if s.drained {
 				st["state"] = "drained"
+				if s.busy {
+					st["state"] = "draining"
+				}
 			}
 			if s.bootErr != "" && s.image != stubOldImage {
 				st["ready"], st["error"] = false, s.bootErr
@@ -82,7 +88,8 @@ func newStubNexus(t *testing.T) *stubNexus {
 	})
 	handle("POST /v1/vms/vm1/stop", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Async bool `json:"async"`
+			Async    bool `json:"async"`
+			GraceSec int  `json:"grace_sec"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		if !in.Async {
@@ -90,6 +97,7 @@ func newStubNexus(t *testing.T) *stubNexus {
 			return
 		}
 		call("stop")
+		s.grace = in.GraceSec
 		s.state = "stopped"
 		w.WriteHeader(http.StatusAccepted)
 	})
@@ -110,6 +118,106 @@ func newStubNexus(t *testing.T) *stubNexus {
 	s.Server = httptest.NewServer(mux)
 	t.Cleanup(s.Close)
 	return s
+}
+
+func (s *stubNexus) set(change func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	change()
+}
+
+func awaitSwitch(t *testing.T, c *client.Client, agentID, step string) client.AgentSwitch {
+	t.Helper()
+	var last client.AgentSwitch
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		a, err := c.GetAgent(context.Background(), agentID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if last = *a.Switch; last.Step == step {
+			return last
+		}
+	}
+	t.Fatalf("switch = %+v, want step %s", last, step)
+	return last
+}
+
+// adminWorkspace returns a directory where the CLI is an administrator.
+func adminWorkspace(t *testing.T, h *Harness) string {
+	t.Helper()
+	ws := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(ws, ".hive", "identities"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, ".hive", "config.yaml"), fmt.Appendf(nil, "url: http://127.0.0.1:%d\nidentity: admin\n", h.port), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runHiveCLI(t, "", "", "admin", "key", "create", "--db", h.DBDSN, "--principal", "e2e-admin", "--output-file", filepath.Join(ws, ".hive", "identities", "admin"))
+	return ws
+}
+
+// An agent is switched off during a turn, stopped early, and brought back on the
+// profile and image that changed while it was off.
+func TestAgentSwitch(t *testing.T) {
+	nexus := newStubNexus(t)
+	nexus.busy, nexus.ttl = true, 600
+	h := newHarnessWithOpts(t, harnessOptions{ExtraArgs: []string{
+		"--nexus-url", nexus.URL, "--runtime-images", `{"adjutant-acp":{"base":"` + stubNewImage + `"},"old":{"base":"` + stubOldImage + `"}}`,
+	}})
+	ctx := context.Background()
+	team, err := h.Client.CreateTeam(ctx, "platform")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := h.Client.CreateAgentWithInput(ctx, client.CreateAgentInput{ID: "dev", Name: "dev", TeamID: team.ID, NexusVMID: "vm1"})
+	if err != nil || a.Switch == nil || !a.Switch.Enabled || a.Switch.Step != "on" {
+		t.Fatalf("agent = %+v, %v", a, err)
+	}
+	if _, err := h.Client.SwitchOffAgent(ctx, "dev", false); err == nil || !strings.Contains(err.Error(), "do-not-reap") {
+		t.Fatalf("VM that would be deleted: err = %v", err)
+	}
+	nexus.set(func() { nexus.ttl = 0 })
+
+	ws := adminWorkspace(t, h)
+	if out := runHiveCLI(t, ws, "", "agents", "disable", "dev"); !strings.Contains(out, "switch=queued\tswitched_by=e2e-admin") {
+		t.Errorf("agents disable = %q", out)
+	}
+	awaitSwitch(t, h.Client, "dev", "draining")
+	if _, err := h.Client.ClaimAgent(ctx, "developer", "p", "wf", 60); err == nil {
+		t.Error("the pool claimed an agent that is switched off")
+	}
+	runHiveCLI(t, ws, "", "agents", "disable", "dev", "--now")
+	if sw := awaitSwitch(t, h.Client, "dev", "off"); sw.Enabled || sw.Error != "" {
+		t.Errorf("switch = %+v", sw)
+	}
+	nexus.set(func() {
+		if nexus.state != "stopped" || nexus.grace != 1 || slices.Contains(nexus.calls, "start") {
+			t.Errorf("VM %s, grace %d, calls %q", nexus.state, nexus.grace, nexus.calls)
+		}
+	})
+
+	// A change with apply_immediately waits for the next start.
+	if _, err := h.Client.CreateProviderAccount(ctx, client.CreateProviderAccountRequest{Name: "work", Kind: "claude-acp", CredentialRef: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Client.SetAgentProfile(ctx, "dev", client.SetProfileRequest{Account: "work", Model: "m1", ApplyImmediately: true}); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := h.Client.ListAgentReplacements(ctx, "dev"); err != nil || len(list.Replacements) != 0 {
+		t.Errorf("replacements = %+v, %v", list, err)
+	}
+	if out := runHiveCLI(t, ws, "", "agents", "list"); !strings.Contains(out, "switch=off") {
+		t.Errorf("agents list = %q", out)
+	}
+	runHiveCLI(t, ws, "", "agents", "enable", "dev")
+	if sw := awaitSwitch(t, h.Client, "dev", "on"); !sw.Enabled || sw.Error != "" || sw.ChangedBy != "e2e-admin" {
+		t.Errorf("switch = %+v", sw)
+	}
+	nexus.set(func() {
+		if nexus.state != "running" || nexus.image != stubNewImage {
+			t.Errorf("VM %s on %s, calls %q", nexus.state, nexus.image, nexus.calls)
+		}
+	})
 }
 
 func awaitReplacement(t *testing.T, c *client.Client, agentID string) client.AgentReplacement {
@@ -181,14 +289,7 @@ func TestAgentReplacement(t *testing.T) {
 				t.Errorf("release lock: %v", err)
 			}
 
-			ws := t.TempDir()
-			if err := os.MkdirAll(filepath.Join(ws, ".hive", "identities"), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(ws, ".hive", "config.yaml"), fmt.Appendf(nil, "url: http://127.0.0.1:%d\nidentity: admin\n", h.port), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			runHiveCLI(t, "", "", "admin", "key", "create", "--db", h.DBDSN, "--principal", "e2e-admin", "--output-file", filepath.Join(ws, ".hive", "identities", "admin"))
+			ws := adminWorkspace(t, h)
 			if out := runHiveCLI(t, ws, "", "agents", "replacements", "dev"); !strings.Contains(out, r.ID+"\t"+tc.wantState) {
 				t.Errorf("agents replacements = %q", out)
 			}

@@ -50,6 +50,32 @@ export interface Agent {
   LeaseExpiresAt?: string;
   CreatedAt: string;
   UpdatedAt: string;
+  /** Absent when the server cannot switch agents. */
+  Switch?: AgentSwitch;
+}
+
+export type SwitchStep =
+  | 'on'
+  | 'queued'
+  | 'draining'
+  | 'stopping'
+  | 'off'
+  | 'resuming'
+  | 'updating'
+  | 'starting'
+  | 'verifying'
+  | 'failed';
+
+export interface AgentSwitch {
+  /** The wanted state; `step` is how far Hive is with it. */
+  enabled: boolean;
+  step: SwitchStep;
+  /** It is being stopped without waiting for its turn. */
+  now?: boolean;
+  /** Why the last switch failed, or why this one takes longer. */
+  error?: string;
+  changed_by?: string;
+  changed_at?: string;
 }
 
 export interface Task {
@@ -292,6 +318,15 @@ export class HiveClient {
 
   listAgents(): Promise<Agent[]> {
     return this.get<Agent[]>('/v1/agents');
+  }
+
+  getAgent(agentID: string): Promise<Agent> {
+    return this.get<Agent>(`/v1/agents/${encodeURIComponent(agentID)}`);
+  }
+
+  /** Returns at once; the agent's `Switch.step` tells the progress. */
+  switchAgent(agentID: string, enabled: boolean, now = false): Promise<Agent> {
+    return this.request<Agent>('PUT', `/v1/agents/${encodeURIComponent(agentID)}/switch`, now ? { enabled, now } : { enabled });
   }
 
   listAgentMemory(agentID: string): Promise<Document[]> {

@@ -54,6 +54,15 @@ type VM struct {
 	ExitReason string            `json:"exit_reason"`
 	Image      string            `json:"image"`
 	Env        map[string]string `json:"env"`
+	Tags       []string          `json:"tags"`
+	// StoppedTTLSec is how long Nexus keeps the stopped VM; 0 is forever.
+	StoppedTTLSec int `json:"stopped_ttl_sec"`
+}
+
+// DeletedWhenStopped reports whether Nexus would delete the VM some time after
+// it stopped.
+func (vm *VM) DeletedWhenStopped() bool {
+	return vm.StoppedTTLSec > 0 && !slices.Contains(vm.Tags, "do-not-reap")
 }
 
 // StoppedItself reports whether the VM is down without having been told to
