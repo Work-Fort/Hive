@@ -4,6 +4,7 @@
 import type {
   Agent,
   AgentProfile,
+  Credential,
   DiscoveredModel,
   ModelPreset,
   ModelPresetInput,
@@ -42,7 +43,7 @@ export function isACP(account: { kind: string; runtime?: string } | undefined): 
 }
 
 /** Settings that only the API runtimes understand. */
-export const API_ONLY_SETTINGS = ['temperature', 'top_p', 'echo_reasoning_content', 'extra_body'];
+export const API_ONLY_SETTINGS = ['temperature', 'top_p', 'compact_threshold', 'echo_reasoning_content', 'extra_body'];
 
 const KNOWN_SETTINGS = ['context_window', ...API_ONLY_SETTINGS];
 
@@ -223,6 +224,7 @@ export interface SettingsForm {
   contextWindow: NumberKnob;
   temperature: NumberKnob;
   topP: NumberKnob;
+  compactThreshold: NumberKnob;
   echo: Toggle;
   extraBody: string;
   extraBodyClear: boolean;
@@ -243,6 +245,7 @@ export function settingsToForm(s: Settings | undefined): SettingsForm {
     contextWindow: knob(src.context_window),
     temperature: knob(src.temperature),
     topP: knob(src.top_p),
+    compactThreshold: knob(src.compact_threshold),
     echo: echo === null ? 'clear' : echo === true ? 'on' : echo === false ? 'off' : 'inherit',
     extraBody: extra ? JSON.stringify(extra, null, 2) : '',
     extraBodyClear: extra === null,
@@ -251,6 +254,24 @@ export function settingsToForm(s: Settings | undefined): SettingsForm {
 }
 
 export type Errors = Partial<Record<string, string>>;
+
+const validWindow = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0;
+const validThreshold = (n: unknown): n is number => typeof n === 'number' && n > 0 && n <= 1;
+
+/** What the runtime uses unless its ADJUTANT_COMPACT_THRESHOLD says otherwise. */
+export const DEFAULT_COMPACT_THRESHOLD = 0.75;
+
+/**
+ * The compaction trigger in words, such as "0.75 × 200,000 = 150,000 tokens".
+ * Undefined while the context window is unknown or either value is invalid.
+ */
+export function compactionTrigger(f: SettingsForm, inherited: Settings = {}): string | undefined {
+  const value = (k: NumberKnob, key: string) => (k.clear ? undefined : (k.value ?? inherited[key]));
+  const window = value(f.contextWindow, 'context_window');
+  const threshold = value(f.compactThreshold, 'compact_threshold') ?? DEFAULT_COMPACT_THRESHOLD;
+  if (!validWindow(window) || !validThreshold(threshold)) return undefined;
+  return `${formatSetting(threshold)} × ${formatSetting(window)} = ${formatSetting(Math.round(threshold * window))} tokens`;
+}
 
 /** Serializes the form; API-only settings are dropped for ACP accounts. */
 export function formToSettings(f: SettingsForm, acp: boolean): { settings: Settings; errors: Errors } {
@@ -263,11 +284,12 @@ export function formToSettings(f: SettingsForm, acp: boolean): { settings: Setti
       if (!ok(k.value)) errors[key] = message;
     }
   };
-  put('context_window', f.contextWindow, (n) => Number.isInteger(n) && n > 0, 'Enter a positive whole number.');
+  put('context_window', f.contextWindow, validWindow, 'Enter a positive whole number.');
   if (acp) return { settings, errors };
 
   put('temperature', f.temperature, (n) => n >= 0 && n <= 2, 'Enter a number from 0 to 2.');
   put('top_p', f.topP, (n) => n >= 0 && n <= 1, 'Enter a number from 0 to 1.');
+  put('compact_threshold', f.compactThreshold, validThreshold, 'Enter a number above 0, up to 1.');
   if (f.echo === 'clear') settings.echo_reasoning_content = null;
   else if (f.echo !== 'inherit') settings.echo_reasoning_content = f.echo === 'on';
 
@@ -438,6 +460,24 @@ export function validateAccount(name: string, input: ProviderAccountInput): Erro
     if (input[field] || !known) errors[field] = validateSlug(input[field]);
   }
   return compact(errors);
+}
+
+export interface CredentialChoices {
+  /** Credentials of the source this account normally uses. */
+  preferred: Credential[];
+  other: Credential[];
+}
+
+/** ACP accounts sign in with a shared login; API accounts read a secret. */
+export function credentialChoices(credentials: Credential[], acp: boolean): CredentialChoices {
+  const source = acp ? 'auth_share' : 'secret';
+  const seen = new Set<string>();
+  const pick = (match: (c: Credential) => boolean) =>
+    credentials
+      .filter(match)
+      .sort((a, b) => a.ref.localeCompare(b.ref))
+      .filter((c) => !seen.has(c.ref) && seen.add(c.ref));
+  return { preferred: pick((c) => c.source === source), other: pick((c) => c.source !== source) };
 }
 
 export function validatePreset(name: string, input: ModelPresetInput): Errors {

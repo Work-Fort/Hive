@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { Agent, AgentProfile, ModelPreset, ProviderAccount, ProviderAccountInput } from '../api';
+import type { Agent, AgentProfile, Credential, ModelPreset, ProviderAccount, ProviderAccountInput, Settings } from '../api';
 import {
   CUSTOM_MODEL,
   NO_MODEL,
   bulkInput,
   categorize,
+  compactionTrigger,
+  credentialChoices,
   formToInput,
   formToSettings,
   isACP,
@@ -34,6 +36,7 @@ const everySetting = {
   context_window: 1000,
   temperature: 0.5,
   top_p: 0.9,
+  compact_threshold: 0.6,
   echo_reasoning_content: false,
   extra_body: { top_k: 4 },
   custom: 'kept',
@@ -127,6 +130,24 @@ describe('settings', () => {
     }
   });
 
+  it('accepts a compact threshold above 0 and up to 1', () => {
+    const save = (compact_threshold: unknown) => formToSettings(settingsToForm({ compact_threshold }), false);
+    for (const ok of [0.01, 0.75, 1]) expect(save(ok)).toEqual({ settings: { compact_threshold: ok }, errors: {} });
+    for (const bad of [0, -0.5, 1.01]) expect(save(bad).errors.compact_threshold).toBeTruthy();
+    expect(save(undefined).settings).toEqual({});
+  });
+
+  it('computes the compaction trigger from own, inherited and default values', () => {
+    const trigger = (own: Settings, inherited?: Settings) => compactionTrigger(settingsToForm(own), inherited);
+    expect(trigger({ context_window: 200000, compact_threshold: 0.75 })).toBe('0.75 × 200,000 = 150,000 tokens');
+    expect(trigger({ compact_threshold: 0.5 }, { context_window: 1000, compact_threshold: 0.9 })).toBe('0.5 × 1,000 = 500 tokens');
+    expect(trigger({}, { context_window: 1000, compact_threshold: 0.9 })).toBe('0.9 × 1,000 = 900 tokens');
+    expect(trigger({ compact_threshold: null }, { context_window: 1000, compact_threshold: 0.9 })).toBe('0.75 × 1,000 = 750 tokens');
+    expect(trigger({ compact_threshold: 0.5 })).toBeUndefined();
+    expect(trigger({ context_window: null }, { context_window: 1000 })).toBeUndefined();
+    expect(trigger({ context_window: 1000, compact_threshold: 2 })).toBeUndefined();
+  });
+
   it('merges layers like the server', () => {
     expect(
       mergeSettings(
@@ -186,6 +207,17 @@ describe('provider accounts', () => {
     expect(validateAccount('a', input({ kind: 'openai-compatible', base_url: 'http://10.0.0.5:8000' }))).toEqual({});
     expect(Object.keys(validateAccount('a', input({ kind: 'github-copilot' }))).sort()).toEqual(['harness', 'provider', 'runtime']);
     expect(validateAccount('Bad Name', input({ kind: 'agy-acp' })).name).toBeTruthy();
+  });
+
+  it('offers shared logins first for ACP and secrets first for API accounts', () => {
+    const cred = (source: Credential['source'], ref: string): Credential => ({ source, ref });
+    const all = [cred('secret', 'z'), cred('secret', 'both'), cred('auth_share', 'both'), cred('auth_share', 'a')];
+    const refs = (acp: boolean) => {
+      const c = credentialChoices(all, acp);
+      return [c.preferred, c.other].map((l) => l.map((x) => `${x.source}:${x.ref}`));
+    };
+    expect(refs(true)).toEqual([['auth_share:a', 'auth_share:both'], ['secret:z']]);
+    expect(refs(false)).toEqual([['secret:both', 'secret:z'], ['auth_share:a']]);
   });
 
   it('rejects keys and URLs that embed credentials', () => {

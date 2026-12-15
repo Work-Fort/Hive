@@ -1,7 +1,7 @@
 import { For, JSX, Show, createSignal } from 'solid-js';
 import { SetStoreFunction } from 'solid-js/store';
 import type { Settings } from '../api';
-import { Errors, NumberKnob, SettingsForm, Toggle, formatSetting } from './model';
+import { DEFAULT_COMPACT_THRESHOLD, Errors, NumberKnob, SettingsForm, Toggle, compactionTrigger, formatSetting } from './model';
 import { errorText } from './store';
 
 export interface ChoiceOption {
@@ -203,17 +203,23 @@ export function SettingsFields(props: {
   const hint = (key: string, fallback: string) =>
     inherits(key) ? `Empty inherits ${formatSetting(props.inherited![key])}.` : fallback;
 
+  const compaction = () => {
+    const trigger = compactionTrigger(props.form, props.inherited);
+    return trigger && `Compacts at ${trigger}.`;
+  };
+
   const number = (
     label: string,
     key: string,
-    field: 'contextWindow' | 'temperature' | 'topP',
+    field: 'contextWindow' | 'temperature' | 'topP' | 'compactThreshold',
     fallback: string,
     range: { min: number; max?: number; step: number },
+    note?: () => string | undefined,
   ) => {
     const knob = (): NumberKnob => props.form[field];
     return (
       <void-stack gap="tight">
-        <void-field label={label} helper={hint(key, fallback)} error={props.errors[key] ?? ''}>
+        <void-field label={label} helper={[hint(key, fallback), note?.()].filter(Boolean).join(' ')} error={props.errors[key] ?? ''}>
           <void-number-input
             value={knob().value}
             min={range.min}
@@ -242,6 +248,14 @@ export function SettingsFields(props: {
           {number('Temperature', 'temperature', 'temperature', '0 to 2. Empty uses the provider default.', { min: 0, max: 2, step: 0.1 })}
           {number('Top P', 'top_p', 'topP', '0 to 1. Empty uses the provider default.', { min: 0, max: 1, step: 0.05 })}
         </void-split>
+        {number(
+          'Compact threshold',
+          'compact_threshold',
+          'compactThreshold',
+          `Share of the context window, above 0 and up to 1. Empty uses the runtime default, normally ${DEFAULT_COMPACT_THRESHOLD}.`,
+          { min: 0, max: 1, step: 0.05 },
+          compaction,
+        )}
         <Choice
           label="Echo reasoning content"
           value={props.form.echo}

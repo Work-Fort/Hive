@@ -90,6 +90,13 @@ export interface ProviderAccountInput {
   description: string;
 }
 
+/** A credential name that a runtime can resolve. */
+export interface Credential {
+  source: 'secret' | 'auth_share';
+  ref: string;
+  last_seen_at?: string;
+}
+
 export interface ModelPreset {
   name: string;
   provider_pattern: string;
@@ -299,6 +306,17 @@ export class HiveClient {
 
   deleteAccount(name: string): Promise<void> {
     return this.request<void>('DELETE', accountPath(name));
+  }
+
+  /** Credential names known to Hive; empty when the server has no such endpoint. */
+  async listCredentials(): Promise<Credential[]> {
+    try {
+      const body = await this.get<{ credentials?: Credential[] | null } | undefined>('/v1/catalog/credentials');
+      return body?.credentials ?? [];
+    } catch (err) {
+      if (err instanceof APIError && err.status === 404) return [];
+      throw err;
+    }
   }
 
   listModels(account: string): Promise<CatalogModels> {

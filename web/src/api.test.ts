@@ -35,6 +35,18 @@ describe('HiveClient', () => {
     });
   });
 
+  it('lists no credentials when the server has none or lacks the endpoint', async () => {
+    const credentials = [{ source: 'secret', ref: 'a', last_seen_at: '' }];
+    respond(200, { credentials });
+    expect(await new HiveClient('').listCredentials()).toEqual(credentials);
+    respond(200, { credentials: null });
+    expect(await new HiveClient('').listCredentials()).toEqual([]);
+    respond(404, {});
+    expect(await new HiveClient('').listCredentials()).toEqual([]);
+    respond(500, {});
+    await expect(new HiveClient('').listCredentials()).rejects.toMatchObject({ status: 500 });
+  });
+
   it('treats only a refusal as missing permission', async () => {
     respond(403, {});
     expect(await new HiveClient('').canManageCatalog()).toBe(false);

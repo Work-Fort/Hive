@@ -1,8 +1,8 @@
 import { For, Show, createResource, createSignal } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { toast } from '@voidable/ui';
-import type { ProviderAccount, ProviderAccountInput } from '../api';
-import { ACCOUNT_KINDS, Errors, isACP, isEmpty, knownKind, validateAccount, validateModelID } from './model';
+import type { Credential, ProviderAccount, ProviderAccountInput } from '../api';
+import { ACCOUNT_KINDS, Errors, credentialChoices, isACP, isEmpty, knownKind, validateAccount, validateModelID } from './model';
 import { Choice, ConfirmDialog, ErrorAlert, FormDrawer, Text } from './shared';
 import { ProfilesStore, errorText } from './store';
 
@@ -123,6 +123,7 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
 }
 
 const CUSTOM_KIND = ' custom';
+const CUSTOM_CREDENTIAL = ' custom';
 
 function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount; onClose: () => void }) {
   const { store, account } = props;
@@ -230,13 +231,12 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
           onChange={(v) => setForm('base_url', v)}
         />
       </Show>
-      <Text
-        label="Credential name"
+      <CredentialPicker
+        store={store}
+        acp={acp()}
         required={!!known()?.credentialRequired}
         value={form.credential_ref}
         error={errors().credential_ref}
-        helper={`The name of the secret on the runtime, not the key.${known()?.credentialRequired ? '' : ' Optional.'}`}
-        placeholder="claude-work"
         onChange={(v) => setForm('credential_ref', v)}
       />
       <Show when={!known() || form.runtime || form.harness || form.provider}>
@@ -246,6 +246,84 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
       </Show>
       <Text label="Description" value={form.description} onChange={(v) => setForm('description', v)} />
     </FormDrawer>
+  );
+}
+
+/** Picks a credential name that Hive knows, or takes any other as free text. */
+function CredentialPicker(props: {
+  store: ProfilesStore;
+  acp: boolean;
+  required: boolean;
+  value: string;
+  error?: string;
+  onChange: (value: string) => void;
+}) {
+  const [catalog] = createResource(() =>
+    props.store
+      .client()
+      .listCredentials()
+      .then((credentials) => ({ credentials, error: '' }))
+      .catch((err: unknown) => ({ credentials: [] as Credential[], error: errorText(err) })),
+  );
+  // Stays set while typing, so a name that matches a known one keeps the input.
+  const [typing, setTyping] = createSignal(false);
+
+  const known = () => catalog()?.credentials ?? [];
+  const pickable = () => catalog.loading || known().length > 0;
+  const custom = () =>
+    !pickable() || typing() || (!catalog.loading && props.value !== '' && !known().some((c) => c.ref === props.value));
+  const choices = () => credentialChoices(known(), props.acp);
+  const options = (list: Credential[]) => list.map((c) => ({ value: c.ref, label: c.ref }));
+
+  const shares = () => ({ label: 'Shared logins', options: options(props.acp ? choices().preferred : choices().other) });
+  const secrets = () => ({ label: 'Secrets', options: options(props.acp ? choices().other : choices().preferred) });
+  const optional = () => (props.required ? '' : ' Optional.');
+
+  return (
+    <void-stack gap="inside">
+      <Show when={pickable()}>
+        <Choice
+          label="Credential"
+          required={props.required}
+          value={custom() ? CUSTOM_CREDENTIAL : props.value}
+          error={custom() ? undefined : props.error}
+          helper={catalog.loading ? 'Loading credentials...' : `Names that Hive knows; the keys stay on the runtime.${optional()}`}
+          groups={[
+            {
+              options: [
+                { value: '', label: props.required ? 'Choose a credential' : 'None' },
+                // Keeps the saved name selected until the list arrives.
+                ...(catalog.loading && props.value ? [{ value: props.value, label: props.value }] : []),
+              ],
+            },
+            ...(props.acp ? [shares(), secrets()] : [secrets(), shares()]),
+            { label: 'Other', options: [{ value: CUSTOM_CREDENTIAL, label: 'Custom...' }] },
+          ]}
+          onChange={(v) => {
+            setTyping(v === CUSTOM_CREDENTIAL);
+            props.onChange(v === CUSTOM_CREDENTIAL ? '' : v);
+          }}
+        />
+      </Show>
+      <Show when={custom()}>
+        <Text
+          label={pickable() ? 'Custom credential name' : 'Credential name'}
+          required={props.required}
+          value={props.value}
+          error={props.error}
+          helper={
+            catalog()?.error
+              ? `Known credentials are unavailable: ${catalog()!.error}`
+              : `The name of the secret or shared login on the runtime, not the key.${optional()}`
+          }
+          placeholder="claude-work"
+          onChange={(v) => {
+            setTyping(true);
+            props.onChange(v);
+          }}
+        />
+      </Show>
+    </void-stack>
   );
 }
 

@@ -254,6 +254,10 @@ Enforced in two places:
   defaults, and for `agent:manage` holders provider accounts and presets. Tabs deep-link as `/profiles`,
   `/team-defaults`, `/accounts` and `/presets`. It finds out what the caller may edit by probing reads
   guarded by `agent:manage` and by comparing `lead_id` with `/v1/agents/me`; the server authorizes every write.
+  The account form offers names from `GET /v1/catalog/credentials` (shared logins first for ACP kinds, secrets
+  first for API kinds) and takes any other name as free text, which is all it shows when that list is empty or 404.
+  `settings.compact_threshold` (above 0, up to 1; API accounts only) is left out when blank, so the runtime's
+  `ADJUTANT_COMPACT_THRESHOLD` (normally 0.75) applies.
 - `GET /v1/agents/by-identity/{handle}/card` (`agent:read`) returns the public card with the resolved
   profile, never the account name, `base_url`, `credential_ref` or `extra_body`.
 
