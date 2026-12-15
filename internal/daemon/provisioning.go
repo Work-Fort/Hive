@@ -157,6 +157,22 @@ func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*do
 		}
 	}
 
+	var shutdownPrompt string
+	for _, b := range allPrompts {
+		if b.ID == domain.ShutdownHandoffPromptID && b.Enabled {
+			shutdownPrompt = b.Content
+		}
+	}
+
+	var handoff *domain.ProvisioningHandoff
+	h, err := ps.store.GetAgentHandoff(ctx, agentID)
+	switch {
+	case err == nil:
+		handoff = &domain.ProvisioningHandoff{Content: h.Content, UpdatedAt: h.UpdatedAt}
+	case !errors.Is(err, domain.ErrNotFound):
+		return nil, fmt.Errorf("get agent handoff: %w", err)
+	}
+
 	profile, err := ps.profiles.Resolve(ctx, agent)
 	if err != nil {
 		return nil, fmt.Errorf("resolve profile: %w", err)
@@ -177,6 +193,9 @@ func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*do
 		BasePrompts:       basePrompts,
 		Roles:             groups,
 		Memory:            memory,
+
+		Handoff:               handoff,
+		ShutdownHandoffPrompt: shutdownPrompt,
 	}, nil
 }
 

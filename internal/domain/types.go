@@ -148,6 +148,13 @@ type ProvisioningResponse struct {
 	// settings, revisions). Absent when no agent/team profile resolves;
 	// the runtime then keeps its env-based configuration.
 	Profile *ResolvedProfile `json:"profile,omitempty"`
+	// Handoff is the note the agent saved before its last restart. Absent
+	// when there is none.
+	Handoff *ProvisioningHandoff `json:"handoff,omitempty"`
+	// ShutdownHandoffPrompt is the prompt to give the agent before a planned
+	// restart. Absent when the bp_shutdown_handoff base prompt is missing or
+	// disabled.
+	ShutdownHandoffPrompt string `json:"shutdown_handoff_prompt,omitempty"`
 }
 
 // AgentIdentity is the subset of agent fields returned in a provisioning

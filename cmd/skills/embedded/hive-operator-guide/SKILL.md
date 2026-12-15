@@ -99,6 +99,17 @@ hive base-prompts create opus-workers --model 'claude-opus-*' --priority 50 --co
 hive base-prompts update bp_team_lead_neon --disable
 ```
 
+`shutdown-handoff` (`bp_shutdown_handoff`) is the exception: it never appears in
+`base_prompts`. Runtimes receive it as `shutdown_handoff_prompt` and give it to
+the agent right before a planned restart. Edits apply without a release, and
+disabling it removes the field:
+
+```bash
+hive base-prompts update bp_shutdown_handoff --content-file ./shutdown.md
+hive handoff get --agent agent-eng-worker
+hive handoff clear --agent agent-eng-worker
+```
+
 ## 3. Workflow Agent Pool Leases
 
 Orchestrators claim free agents atomically with TTL leases:

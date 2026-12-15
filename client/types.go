@@ -163,6 +163,19 @@ type ProvisioningRoleGroup struct {
 	Chain    []ProvisioningChainEntry `json:"chain"`
 }
 
+// Handoff is the single-slot note an agent leaves for its next session.
+type Handoff struct {
+	AgentID   string    `json:"agent_id"`
+	Content   string    `json:"content"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// ProvisioningHandoff is the pending handoff in a provisioning response.
+type ProvisioningHandoff struct {
+	Content   string    `json:"content"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 // ProvisioningResponse is returned by GET /v1/agents/me/provisioning and
 // GET /v1/agents/{id}/provisioning.
 type ProvisioningResponse struct {
@@ -174,6 +187,13 @@ type ProvisioningResponse struct {
 	// Profile is the resolved worker profile; nil when none resolves (the
 	// runtime keeps its env-based configuration).
 	Profile *ResolvedProfile `json:"profile,omitempty"`
+	// Handoff is the note the agent saved before its last restart. Absent
+	// when there is none.
+	Handoff *ProvisioningHandoff `json:"handoff,omitempty"`
+	// ShutdownHandoffPrompt is the prompt to give the agent before a planned
+	// restart. Absent when the bp_shutdown_handoff base prompt is missing or
+	// disabled.
+	ShutdownHandoffPrompt string `json:"shutdown_handoff_prompt,omitempty"`
 }
 
 // PolicyGroup is a DB-backed authorization group (referenced as group:<name>).

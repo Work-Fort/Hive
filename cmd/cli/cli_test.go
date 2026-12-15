@@ -22,6 +22,7 @@ func TestCommands_RegistrationAndZeroSecretFlags(t *testing.T) {
 		"profile",
 		"docs",
 		"memory",
+		"handoff",
 		"tasks",
 		"agents",
 		"pool",

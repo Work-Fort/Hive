@@ -91,3 +91,14 @@ func TestSelectBasePrompts_FiltersAndOrders(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectBasePrompts_ExcludesShutdownHandoff(t *testing.T) {
+	all := []*domain.BasePrompt{
+		{ID: domain.ShutdownHandoffPromptID, Name: "renamed", Enabled: true},
+		{ID: "bp_x", Name: "x", Enabled: true},
+	}
+	got := domain.SelectBasePrompts(all, "anthropic", "claude-cli", "claude-opus-5-5")
+	if len(got) != 1 || got[0].ID != "bp_x" {
+		t.Fatalf("selected = %+v", got)
+	}
+}

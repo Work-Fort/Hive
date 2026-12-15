@@ -18,7 +18,7 @@ hive mcp-bridge [--url URL | --host 127.0.0.1 --port 17000] [--client-cert CERT 
 hive skills list|show <name>
 hive get-provisioning [--agent ID] [--json]
 hive health [--json]
-hive teams|roles|docs|memory|tasks|agents|pool <subcommand> [...]
+hive teams|roles|docs|memory|handoff|tasks|agents|pool <subcommand> [...]
 hive admin key create|list|revoke [--db DSN | --url URL ...]
 hive policy check <policy-file> [tests-file]
 hive export <dir> [--db DSN | --url URL ...]
@@ -37,6 +37,7 @@ Config hierarchy: CLI flags > env vars (`HIVE_*`) > workspace walk-up (`.hive/co
 /v1/*                         REST API (JSON, OIDC Bearer JWT, hvk_ scoped API key, or mTLS client certificate)
 /v1/agents/me/provisioning    Composed provisioning bundle (roles, assignment, memory) for authenticated caller
 /v1/agents/{id}/provisioning  Composed provisioning bundle for target agent
+/v1/agents/me/handoff         Single-slot handoff the caller leaves for its next session (also /v1/agents/{id}/handoff)
 /mcp                          MCP server (JSON-RPC 2.0, OIDC Bearer JWT, hvk_ scoped API key, or mTLS client certificate)
 /v1/health                    Health check (unauthenticated)
 /ui/health                    Pylon/Scope UI manifest (200 with -tags ui, 267 headless; unauthenticated)
@@ -107,6 +108,18 @@ documents (
 - `content` is markdown text
 - CHECK constraint: exactly one of `role_id` or `agent_id` must be set
   (`(role_id IS NULL) != (agent_id IS NULL)`)
+
+### Agent Handoffs (migration 014)
+
+```sql
+agent_handoffs (
+  agent_id PRIMARY KEY REFERENCES agents ON DELETE CASCADE,
+  content TEXT NOT NULL, updated_at NOT NULL
+)
+```
+
+One slot per agent for what it was doing when it was last restarted. See
+[Restart Handoff](#restart-handoff-migration-014).
 
 ### Tasks
 
@@ -268,6 +281,22 @@ Enforced in two places:
 - `GET /v1/agents/by-identity/{handle}/card` (`agent:read`) returns the public card with the resolved
   profile, never the account name, `base_url`, `credential_ref` or `extra_body`.
 
+### Restart Handoff (migration 014)
+
+Lets a runtime restart an agent (a rolling update, for example) without losing its active task:
+
+1. Before the restart, the runtime gives the agent `shutdown_handoff_prompt` from its provisioning.
+2. The agent saves its task, decisions and next steps with `hive handoff set --content-file -`.
+   Each save replaces the previous handoff.
+3. After the restart, provisioning carries `handoff: {content, updated_at}`, separate from `memory`.
+4. The runtime clears the handoff once the agent's first turn after the restart succeeds. Hive never
+   clears it on read, so a failed start can try again.
+
+Both provisioning fields are optional. `handoff` is absent when there is none. `shutdown_handoff_prompt` is
+the content of the `bp_shutdown_handoff` base prompt, absent when that row is missing or disabled. Edit it live
+with `PATCH /v1/base-prompts/bp_shutdown_handoff`; its patterns and priority have no effect, and it never
+appears in `base_prompts`.
+
 ## REST API
 
 All endpoints under `/v1`. JSON request/response bodies. Authenticated via OIDC Bearer JWT (`--oidc-issuer`) on the main listener or via TLS 1.3 client certificates (`--mtls-addr`) on the dedicated agent/service mTLS listener. When `--policy-file` is set, the HuJSON policy file is the sole RBAC authority for both REST and MCP; otherwise, DB-backed RBAC is used as fallback for MCP tools.
@@ -285,7 +314,7 @@ All deletes reject when dependencies exist (no cascading):
 - **Delete team** → rejected if team has agents or tasks
 - **Delete role** → rejected if role has child roles or agent assignments
 - **Delete agent** → rejected if agent has tasks assigned; cascades
-  agent_roles and agent_permissions (these are pure metadata)
+  agent_roles, agent_permissions and the agent's handoff
 - **Delete document** → always allowed (orphan cleanup)
 
 ### Teams
@@ -313,6 +342,15 @@ All deletes reject when dependencies exist (no cascading):
 - `DELETE /v1/documents/:id` — delete document
 - `GET /v1/agents/:id/memory` — list agent's memory docs
 - `POST /v1/agents/:id/memory` — add memory doc to agent
+
+### Handoff
+
+`:id` may be `me` for the authenticated caller. Authorization matches agent memory: `memory:read` or
+`memory:write` on the agent's team.
+
+- `PUT /v1/agents/:id/handoff` — save `{"content"}`, replacing any existing handoff (trimmed, not empty, max 32768 bytes)
+- `GET /v1/agents/:id/handoff` — get the handoff without clearing it (404 when there is none)
+- `DELETE /v1/agents/:id/handoff` — clear the handoff (204, also when there is none)
 
 ### Agents
 
@@ -389,7 +427,7 @@ One `mcp-bridge` process = one session. The bridge forwards stdio JSON-RPC to `P
 
 ### Bash-First CLI & Embedded Skills
 
-All REST/provisioning resources are exposed directly as self-documenting Cobra subcommands (`hive get-provisioning`, `hive health`, `hive teams`, `hive roles`, `hive docs`, `hive memory`, `hive tasks`, `hive agents`, `hive pool`) supporting `--json` output, `--content-file -` / `--description-file -` stdin piping, and `.hive/` / `HIVE_*` / mTLS zero-`argv` authentication without opening `$XDG_STATE_HOME/hive/debug.log` on read-only containers. Embedded usage guides (`hive-agent-quickstart`, `hive-operator-guide`) are compiled into the binary via `//go:embed` and inspected with `hive skills list` / `hive skills show <name>`.
+All REST/provisioning resources are exposed directly as self-documenting Cobra subcommands (`hive get-provisioning`, `hive health`, `hive teams`, `hive roles`, `hive docs`, `hive memory`, `hive handoff`, `hive tasks`, `hive agents`, `hive pool`) supporting `--json` output, `--content-file -` / `--description-file -` stdin piping, and `.hive/` / `HIVE_*` / mTLS zero-`argv` authentication without opening `$XDG_STATE_HOME/hive/debug.log` on read-only containers. Embedded usage guides (`hive-agent-quickstart`, `hive-operator-guide`) are compiled into the binary via `//go:embed` and inspected with `hive skills list` / `hive skills show <name>`.
 
 ### Scope Micro-UI & `/ui/health` (`-tags ui`)
 
