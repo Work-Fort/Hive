@@ -53,7 +53,7 @@ func newStubNexus(t *testing.T) *stubNexus {
 		reply(w, map[string]any{"images": []map[string]any{{"ref": stubOldImage}, {"ref": stubNewImage}}})
 	})
 	handle("GET /v1/vms/vm1", func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, map[string]any{"id": "vm1", "node_id": "n1", "name": "dev", "state": s.state, "image": s.image, "env": map[string]string{}})
+		reply(w, map[string]any{"id": "vm1", "node_id": "n1", "name": "other-name", "state": s.state, "image": s.image, "env": map[string]string{"ADJUTANT_AGENT_NAME": "dev"}})
 	})
 	handle("POST /v1/vms/vm1/exec", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {

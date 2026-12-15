@@ -73,6 +73,9 @@ func runtimeEnv() (map[string]map[string]string, error) {
 			if k == "" || strings.ContainsAny(k, "=\x00") {
 				return nil, fmt.Errorf("runtime-env: invalid variable name %q for runtime %q", k, runtime)
 			}
+			if strings.EqualFold(k, replace.AgentNameEnv) {
+				return nil, fmt.Errorf("runtime-env: %s must not be set (runtime %q): it identifies the agent of each VM", replace.AgentNameEnv, runtime)
+			}
 		}
 	}
 	return env, nil

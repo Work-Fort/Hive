@@ -378,7 +378,7 @@ all agents, which a unique index enforces, and stores every step in `agent_repla
 
 | State | What Hive does |
 |---|---|
-| `pending` | Waits for its turn and the agent's lock. Then checks, while the agent still works: the VM exists, has the agent's name, runs, reports its profile, and its node has the target image |
+| `pending` | Waits for its turn and the agent's lock. Then checks, while the agent still works: the VM exists, its saved `ADJUTANT_AGENT_NAME` is the agent's ID, it runs, reports its profile, and its node has the target image |
 | `draining` | `adjutant drain`, then reads the status once a minute. After 35 minutes it cancels the drain and fails |
 | `stopping` | Checks again that the agent is drained (it resumes by itself after 15 minutes), then stops the VM with 10 s grace and waits until it is `stopped` |
 | `updating` | `PUT /image` and `PATCH /env`, only for what differs |
@@ -392,9 +392,13 @@ stopped. A failure before the stop leaves the agent running as it was.
 
 - **Guardrails**: the Nexus client (`internal/infra/nexus`) can run only `adjutant drain`,
   `adjutant drain --status --json` and `adjutant drain --cancel`, and checks their `exit_code`. It has no calls for
-  drives or for creating and deleting VMs. Hive targets only the registered `nexus_vm_id` and never looks a VM up
-  by name: an unknown ID or another name fails until an operator corrects the mapping. Changing the mapping
-  needs `agent:manage` across all teams.
+  drives or for creating and deleting VMs. Hive targets only the registered `nexus_vm_id` and never searches for
+  a VM: an unknown ID fails until an operator corrects the mapping. Changing the mapping needs `agent:manage`
+  across all teams.
+- **VM identity**: the VM's saved environment variable `ADJUTANT_AGENT_NAME` must equal the agent's Hive ID
+  exactly; the VM's name does not matter. Another value means that the VM belongs to another agent. A missing or
+  empty one is refused as "missing or not readable", because Nexus (from `v0.36.0`) omits `env` unless Hive has
+  `vm:launch` or `vm:exec` on the VM. Hive checks this before the drain and before it compares any other variable.
 - **Stops are async**: Hive sends `{"async": true, "grace_sec": 10}`, gets a 202 and reads the VM until it is no longer
   `draining` but `stopped`; only then it changes or starts it. Nexus kills the VM after the grace period. A VM stopped
   this way stays stopped until it is started explicitly, whatever its restart policy. After a plain stop, a VM with
@@ -428,7 +432,7 @@ stopped. A failure before the stop leaves the agent running as it was.
 | `--nexus-client-cert`, `--nexus-client-key`, `--nexus-ca-cert` | mTLS identity (`service-hive`) and CA |
 | `--nexus-token-file` | Bearer token file, as an alternative to mTLS |
 | `--runtime-images` | Runtime to variant to image, as a JSON object or a map in the config file |
-| `--runtime-env` | JSON object of runtime to the VM environment variables it needs |
+| `--runtime-env` | JSON object of runtime to the VM environment variables it needs. Hive does not start if it contains `ADJUTANT_AGENT_NAME` |
 
 ## REST API
 
