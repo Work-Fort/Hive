@@ -74,6 +74,9 @@ func SynthesizeParityCases(pols ...*Policy) []ParityCase {
 				case strings.HasPrefix(pr, "group:"):
 					groups[strings.TrimPrefix(pr, "group:")] = struct{}{}
 				default:
+					if prefix, ok := principalPrefix(pr); ok {
+						pr = prefix + parityNobody
+					}
 					principals[pr] = struct{}{}
 				}
 			}

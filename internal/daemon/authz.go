@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -33,6 +34,7 @@ type AuthzService struct {
 	store           domain.Store
 	policy          policy.Provider
 	bootstrapAdmins map[string]struct{}
+	localWorkers    *domain.LocalMode
 }
 
 // AuthzOptions configures NewAuthzServiceWithOptions.
@@ -41,6 +43,9 @@ type AuthzOptions struct {
 	Provider policy.Provider
 	// BootstrapAdmins are immutable super-admin principals (--bootstrap-admin).
 	BootstrapAdmins []string
+	// LocalWorkers enables API keys for local workers that are not registered
+	// as agents yet. Set in local mode only.
+	LocalWorkers *domain.LocalMode
 }
 
 // NewAuthzService creates an AuthzService in legacy mode (no policy provider).
@@ -60,7 +65,20 @@ func NewAuthzServiceWithOptions(store domain.Store, opts AuthzOptions) *AuthzSer
 		store:           store,
 		policy:          normalizeProvider(opts.Provider),
 		bootstrapAdmins: BootstrapAdminSet(opts.BootstrapAdmins),
+		localWorkers:    opts.LocalWorkers,
 	}
+}
+
+var localWorkerSuffixRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+
+// isLocalWorker reports whether principal names a local worker, which is
+// registered as an agent together with its first API key.
+func (a *AuthzService) isLocalWorker(principal string) bool {
+	if a.localWorkers == nil || a.localWorkers.WorkerPrefix == "" {
+		return false
+	}
+	suffix, ok := strings.CutPrefix(principal, a.localWorkers.WorkerPrefix)
+	return ok && localWorkerSuffixRe.MatchString(suffix)
 }
 
 // BootstrapAdminSet normalizes a list of bootstrap admin principals.

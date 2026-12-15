@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -37,9 +38,20 @@ func GenerateAPIKey() (plaintext, prefix, hash string, err error) {
 		return "", "", "", fmt.Errorf("read random bytes: %w", err)
 	}
 	plaintext = APIKeyPrefix + hex.EncodeToString(raw)
-	prefix = plaintext[:12]
-	hash = HashAPIKey(plaintext)
-	return plaintext, prefix, hash, nil
+	prefix, hash, err = ParseAPIKey(plaintext)
+	return plaintext, prefix, hash, err
+}
+
+// ParseAPIKey checks the format of a plaintext key and returns its display
+// prefix and SHA-256 hex digest. Errors never contain the key.
+func ParseAPIKey(plaintext string) (prefix, hash string, err error) {
+	if !IsAPIKey(plaintext) || len(plaintext) != apiKeyTotalLen {
+		return "", "", errors.New("malformed api key")
+	}
+	if _, err := hex.DecodeString(plaintext[len(APIKeyPrefix):]); err != nil {
+		return "", "", errors.New("malformed api key encoding")
+	}
+	return plaintext[:12], HashAPIKey(plaintext), nil
 }
 
 // HashAPIKey returns the lowercase hex SHA-256 digest of plaintext.
@@ -83,14 +95,10 @@ func (v *APIKeyValidator) Validate(ctx context.Context, token string) (Identity,
 	if v == nil || v.store == nil {
 		return Identity{}, fmt.Errorf("%w: api key validator unavailable", ErrInvalidToken)
 	}
-	if !IsAPIKey(token) || len(token) != apiKeyTotalLen {
-		return Identity{}, fmt.Errorf("%w: malformed api key", ErrInvalidToken)
+	_, hash, err := ParseAPIKey(token)
+	if err != nil {
+		return Identity{}, fmt.Errorf("%w: %w", ErrInvalidToken, err)
 	}
-	if _, err := hex.DecodeString(token[len(APIKeyPrefix):]); err != nil {
-		return Identity{}, fmt.Errorf("%w: malformed api key encoding", ErrInvalidToken)
-	}
-
-	hash := HashAPIKey(token)
 	key, err := v.store.LookupAPIKeyByHash(ctx, hash)
 	if err != nil {
 		return Identity{}, fmt.Errorf("%w: unknown api key", ErrInvalidToken)

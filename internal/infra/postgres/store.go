@@ -32,12 +32,28 @@ func Open(dsn string) (*Store, error) {
 		return nil, fmt.Errorf("set goose dialect: %w", err)
 	}
 
-	if err := goose.Up(db, "migrations"); err != nil {
+	if err := migrate(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("run migrations: %w", err)
 	}
 
 	return &Store{db: db}, nil
+}
+
+// migrationLockID is an arbitrary advisory lock key.
+const migrationLockID = 0x68697665 // "hive"
+
+// migrate lets daemons that start together run the migrations one at a time.
+func migrate(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // ends the transaction, which only holds the lock
+	if _, err := tx.Exec("SELECT pg_advisory_xact_lock($1)", migrationLockID); err != nil {
+		return fmt.Errorf("lock: %w", err)
+	}
+	return goose.Up(db, "migrations")
 }
 
 // Ping verifies that the PostgreSQL connection is alive.

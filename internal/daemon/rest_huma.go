@@ -1259,7 +1259,12 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			ExpiresAt: expiresAt,
 			CreatedAt: now,
 		}
-		if err := store.CreateAPIKey(ctx, key); err != nil {
+		if authz.isLocalWorker(principal) {
+			err = store.CreateAPIKeyWithAgent(ctx, key, &domain.Agent{ID: principal, Name: principal, TeamID: authz.localWorkers.WorkerTeamID})
+		} else {
+			err = store.CreateAPIKey(ctx, key)
+		}
+		if err != nil {
 			return nil, mapDomainErr(err)
 		}
 		return &CreateAPIKeyOutput{

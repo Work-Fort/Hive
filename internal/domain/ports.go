@@ -136,6 +136,9 @@ type PermissionStore interface {
 // APIKeyStore persists scoped API key metadata and SHA-256 hashes.
 type APIKeyStore interface {
 	CreateAPIKey(ctx context.Context, k *APIKey) error
+	// CreateAPIKeyWithAgent stores k and, unless an agent with ID a.ID
+	// exists, a, in one transaction.
+	CreateAPIKeyWithAgent(ctx context.Context, k *APIKey, a *Agent) error
 	GetAPIKey(ctx context.Context, id string) (*APIKey, error)
 	LookupAPIKeyByHash(ctx context.Context, keyHash string) (*APIKey, error)
 	ListAPIKeys(ctx context.Context, principal string) ([]*APIKey, error)
@@ -263,6 +266,18 @@ type SwitchStore interface {
 	ListSwitchingAgents(ctx context.Context) ([]string, error)
 }
 
+// LocalModeStore persists what a local-mode seed creates.
+type LocalModeStore interface {
+	// PolicyInitialized reports whether the database has, or ever had, a
+	// policy. Emptying the policy does not reset it.
+	PolicyInitialized(ctx context.Context) (bool, error)
+	// ImportLocalSeed stores everything in s in one transaction, or returns
+	// ErrAlreadyInitialized when PolicyInitialized holds.
+	ImportLocalSeed(ctx context.Context, s *LocalSeed) error
+	// GetLocalMode returns ErrNotFound when no seed was imported.
+	GetLocalMode(ctx context.Context) (*LocalMode, error)
+}
+
 // Store combines all storage interfaces.
 type Store interface {
 	TeamStore
@@ -278,6 +293,7 @@ type Store interface {
 	ProfileStore
 	ReplacementStore
 	SwitchStore
+	LocalModeStore
 	// Ping verifies that the underlying storage is reachable.
 	Ping(ctx context.Context) error
 	io.Closer

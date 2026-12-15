@@ -22,6 +22,12 @@ import (
 // Returns the issuer base URL, a stop function, and signJWT for minting RS256
 // tokens with sub, preferred_username, name, and groups claims.
 func startOIDCStub() (issuerURL string, stop func(), signJWT func(sub, preferredUsername, name string, groups []string) string) {
+	return startOIDCStubFor("", "hive")
+}
+
+// startOIDCStubFor is startOIDCStub with tokens that name iss (when set) and
+// aud instead of the stub itself.
+func startOIDCStubFor(iss, aud string) (stubURL string, stop func(), signJWT func(sub, preferredUsername, name string, groups []string) string) {
 	rawKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		panic(fmt.Sprintf("oidc_stub: generate RSA key: %v", err))
@@ -72,12 +78,15 @@ func startOIDCStub() (issuerURL string, stop func(), signJWT func(sub, preferred
 		srv.Close()
 	}
 
+	if iss == "" {
+		iss = issuer
+	}
 	signFn := func(sub, preferredUsername, name string, groups []string) string {
 		now := time.Now()
 		b := jwt.NewBuilder().
 			Subject(sub).
-			Issuer(issuer).
-			Audience([]string{"hive"}).
+			Issuer(iss).
+			Audience([]string{aud}).
 			IssuedAt(now).
 			Expiration(now.Add(1*time.Hour)).
 			Claim("preferred_username", preferredUsername).

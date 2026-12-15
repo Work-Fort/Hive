@@ -635,6 +635,8 @@ on self-service provisioning and task management.
 
 Human operators and OIDC clients present `Authorization: Bearer <jwt>` validated via `coreos/go-oidc/v3` against `--oidc-issuer`, with disk-cached discovery and JWKS (`--jwks-cache-file`) so Hive stays operational during IdP outages. Claims prefer `preferred_username`, then `sub`, and read coarse groups from `--oidc-groups-claim` (default `"groups"`).
 
+With `--oidc-jwks-url`, Hive fetches the keys from that URL and never contacts the issuer. `--local-mode` sets up a new database from Pylon's seed file. See [local-mode.md](local-mode.md).
+
 ### Dedicated mTLS Listener (Agents & Services)
 
 Agents and service callers connect to `--mtls-addr` presenting client certificates signed by `--mtls-client-ca`. When `--mtls-san-suffix` is set, Hive extracts the single-label DNS SAN under that suffix as the canonical agent ID (falling back to `Subject.CommonName` when unset). Server cert/key and client CA bundle reload dynamically on disk changes.

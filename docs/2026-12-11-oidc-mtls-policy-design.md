@@ -9,7 +9,7 @@ All deployment-specific values (OIDC issuer, CA bundles, SAN suffix, policy file
 ## 1. Authentication
 
 ### People — OIDC Bearer JWT (Main Listener)
-- Configured via `--oidc-issuer`, `--oidc-client-id`, `--oidc-audiences`, `--oidc-groups-claim` (default `"groups"`), `--oidc-ca-cert`, and `--jwks-cache-file`.
+- Configured via `--oidc-issuer`, `--oidc-client-id`, `--oidc-audiences`, `--oidc-groups-claim` (default `"groups"`), `--oidc-ca-cert`, and `--jwks-cache-file`. `--oidc-jwks-url` replaces discovery (see [local-mode.md](local-mode.md)).
 - Uses `coreos/go-oidc/v3` + `go-jose/v4` with disk-cached discovery metadata and JWKS (`0600`), allowing Hive to validate tokens even when the IdP is temporarily unreachable.
 - Outbound discovery/JWKS TLS requests enforce TLS 1.3 (`X25519MLKEM768` enabled via Go 1.26 defaults) and dynamically reload multi-root PEM bundles from `--oidc-ca-cert` when the file changes on disk.
 - Canonical identity resolves `preferred_username` first, then `sub` (falling back to `username`/`email` only if both are empty).
@@ -42,7 +42,7 @@ All deployment-specific values (OIDC issuer, CA bundles, SAN suffix, policy file
 - **HuJSON Policy File (`--policy-file`):**
   - Unknown top-level keys (e.g. `"channels"`, `"acls"` for sibling services in a shared `permissions.hujson`) are ignored, while `"groups"` and `"hive"` are validated strictly.
   - `"groups"` maps coarse group names to member lists (used for mTLS and `hvk_` principals whose credentials carry only their principal name, and for pre-LLDAP deployments); merged with OIDC token `groups`.
-  - `"hive"` holds ordered rules (`team`: `"*"`, `"self"`, or glob; `principals`: `"*"`, `"group:<name>"`, or literal principal; `capabilities`: `["*"]` or known capability names):
+  - `"hive"` holds ordered rules (`team`: `"*"`, `"self"`, or glob; `principals`: `"*"`, `"group:<name>"`, a name prefix such as `"local-worker-*"`, or literal principal; `capabilities`: `["*"]` or known capability names):
     ```hujson
     {
       "groups": {

@@ -7,6 +7,7 @@ package policy
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -104,8 +105,8 @@ func Parse(data []byte) (*Policy, error) {
 				return nil, fmt.Errorf("groups: empty group name")
 			}
 			for i, m := range members {
-				if strings.TrimSpace(m) == "" {
-					return nil, fmt.Errorf("groups[%q][%d]: empty member", gName, i)
+				if err := ValidateGroupMember(m); err != nil {
+					return nil, fmt.Errorf("groups[%q][%d]: %w", gName, i, err)
 				}
 			}
 		}
@@ -148,6 +149,9 @@ func ValidateRule(rule Rule) error {
 		if strings.HasPrefix(pr, "group:") && strings.TrimSpace(strings.TrimPrefix(pr, "group:")) == "" {
 			return fmt.Errorf(".principals[%d]: group name must not be empty", j)
 		}
+		if _, isPrefix := principalPrefix(pr); pr != "*" && !isPrefix && strings.Contains(pr, "*") {
+			return fmt.Errorf(".principals[%d]: %q: '*' is only allowed alone or at the end of a name", j, pr)
+		}
 	}
 	if len(rule.Capabilities) == 0 {
 		return fmt.Errorf(": capabilities must not be empty")
@@ -161,6 +165,28 @@ func ValidateRule(rule Rule) error {
 		}
 	}
 	return nil
+}
+
+// ValidateGroupMember validates a group member. Members are exact names: the
+// '*' forms only work as rule principals.
+func ValidateGroupMember(member string) error {
+	if strings.TrimSpace(member) == "" {
+		return errors.New("empty member")
+	}
+	if strings.Contains(member, "*") {
+		return fmt.Errorf("member %q must not contain '*'", member)
+	}
+	return nil
+}
+
+// principalPrefix returns the prefix of a rule principal such as
+// "local-worker-*", which covers every name that starts with "local-worker-".
+func principalPrefix(principal string) (string, bool) {
+	prefix, ok := strings.CutSuffix(principal, "*")
+	if !ok || prefix == "" || strings.Contains(prefix, "*") || strings.HasPrefix(prefix, "group:") {
+		return "", false
+	}
+	return prefix, true
 }
 
 func isNullJSON(raw json.RawMessage) bool {
@@ -292,6 +318,12 @@ func matchesPrincipal(principals []string, subject, username string, groupSet ma
 		}
 		if strings.HasPrefix(entry, "group:") {
 			if _, ok := groupSet[strings.TrimPrefix(entry, "group:")]; ok {
+				return true
+			}
+			continue
+		}
+		if prefix, ok := principalPrefix(entry); ok {
+			if strings.HasPrefix(subject, prefix) || strings.HasPrefix(username, prefix) {
 				return true
 			}
 			continue

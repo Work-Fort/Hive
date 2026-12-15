@@ -2,6 +2,7 @@
 package policy
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/Work-Fort/Hive/internal/domain"
@@ -108,6 +109,39 @@ func (g *Guard) IsProtectedPrincipal(principal string) bool {
 	return g.holdsAny(principal, "policy:admin")
 }
 
+// prefixCoversProtected reports whether any protected principal starts with
+// prefix. Names that the policy does not list count too when a rule grants
+// policy:admin to "*" or to an overlapping prefix.
+func (g *Guard) prefixCoversProtected(prefix string) bool {
+	covers := func(name string) bool {
+		return strings.HasPrefix(name, prefix) && g.IsProtectedPrincipal(name)
+	}
+	for name := range g.bootstrapAdmins {
+		if covers(name) {
+			return true
+		}
+	}
+	for _, members := range g.pol.Groups {
+		if slices.ContainsFunc(members, covers) {
+			return true
+		}
+	}
+	for _, r := range g.pol.Hive {
+		if !matchCapability(r.Capabilities, "policy:admin") {
+			continue
+		}
+		for _, p := range r.Principals {
+			if p == "*" || covers(p) {
+				return true
+			}
+			if other, ok := principalPrefix(p); ok && (strings.HasPrefix(other, prefix) || strings.HasPrefix(prefix, other)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // IsPrivilegedPrincipal reports whether principal is protected or holds any
 // privileged capability (policy:manage, policy:admin, or "*").
 func (g *Guard) IsPrivilegedPrincipal(principal string) bool {
@@ -134,6 +168,12 @@ func (g *Guard) RuleRequiresAdmin(principals, caps []string) (bool, string) {
 		if strings.HasPrefix(p, "group:") {
 			if name := strings.TrimPrefix(p, "group:"); g.IsProtectedGroup(name) {
 				return true, "rule references protected group " + name
+			}
+			continue
+		}
+		if prefix, ok := principalPrefix(p); ok {
+			if g.prefixCoversProtected(prefix) {
+				return true, "rule references protected principals matching " + p
 			}
 			continue
 		}
