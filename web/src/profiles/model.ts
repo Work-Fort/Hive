@@ -1,0 +1,504 @@
+// Pure profile logic shared by the runtime configuration views. The server
+// stays authoritative: these helpers only predict and explain what
+// internal/domain/profiles.go resolves.
+import type {
+  Agent,
+  AgentProfile,
+  Credential,
+  DiscoveredModel,
+  ModelPreset,
+  ModelPresetInput,
+  ProfileInput,
+  ProfileSpec,
+  ProviderAccount,
+  ProviderAccountInput,
+  Settings,
+} from '../api';
+
+export interface AccountKind {
+  kind: string;
+  label: string;
+  runtime: string;
+  harness: string;
+  provider: string;
+  credentialRequired: boolean;
+  baseURLRequired: boolean;
+}
+
+export const ACCOUNT_KINDS: AccountKind[] = [
+  { kind: 'claude-acp', label: 'Claude (ACP subscription)', runtime: 'adjutant-acp', harness: 'claude-agent-acp', provider: 'anthropic', credentialRequired: true, baseURLRequired: false },
+  { kind: 'agy-acp', label: 'Antigravity (ACP subscription)', runtime: 'adjutant-acp', harness: 'agy', provider: 'google', credentialRequired: false, baseURLRequired: false },
+  { kind: 'anthropic-api', label: 'Anthropic API', runtime: 'adjutant-openai', harness: 'anthropic-loop', provider: 'anthropic', credentialRequired: true, baseURLRequired: false },
+  { kind: 'google-api', label: 'Google API', runtime: 'adjutant-openai', harness: 'openai-loop', provider: 'google', credentialRequired: true, baseURLRequired: false },
+  { kind: 'openai-compatible', label: 'OpenAI-compatible endpoint', runtime: 'adjutant-openai', harness: 'openai-loop', provider: 'openai-compatible', credentialRequired: false, baseURLRequired: true },
+];
+
+export const knownKind = (kind: string): AccountKind | undefined =>
+  ACCOUNT_KINDS.find((k) => k.kind === kind);
+
+/** ACP accounts drive a vendor CLI, which owns sampling and endpoint settings. */
+export function isACP(account: { kind: string; runtime?: string } | undefined): boolean {
+  if (!account) return false;
+  return account.kind.endsWith('-acp') || account.runtime === 'adjutant-acp';
+}
+
+/** Settings that only the API runtimes understand. */
+export const API_ONLY_SETTINGS = ['temperature', 'top_p', 'compact_threshold', 'echo_reasoning_content', 'extra_body'];
+
+const KNOWN_SETTINGS = ['context_window', ...API_ONLY_SETTINGS];
+
+// --- agents ---
+
+export type AgentCategory = 'lead' | 'project' | 'other';
+
+export const CATEGORY_LABEL: Record<AgentCategory, string> = {
+  lead: 'Lead',
+  project: 'Project default',
+  other: 'Agent',
+};
+
+/** A `<project>-dev` agent's profile is that project's default worker profile. */
+export function categorize(agent: Agent, leadIDs: ReadonlySet<string>): AgentCategory {
+  const names = [agent.ID, agent.Name];
+  if (names.some((n) => n.endsWith('-dev'))) return 'project';
+  if (names.some((n) => n.endsWith('-lead')) || leadIDs.has(agent.ID)) return 'lead';
+  return 'other';
+}
+
+export interface AgentRow {
+  agent: Agent;
+  teamName: string;
+  category: AgentCategory;
+  editable: boolean;
+  profile?: AgentProfile;
+  /** Why the profile could not be read. */
+  error?: string;
+}
+
+const CATEGORY_ORDER: AgentCategory[] = ['lead', 'project', 'other'];
+
+export function sortRows(rows: AgentRow[]): AgentRow[] {
+  return [...rows].sort(
+    (a, b) =>
+      CATEGORY_ORDER.indexOf(a.category) - CATEGORY_ORDER.indexOf(b.category) ||
+      a.agent.Name.localeCompare(b.agent.Name),
+  );
+}
+
+export type ProfileState = 'own' | 'partial' | 'inherited' | 'unresolved' | 'none';
+
+/** Where the effective account and model of an agent come from. */
+export function profileState(p: AgentProfile | undefined): ProfileState {
+  if (!p || (!p.profile && !p.team_default)) return 'none';
+  if (!p.effective) return 'unresolved';
+  if (!p.profile) return 'inherited';
+  return p.profile.account && p.profile.model ? 'own' : 'partial';
+}
+
+export type FieldSource = 'agent' | 'team' | 'none';
+
+export function fieldSource(
+  p: AgentProfile | undefined,
+  field: 'account' | 'model' | 'preset',
+): FieldSource {
+  if (p?.profile?.[field]) return 'agent';
+  if (p?.team_default?.[field]) return 'team';
+  return 'none';
+}
+
+/** Runs task over items with at most limit in flight, keeping order. */
+export async function mapLimit<T, R>(
+  items: T[],
+  limit: number,
+  task: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await task(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+// --- presets and models ---
+
+const GLOB_CHARS = /[*?[\]\\]/;
+
+function globToRegExp(glob: string): RegExp | null {
+  let re = '';
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '*') re += '[^]*';
+    else if (c === '?') re += '[^]';
+    else if (c === '[') {
+      const end = glob.indexOf(']', i + 2);
+      if (end < 0) return null;
+      re += `[${glob.slice(i + 1, end)}]`;
+      i = end;
+    } else {
+      const literal = c === '\\' ? glob[++i] : c;
+      if (literal === undefined) return null;
+      re += literal.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+    }
+  }
+  try {
+    return new RegExp(`^${re}$`);
+  } catch {
+    return null;
+  }
+}
+
+const alternatives = (pattern: string): string[] =>
+  pattern.split('|').map((s) => s.trim()).filter(Boolean);
+
+/** Case-insensitive `|`-separated globs; an empty pattern matches anything. */
+export function matchPattern(pattern: string, value: string): boolean {
+  if (pattern.trim() === '') return true;
+  const v = value.trim().toLowerCase();
+  return alternatives(pattern).some((g) => globToRegExp(g.toLowerCase())?.test(v) ?? false);
+}
+
+/** The preset that auto-matches: lowest priority, then name. */
+export function matchPreset(
+  presets: ModelPreset[],
+  provider: string,
+  model: string,
+): ModelPreset | undefined {
+  return presets
+    .filter((p) => matchPattern(p.provider_pattern, provider) && matchPattern(p.model_pattern, model))
+    .sort((a, b) => a.priority - b.priority || (a.name < b.name ? -1 : 1))[0];
+}
+
+export interface ModelChoices {
+  curated: string[];
+  discovered: DiscoveredModel[];
+  inUse: string[];
+}
+
+/**
+ * Models offered for an account. Curated presets match by glob, so only
+ * patterns that name an exact model ID contribute a choice.
+ */
+export function modelChoices(
+  account: ProviderAccount | undefined,
+  presets: ModelPreset[],
+  discovered: DiscoveredModel[],
+  inUse: string[],
+): ModelChoices {
+  if (!account) return { curated: [], discovered: [], inUse: [] };
+  const seen = new Set(discovered.map((m) => m.id));
+  const curated: string[] = [];
+  const add = (list: string[], id: string) => {
+    if (!seen.has(id)) {
+      seen.add(id);
+      list.push(id);
+    }
+  };
+  for (const p of presets) {
+    if (!matchPattern(p.provider_pattern, account.provider)) continue;
+    alternatives(p.model_pattern).filter((g) => !GLOB_CHARS.test(g)).forEach((g) => add(curated, g));
+  }
+  const used: string[] = [];
+  inUse.forEach((id) => add(used, id));
+  return { curated, discovered, inUse: used };
+}
+
+export const hasModel = (c: ModelChoices, id: string): boolean =>
+  c.curated.includes(id) || c.inUse.includes(id) || c.discovered.some((m) => m.id === id);
+
+// --- settings form ---
+
+export interface NumberKnob {
+  value: number | null;
+  /** Saved as null: ignore the inherited value and use the provider default. */
+  clear: boolean;
+}
+
+export type Toggle = 'inherit' | 'on' | 'off' | 'clear';
+
+export interface SettingsForm {
+  contextWindow: NumberKnob;
+  temperature: NumberKnob;
+  topP: NumberKnob;
+  compactThreshold: NumberKnob;
+  echo: Toggle;
+  extraBody: string;
+  extraBodyClear: boolean;
+  /** Settings this form has no control for, saved back untouched. */
+  other: Settings;
+}
+
+const knob = (v: unknown): NumberKnob => ({
+  value: typeof v === 'number' ? v : null,
+  clear: v === null,
+});
+
+export function settingsToForm(s: Settings | undefined): SettingsForm {
+  const src = s ?? {};
+  const echo = src.echo_reasoning_content;
+  const extra = src.extra_body;
+  return {
+    contextWindow: knob(src.context_window),
+    temperature: knob(src.temperature),
+    topP: knob(src.top_p),
+    compactThreshold: knob(src.compact_threshold),
+    echo: echo === null ? 'clear' : echo === true ? 'on' : echo === false ? 'off' : 'inherit',
+    extraBody: extra ? JSON.stringify(extra, null, 2) : '',
+    extraBodyClear: extra === null,
+    other: Object.fromEntries(Object.entries(src).filter(([k]) => !KNOWN_SETTINGS.includes(k))),
+  };
+}
+
+export type Errors = Partial<Record<string, string>>;
+
+const validWindow = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0;
+const validThreshold = (n: unknown): n is number => typeof n === 'number' && n > 0 && n <= 1;
+
+/** What the runtime uses unless its ADJUTANT_COMPACT_THRESHOLD says otherwise. */
+export const DEFAULT_COMPACT_THRESHOLD = 0.75;
+
+/**
+ * The compaction trigger in words, such as "0.75 × 200,000 = 150,000 tokens".
+ * Undefined while the context window is unknown or either value is invalid.
+ */
+export function compactionTrigger(f: SettingsForm, inherited: Settings = {}): string | undefined {
+  const value = (k: NumberKnob, key: string) => (k.clear ? undefined : (k.value ?? inherited[key]));
+  const window = value(f.contextWindow, 'context_window');
+  const threshold = value(f.compactThreshold, 'compact_threshold') ?? DEFAULT_COMPACT_THRESHOLD;
+  if (!validWindow(window) || !validThreshold(threshold)) return undefined;
+  return `${formatSetting(threshold)} × ${formatSetting(window)} = ${formatSetting(Math.round(threshold * window))} tokens`;
+}
+
+/** Serializes the form; API-only settings are dropped for ACP accounts. */
+export function formToSettings(f: SettingsForm, acp: boolean): { settings: Settings; errors: Errors } {
+  const settings: Settings = { ...f.other };
+  const errors: Errors = {};
+  const put = (key: string, k: NumberKnob, ok: (n: number) => boolean, message: string) => {
+    if (k.clear) settings[key] = null;
+    else if (k.value !== null) {
+      settings[key] = k.value;
+      if (!ok(k.value)) errors[key] = message;
+    }
+  };
+  put('context_window', f.contextWindow, validWindow, 'Enter a positive whole number.');
+  if (acp) return { settings, errors };
+
+  put('temperature', f.temperature, (n) => n >= 0 && n <= 2, 'Enter a number from 0 to 2.');
+  put('top_p', f.topP, (n) => n >= 0 && n <= 1, 'Enter a number from 0 to 1.');
+  put('compact_threshold', f.compactThreshold, validThreshold, 'Enter a number above 0, up to 1.');
+  if (f.echo === 'clear') settings.echo_reasoning_content = null;
+  else if (f.echo !== 'inherit') settings.echo_reasoning_content = f.echo === 'on';
+
+  if (f.extraBodyClear) settings.extra_body = null;
+  else if (f.extraBody.trim() !== '') {
+    const { value, error } = parseExtraBody(f.extraBody);
+    if (error) errors.extra_body = error;
+    else settings.extra_body = value;
+  }
+  return { settings, errors };
+}
+
+const RESERVED_EXTRA_BODY = ['model', 'messages', 'tools'];
+
+export function parseExtraBody(text: string): { value?: Settings; error?: string } {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return { error: 'Enter valid JSON.' };
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return { error: 'Enter a JSON object, such as {"top_k": 40}.' };
+  }
+  const reserved = RESERVED_EXTRA_BODY.filter((k) => k in value);
+  if (reserved.length > 0) return { error: `Hive sets ${reserved.join(', ')}; remove it here.` };
+  return { value: value as Settings };
+}
+
+/** Merges layers like the server: later wins, null clears, extra_body merges per key. */
+export function mergeSettings(...layers: (Settings | undefined)[]): Settings {
+  const out: Settings = {};
+  let extra: Settings = {};
+  for (const layer of layers) {
+    for (const [k, v] of Object.entries(layer ?? {})) {
+      if (k === 'extra_body') {
+        if (v === null) extra = {};
+        else if (typeof v === 'object' && !Array.isArray(v)) {
+          for (const [ek, ev] of Object.entries(v as Settings)) {
+            if (ev === null) delete extra[ek];
+            else extra[ek] = ev;
+          }
+        }
+      } else if (v === null) delete out[k];
+      else out[k] = v;
+    }
+  }
+  if (Object.keys(extra).length > 0) out.extra_body = extra;
+  return out;
+}
+
+// --- profile form ---
+
+/** Sentinels for the model picker. Spaces keep them out of the model ID space. */
+export const CUSTOM_MODEL = ' custom';
+export const NO_MODEL = ' none';
+
+export interface ProfileForm {
+  /** Empty inherits the team default. */
+  account: string;
+  /** A model ID, empty to inherit, CUSTOM_MODEL or NO_MODEL. */
+  model: string;
+  customModel: string;
+  preset: string;
+  settings: SettingsForm;
+}
+
+export function specToForm(spec: ProfileSpec | undefined, team: ProfileSpec | undefined): ProfileForm {
+  return {
+    account: spec?.account ?? '',
+    model: spec?.model || (team?.model ? '' : NO_MODEL),
+    customModel: '',
+    preset: spec?.preset ?? '',
+    settings: settingsToForm(spec?.settings),
+  };
+}
+
+export function validateModelID(id: string): string | undefined {
+  if (id === '') return 'Enter a model ID.';
+  if (new TextEncoder().encode(id).length > 256) return 'Use at most 256 characters.';
+  if (/[\s\p{Cc}]/u.test(id)) return 'Model IDs cannot contain spaces.';
+  return undefined;
+}
+
+export function formToInput(
+  form: ProfileForm,
+  opts: { team?: ProfileSpec; account?: ProviderAccount; applyImmediately: boolean },
+): { input: ProfileInput; errors: Errors } {
+  const { settings, errors } = formToSettings(form.settings, isACP(opts.account));
+  if (!form.account && !opts.team?.account) errors.account = 'Choose an account.';
+  let model = form.model;
+  if (model === CUSTOM_MODEL) {
+    model = form.customModel.trim();
+    errors.model = validateModelID(model);
+  } else if (model === NO_MODEL || (model === '' && !opts.team?.model)) {
+    model = '';
+    errors.model = 'Choose a model.';
+  }
+  if (errors.model === undefined) delete errors.model;
+  return {
+    input: {
+      ...(form.account ? { account: form.account } : {}),
+      ...(form.preset ? { preset: form.preset } : {}),
+      ...(model ? { model } : {}),
+      settings,
+      apply_immediately: opts.applyImmediately,
+    },
+    errors,
+  };
+}
+
+/**
+ * The profile one agent gets from a bulk switch: new account and model, with
+ * the agent's own setting overrides carried over when asked and supported.
+ */
+export function bulkInput(
+  current: ProfileSpec | undefined,
+  target: { account: ProviderAccount; model: string; preset: string; keepSettings: boolean; applyImmediately: boolean },
+): ProfileInput {
+  const settings: Settings = target.keepSettings ? { ...current?.settings } : {};
+  if (isACP(target.account)) API_ONLY_SETTINGS.forEach((k) => delete settings[k]);
+  return {
+    account: target.account.name,
+    model: target.model,
+    ...(target.preset ? { preset: target.preset } : {}),
+    settings,
+    apply_immediately: target.applyImmediately,
+  };
+}
+
+// --- catalog forms ---
+
+const SLUG = /^[a-z0-9][a-z0-9._-]*$/;
+
+export function validateSlug(v: string, max = 64): string | undefined {
+  if (v === '') return 'Required.';
+  if (v.length > max) return `Use at most ${max} characters.`;
+  if (!SLUG.test(v)) return 'Use lowercase letters, digits, dots, dashes and underscores.';
+  return undefined;
+}
+
+export function validateBaseURL(raw: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return 'Enter a URL such as http://host:8000/v1.';
+  }
+  if (!/^https?:\/\//i.test(raw)) return 'Use an http:// or https:// URL.';
+  if (url.username || url.password) return 'Do not put credentials in the URL; use a credential name.';
+  return undefined;
+}
+
+/** Catches the common mistake of pasting a key where its secret's name goes. */
+const looksLikeKey = (v: string): boolean => /^(sk|pk|xai|gsk|sfk|flk)[-_]|^AIza/.test(v);
+
+export function validateAccount(name: string, input: ProviderAccountInput): Errors {
+  const errors: Errors = { name: validateSlug(name), kind: validateSlug(input.kind) };
+  const known = knownKind(input.kind);
+  if (looksLikeKey(input.credential_ref)) {
+    errors.credential_ref = 'This looks like a raw key. Enter the name of the secret that holds it.';
+  } else if (input.credential_ref || known?.credentialRequired) {
+    errors.credential_ref = validateSlug(input.credential_ref, 128);
+  }
+  if (input.base_url) errors.base_url = validateBaseURL(input.base_url);
+  else if (known?.baseURLRequired) errors.base_url = 'Required for this kind.';
+  for (const field of ['runtime', 'harness', 'provider'] as const) {
+    if (input[field] || !known) errors[field] = validateSlug(input[field]);
+  }
+  return compact(errors);
+}
+
+export interface CredentialChoices {
+  /** Credentials of the source this account normally uses. */
+  preferred: Credential[];
+  other: Credential[];
+}
+
+/** ACP accounts sign in with a shared login; API accounts read a secret. */
+export function credentialChoices(credentials: Credential[], acp: boolean): CredentialChoices {
+  const source = acp ? 'auth_share' : 'secret';
+  const seen = new Set<string>();
+  const pick = (match: (c: Credential) => boolean) =>
+    credentials
+      .filter(match)
+      .sort((a, b) => a.ref.localeCompare(b.ref))
+      .filter((c) => !seen.has(c.ref) && seen.add(c.ref));
+  return { preferred: pick((c) => c.source === source), other: pick((c) => c.source !== source) };
+}
+
+export function validatePreset(name: string, input: ModelPresetInput): Errors {
+  const errors: Errors = { name: validateSlug(name) };
+  for (const field of ['provider_pattern', 'model_pattern'] as const) {
+    if (alternatives(input[field]).some((g) => globToRegExp(g) === null)) {
+      errors[field] = 'Invalid pattern.';
+    }
+  }
+  return compact(errors);
+}
+
+const compact = (errors: Errors): Errors =>
+  Object.fromEntries(Object.entries(errors).filter(([, v]) => v !== undefined));
+
+export const isEmpty = (errors: Errors): boolean => Object.keys(errors).length === 0;
+
+/** Short text for a setting value in lists and hints. */
+export function formatSetting(v: unknown): string {
+  if (typeof v === 'boolean') return v ? 'on' : 'off';
+  if (typeof v === 'number') return v.toLocaleString('en-US', { maximumFractionDigits: 6 });
+  if (v === null) return 'provider default';
+  return typeof v === 'string' ? v : JSON.stringify(v);
+}

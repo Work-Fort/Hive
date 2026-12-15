@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import {
   APIError,
   Agent,
@@ -9,8 +9,9 @@ import {
   Task,
   Team,
 } from './api';
+import { ProfilesPanel, ProfilesTab, profilesTabFromRoute } from './profiles/ProfilesPanel';
 
-export type HiveSection = 'teams' | 'roles' | 'agents' | 'tasks';
+export type HiveSection = 'teams' | 'roles' | 'agents' | 'tasks' | 'profiles';
 
 export interface DeepLinkDetail {
   rawRoute?: string;
@@ -29,6 +30,7 @@ export interface HiveAppProps {
 
 export function sectionFromRoute(route?: string): HiveSection {
   const clean = (route ?? '').toLowerCase();
+  if (profilesTabFromRoute(route)) return 'profiles';
   if (clean.includes('/roles') || clean.includes('/docs')) return 'roles';
   if (clean.includes('/agents') || clean.includes('/pool') || clean.includes('/memory')) {
     return 'agents';
@@ -62,9 +64,15 @@ function taskStatusColor(status: string): 'default' | 'notice' | 'success' {
 }
 
 export function App(props: HiveAppProps) {
-  const client = () => new HiveClient(props.apiBase || '');
+  const client = createMemo(() => new HiveClient(props.apiBase || ''));
 
   const [section, setSection] = createSignal<HiveSection>(sectionFromRoute(props.route));
+  const [profilesTab, setProfilesTab] = createSignal<ProfilesTab>(
+    profilesTabFromRoute(props.route) ?? 'profiles',
+  );
+  // The panel reads every agent's profile, so it loads on first visit only.
+  const [profilesOpened, setProfilesOpened] = createSignal(false);
+  const [refreshCount, setRefreshCount] = createSignal(0);
   const [loading, setLoading] = createSignal(false);
   const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
   const [health, setHealth] = createSignal<HealthReport | null>(null);
@@ -81,18 +89,24 @@ export function App(props: HiveAppProps) {
   const [selectedTeamID, setSelectedTeamID] = createSignal<string>('');
   const [tasks, setTasks] = createSignal<Task[]>([]);
 
+  const navigate = (route: string) => {
+    setSection(sectionFromRoute(route));
+    const tab = profilesTabFromRoute(route);
+    if (tab) setProfilesTab(tab);
+  };
+
   createEffect(() => {
-    if (props.route) {
-      setSection(sectionFromRoute(props.route));
-    }
+    if (props.route) navigate(props.route);
+  });
+
+  createEffect(() => {
+    if (section() === 'profiles') setProfilesOpened(true);
   });
 
   const onDeepLink = (ev: Event) => {
     const ce = ev as CustomEvent<DeepLinkDetail>;
     const target = ce.detail?.path ?? ce.detail?.serviceRoute ?? ce.detail?.rawRoute;
-    if (target) {
-      setSection(sectionFromRoute(target));
-    }
+    if (target) navigate(target);
   };
   window.addEventListener('workfort:deep-link', onDeepLink);
   onCleanup(() => window.removeEventListener('workfort:deep-link', onDeepLink));
@@ -210,13 +224,17 @@ export function App(props: HiveAppProps) {
         <void-button
           variant="outline"
           disabled={loading()}
-          onClick={() => void refreshAll()}
+          onClick={() => {
+            setRefreshCount((n) => n + 1);
+            void refreshAll();
+          }}
         >
           {loading() ? 'Refreshing...' : 'Refresh'}
         </void-button>
       </header>
 
-      <Show when={errorMsg()}>
+      {/* The profiles panel loads, and reports errors, on its own. */}
+      <Show when={section() !== 'profiles' && errorMsg()}>
         <void-alert color="warning">
           <void-alert-title>Unable to load full workspace data</void-alert-title>
           <void-alert-description>{errorMsg()}</void-alert-description>
@@ -226,6 +244,8 @@ export function App(props: HiveAppProps) {
       <void-tabs
         value={section()}
         on:void-change={(ev: CustomEvent<{ value: string }>) => {
+          // Controls inside the panels bubble their own void-change.
+          if (ev.target !== ev.currentTarget) return;
           const v = ev.detail?.value as HiveSection | undefined;
           if (v) setSection(v);
         }}
@@ -235,6 +255,7 @@ export function App(props: HiveAppProps) {
           <void-tabs-trigger value="roles">Roles & Docs ({roles().length})</void-tabs-trigger>
           <void-tabs-trigger value="agents">Agents & Pool ({agents().length})</void-tabs-trigger>
           <void-tabs-trigger value="tasks">Tasks ({tasks().length})</void-tabs-trigger>
+          <void-tabs-trigger value="profiles">Accounts & Models</void-tabs-trigger>
         </void-tabs-list>
 
         <void-tabs-content value="teams">
@@ -413,6 +434,17 @@ export function App(props: HiveAppProps) {
               </Show>
             </void-card-body>
           </void-card>
+        </void-tabs-content>
+
+        <void-tabs-content value="profiles">
+          <Show when={profilesOpened()}>
+            <ProfilesPanel
+              client={client()}
+              tab={profilesTab()}
+              onTab={setProfilesTab}
+              refresh={refreshCount()}
+            />
+          </Show>
         </void-tabs-content>
       </void-tabs>
     </section>
