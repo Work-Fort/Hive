@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, on } from 'solid-js';
+import { Show, createEffect, createSignal, on, onCleanup } from 'solid-js';
 import type { HiveClient } from '../api';
 import { AccountsView } from './AccountsView';
 import { AgentsView } from './AgentsView';
@@ -8,6 +8,9 @@ import { createProfilesStore } from './store';
 import { TeamsView } from './TeamsView';
 
 export type ProfilesTab = 'profiles' | 'team-defaults' | 'accounts' | 'presets';
+
+/** How often the status of running replacements is read. */
+export const REPLACEMENT_POLL_MS = 10_000;
 
 const TABS: ProfilesTab[] = ['profiles', 'team-defaults', 'accounts', 'presets'];
 
@@ -28,6 +31,8 @@ export function ProfilesPanel(props: {
   const [accountFilter, setAccountFilter] = createSignal('');
 
   createEffect(on([() => props.client, () => props.refresh], () => void store.load()));
+  const poll = setInterval(() => void store.refreshReplacements(), REPLACEMENT_POLL_MS);
+  onCleanup(() => clearInterval(poll));
 
   // Accounts and presets are admin views; a deep link to one falls back.
   const tab = () =>

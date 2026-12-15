@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: Apache-2.0
+package nexus
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+type reply struct {
+	status int
+	body   string
+}
+
+func serve(t *testing.T, replies map[string]reply) (*Client, *[]string) {
+	t.Helper()
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = append(got, strings.TrimSpace(r.Method+" "+r.URL.RequestURI()+" "+string(b)))
+		rep, ok := replies[r.Method+" "+r.URL.Path]
+		if !ok || r.Header.Get("Authorization") != "Bearer tok" {
+			rep = reply{http.StatusNotFound, `{"detail":"not found"}`}
+		}
+		w.WriteHeader(rep.status)
+		_, _ = io.WriteString(w, rep.body)
+	}))
+	t.Cleanup(srv.Close)
+	tok := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tok, []byte("tok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New(Config{URL: srv.URL + "/", TokenFile: tok})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, &got
+}
+
+func TestExecRunsOnlyFixedCommands(t *testing.T) {
+	c, got := serve(t, map[string]reply{"POST /v1/vms/vm1/exec": {200, `{"exit_code":0,"stdout":"{\"state\":\"drained\",\"profile_revision\":7,\"ready\":true}\n","stderr":""}`}})
+	ctx := context.Background()
+	if err := c.Drain(ctx, "vm1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CancelDrain(ctx, "vm1"); err != nil {
+		t.Fatal(err)
+	}
+	st, err := c.DrainStatus(ctx, "vm1")
+	if err != nil || st.State != "drained" || st.Ready == nil || !*st.Ready || st.ProfileRevision == nil || *st.ProfileRevision != 7 {
+		t.Fatalf("status = %+v, %v", st, err)
+	}
+	want := []string{
+		`POST /v1/vms/vm1/exec {"cmd":["adjutant","drain"]}`,
+		`POST /v1/vms/vm1/exec {"cmd":["adjutant","drain","--cancel"]}`,
+		`POST /v1/vms/vm1/exec {"cmd":["adjutant","drain","--status","--json"]}`,
+	}
+	if strings.Join(*got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("requests = %q", *got)
+	}
+}
+
+// Nexus answers 200 when the command fails.
+func TestExecChecksExitCode(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"exit_code":1,"stdout":"","stderr":"runner\nunreachable"}`: "exited with code 1: runner unreachable",
+		`{"stdout":"drained"}`:               "no exit code",
+		`{"exit_code":0,"stdout":"drained"}`: "no valid JSON",
+	} {
+		c, _ := serve(t, map[string]reply{"POST /v1/vms/vm1/exec": {200, body}})
+		if _, err := c.DrainStatus(context.Background(), "vm1"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", body, err, want)
+		}
+	}
+	// Older Adjutant releases do not report ready and profile_revision.
+	c, _ := serve(t, map[string]reply{"POST /v1/vms/vm1/exec": {200, `{"exit_code":0,"stdout":"{\"state\":\"running\"}"}`}})
+	if st, err := c.DrainStatus(context.Background(), "vm1"); err != nil || st.Ready != nil || st.ProfileRevision != nil {
+		t.Errorf("old status = %+v, %v", st, err)
+	}
+}
+
+func TestGetVM(t *testing.T) {
+	c, _ := serve(t, map[string]reply{
+		"GET /v1/vms/vm1":  {200, `{"id":"vm1","name":"dev","state":"running","image":"i","env":{"A":"b"}}`},
+		"GET /v1/vms/dev":  {200, `{"id":"vm1","name":"dev"}`}, // Nexus resolves names too
+		"GET /v1/vms/down": {503, `{"detail":"unavailable"}`},
+	})
+	ctx := context.Background()
+	if vm, err := c.GetVM(ctx, "vm1"); err != nil || vm.Name != "dev" || vm.Env["A"] != "b" {
+		t.Errorf("vm = %+v, %v", vm, err)
+	}
+	for _, id := range []string{"missing", "dev"} {
+		if _, err := c.GetVM(ctx, id); !errors.Is(err, ErrVMNotFound) {
+			t.Errorf("%s: err = %v", id, err)
+		}
+	}
+	var ae *APIError
+	if _, err := c.GetVM(ctx, "down"); !errors.As(err, &ae) || ae.Status != 503 || errors.Is(err, ErrVMNotFound) {
+		t.Errorf("down: err = %v", err)
+	}
+}
+
+func TestPatchEnvHidesResponse(t *testing.T) {
+	c, got := serve(t, map[string]reply{"PATCH /v1/vms/vm1/env": {422, `{"detail":"bad value hunter22"}`}})
+	err := c.PatchEnv(context.Background(), "vm1", map[string]string{"K": "hunter22"}, []string{"OLD"})
+	if err == nil || strings.Contains(err.Error(), "hunter22") || !strings.Contains(err.Error(), "422") {
+		t.Errorf("err = %v", err)
+	}
+	if (*got)[0] != `PATCH /v1/vms/vm1/env {"set":{"K":"hunter22"},"unset":["OLD"]}` {
+		t.Errorf("request = %s", (*got)[0])
+	}
+}
+
+func TestHasImageAsksTheRightNode(t *testing.T) {
+	c, got := serve(t, map[string]reply{
+		"GET /v1/peers":                 {200, `{"self":"n1","peers":[]}`},
+		"GET /v1/images":                {200, `{"images":[{"ref":"localhost/a:1"}]}`},
+		"GET /v1/peers/n2/v1/images":    {200, `{"images":[{"ref":"localhost/b:1"}]}`},
+		"GET /v1/peers/other/v1/images": {502, `{"detail":"the peer does not answer"}`},
+	})
+	ctx := context.Background()
+	for _, tc := range []struct {
+		node, ref string
+		want      bool
+	}{{"n1", "localhost/a:1", true}, {"n2", "localhost/a:1", false}, {"n2", "localhost/b:1", true}, {"", "localhost/a:1", true}} {
+		if ok, err := c.HasImage(ctx, tc.node, tc.ref); err != nil || ok != tc.want {
+			t.Errorf("HasImage(%s, %s) = %t, %v", tc.node, tc.ref, ok, err)
+		}
+	}
+	// A node that cannot be asked is an error, not a guess.
+	for _, node := range []string{"other", "unknown"} {
+		if _, err := c.HasImage(ctx, node, "localhost/a:1"); err == nil {
+			t.Errorf("%s: no error", node)
+		}
+	}
+	if (*got)[1] != "GET /v1/images?node_id=n1" {
+		t.Errorf("request = %s", (*got)[1])
+	}
+}
+
+func TestNewValidatesConfig(t *testing.T) {
+	for _, cfg := range []Config{{URL: "nexus"}, {URL: "https://u:p@nexus"}, {URL: "https://nexus", ClientCert: "x"}, {URL: "https://nexus", ClientCert: "/no", ClientKey: "/no"}} {
+		if _, err := New(cfg); err == nil {
+			t.Errorf("accepted %+v", cfg)
+		}
+	}
+}

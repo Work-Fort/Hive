@@ -12,7 +12,7 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
-const agentCols = "id, name, team_id, model, runtime, assigned_role, current_project, current_workflow_id, lease_expires_at, created_at, updated_at, lead_id"
+const agentCols = "id, name, team_id, model, runtime, assigned_role, current_project, current_workflow_id, lease_expires_at, created_at, updated_at, lead_id, nexus_vm_id"
 
 func scanAgent(row interface {
 	Scan(dest ...any) error
@@ -20,14 +20,15 @@ func scanAgent(row interface {
 	var a domain.Agent
 	var role, project, workflowID sql.NullString
 	var leaseExpires sql.NullTime
-	var leadID sql.NullString
+	var leadID, nexusVMID sql.NullString
 	if err := row.Scan(
 		&a.ID, &a.Name, &a.TeamID, &a.Model, &a.Runtime,
 		&role, &project, &workflowID, &leaseExpires,
-		&a.CreatedAt, &a.UpdatedAt, &leadID,
+		&a.CreatedAt, &a.UpdatedAt, &leadID, &nexusVMID,
 	); err != nil {
 		return nil, err
 	}
+	a.NexusVMID = nexusVMID.String
 	if leadID.Valid {
 		a.LeadID = leadID.String
 	}
@@ -90,10 +91,13 @@ func (s *Store) CreateAgent(ctx context.Context, a *domain.Agent) error {
 		return err
 	}
 	_, err = tx.ExecContext(ctx,
-		"INSERT INTO agents ("+agentCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		a.ID, a.Name, a.TeamID, a.Model, a.Runtime, role, project, workflowID, leaseExpires, a.CreatedAt.UTC(), a.UpdatedAt.UTC(), nullableString(a.LeadID))
+		"INSERT INTO agents ("+agentCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		a.ID, a.Name, a.TeamID, a.Model, a.Runtime, role, project, workflowID, leaseExpires, a.CreatedAt.UTC(), a.UpdatedAt.UTC(), nullableString(a.LeadID), nullableString(a.NexusVMID))
 	if err != nil {
 		if isUniqueViolation(err) {
+			if strings.Contains(err.Error(), "nexus_vm_id") {
+				return fmt.Errorf("%w: another agent has nexus_vm_id %q", domain.ErrAlreadyExists, a.NexusVMID)
+			}
 			return fmt.Errorf("%w: agent %q", domain.ErrAlreadyExists, a.Name)
 		}
 		return fmt.Errorf("insert agent: %w", err)
@@ -173,10 +177,13 @@ func (s *Store) UpdateAgent(ctx context.Context, a *domain.Agent) error {
 		return err
 	}
 	res, err := tx.ExecContext(ctx,
-		"UPDATE agents SET name = ?, team_id = ?, model = ?, runtime = ?, assigned_role = ?, current_project = ?, current_workflow_id = ?, lease_expires_at = ?, lead_id = ?, updated_at = datetime('now') WHERE id = ?",
-		a.Name, a.TeamID, a.Model, a.Runtime, role, project, workflowID, leaseExpires, nullableString(a.LeadID), a.ID)
+		"UPDATE agents SET name = ?, team_id = ?, model = ?, runtime = ?, assigned_role = ?, current_project = ?, current_workflow_id = ?, lease_expires_at = ?, lead_id = ?, nexus_vm_id = ?, updated_at = datetime('now') WHERE id = ?",
+		a.Name, a.TeamID, a.Model, a.Runtime, role, project, workflowID, leaseExpires, nullableString(a.LeadID), nullableString(a.NexusVMID), a.ID)
 	if err != nil {
 		if isUniqueViolation(err) {
+			if strings.Contains(err.Error(), "nexus_vm_id") {
+				return fmt.Errorf("%w: another agent has nexus_vm_id %q", domain.ErrAlreadyExists, a.NexusVMID)
+			}
 			return fmt.Errorf("%w: agent %q", domain.ErrAlreadyExists, a.Name)
 		}
 		return fmt.Errorf("update agent: %w", err)
@@ -264,6 +271,16 @@ func (s *Store) DeleteAgent(ctx context.Context, id string) error {
 	}
 	if count > 0 {
 		return fmt.Errorf("%w: agent has %d tasks", domain.ErrHasDependencies, count)
+	}
+
+	// Deleting the record mid-replacement would orphan a stopped VM.
+	if err := tx.QueryRowContext(ctx, profileQ(
+		"SELECT COUNT(*) FROM agent_replacements WHERE agent_id = ? AND state NOT IN ('pending', 'applied', 'failed')"), id,
+	).Scan(&count); err != nil {
+		return fmt.Errorf("count replacements for agent: %w", err)
+	}
+	if count > 0 {
+		return fmt.Errorf("%w: agent is being replaced", domain.ErrHasDependencies)
 	}
 
 	// Detach direct reports explicitly (rather than relying on the FK's

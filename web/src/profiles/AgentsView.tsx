@@ -7,10 +7,12 @@ import {
   CATEGORY_LABEL,
   NO_FILTERS,
   ProfileState,
+  REPLACEMENT_VIEW,
   fieldSource,
   filterChoices,
   filterRows,
   hasFilters,
+  isReplacing,
   profileState,
   rowCredential,
   rowProvider,
@@ -41,6 +43,7 @@ export function AgentsView(props: {
   const [selected, setSelected] = createSignal<string[]>([]);
   const [editing, setEditing] = createSignal<EditorTarget>();
   const [resetting, setResetting] = createSignal<AgentRow>();
+  const [replacing, setReplacing] = createSignal<AgentRow>();
   let table: HTMLElementTagNameMap['void-table'] | undefined;
 
   const choices = createMemo(() => filterChoices(store.state.agents, store.state.accounts));
@@ -80,6 +83,15 @@ export function AgentsView(props: {
       color: 'success',
       title: `${row.agent.Name} was reset`,
       description: row.profile?.team_default ? 'It follows the team default now.' : 'It has no profile now.',
+    });
+  };
+
+  const replace = async (row: AgentRow) => {
+    await store.replaceAgent(row.agent.ID);
+    toast({
+      color: 'success',
+      title: `${row.agent.Name} will be replaced`,
+      description: 'It finishes its current turn first.',
     });
   };
 
@@ -207,6 +219,7 @@ export function AgentsView(props: {
                     credential={rowCredential(row, store.state.accounts)}
                     onEdit={() => setEditing({ type: 'agent', row })}
                     onReset={() => setResetting(row)}
+                    onReplace={() => setReplacing(row)}
                   />
                 )}
               </For>
@@ -233,6 +246,18 @@ export function AgentsView(props: {
           />
         )}
       </Show>
+      <Show when={replacing()} keyed>
+        {(row) => (
+          <ConfirmDialog
+            title={`Replace ${row.agent.Name}?`}
+            description="It finishes its current turn. Its VM then restarts with the current profile and image."
+            action="Replace agent"
+            failure="The agent was not replaced"
+            onConfirm={() => replace(row)}
+            onClose={() => setReplacing(undefined)}
+          />
+        )}
+      </Show>
     </void-section>
   );
 }
@@ -243,6 +268,7 @@ function Row(props: {
   credential: string | undefined;
   onEdit: () => void;
   onReset: () => void;
+  onReplace: () => void;
 }) {
   const agent = () => props.row.agent;
   const eff = () => props.row.profile?.effective;
@@ -300,6 +326,7 @@ function Row(props: {
               : 'No restart requested'}
           </div>
         </Show>
+        <ReplacementStatus row={props.row} />
       </td>
       <td>
         <void-actions>
@@ -317,8 +344,42 @@ function Row(props: {
               Reset
             </void-button>
           </Show>
+          <Show when={props.row.editable && props.row.replacements?.available}>
+            <void-button
+              variant="ghost"
+              size="sm"
+              aria-label={`Replace ${agent().Name}`}
+              disabled={isReplacing(props.row)}
+              on:void-click={props.onReplace}
+            >
+              Replace
+            </void-button>
+          </Show>
         </void-actions>
       </td>
     </tr>
+  );
+}
+
+/** Progress of the agent's latest replacement, with the reason when it failed. */
+function ReplacementStatus(props: { row: AgentRow }) {
+  const latest = () => props.row.replacements?.replacements[0];
+  const view = () => REPLACEMENT_VIEW[latest()!.state];
+  const lock = () => props.row.replacements?.lock;
+  return (
+    <Show when={latest()}>
+      <div role="status">
+        <void-state attr:color={view().color}>{view().label}</void-state>
+        <div data-void-type="caption">
+          <Show when={latest()!.state === 'pending' && lock()}>
+            Waiting for {lock()!.holder}, which holds the agent until {new Date(lock()!.expires_at).toLocaleTimeString()}
+          </Show>
+          <Show when={!isReplacing(props.row)}>{new Date(latest()!.updated_at).toLocaleString()}</Show>
+          <Show when={latest()!.error}>
+            <div>{latest()!.error}</div>
+          </Show>
+        </div>
+      </div>
+    </Show>
   );
 }

@@ -224,6 +224,36 @@ type ProfileStore interface {
 	AdvanceProfileRevision(ctx context.Context, agentID, hash string, force, restart bool) (*ProfileRevision, error)
 }
 
+// ReplacementStore persists agent replacements and the per-agent
+// replacement locks.
+type ReplacementStore interface {
+	// CreateAgentReplacement queues r as pending. When the agent already has a
+	// pending replacement, that one is returned instead. Returns ErrNotFound
+	// when the agent does not exist.
+	CreateAgentReplacement(ctx context.Context, r *AgentReplacement) (*AgentReplacement, error)
+	// UpdateAgentReplacement saves r and increments r.Version. It returns
+	// ErrReplacementConflict when the stored version differs or another
+	// replacement is in progress (only one may be, across all agents).
+	// Terminal states always clear the previous environment.
+	UpdateAgentReplacement(ctx context.Context, r *AgentReplacement) error
+	// ListAgentReplacements returns the agent's replacements, newest first.
+	ListAgentReplacements(ctx context.Context, agentID string, limit int) ([]*AgentReplacement, error)
+	// ListOpenReplacements returns all unfinished replacements: the one in
+	// progress first, then pending ones, oldest first.
+	ListOpenReplacements(ctx context.Context) ([]*AgentReplacement, error)
+
+	// AcquireReplacementLock takes the agent's lock, or renews it for the same
+	// holder. When someone else holds it, it returns their lock together with
+	// ErrReplacementLocked.
+	AcquireReplacementLock(ctx context.Context, agentID, holder, reason string, ttl time.Duration) (*ReplacementLock, error)
+	// GetReplacementLock returns ErrNotFound when there is no unexpired lock.
+	GetReplacementLock(ctx context.Context, agentID string) (*ReplacementLock, error)
+	// ReleaseReplacementLock drops holder's lock, or anyone's with force. It
+	// succeeds when there is no unexpired lock and returns
+	// ErrReplacementLocked when someone else holds it.
+	ReleaseReplacementLock(ctx context.Context, agentID, holder string, force bool) error
+}
+
 // Store combines all storage interfaces.
 type Store interface {
 	TeamStore
@@ -237,6 +267,7 @@ type Store interface {
 	HandoffStore
 	PolicyStore
 	ProfileStore
+	ReplacementStore
 	// Ping verifies that the underlying storage is reachable.
 	Ping(ctx context.Context) error
 	io.Closer

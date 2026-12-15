@@ -101,6 +101,15 @@ func InitViper() {
 	viper.SetDefault("mtls-client-ca", "")
 	viper.SetDefault("mtls-san-suffix", "")
 
+	// Agent replacement through Nexus (disabled without nexus-url)
+	viper.SetDefault("nexus-url", "")
+	viper.SetDefault("nexus-client-cert", "")
+	viper.SetDefault("nexus-client-key", "")
+	viper.SetDefault("nexus-ca-cert", "")
+	viper.SetDefault("nexus-token-file", "")
+	viper.SetDefault("runtime-images", "")
+	viper.SetDefault("runtime-env", "")
+
 	// Client / CLI defaults (mcp-bridge, export, import, admin)
 	viper.SetDefault("url", "")
 	viper.SetDefault("identity", "")

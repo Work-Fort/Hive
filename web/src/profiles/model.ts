@@ -4,6 +4,7 @@
 import type {
   Agent,
   AgentProfile,
+  AgentReplacements,
   Credential,
   DiscoveredModel,
   ModelPreset,
@@ -12,6 +13,7 @@ import type {
   ProfileSpec,
   ProviderAccount,
   ProviderAccountInput,
+  ReplacementState,
   Settings,
 } from '../api';
 
@@ -73,7 +75,27 @@ export interface AgentRow {
   profile?: AgentProfile;
   /** Why the profile could not be read. */
   error?: string;
+  /** Read only for agents with a registered VM. */
+  replacements?: AgentReplacements;
 }
+
+/** Whether a replacement is queued or running, so that its status still changes. */
+export function isReplacing(row: AgentRow): boolean {
+  const state = row.replacements?.replacements[0]?.state;
+  return state !== undefined && state !== 'applied' && state !== 'failed';
+}
+
+export const REPLACEMENT_VIEW: Record<ReplacementState, { label: string; color: 'info' | 'notice' | 'success' | 'error' }> = {
+  pending: { label: 'Replacement queued', color: 'info' },
+  draining: { label: 'Finishing its turn', color: 'info' },
+  stopping: { label: 'Stopping', color: 'info' },
+  updating: { label: 'Updating', color: 'info' },
+  starting: { label: 'Starting', color: 'info' },
+  verifying: { label: 'Checking the new profile', color: 'info' },
+  applied: { label: 'Replaced', color: 'success' },
+  rolling_back: { label: 'Rolling back', color: 'notice' },
+  failed: { label: 'Replacement failed', color: 'error' },
+};
 
 const CATEGORY_ORDER: AgentCategory[] = ['lead', 'project', 'other'];
 

@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: Apache-2.0
+package daemon
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	hiveauth "github.com/Work-Fort/Hive/internal/auth"
+	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/replace"
+)
+
+// newReplaceEnv has agent-alpha with a VM, led by the configure-only
+// hive-lead. Replacements are queued, but nothing works them off.
+func newReplaceEnv(t *testing.T) *dbPolicyEnv {
+	t.Helper()
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	ctx := context.Background()
+	lead := &domain.Agent{ID: "hive-lead", Name: "hive-lead", TeamID: e.teamA.ID}
+	if err := e.store.CreateAgent(ctx, lead); err != nil {
+		t.Fatal(err)
+	}
+	e.agentA.LeadID, e.agentA.NexusVMID = lead.ID, "vm1"
+	if err := e.store.UpdateAgent(ctx, e.agentA); err != nil {
+		t.Fatal(err)
+	}
+	e.tokens["lead-tok"] = hiveauth.Identity{Subject: lead.ID, Username: lead.ID, AuthMethod: "mtls"}
+	e.grant(lead.ID, "self", "agent:configure")
+	e.grant("rita", "*", "agent:read")
+	e.grant("carol", e.teamA.Name, "agent:manage")
+
+	health := NewHealthService()
+	prov := NewProvisioningService(e.store, health, 10)
+	svc := replace.New(replace.Config{
+		Store: e.store, Resolve: prov.Profiles().Resolve, Timing: replace.DefaultTiming(),
+		NewID: func() string { return NewID("rp") },
+	})
+	prov.Profiles().OnRestart(ReplaceOnRestart(e.store, svc))
+	e.srv = NewServer(ServerConfig{
+		OIDCValidator: e.tokens, Policy: e.prov, BootstrapAdmins: []string{"root-admin"},
+		Health: health, Store: e.store, Provisioning: prov, Replacements: svc,
+	})
+	return e
+}
+
+func TestREST_ReplaceAgent(t *testing.T) {
+	e := newReplaceEnv(t)
+	base := "/v1/agents/" + e.agentA.ID
+
+	e.expect(http.StatusForbidden, http.MethodPost, base+"/replace", "agent-tok", nil)
+	e.expect(http.StatusForbidden, http.MethodPost, base+"/replace", "reader-tok", nil)
+	e.expect(http.StatusForbidden, http.MethodGet, base+"/replacements", "agent-tok", nil)
+	e.expect(http.StatusForbidden, http.MethodPost, "/v1/agents/nope/replace", "agent-tok", nil)
+	e.expect(http.StatusNotFound, http.MethodPost, "/v1/agents/nope/replace", "root-tok", nil)
+	e.expect(http.StatusUnprocessableEntity, http.MethodPost, "/v1/agents/hive-lead/replace", "root-tok", nil)
+
+	first := decodeJSON[replacementResponse](t, e.expect(http.StatusAccepted, http.MethodPost, base+"/replace", "lead-tok", nil))
+	if first.State != "pending" || first.NexusVMID != "vm1" || first.Actor != "hive-lead" || first.Source != "manual" {
+		t.Errorf("replacement = %+v", first)
+	}
+	again := decodeJSON[replacementResponse](t, e.expect(http.StatusAccepted, http.MethodPost, base+"/replace", "root-tok", nil))
+	if again.ID != first.ID {
+		t.Errorf("pending replacement was not reused: %+v", again)
+	}
+
+	// The previous environment never leaves the store.
+	ctx := context.Background()
+	open, err := e.store.ListOpenReplacements(ctx)
+	if err != nil || len(open) != 1 {
+		t.Fatalf("open = %v, %v", open, err)
+	}
+	secret := "hunter22"
+	open[0].State, open[0].PrevEnv = domain.ReplacementUpdating, map[string]*string{"SECRET_KEY": &secret}
+	if err := e.store.UpdateAgentReplacement(ctx, open[0]); err != nil {
+		t.Fatal(err)
+	}
+	raw := string(e.expect(http.StatusOK, http.MethodGet, base+"/replacements", "reader-tok", nil))
+	if !strings.Contains(raw, `"available":true`) || !strings.Contains(raw, `"state":"updating"`) ||
+		strings.Contains(raw, "hunter22") || strings.Contains(raw, "SECRET_KEY") || strings.Contains(raw, "prev_env") {
+		t.Errorf("list = %s", raw)
+	}
+	raw = string(e.expect(http.StatusOK, http.MethodGet, "/v1/agents/hive-lead/replacements", "reader-tok", nil))
+	if !strings.Contains(raw, `"available":false`) || !strings.Contains(raw, `"replacements":[]`) {
+		t.Errorf("list without VM = %s", raw)
+	}
+}
+
+func TestREST_ReplaceDisabled(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	base := "/v1/agents/" + e.agentA.ID
+	e.expect(http.StatusOK, http.MethodPut, base, "root-tok", map[string]any{"name": "a", "team_id": e.teamA.ID, "nexus_vm_id": "vm1"})
+	e.expect(http.StatusServiceUnavailable, http.MethodPost, base+"/replace", "root-tok", nil)
+	raw := string(e.expect(http.StatusOK, http.MethodGet, base+"/replacements", "root-tok", nil))
+	if !strings.Contains(raw, `"available":false`) {
+		t.Errorf("list = %s", raw)
+	}
+	// Rollout tools can still lock the agent.
+	e.expect(http.StatusOK, http.MethodPost, base+"/replacement-lock", "root-tok", map[string]any{})
+}
+
+func TestREST_ApplyImmediatelyQueuesReplacement(t *testing.T) {
+	e := newReplaceEnv(t)
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/catalog/accounts", "root-tok",
+		map[string]any{"name": "work", "kind": "claude-acp", "credential_ref": "work"})
+	open := func() []*domain.AgentReplacement {
+		t.Helper()
+		list, err := e.store.ListOpenReplacements(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return list
+	}
+	put := func(path, tok, model string, now bool) {
+		t.Helper()
+		e.expect(http.StatusOK, http.MethodPut, path, tok, map[string]any{"account": "work", "model": model, "apply_immediately": now})
+	}
+	own := "/v1/agents/" + e.agentA.ID + "/profile"
+	put(own, "lead-tok", "m1", false)
+	if n := len(open()); n != 0 {
+		t.Fatalf("%d replacements without apply_immediately", n)
+	}
+	put(own, "lead-tok", "m2", true)
+	list := open()
+	if len(list) != 1 || list[0].TargetRevision != 2 || list[0].Source != "profile" || list[0].Actor != "hive-lead" {
+		t.Fatalf("open = %+v", list)
+	}
+	// A newer change reuses the pending one, which reads the target revision
+	// when it starts.
+	put(own, "lead-tok", "m3", true)
+	if again := open(); len(again) != 1 || again[0].ID != list[0].ID {
+		t.Fatalf("%d open replacements, want the pending one", len(again))
+	}
+	// Agents without a VM are skipped, not an error.
+	put("/v1/agents/hive-lead/profile", "root-tok", "m1", true)
+	if n := len(open()); n != 1 {
+		t.Errorf("%d open replacements", n)
+	}
+}
+
+func TestREST_ReplacementLock(t *testing.T) {
+	e := newReplaceEnv(t)
+	path := "/v1/agents/" + e.agentA.ID + "/replacement-lock"
+	e.expect(http.StatusForbidden, http.MethodPost, path, "reader-tok", map[string]any{})
+	e.expect(http.StatusUnprocessableEntity, http.MethodPost, path, "lead-tok", map[string]any{"ttl_seconds": 5})
+
+	l := decodeJSON[replacementLockResponse](t, e.expect(http.StatusOK, http.MethodPost, path, "lead-tok",
+		map[string]any{"holder": "rollout-7", "reason": "image rollout", "ttl_seconds": 60}))
+	if l.Holder != "hive-lead/rollout-7" || time.Until(l.ExpiresAt) > time.Minute || time.Until(l.ExpiresAt) < 30*time.Second {
+		t.Errorf("lock = %+v", l)
+	}
+	renewed := decodeJSON[replacementLockResponse](t, e.expect(http.StatusOK, http.MethodPost, path, "lead-tok",
+		map[string]any{"holder": "rollout-7", "ttl_seconds": 600}))
+	if !renewed.ExpiresAt.After(l.ExpiresAt) {
+		t.Errorf("renewed = %+v", renewed)
+	}
+
+	// Everyone else learns who holds it and until when.
+	conflict := decodeJSON[struct {
+		Status    int       `json:"status"`
+		Detail    string    `json:"detail"`
+		Holder    string    `json:"holder"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}](t, e.expect(http.StatusConflict, http.MethodPost, path, "root-tok", map[string]any{"holder": "rollout-7"}))
+	if conflict.Status != 409 || conflict.Detail == "" || conflict.Holder != renewed.Holder || !conflict.ExpiresAt.Equal(renewed.ExpiresAt) {
+		t.Errorf("conflict = %+v", conflict)
+	}
+	if raw := string(e.expect(http.StatusOK, http.MethodGet, "/v1/agents/"+e.agentA.ID+"/replacements", "reader-tok", nil)); !strings.Contains(raw, `"holder":"hive-lead/rollout-7"`) {
+		t.Errorf("list = %s", raw)
+	}
+
+	e.expect(http.StatusConflict, http.MethodDelete, path, "carol-tok", nil)
+	e.expect(http.StatusConflict, http.MethodDelete, path+"?holder=other", "lead-tok", nil)
+	e.expect(http.StatusNoContent, http.MethodDelete, path+"?holder=rollout-7", "lead-tok", nil)
+	e.expect(http.StatusNoContent, http.MethodDelete, path+"?holder=rollout-7", "lead-tok", nil)
+
+	// Force needs agent:manage.
+	e.expect(http.StatusOK, http.MethodPost, path, "root-tok", map[string]any{})
+	e.expect(http.StatusForbidden, http.MethodDelete, path+"?force=true", "lead-tok", nil)
+	e.expect(http.StatusNoContent, http.MethodDelete, path+"?force=true", "carol-tok", nil)
+	e.expect(http.StatusOK, http.MethodPost, path, "lead-tok", map[string]any{})
+}
+
+func TestREST_NexusVMID(t *testing.T) {
+	e := newReplaceEnv(t)
+	path := "/v1/agents/" + e.agentA.ID
+	body := func(vm string) map[string]any {
+		return map[string]any{"name": "agent-alpha", "team_id": e.teamA.ID, "nexus_vm_id": vm}
+	}
+	get := func() string {
+		return decodeJSON[agentDetailResponse](t, e.expect(http.StatusOK, http.MethodGet, path, "root-tok", nil)).NexusVMID
+	}
+	// carol manages team-a only, which is not enough to pick a VM.
+	e.expect(http.StatusForbidden, http.MethodPut, path, "carol-tok", body("vm9"))
+	e.expect(http.StatusForbidden, http.MethodPost, "/v1/agents", "carol-tok",
+		map[string]any{"id": "x", "name": "x", "team_id": e.teamA.ID, "nexus_vm_id": "vm9"})
+	e.expect(http.StatusOK, http.MethodPut, path, "carol-tok", body("vm1"))
+	if got := get(); got != "vm1" {
+		t.Errorf("nexus_vm_id = %q", got)
+	}
+	// An update without the field keeps the mapping.
+	e.expect(http.StatusOK, http.MethodPut, path, "root-tok", map[string]any{"name": "agent-alpha", "team_id": e.teamA.ID})
+	if got := get(); got != "vm1" {
+		t.Errorf("nexus_vm_id = %q after an unrelated update", got)
+	}
+	e.expect(http.StatusUnprocessableEntity, http.MethodPut, path, "root-tok", body("../vm"))
+	e.expect(http.StatusConflict, http.MethodPut, "/v1/agents/hive-lead", "root-tok", body("vm1"))
+	e.expect(http.StatusOK, http.MethodPut, path, "root-tok", body(""))
+	if got := get(); got != "" {
+		t.Errorf("nexus_vm_id = %q after clearing", got)
+	}
+}

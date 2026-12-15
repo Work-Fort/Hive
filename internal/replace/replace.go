@@ -1,0 +1,859 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package replace replaces an agent's VM contents without interrupting its
+// current turn: drain, stop, update image and environment in place, start and
+// verify, with rollback.
+//
+// Every step is persisted before it acts, and every step reads the real VM
+// state first. A crashed or restarted Hive therefore continues where it was,
+// and an agent is never left stopped while Nexus can be reached.
+package replace
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/log"
+
+	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/infra/nexus"
+)
+
+var (
+	// ErrDisabled is returned when Hive has no Nexus connection.
+	ErrDisabled = errors.New("agent replacement is disabled: no Nexus URL is configured")
+	// ErrNoVM is returned for agents without a registered VM.
+	ErrNoVM = errors.New("the agent has no nexus_vm_id; an operator must register its VM first")
+)
+
+const (
+	stateRunning = "running"
+	stateDrained = "drained"
+
+	stopGraceSec = 10
+	// maxAttempts bounds retries of a change before the replacement gives up
+	// and returns the agent to its previous state.
+	maxAttempts = 3
+	// maxRollbackErrors bounds rollback attempts that Nexus answers with an
+	// error. An unreachable Nexus does not count: the rollback waits for it.
+	maxRollbackErrors = 10
+	maxErrorLen       = 600
+)
+
+// VMs is the Nexus API used by the Service (see nexus.Client).
+type VMs interface {
+	GetVM(ctx context.Context, id string) (*nexus.VM, error)
+	Drain(ctx context.Context, id string) error
+	CancelDrain(ctx context.Context, id string) error
+	DrainStatus(ctx context.Context, id string) (*nexus.DrainStatus, error)
+	Stop(ctx context.Context, id string, graceSec int) error
+	Start(ctx context.Context, id string) error
+	SetImage(ctx context.Context, id, image string) error
+	PatchEnv(ctx context.Context, id string, set map[string]string, unset []string) error
+	HasImage(ctx context.Context, nodeID, ref string) (bool, error)
+}
+
+// Store is the persistence used by the Service.
+type Store interface {
+	domain.ReplacementStore
+	GetAgent(ctx context.Context, id string) (*domain.Agent, error)
+}
+
+// ResolveFunc returns the agent's effective profile, or nil without one.
+type ResolveFunc func(ctx context.Context, agent *domain.Agent) (*domain.ResolvedProfile, error)
+
+// Timing holds the Service's intervals.
+type Timing struct {
+	Interval      time.Duration // how often queued work is looked for
+	DrainPoll     time.Duration
+	DrainTimeout  time.Duration
+	VerifyPoll    time.Duration
+	VerifyTimeout time.Duration
+	Retry         time.Duration // pause after a failed Nexus call
+	LockTTL       time.Duration // must outlast a Hive restart
+}
+
+// DefaultTiming returns the production intervals.
+func DefaultTiming() Timing {
+	return Timing{
+		Interval:      30 * time.Second,
+		DrainPoll:     time.Minute,
+		DrainTimeout:  35 * time.Minute,
+		VerifyPoll:    10 * time.Second,
+		VerifyTimeout: 10 * time.Minute,
+		Retry:         5 * time.Second,
+		LockTTL:       10 * time.Minute,
+	}
+}
+
+// Config configures a Service.
+type Config struct {
+	Store   Store
+	VMs     VMs
+	Resolve ResolveFunc
+	// Images maps a runtime to its image.
+	Images map[string]string
+	// Env maps a runtime to the VM environment variables it needs.
+	Env map[string]map[string]string
+	// NewID generates replacement IDs.
+	NewID  func() string
+	Timing Timing
+}
+
+// Service queues replacements and works them off one at a time.
+type Service struct {
+	Config
+	kick chan struct{}
+}
+
+// New creates a Service.
+func New(cfg Config) *Service {
+	return &Service{Config: cfg, kick: make(chan struct{}, 1)}
+}
+
+// Request queues a replacement of agent. A pending one is reused.
+func (s *Service) Request(ctx context.Context, agent *domain.Agent, actor, source string) (*domain.AgentReplacement, error) {
+	if s == nil {
+		return nil, ErrDisabled
+	}
+	if agent.NexusVMID == "" {
+		return nil, ErrNoVM
+	}
+	prof, err := s.Resolve(ctx, agent)
+	if err != nil {
+		return nil, err
+	}
+	r := &domain.AgentReplacement{
+		ID: s.NewID(), AgentID: agent.ID, NexusVMID: agent.NexusVMID,
+		TargetRevision: targetRevision(prof), Actor: actor, Source: source,
+	}
+	if r, err = s.Store.CreateAgentReplacement(ctx, r); err != nil {
+		return nil, err
+	}
+	audit("agent.replacement.request", r, "requested_by", actor)
+	select {
+	case s.kick <- struct{}{}:
+	default:
+	}
+	return r, nil
+}
+
+// targetRevision is what the restarted agent must report: without a profile it
+// runs on its environment and reports 0.
+func targetRevision(p *domain.ResolvedProfile) int64 {
+	if p == nil {
+		return 0
+	}
+	return p.ProfileRevision
+}
+
+// Run works off replacements until ctx ends, starting with one that a
+// previous Hive process left unfinished.
+func (s *Service) Run(ctx context.Context) {
+	t := time.NewTicker(s.Timing.Interval)
+	defer t.Stop()
+	for {
+		s.RunPending(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.kick:
+		case <-t.C:
+		}
+	}
+}
+
+// RunPending processes the open replacements once, one after the other.
+func (s *Service) RunPending(ctx context.Context) {
+	open, err := s.Store.ListOpenReplacements(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Error("replacement: list open replacements", "err", err)
+		}
+		return
+	}
+	for _, r := range open {
+		if err := s.process(ctx, r); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			// The row keeps its last state, so the next round continues there.
+			log.Error("replacement: interrupted, will continue", "replacement_id", r.ID, "agent_id", r.AgentID, "state", r.State, "err", err)
+		}
+	}
+}
+
+// process drives r to a terminal state. It returns an error only when the
+// context ended or the store failed; r can then be processed again.
+func (s *Service) process(ctx context.Context, r *domain.AgentReplacement) error {
+	for !r.State.Terminal() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var err error
+		switch r.State {
+		case domain.ReplacementPending:
+			var started bool
+			if started, err = s.preflight(ctx, r); err == nil && !started {
+				return nil
+			}
+		case domain.ReplacementDraining:
+			err = s.drain(ctx, r)
+		case domain.ReplacementStopping:
+			err = s.stop(ctx, r)
+		case domain.ReplacementUpdating:
+			err = s.update(ctx, r)
+		case domain.ReplacementStarting:
+			err = s.start(ctx, r)
+		case domain.ReplacementVerifying:
+			err = s.verify(ctx, r)
+		case domain.ReplacementRollingBack:
+			err = s.rollBack(ctx, r)
+		default:
+			err = fmt.Errorf("unknown state %q", r.State)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// preflight checks everything that can be checked while the agent still works.
+// It returns false when r stays pending because someone else is replacing.
+func (s *Service) preflight(ctx context.Context, r *domain.AgentReplacement) (bool, error) {
+	if err := s.lock(ctx, r); err != nil {
+		if errors.Is(err, domain.ErrReplacementLocked) {
+			log.Debug("replacement: waiting for the agent's lock", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
+			return false, nil
+		}
+		return false, err
+	}
+	agent, err := s.Store.GetAgent(ctx, r.AgentID)
+	if err != nil {
+		return false, err
+	}
+	prof, err := s.Resolve(ctx, agent)
+	if err != nil {
+		return false, err
+	}
+	// The mapping and the profile may have changed since the request.
+	r.NexusVMID = agent.NexusVMID
+	r.TargetRevision = targetRevision(prof)
+	r.TargetRuntime = agent.Runtime
+	if prof != nil {
+		r.TargetRuntime = prof.Runtime
+	}
+
+	satisfied, err := s.check(ctx, r, agent)
+	if err != nil {
+		return true, s.finish(ctx, r, domain.ReplacementFailed, "Not started, the agent was left as it was: "+err.Error())
+	}
+	if satisfied {
+		return true, s.finish(ctx, r, domain.ReplacementApplied, "")
+	}
+	r.DrainStartedAt = time.Now().UTC()
+	err = s.advance(ctx, r, domain.ReplacementDraining)
+	if errors.Is(err, domain.ErrReplacementConflict) {
+		// Another Hive process is replacing. Nothing was done to this agent.
+		s.unlock(ctx, r)
+		return false, nil
+	}
+	return true, err
+}
+
+// check validates the agent's VM and sets r.TargetImage when the image has to
+// change. satisfied means that the agent already runs the wanted profile.
+func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *domain.Agent) (satisfied bool, err error) {
+	if agent.NexusVMID == "" {
+		return false, ErrNoVM
+	}
+	vm, err := s.VMs.GetVM(ctx, agent.NexusVMID)
+	if errors.Is(err, nexus.ErrVMNotFound) {
+		return false, fmt.Errorf("%w (%s); an operator must update the agent's nexus_vm_id", err, agent.NexusVMID)
+	}
+	if err != nil {
+		return false, err
+	}
+	if vm.Name != agent.Name && vm.Name != agent.ID {
+		return false, fmt.Errorf("VM %s is named %q, which is not this agent; an operator must update the agent's nexus_vm_id", vm.ID, vm.Name)
+	}
+	if vm.State != nexus.StateRunning || vm.Draining {
+		return false, fmt.Errorf("VM %s is stopped or stopping", vm.ID)
+	}
+	st, err := s.VMs.DrainStatus(ctx, vm.ID)
+	if err != nil {
+		return false, err
+	}
+	if st.Ready == nil || st.ProfileRevision == nil {
+		return false, errors.New("the agent runs an older Adjutant that cannot report its profile; update its image first")
+	}
+	if st.State != stateRunning {
+		return false, fmt.Errorf("the agent is already %s for someone else", st.State)
+	}
+	if r.TargetImage, err = s.targetImage(r.TargetRuntime, vm.Image); err != nil {
+		return false, err
+	}
+	if r.TargetImage != "" {
+		ok, err := s.VMs.HasImage(ctx, vm.NodeID, r.TargetImage)
+		if err != nil {
+			return false, fmt.Errorf("check image: %w", err)
+		}
+		if !ok {
+			return false, fmt.Errorf("image %s is not on node %q", r.TargetImage, vm.NodeID)
+		}
+	}
+	// A profile saved during an earlier replacement may have been applied by it.
+	// An explicit request always restarts the agent.
+	upToDate := *st.Ready && *st.ProfileRevision >= r.TargetRevision && (r.TargetRevision > 0 || *st.ProfileRevision == 0)
+	return r.Source == domain.ReplacementSourceProfile && upToDate &&
+		r.TargetImage == "" && len(s.changedEnv(r.TargetRuntime, vm.Env)) == 0, nil
+}
+
+// targetImage returns the image to change to, or "" to keep current. Rollout
+// tools own image versions, so another tag of the same repository is kept.
+func (s *Service) targetImage(runtime, current string) (string, error) {
+	if runtime == "" { // neither a profile nor the agent record names one
+		return "", nil
+	}
+	target := s.Images[runtime]
+	other := func(match func(image string) bool) bool {
+		for rt, image := range s.Images {
+			if rt != runtime && match(image) {
+				return true
+			}
+		}
+		return false
+	}
+	isCurrent := func(image string) bool { return image == current }
+	sameRepo := func(image string) bool { return imageRepo(image) == imageRepo(current) }
+	switch {
+	case target == "" && other(sameRepo):
+		return "", fmt.Errorf("no image is configured for runtime %q", runtime)
+	case target == "" || target == current:
+		return "", nil
+	case sameRepo(target) && !other(isCurrent):
+		return "", nil
+	}
+	return target, nil
+}
+
+// imageRepo strips the tag and digest of an image reference.
+func imageRepo(ref string) string {
+	ref, _, _ = strings.Cut(ref, "@")
+	if i := strings.LastIndexByte(ref, ':'); i > strings.LastIndexByte(ref, '/') {
+		ref = ref[:i]
+	}
+	return ref
+}
+
+// changedEnv returns the previous values of the environment keys that differ
+// from what runtime needs.
+func (s *Service) changedEnv(runtime string, env map[string]string) map[string]*string {
+	prev := map[string]*string{}
+	for k, want := range s.Env[runtime] {
+		if have, ok := env[k]; !ok {
+			prev[k] = nil
+		} else if have != want {
+			prev[k] = &have
+		}
+	}
+	return prev
+}
+
+// drain waits until the agent finished its turn and is idle.
+func (s *Service) drain(ctx context.Context, r *domain.AgentReplacement) error {
+	deadline := r.DrainStartedAt.Add(s.Timing.DrainTimeout)
+	requested := false
+	for attempt := 1; ; attempt++ {
+		if err := s.lock(ctx, r); err != nil {
+			return s.lostLock(ctx, r, err)
+		}
+		expired := time.Now().After(deadline)
+		var lastErr error
+		// Requesting a drain again is harmless: Hive may have stopped before
+		// its first request was sent.
+		if !requested && !expired {
+			if lastErr = s.VMs.Drain(ctx, r.NexusVMID); lastErr == nil {
+				requested = true
+			}
+		}
+		st, err := s.VMs.DrainStatus(ctx, r.NexusVMID)
+		switch {
+		case err != nil:
+			lastErr = err
+		case st.State == stateDrained:
+			r.DrainedAt = time.Now().UTC()
+			return s.advance(ctx, r, domain.ReplacementStopping)
+		case requested && st.State == stateRunning:
+			return s.finish(ctx, r, domain.ReplacementFailed, "The drain was cancelled from outside; the agent keeps working.")
+		}
+		if lastErr != nil {
+			log.Warn("replacement: drain", "replacement_id", r.ID, "agent_id", r.AgentID, "err", lastErr)
+		}
+		if expired {
+			return s.abort(ctx, r, fmt.Sprintf("The agent did not become idle within %s.", s.Timing.DrainTimeout))
+		}
+		if !requested && attempt >= maxAttempts {
+			return s.abort(ctx, r, "The agent could not be asked to drain: "+lastErr.Error())
+		}
+		wait := s.Timing.DrainPoll
+		if !requested {
+			wait = s.Timing.Retry
+		}
+		if err := sleep(ctx, min(wait, max(time.Until(deadline), 0)+time.Millisecond)); err != nil {
+			return err
+		}
+	}
+}
+
+// stop stops the idle agent and records what the update will change.
+func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
+	var lastErr error
+	for failures := 0; ; {
+		vm, err := s.vm(ctx, r)
+		if err != nil {
+			return s.vmGone(ctx, r, err)
+		}
+		if vm.State != nexus.StateRunning {
+			r.PrevImage = vm.Image
+			r.PrevEnv = s.changedEnv(r.TargetRuntime, vm.Env)
+			return s.advance(ctx, r, domain.ReplacementUpdating)
+		}
+		if !vm.Draining {
+			// The VM is known to run here, so giving up leaves a working agent.
+			if failures >= maxAttempts {
+				return s.abort(ctx, r, "The VM could not be stopped: "+lastErr.Error())
+			}
+			if err := s.lock(ctx, r); err != nil {
+				return s.lostLock(ctx, r, err)
+			}
+			// Always ask again right before the stop: a drained agent goes back
+			// to work by itself after 15 minutes.
+			st, err := s.VMs.DrainStatus(ctx, r.NexusVMID)
+			if err == nil && st.State != stateDrained {
+				return s.abort(ctx, r, "The agent went back to work before it could be stopped.")
+			}
+			if err == nil {
+				err = s.VMs.Stop(ctx, r.NexusVMID, stopGraceSec)
+			}
+			if err == nil {
+				continue
+			}
+			failures++
+			lastErr = err
+			log.Warn("replacement: stop", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
+		}
+		if err := sleep(ctx, s.Timing.Retry); err != nil {
+			return err
+		}
+	}
+}
+
+// update changes the stopped VM in place.
+func (s *Service) update(ctx context.Context, r *domain.AgentReplacement) error {
+	set := map[string]string{}
+	for k := range r.PrevEnv {
+		if v, ok := s.Env[r.TargetRuntime][k]; ok {
+			set[k] = v
+		}
+	}
+	err := s.attempt(ctx, r, func() error {
+		if r.TargetImage != "" {
+			if err := s.VMs.SetImage(ctx, r.NexusVMID, r.TargetImage); err != nil {
+				return err
+			}
+		}
+		if len(set) > 0 {
+			return s.VMs.PatchEnv(ctx, r.NexusVMID, set, nil)
+		}
+		return nil
+	})
+	return s.advanceOrRollBack(ctx, r, domain.ReplacementStarting, "The VM could not be updated", err)
+}
+
+func (s *Service) start(ctx context.Context, r *domain.AgentReplacement) error {
+	err := s.attempt(ctx, r, func() error { return s.ensureStarted(ctx, r) })
+	return s.advanceOrRollBack(ctx, r, domain.ReplacementVerifying, "The VM could not be started", err)
+}
+
+func (s *Service) ensureStarted(ctx context.Context, r *domain.AgentReplacement) error {
+	vm, err := s.VMs.GetVM(ctx, r.NexusVMID)
+	if err != nil {
+		return err
+	}
+	if vm.State == nexus.StateRunning && !vm.Draining {
+		return nil
+	}
+	return s.VMs.Start(ctx, r.NexusVMID)
+}
+
+// attempt runs a change to the stopped VM up to maxAttempts times.
+func (s *Service) attempt(ctx context.Context, r *domain.AgentReplacement, change func() error) error {
+	for n := 1; ; n++ {
+		if err := s.awaitLock(ctx, r); err != nil {
+			return err
+		}
+		err := change()
+		if err == nil || n >= maxAttempts {
+			return err
+		}
+		log.Warn("replacement: retrying", "replacement_id", r.ID, "agent_id", r.AgentID, "state", r.State, "err", s.scrub(r, err.Error()))
+		if err := sleep(ctx, s.Timing.Retry); err != nil {
+			return err
+		}
+	}
+}
+
+func (s *Service) advanceOrRollBack(ctx context.Context, r *domain.AgentReplacement, next domain.ReplacementState, what string, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err == nil {
+		return s.advance(ctx, r, next)
+	}
+	r.Error = s.scrub(r, what+": "+err.Error())
+	return s.advance(ctx, r, domain.ReplacementRollingBack)
+}
+
+// verify waits until the agent runs with the wanted profile.
+func (s *Service) verify(ctx context.Context, r *domain.AgentReplacement) error {
+	deadline := time.Now().Add(s.Timing.VerifyTimeout)
+	for {
+		if err := s.awaitLock(ctx, r); err != nil {
+			return err
+		}
+		last := "it does not answer"
+		st, err := s.VMs.DrainStatus(ctx, r.NexusVMID)
+		switch {
+		case err != nil:
+			last = err.Error()
+		case st.Error != "":
+			return s.advanceOrRollBack(ctx, r, "", "The agent could not start with its profile", errors.New(st.Error))
+		case st.Ready == nil || st.ProfileRevision == nil:
+			last = "its Adjutant cannot report the profile"
+		default:
+			want, err := s.wantedRevision(ctx, r)
+			if err != nil {
+				return err
+			}
+			if *st.Ready && *st.ProfileRevision >= want {
+				return s.finish(ctx, r, domain.ReplacementApplied, "")
+			}
+			last = fmt.Sprintf("ready=%t, profile revision %d of %d", *st.Ready, *st.ProfileRevision, want)
+		}
+		if time.Now().After(deadline) {
+			return s.advanceOrRollBack(ctx, r, "", fmt.Sprintf("The agent was not ready within %s", s.Timing.VerifyTimeout), errors.New(last))
+		}
+		if err := sleep(ctx, s.Timing.VerifyPoll); err != nil {
+			return err
+		}
+	}
+}
+
+// wantedRevision is r.TargetRevision, or 0 when the profile was removed
+// meanwhile: the agent then started without one.
+func (s *Service) wantedRevision(ctx context.Context, r *domain.AgentReplacement) (int64, error) {
+	agent, err := s.Store.GetAgent(ctx, r.AgentID)
+	if err != nil {
+		return 0, err
+	}
+	prof, err := s.Resolve(ctx, agent)
+	if err != nil {
+		return 0, err
+	}
+	return min(r.TargetRevision, targetRevision(prof)), nil
+}
+
+// rollBack restores the previous image and environment and starts the VM. It
+// keeps trying while Nexus is unreachable.
+func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) error {
+	for failures := 0; ; {
+		if err := s.awaitLock(ctx, r); err != nil {
+			return err
+		}
+		vm, err := s.vm(ctx, r)
+		if err != nil {
+			return s.vmGone(ctx, r, err)
+		}
+		switch {
+		case vm.State != nexus.StateRunning:
+			err = s.restore(ctx, r)
+			giveUp := err != nil && failures >= maxRollbackErrors
+			if err == nil || giveUp {
+				// Even a half-restored agent is better off running.
+				if startErr := s.VMs.Start(ctx, r.NexusVMID); startErr != nil {
+					err = startErr
+				}
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err == nil {
+				return s.finish(ctx, r, domain.ReplacementFailed, r.Error+" The agent was returned to its previous configuration.")
+			}
+			if failures >= maxRollbackErrors {
+				keys := make([]string, 0, len(r.PrevEnv))
+				for k := range r.PrevEnv {
+					keys = append(keys, k)
+				}
+				slices.Sort(keys)
+				log.Error("ALERT replacement: rollback failed, the agent may be stopped", "replacement_id", r.ID, "agent_id", r.AgentID, "nexus_vm_id", r.NexusVMID)
+				return s.finish(ctx, r, domain.ReplacementFailed, fmt.Sprintf(
+					"Rollback failed and the VM may be stopped. An operator must check image %s and environment keys %v. %s Last error: %s", r.PrevImage, keys, r.Error, err))
+			}
+		case vm.Draining: // wait for the stop to finish
+		case vm.Image == r.PrevImage && envMatches(vm.Env, r.PrevEnv):
+			// Nothing was changed, or a rollback finished before Hive restarted.
+			return s.finish(ctx, r, domain.ReplacementFailed, r.Error+" The agent runs its previous image and environment.")
+		default:
+			idle, qerr := s.quiesce(ctx, r)
+			if qerr != nil {
+				return qerr
+			}
+			if !idle {
+				return s.finish(ctx, r, domain.ReplacementFailed, r.Error+" The agent is at work, so it was left on the new image and environment.")
+			}
+			if err = s.VMs.Stop(ctx, r.NexusVMID, stopGraceSec); err == nil {
+				continue
+			}
+			if failures >= maxRollbackErrors {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return s.finish(ctx, r, domain.ReplacementFailed, fmt.Sprintf(
+					"%s It could not be rolled back because the VM does not stop: %s", r.Error, err))
+			}
+		}
+		if err != nil {
+			log.Warn("replacement: rollback", "replacement_id", r.ID, "agent_id", r.AgentID, "err", s.scrub(r, err.Error()))
+			var ae *nexus.APIError
+			if errors.As(err, &ae) {
+				failures++
+			}
+		}
+		if err := sleep(ctx, s.Timing.Retry); err != nil {
+			return err
+		}
+	}
+}
+
+// restore sets the previous image and environment. The image is always set:
+// Nexus deletes the old container before it creates the new one, so after a
+// failed change it reports the previous image without having a container.
+func (s *Service) restore(ctx context.Context, r *domain.AgentReplacement) error {
+	if err := s.VMs.SetImage(ctx, r.NexusVMID, r.PrevImage); err != nil {
+		return err
+	}
+	if len(r.PrevEnv) == 0 {
+		return nil
+	}
+	set := map[string]string{}
+	var unset []string
+	for k, v := range r.PrevEnv {
+		if v == nil {
+			unset = append(unset, k)
+		} else {
+			set[k] = *v
+		}
+	}
+	return s.VMs.PatchEnv(ctx, r.NexusVMID, set, unset)
+}
+
+func envMatches(env map[string]string, want map[string]*string) bool {
+	for k, v := range want {
+		have, ok := env[k]
+		if ok != (v != nil) || (ok && have != *v) {
+			return false
+		}
+	}
+	return true
+}
+
+// quiesce makes a running agent safe to stop. An agent whose session never
+// started has no turn to lose. It returns false when the agent stays busy.
+func (s *Service) quiesce(ctx context.Context, r *domain.AgentReplacement) (bool, error) {
+	deadline := time.Now().Add(s.Timing.DrainTimeout)
+	for {
+		st, err := s.VMs.DrainStatus(ctx, r.NexusVMID)
+		if err != nil || st.Ready == nil || !*st.Ready || st.State == stateDrained {
+			return true, ctx.Err()
+		}
+		if time.Now().After(deadline) {
+			if err := s.VMs.CancelDrain(ctx, r.NexusVMID); err != nil {
+				log.Error("ALERT replacement: cancel drain failed", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
+			}
+			return false, ctx.Err()
+		}
+		if st.State == stateRunning {
+			if err := s.VMs.Drain(ctx, r.NexusVMID); err != nil {
+				log.Warn("replacement: drain before rollback", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
+			}
+		}
+		if err := sleep(ctx, s.Timing.VerifyPoll); err != nil {
+			return false, err
+		}
+		if err := s.awaitLock(ctx, r); err != nil {
+			return false, err
+		}
+	}
+}
+
+// vm reads the real VM state. It waits for as long as Nexus is unavailable:
+// between a stop and a start nothing may be decided on a guess.
+func (s *Service) vm(ctx context.Context, r *domain.AgentReplacement) (*nexus.VM, error) {
+	for {
+		vm, err := s.VMs.GetVM(ctx, r.NexusVMID)
+		if err == nil || errors.Is(err, nexus.ErrVMNotFound) {
+			return vm, err
+		}
+		log.Warn("replacement: waiting for Nexus", "replacement_id", r.ID, "agent_id", r.AgentID, "state", r.State, "err", err)
+		if err := sleep(ctx, s.Timing.Retry); err != nil {
+			return nil, err
+		}
+		if err := s.lock(ctx, r); err != nil && !errors.Is(err, domain.ErrReplacementLocked) {
+			return nil, err
+		}
+	}
+}
+
+// vmGone finishes r when err says that its VM no longer exists.
+func (s *Service) vmGone(ctx context.Context, r *domain.AgentReplacement, err error) error {
+	if !errors.Is(err, nexus.ErrVMNotFound) {
+		return err
+	}
+	log.Error("ALERT replacement: the VM disappeared", "replacement_id", r.ID, "agent_id", r.AgentID, "nexus_vm_id", r.NexusVMID)
+	return s.finish(ctx, r, domain.ReplacementFailed, strings.TrimSpace(fmt.Sprintf("%s VM %s no longer exists on Nexus.", r.Error, r.NexusVMID)))
+}
+
+// abort gives up before the VM was stopped and returns the agent to work.
+func (s *Service) abort(ctx context.Context, r *domain.AgentReplacement, reason string) error {
+	var err error
+	for n := 1; n <= maxAttempts; n++ {
+		if err = s.VMs.CancelDrain(ctx, r.NexusVMID); err == nil {
+			return s.finish(ctx, r, domain.ReplacementFailed, reason+" The drain was cancelled.")
+		}
+		if n < maxAttempts {
+			if serr := sleep(ctx, s.Timing.Retry); serr != nil {
+				return serr
+			}
+		}
+	}
+	log.Error("ALERT replacement: cancel drain failed, the agent may stay idle", "replacement_id", r.ID, "agent_id", r.AgentID, "nexus_vm_id", r.NexusVMID, "err", err)
+	return s.finish(ctx, r, domain.ReplacementFailed, reason+" Cancelling the drain failed too, so the agent may stay idle: "+err.Error())
+}
+
+func (s *Service) holder(r *domain.AgentReplacement) string { return "hive:" + r.ID }
+
+// lock takes or renews the agent's replacement lock.
+func (s *Service) lock(ctx context.Context, r *domain.AgentReplacement) error {
+	_, err := s.Store.AcquireReplacementLock(ctx, r.AgentID, s.holder(r), "profile replacement "+r.ID, s.Timing.LockTTL)
+	return err
+}
+
+// lostLock ends r before the VM was stopped when someone else took the lock.
+// The drain is not cancelled: it may be theirs now.
+func (s *Service) lostLock(ctx context.Context, r *domain.AgentReplacement, err error) error {
+	if !errors.Is(err, domain.ErrReplacementLocked) {
+		return err
+	}
+	return s.finish(ctx, r, domain.ReplacementFailed, "Stopped because the replacement lock was lost: "+err.Error())
+}
+
+// awaitLock renews the lock once the VM may be stopped. Giving up could then
+// leave the agent down, so it waits for another holder to finish.
+func (s *Service) awaitLock(ctx context.Context, r *domain.AgentReplacement) error {
+	for {
+		err := s.lock(ctx, r)
+		if !errors.Is(err, domain.ErrReplacementLocked) {
+			return err
+		}
+		log.Warn("replacement: waiting for the agent's lock", "replacement_id", r.ID, "agent_id", r.AgentID, "state", r.State, "err", err)
+		if err := sleep(ctx, s.Timing.Retry); err != nil {
+			return err
+		}
+	}
+}
+
+func (s *Service) unlock(ctx context.Context, r *domain.AgentReplacement) {
+	err := s.Store.ReleaseReplacementLock(ctx, r.AgentID, s.holder(r), false)
+	if err != nil && !errors.Is(err, domain.ErrReplacementLocked) {
+		log.Warn("replacement: release lock (it expires by itself)", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
+	}
+}
+
+// advance persists the next state before its step acts.
+func (s *Service) advance(ctx context.Context, r *domain.AgentReplacement, next domain.ReplacementState) error {
+	prev := r.State
+	r.State = next
+	if err := s.Store.UpdateAgentReplacement(ctx, r); err != nil {
+		r.State = prev
+		return err
+	}
+	audit("agent.replacement."+string(next), r)
+	return nil
+}
+
+// finish persists a terminal state, which also clears the previous environment.
+func (s *Service) finish(ctx context.Context, r *domain.AgentReplacement, state domain.ReplacementState, msg string) error {
+	// A cancelled context makes every Nexus call fail; that is no outcome.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.Error = s.scrub(r, msg)
+	if err := s.advance(ctx, r, state); err != nil {
+		return err
+	}
+	r.PrevEnv = nil
+	s.unlock(ctx, r)
+	return nil
+}
+
+// scrub removes environment values from msg, in case a lower layer echoed one,
+// and bounds its length.
+func (s *Service) scrub(r *domain.AgentReplacement, msg string) string {
+	var values []string
+	for _, v := range r.PrevEnv {
+		if v != nil {
+			values = append(values, *v)
+		}
+	}
+	for _, v := range s.Env[r.TargetRuntime] {
+		values = append(values, v)
+	}
+	// Longest first, so that no part of a longer value remains.
+	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
+	for _, v := range values {
+		if len(v) >= 6 { // shorter ones would garble ordinary words
+			msg = strings.ReplaceAll(msg, v, "[redacted]")
+		}
+	}
+	if runes := []rune(msg); len(runes) > maxErrorLen {
+		msg = string(runes[:maxErrorLen]) + "..."
+	}
+	return msg
+}
+
+// audit logs a replacement event. It never logs the environment.
+func audit(action string, r *domain.AgentReplacement, extra ...any) {
+	log.Info("audit", append([]any{
+		"actor", r.Actor, "action", action, "replacement_id", r.ID, "agent_id", r.AgentID, "nexus_vm_id", r.NexusVMID,
+		"target_revision", r.TargetRevision, "target_image", r.TargetImage, "source", r.Source, "outcome", string(r.State), "error", r.Error,
+		"timestamp", time.Now().UTC().Format(time.RFC3339Nano),
+	}, extra...)...)
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}

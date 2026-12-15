@@ -42,6 +42,8 @@ export interface Agent {
   Model?: string;
   Runtime?: string;
   LeadID?: string;
+  /** The Nexus VM the agent runs in. */
+  NexusVMID?: string;
   AssignedRole?: string;
   CurrentProject?: string;
   CurrentWorkflowID?: string;
@@ -185,6 +187,39 @@ export interface AgentProfile {
 export interface TeamProfile {
   team_id: string;
   profile?: ProfileSpec;
+}
+
+export type ReplacementState =
+  | 'pending'
+  | 'draining'
+  | 'stopping'
+  | 'updating'
+  | 'starting'
+  | 'verifying'
+  | 'applied'
+  | 'rolling_back'
+  | 'failed';
+
+/** One graceful replacement of an agent's VM contents. */
+export interface Replacement {
+  id: string;
+  agent_id: string;
+  target_revision: number;
+  state: ReplacementState;
+  error?: string;
+  actor?: string;
+  source: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentReplacements {
+  /** Hive can replace this agent. */
+  available: boolean;
+  /** Whoever may drain or stop the VM at the moment. */
+  lock?: { holder: string; reason?: string; expires_at: string };
+  /** Newest first. */
+  replacements: Replacement[];
 }
 
 export class APIError extends Error {
@@ -360,6 +395,21 @@ export class HiveClient {
       'DELETE',
       `${profilePath('agents', agentID)}?apply_immediately=${applyImmediately}`,
     );
+  }
+
+  /** The agent's latest replacement; undefined when the server has no such endpoint. */
+  async getReplacements(agentID: string): Promise<AgentReplacements | undefined> {
+    try {
+      return await this.get<AgentReplacements>(`/v1/agents/${encodeURIComponent(agentID)}/replacements?limit=1`);
+    } catch (err) {
+      if (err instanceof APIError && err.status === 404) return undefined;
+      throw err;
+    }
+  }
+
+  /** Queues a graceful replacement: the agent finishes its turn first. */
+  replaceAgent(agentID: string): Promise<Replacement> {
+    return this.request<Replacement>('POST', `/v1/agents/${encodeURIComponent(agentID)}/replace`);
   }
 
   getTeamProfile(teamID: string): Promise<TeamProfile> {

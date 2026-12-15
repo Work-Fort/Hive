@@ -108,6 +108,29 @@ hive profile card hive-dev                      # public view, no base_url/crede
 hive get-provisioning --project hive --work-item wi_123 --json
 ```
 
+#### Replacing agents through Nexus
+
+With `--nexus-url` set on the daemon, `--apply-now` also replaces the agent: it finishes its turn, then its VM is
+stopped, updated in place and started again. Register the VM first (needs `agent:manage` across all teams). The
+VM must have the agent's name.
+
+```bash
+hive agents update hive-dev --nexus-vm-id <vm-id>   # "" clears it
+hive agents replace hive-dev                        # replace without a profile change
+hive agents replacements hive-dev                   # progress, failure reasons and the current lock
+```
+
+- One agent is replaced at a time. An agent that does not become idle within 35 minutes keeps running and the
+  replacement fails. If the new version does not come up, Hive restores the previous image and environment.
+- Daemon settings: `--nexus-client-cert`, `--nexus-client-key` and `--nexus-ca-cert` (or `--nexus-token-file`),
+  `--runtime-images '{"adjutant-acp":"localhost/adjutant-acp:v1"}'`, and `--runtime-env` for variables a runtime
+  needs. Images must already be on the VM's node.
+- "nexus has no VM with this ID" or a wrong VM name: correct the mapping with `--nexus-vm-id`. Hive never
+  searches by name.
+- Rollout tools must hold the agent's lock before they drain, stop or update its VM:
+  `POST /v1/agents/<id>/replacement-lock` with `{"holder":"<run>","ttl_seconds":600}`. Repeat the call to renew,
+  and `DELETE` with `?holder=<run>` when done. A 409 names the holder and `expires_at`.
+
 #### Credential inventory
 
 `hive catalog credentials` (`agent:manage`) tracks which names can be used as

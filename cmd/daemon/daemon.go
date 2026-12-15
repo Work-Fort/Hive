@@ -62,12 +62,14 @@ func NewCmd(version string) *cobra.Command {
 	flags.String("mtls-client-ca", "", "Path to client CA bundle PEM for mTLS listener")
 	flags.String("mtls-san-suffix", "", "Expected DNS SAN suffix on agent/service client certs")
 
-	bindKeys := []string{
+	addNexusFlags(flags)
+
+	bindKeys := append([]string{
 		"bind", "port", "db", "sweeper-interval",
 		"oidc-issuer", "oidc-client-id", "oidc-audiences", "oidc-groups-claim", "oidc-ca-cert", "jwks-cache-file",
 		"policy-file", "bootstrap-admin", "policy-poll-interval",
 		"mtls-addr", "mtls-cert", "mtls-key", "mtls-client-ca", "mtls-san-suffix",
-	}
+	}, nexusKeys...)
 	for _, k := range bindKeys {
 		viper.BindPFlag(k, flags.Lookup(k)) //nolint:errcheck
 	}
@@ -215,6 +217,11 @@ func run(version string) error {
 
 	apiKeyValidator := hiveauth.NewAPIKeyValidator(store)
 
+	replacements, err := newReplacements(rootCtx, store, provisioning.Profiles())
+	if err != nil {
+		return err
+	}
+
 	mainSrv, mtlsSrv, err := hiveDaemon.NewServers(hiveDaemon.ServerConfig{
 		Bind:            bind,
 		Port:            port,
@@ -228,6 +235,7 @@ func run(version string) error {
 		Store:           store,
 		Provisioning:    provisioning,
 		UIAssets:        web.Assets(),
+		Replacements:    replacements,
 	})
 	if err != nil {
 		return err
@@ -255,6 +263,18 @@ func run(version string) error {
 	go health.StartPeriodic(rootCtx, 30*time.Second)
 	sweeper := hiveDaemon.NewSweeperService(store)
 	go sweeper.Start(rootCtx, sweeperInterval)
+	if replacements != nil {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			replacements.Run(rootCtx)
+		}()
+		// Let the worker stop before the store closes. It resumes on restart.
+		defer func() {
+			rootCancel()
+			<-done
+		}()
+	}
 
 	for {
 		select {

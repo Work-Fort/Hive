@@ -42,6 +42,8 @@ type harnessOptions struct {
 	DBDSN      string
 	EnableMTLS bool
 	SANSuffix  string
+	// ExtraArgs are appended to the daemon's flags.
+	ExtraArgs []string
 }
 
 // Harness manages a single daemon process for a test. Each call to
@@ -150,6 +152,7 @@ func newHarnessWithOpts(t *testing.T, opts harnessOptions) *Harness {
 		"--log-level", "disabled",
 		"--sweeper-interval", "200ms",
 	}
+	args = append(args, opts.ExtraArgs...)
 	if opts.PolicyFile != "" {
 		args = append(args, "--policy-file", opts.PolicyFile)
 	}

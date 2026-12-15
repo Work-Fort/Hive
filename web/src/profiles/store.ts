@@ -9,7 +9,7 @@ import {
   Team,
   TeamProfile,
 } from '../api';
-import { AgentRow, categorize, mapLimit, sortRows } from './model';
+import { AgentRow, categorize, isReplacing, mapLimit, sortRows } from './model';
 
 type TeamRef = Pick<Team, 'ID' | 'Name'>;
 
@@ -95,10 +95,12 @@ export function createProfilesStore(client: () => HiveClient) {
             category: categorize(agent, leadIDs),
             editable: canManage(agent.TeamID) || (!!me && agent.LeadID === me.ID),
           };
+          // The status is an extra: a failure to read it must not hide the profile.
+          const replacements = agent.NexusVMID ? await c.getReplacements(agent.ID).catch(() => undefined) : undefined;
           try {
-            return { ...row, profile: await c.getAgentProfile(agent.ID) };
+            return { ...row, replacements, profile: await c.getAgentProfile(agent.ID) };
           } catch (err) {
-            return { ...row, error: errorText(err) };
+            return { ...row, replacements, error: errorText(err) };
           }
         }),
         mapLimit(teams, CONCURRENCY, async (team): Promise<TeamRow> => {
@@ -124,6 +126,22 @@ export function createProfilesStore(client: () => HiveClient) {
   /** Replaces one agent's profile after a save, without a full reload. */
   function applyAgentProfile(profile: AgentProfile): void {
     setState('agents', (r) => r.agent.ID === profile.agent_id, (r) => ({ ...r, profile, error: undefined }));
+    void refreshReplacements((r) => r.agent.ID === profile.agent_id);
+  }
+
+  /** Reads the replacement status again; a failed read keeps the last one. */
+  async function refreshReplacements(which: (row: AgentRow) => boolean = isReplacing): Promise<void> {
+    const c = client();
+    const ids = state.agents.filter((r) => r.agent.NexusVMID && which(r)).map((r) => r.agent.ID);
+    await mapLimit(ids, CONCURRENCY, async (id) => {
+      const replacements = await c.getReplacements(id).catch(() => undefined);
+      if (replacements && c === client()) setState('agents', (r) => r.agent.ID === id, (r) => ({ ...r, replacements }));
+    });
+  }
+
+  async function replaceAgent(id: string): Promise<void> {
+    await client().replaceAgent(id);
+    await refreshReplacements((r) => r.agent.ID === id);
   }
 
   const account = (name: string | undefined) => state.accounts.find((a) => a.name === name);
@@ -138,7 +156,7 @@ export function createProfilesStore(client: () => HiveClient) {
     ),
   ];
 
-  return { state, client, load, applyAgentProfile, account, modelsInUse };
+  return { state, client, load, applyAgentProfile, refreshReplacements, replaceAgent, account, modelsInUse };
 }
 
 /** Team IDs the caller manages, found by probing one agent in each team. */

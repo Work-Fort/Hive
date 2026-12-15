@@ -3,8 +3,10 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -115,7 +117,7 @@ func newAgentsCmd() *cobra.Command {
 		},
 	}
 
-	var createID, createName, createTeamID, createModel, createRuntime, createLeadID string
+	var createID, createName, createTeamID, createModel, createRuntime, createLeadID, createNexusVMID string
 	createCmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create an agent",
@@ -130,7 +132,7 @@ func newAgentsCmd() *cobra.Command {
 			}
 			a, err := c.CreateAgentWithInput(cmd.Context(), client.CreateAgentInput{
 				ID: createID, Name: createName, TeamID: createTeamID,
-				Model: createModel, Runtime: createRuntime, LeadID: createLeadID,
+				Model: createModel, Runtime: createRuntime, LeadID: createLeadID, NexusVMID: createNexusVMID,
 			})
 			if err != nil {
 				return err
@@ -148,8 +150,9 @@ func newAgentsCmd() *cobra.Command {
 	createCmd.Flags().StringVar(&createModel, "model", "", "LLM model identifier")
 	createCmd.Flags().StringVar(&createRuntime, "runtime", "", "Runtime variant")
 	createCmd.Flags().StringVar(&createLeadID, "lead", "", "Agent ID this agent reports to")
+	createCmd.Flags().StringVar(&createNexusVMID, "nexus-vm-id", "", "Nexus VM the agent runs in (enables replacement)")
 
-	var updateName, updateTeamID, updateModel, updateRuntime, updateLeadID string
+	var updateName, updateTeamID, updateModel, updateRuntime, updateLeadID, updateNexusVMID string
 	updateCmd := &cobra.Command{
 		Use:   "update <id>",
 		Short: "Update an agent",
@@ -186,6 +189,9 @@ func newAgentsCmd() *cobra.Command {
 				lead := updateLeadID
 				in.LeadID = &lead
 			}
+			if cmd.Flags().Changed("nexus-vm-id") {
+				in.NexusVMID = &updateNexusVMID
+			}
 			a, err := c.UpdateAgentWithInput(cmd.Context(), args[0], in)
 			if err != nil {
 				return err
@@ -203,6 +209,7 @@ func newAgentsCmd() *cobra.Command {
 	updateCmd.Flags().StringVar(&updateModel, "model", "", "New LLM model identifier")
 	updateCmd.Flags().StringVar(&updateRuntime, "runtime", "", "New runtime variant")
 	updateCmd.Flags().StringVar(&updateLeadID, "lead", "", "Agent ID this agent reports to (empty string clears)")
+	updateCmd.Flags().StringVar(&updateNexusVMID, "nexus-vm-id", "", "Nexus VM the agent runs in (empty string clears)")
 
 	deleteCmd := &cobra.Command{
 		Use:   "delete <id>",
@@ -253,8 +260,63 @@ func newAgentsCmd() *cobra.Command {
 	}
 	setRolesCmd.Flags().StringSliceVar(&roleSpecs, "role", nil, "Role assignment <role-id>[:priority] (repeatable; omit all --role flags to clear)")
 
-	cmd.AddCommand(meCmd, provCmd, listCmd, getCmd, createCmd, updateCmd, deleteCmd, setRolesCmd)
+	replaceCmd := &cobra.Command{
+		Use:   "replace <id>",
+		Short: "Replace an agent's VM contents gracefully (finishes the current turn first)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			r, err := c.ReplaceAgent(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), r)
+			}
+			printReplacement(cmd.OutOrStdout(), *r)
+			return nil
+		},
+	}
+
+	replacementsCmd := &cobra.Command{
+		Use:   "replacements <id>",
+		Short: "List an agent's replacements, newest first",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			list, err := c.ListAgentReplacements(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), list)
+			}
+			if l := list.Lock; l != nil {
+				fmt.Fprintf(cmd.OutOrStdout(), "locked by %s until %s\n", l.Holder, l.ExpiresAt.Format(time.RFC3339))
+			}
+			for _, r := range list.Replacements {
+				printReplacement(cmd.OutOrStdout(), r)
+			}
+			return nil
+		},
+	}
+
+	cmd.AddCommand(meCmd, provCmd, listCmd, getCmd, createCmd, updateCmd, deleteCmd, setRolesCmd, replaceCmd, replacementsCmd)
 	return cmd
+}
+
+func printReplacement(w io.Writer, r client.AgentReplacement) {
+	fmt.Fprintf(w, "%s\t%s\trevision=%d\tupdated=%s", r.ID, r.State, r.TargetRevision, r.UpdatedAt.Format(time.RFC3339))
+	if r.Error != "" {
+		fmt.Fprintf(w, "\terror=%s", r.Error)
+	}
+	fmt.Fprintln(w)
 }
 
 // leadSuffix renders "\tlead=<id>" for tabular output, or "" when no lead.

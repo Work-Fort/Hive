@@ -57,6 +57,10 @@ type Agent struct {
 	// rejected by the store with ErrCycleDetected.
 	LeadID string
 
+	// NexusVMID is the Nexus VM the agent runs in, registered by an operator.
+	// Empty when unknown; Hive then cannot replace the agent.
+	NexusVMID string
+
 	// Current assignment — all-or-nothing. When the agent is free, all four
 	// are zero values. When claimed by a workflow, all four are set.
 	// See docs/2026-04-18-agent-assignment-schema.md for the invariant.
