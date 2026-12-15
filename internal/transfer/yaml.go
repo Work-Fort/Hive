@@ -15,9 +15,12 @@ import (
 // YAML types matching the spec file formats.
 
 type TeamFile struct {
-	Name      string    `yaml:"name"`
-	CreatedAt time.Time `yaml:"created_at"`
-	UpdatedAt time.Time `yaml:"updated_at"`
+	Name           string    `yaml:"name"`
+	Slug           string    `yaml:"slug,omitempty"`
+	DisplayName    string    `yaml:"display_name,omitempty"`
+	SharkfinHandle string    `yaml:"sharkfin_handle,omitempty"`
+	CreatedAt      time.Time `yaml:"created_at"`
+	UpdatedAt      time.Time `yaml:"updated_at"`
 }
 
 type RoleFile struct {

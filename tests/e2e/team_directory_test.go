@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0
+package e2e_test
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/Work-Fort/Hive/client"
+)
+
+func TestTeamDirectory(t *testing.T) {
+	h := newHarness(t)
+	c := h.Client
+
+	infra, err := c.CreateTeamWithInput(ctx(), client.CreateTeamInput{Name: "Infrastructure", SharkfinHandle: "infra"})
+	if err != nil {
+		t.Fatalf("CreateTeamWithInput: %v", err)
+	}
+	other, err := c.CreateTeam(ctx(), "other")
+	if err != nil {
+		t.Fatalf("CreateTeam: %v", err)
+	}
+	if _, err := c.CreateAgent(ctx(), "infra-bot", "infra-bot", infra.ID, "", ""); err != nil {
+		t.Fatalf("CreateAgent: %v", err)
+	}
+	if _, err := c.UpsertTeamMember(ctx(), other.ID, client.DirectoryMember{Kind: "agent", Principal: "infra-bot", CanHoldHandle: true}); err != nil {
+		t.Fatalf("UpsertTeamMember agent: %v", err)
+	}
+	alice := client.DirectoryMember{Kind: "user", Principal: "idp|a/1", Username: "alice"}
+	if m, err := c.UpsertTeamMember(ctx(), other.ID, alice); err != nil || m.DirectoryMember != alice || !m.Explicit {
+		t.Fatalf("UpsertTeamMember user = %+v, %v", m, err)
+	}
+
+	dir, err := c.GetTeamDirectory(ctx(), "")
+	if err != nil {
+		t.Fatalf("GetTeamDirectory: %v", err)
+	}
+	if len(dir.Teams) != 2 || dir.Teams[0].Slug != "infrastructure" || dir.Teams[0].SharkfinHandle == nil ||
+		*dir.Teams[0].SharkfinHandle != "infra" || len(dir.Teams[0].Members) != 1 || len(dir.Teams[1].Members) != 2 ||
+		!dir.Teams[1].Members[0].CanHoldHandle || dir.Teams[1].Members[1] != alice {
+		t.Fatalf("directory = %+v", dir)
+	}
+	if _, err := c.GetTeamDirectory(ctx(), dir.ETag); !errors.Is(err, client.ErrNotModified) {
+		t.Fatalf("unchanged directory err = %v, want ErrNotModified", err)
+	}
+
+	if err := c.RemoveTeamMember(ctx(), other.ID, "user", alice.Principal); err != nil {
+		t.Fatalf("RemoveTeamMember: %v", err)
+	}
+	next, err := c.GetTeamDirectory(ctx(), dir.ETag)
+	if err != nil || next.ETag == dir.ETag {
+		t.Fatalf("changed directory = %+v, %v", next, err)
+	}
+	if members, err := c.ListTeamMembers(ctx(), other.ID); err != nil || len(members) != 1 {
+		t.Fatalf("ListTeamMembers = %+v, %v", members, err)
+	}
+
+	if err := c.DeleteTeam(ctx(), other.ID); err != nil {
+		t.Fatalf("DeleteTeam: %v", err)
+	}
+	if _, err := c.CreateTeamWithInput(ctx(), client.CreateTeamInput{Name: "fresh", Slug: "other"}); !errors.Is(err, client.ErrConflict) {
+		t.Fatalf("slug reuse err = %v, want ErrConflict", err)
+	}
+}

@@ -418,8 +418,19 @@ func importTeam(ctx context.Context, ds DataSource, tf TeamFile, opts ImportOpti
 		if !opts.Upsert {
 			return "", false, fmt.Errorf("team %q already exists", tf.Name)
 		}
+		if tf.Slug != "" && tf.Slug != existing.Slug {
+			return "", false, fmt.Errorf("team %q has slug %q, not %q: slugs are immutable", tf.Name, existing.Slug, tf.Slug)
+		}
 		if !opts.DryRun {
-			if err := ds.UpdateTeam(ctx, existing.ID, tf.Name); err != nil {
+			// Fields missing from the file (older exports) stay unchanged.
+			u := domain.TeamUpdate{Name: &tf.Name}
+			if tf.DisplayName != "" {
+				u.DisplayName = &tf.DisplayName
+			}
+			if tf.SharkfinHandle != "" {
+				u.SharkfinHandle = &tf.SharkfinHandle
+			}
+			if err := ds.UpdateTeam(ctx, existing.ID, u); err != nil {
 				return "", false, err
 			}
 		}
@@ -430,7 +441,10 @@ func importTeam(ctx context.Context, ds DataSource, tf TeamFile, opts ImportOpti
 	}
 	id := newID("tm")
 	if !opts.DryRun {
-		t := &domain.Team{ID: id, Name: tf.Name, CreatedAt: tf.CreatedAt, UpdatedAt: tf.UpdatedAt}
+		t := &domain.Team{
+			ID: id, Name: tf.Name, Slug: tf.Slug, DisplayName: tf.DisplayName, SharkfinHandle: tf.SharkfinHandle,
+			CreatedAt: tf.CreatedAt, UpdatedAt: tf.UpdatedAt,
+		}
 		if err := ds.CreateTeam(ctx, t); err != nil {
 			return "", false, err
 		}

@@ -24,14 +24,6 @@ const (
 	DocumentKindMemory DocumentKind = "memory"
 )
 
-// Team is an organizational unit. Agents belong to exactly one team.
-type Team struct {
-	ID        string
-	Name      string
-	CreatedAt time.Time
-	UpdatedAt time.Time
-}
-
 // Role is a reusable capability definition with optional single-parent
 // inheritance. Roles are composable — an agent can have multiple roles.
 type Role struct {

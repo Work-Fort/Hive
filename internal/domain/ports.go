@@ -7,14 +7,33 @@ import (
 	"time"
 )
 
-// TeamStore persists team metadata.
+// TeamStore persists teams, their members and the team directory. Every
+// mutation that changes the directory (including agent create, delete, rename
+// and team reassignment in AgentStore) bumps its revision in the same
+// transaction. Soft-deleted teams are invisible to every read.
 type TeamStore interface {
+	// CreateTeam normalizes t (see Team.Normalize) and stores it. Names and
+	// slugs of deleted teams stay reserved and return ErrAlreadyExists.
 	CreateTeam(ctx context.Context, t *Team) error
 	GetTeam(ctx context.Context, id string) (*Team, error)
 	ListTeams(ctx context.Context) ([]*Team, error)
-	UpdateTeam(ctx context.Context, id, name string) error
+	UpdateTeam(ctx context.Context, id string, u TeamUpdate) error
+	// DeleteTeam tombstones the team: it clears the Sharkfin handle and
+	// removes its members and default profile. Returns ErrHasDependencies
+	// while the team still has agents or tasks.
 	DeleteTeam(ctx context.Context, id string) error
 	LookupTeamByName(ctx context.Context, name string) (*Team, error)
+
+	// ListTeamMembers returns the effective members ordered by kind, then
+	// principal: explicit rows plus agents whose primary team is teamID.
+	ListTeamMembers(ctx context.Context, teamID string) ([]TeamMember, error)
+	// UpsertTeamMember creates or replaces an explicit member. Agent
+	// principals must name an existing agent, else ErrNotFound.
+	UpsertTeamMember(ctx context.Context, m *TeamMember) error
+	// RemoveTeamMember deletes an explicit member, or returns ErrNotFound.
+	RemoveTeamMember(ctx context.Context, teamID string, kind MemberKind, principal string) error
+	// GetTeamDirectory returns a consistent snapshot ordered by slug.
+	GetTeamDirectory(ctx context.Context) (*TeamDirectory, error)
 }
 
 // RoleStore persists role metadata and handles inheritance queries.

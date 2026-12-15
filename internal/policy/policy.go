@@ -29,7 +29,10 @@ var KnownCapabilities = map[string]struct{}{
 	// agent:configure lets Team Leads select accounts/presets and adjust
 	// worker profiles of agents whose lead_id is the caller.
 	"agent:configure": {},
-	"team:manage":     {},
+	// team:read covers teams, their members and /v1/directory/teams.
+	// team:manage implies it on every endpoint.
+	"team:read":   {},
+	"team:manage": {},
 	// Policy administration (Decision 0047).
 	"policy:read":   {},
 	"policy:manage": {},

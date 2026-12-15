@@ -93,6 +93,22 @@ func TestBashCLI_FullWorkflowViaHiveWorkspace(t *testing.T) {
 	if err := json.Unmarshal([]byte(runHiveCLI(t, workDir, "", "teams", "create", "platform", "--json")), &team); err != nil {
 		t.Fatalf("unmarshal team: %v", err)
 	}
+	if team.Slug != "platform" {
+		t.Fatalf("team slug = %q, want platform", team.Slug)
+	}
+	runHiveCLI(t, workDir, "", "teams", "update", team.ID, "--display-name", "Platform", "--sharkfin-handle", "plat")
+	runHiveCLI(t, workDir, "", "teams", "members", "add", team.ID, "--kind", "user", "--principal", "sub-1", "--username", "alice", "--can-hold-handle")
+	if out := runHiveCLI(t, workDir, "", "teams", "members", "list", team.ID); !strings.Contains(out, "user\tsub-1\talice\tcan-hold-handle") {
+		t.Fatalf("teams members list = %q", out)
+	}
+	var dir client.TeamDirectory
+	if err := json.Unmarshal([]byte(runHiveCLI(t, workDir, "", "teams", "directory", "--json")), &dir); err != nil || len(dir.Teams) != 1 || dir.Teams[0].DisplayName != "Platform" {
+		t.Fatalf("teams directory = %+v, %v", dir, err)
+	}
+	if out := runHiveCLI(t, workDir, "", "teams", "directory", "--if-none-match", dir.ETag); !strings.Contains(out, "Not modified") {
+		t.Fatalf("conditional teams directory = %q", out)
+	}
+	runHiveCLI(t, workDir, "", "teams", "members", "remove", team.ID, "--kind", "user", "--principal", "sub-1")
 	var role client.Role
 	if err := json.Unmarshal([]byte(runHiveCLI(t, workDir, "", "roles", "create", "developer", "--json")), &role); err != nil {
 		t.Fatalf("unmarshal role: %v", err)

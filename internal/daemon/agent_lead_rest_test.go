@@ -73,6 +73,11 @@ func TestDBPolicy_AgentReadCapability(t *testing.T) {
 	o := "ops-tok"
 	e.expect(http.StatusOK, http.MethodGet, "/v1/agents", o, nil)
 	e.expect(http.StatusOK, http.MethodGet, "/v1/agents/"+other.ID, o, nil)
+	// Creating an agent also adds a team member, which needs team:manage.
+	e.expect(http.StatusForbidden, http.MethodPost, "/v1/agents", o,
+		map[string]any{"id": "agent-new", "name": "agent-new", "team_id": e.teamA.ID})
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/rules", "root-tok",
+		map[string]any{"team": "team-a", "principals": []string{e.opsName}, "capabilities": []string{"team:manage"}})
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/agents", o,
 		map[string]any{"id": "agent-new", "name": "agent-new", "team_id": e.teamA.ID, "lead_id": other.ID})
 	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/agent-new", o,

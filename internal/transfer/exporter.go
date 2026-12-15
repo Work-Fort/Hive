@@ -40,7 +40,10 @@ func Export(ctx context.Context, ds DataSource, dir string) (*ExportResult, erro
 		return nil, fmt.Errorf("list teams: %w", err)
 	}
 	for _, t := range teams {
-		tf := TeamFile{Name: t.Name, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
+		tf := TeamFile{
+			Name: t.Name, Slug: t.Slug, DisplayName: t.DisplayName, SharkfinHandle: t.SharkfinHandle,
+			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
+		}
 		if err := writeYAML(filepath.Join(dir, "teams", SanitizeName(t.Name)+".yaml"), tf); err != nil {
 			return nil, fmt.Errorf("write team %q: %w", t.Name, err)
 		}

@@ -13,7 +13,7 @@ type DataSource interface {
 	// Teams
 	ListTeams(ctx context.Context) ([]*domain.Team, error)
 	CreateTeam(ctx context.Context, t *domain.Team) error
-	UpdateTeam(ctx context.Context, id, name string) error
+	UpdateTeam(ctx context.Context, id string, u domain.TeamUpdate) error
 	LookupTeamByName(ctx context.Context, name string) (*domain.Team, error)
 
 	// Roles

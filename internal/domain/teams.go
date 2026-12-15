@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: Apache-2.0
+package domain
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// Team is an organizational unit. Every agent has exactly one primary team and
+// may be an explicit member of others.
+type Team struct {
+	ID   string
+	Name string
+	// Slug identifies the team across services. It is immutable and never
+	// reused, not even after the team is deleted.
+	Slug        string
+	DisplayName string
+	// SharkfinHandle is the team's mention handle; empty when it has none.
+	SharkfinHandle string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+// TeamUpdate holds the mutable team fields; nil leaves a field unchanged. The
+// slug is absent because it is immutable.
+type TeamUpdate struct {
+	Name        *string
+	DisplayName *string
+	// SharkfinHandle set to "" clears the handle.
+	SharkfinHandle *string
+}
+
+// MemberKind says what a TeamMember principal refers to.
+type MemberKind string
+
+const (
+	MemberKindAgent MemberKind = "agent"
+	MemberKindUser  MemberKind = "user"
+)
+
+// TeamMember is one effective member of a team.
+type TeamMember struct {
+	TeamID string
+	Kind   MemberKind
+	// Principal is the agent name (its mTLS certificate CN) or the user's
+	// immutable OIDC sub.
+	Principal string
+	// Username is the exact Sharkfin username; for agents it equals Principal.
+	Username      string
+	CanHoldHandle bool
+	// Explicit is false when the member only comes from the agent's primary
+	// team. Set by the store on reads.
+	Explicit bool
+}
+
+// DirectoryTeam is a team with its effective members.
+type DirectoryTeam struct {
+	Team
+	Members []TeamMember
+}
+
+// TeamDirectory is a consistent snapshot of all live teams.
+type TeamDirectory struct {
+	Epoch    string
+	Revision int64
+	Teams    []DirectoryTeam
+}
+
+var (
+	teamSlugRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+	teamHandleRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+)
+
+// Slugify lowercases ASCII letters, turns every other run of characters into
+// one "-" and trims dashes. It returns "" when nothing usable is left.
+// Migration 015 backfills slugs with the same rules.
+func Slugify(s string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range s {
+		if r >= 'A' && r <= 'Z' {
+			r += 'a' - 'A'
+		}
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') {
+			dash = true
+			continue
+		}
+		if dash && b.Len() > 0 {
+			b.WriteByte('-')
+		}
+		dash = false
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// Normalize fills in the defaults of a new team (slug from the name, then the
+// ID; display name from the name) and validates it.
+func (t *Team) Normalize() error {
+	if t.Slug == "" {
+		t.Slug = Slugify(t.Name)
+	}
+	if t.Slug == "" {
+		t.Slug = Slugify(t.ID)
+	}
+	if !teamSlugRe.MatchString(t.Slug) {
+		return fmt.Errorf("%w: slug %q must match %s", ErrInvalidTeam, t.Slug, teamSlugRe)
+	}
+	if t.DisplayName == "" {
+		t.DisplayName = t.Name
+	}
+	return TeamUpdate{Name: &t.Name, DisplayName: &t.DisplayName, SharkfinHandle: &t.SharkfinHandle}.Validate()
+}
+
+// Validate checks the fields that are set.
+func (u TeamUpdate) Validate() error {
+	if u.Name != nil && strings.TrimSpace(*u.Name) == "" {
+		return fmt.Errorf("%w: name must not be empty", ErrInvalidTeam)
+	}
+	if u.DisplayName != nil && strings.TrimSpace(*u.DisplayName) == "" {
+		return fmt.Errorf("%w: display name must not be empty", ErrInvalidTeam)
+	}
+	if h := u.SharkfinHandle; h != nil && *h != "" && !teamHandleRe.MatchString(*h) {
+		return fmt.Errorf("%w: sharkfin handle %q must match %s", ErrInvalidTeam, *h, teamHandleRe)
+	}
+	return nil
+}
+
+// Normalize fills in an agent's username and validates the member.
+func (m *TeamMember) Normalize() error {
+	switch m.Kind {
+	case MemberKindAgent:
+		if m.Username == "" {
+			m.Username = m.Principal
+		}
+		if m.Username != m.Principal {
+			return fmt.Errorf("%w: username of agent %q must equal its principal", ErrInvalidTeam, m.Principal)
+		}
+	case MemberKindUser:
+	default:
+		return fmt.Errorf("%w: member kind %q must be agent or user", ErrInvalidTeam, m.Kind)
+	}
+	if m.Principal == "" {
+		return fmt.Errorf("%w: principal must not be empty", ErrInvalidTeam)
+	}
+	for _, v := range []string{m.Principal, m.Username} {
+		if v != strings.TrimSpace(v) || strings.ContainsFunc(v, unicode.IsControl) {
+			return fmt.Errorf("%w: %q has surrounding whitespace or control characters", ErrInvalidTeam, v)
+		}
+	}
+	return nil
+}
