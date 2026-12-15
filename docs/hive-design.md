@@ -381,7 +381,7 @@ all agents, which a unique index enforces, and stores every step in `agent_repla
 | `updating` | `PUT /image` and `PATCH /env`, only for what differs |
 | `starting` | Starts the VM |
 | `verifying` | Waits up to 10 minutes for `ready == true` and `profile_revision >= target_revision` |
-| `rolling_back` | Restores the previous image and environment, starts the VM, and keeps trying while Nexus is unreachable |
+| `rolling_back` | Drains the agent first if it may be in a turn. Restores the previous image and environment, starts the VM, and keeps trying while Nexus is unreachable |
 | `applied`, `failed` | Final. `error` says why it failed |
 
 Hive saves each step before it acts and every step can be repeated, so a restarted Hive continues where it
@@ -394,8 +394,18 @@ stopped. A failure before the stop leaves the agent running as it was.
   needs `agent:manage` across all teams.
 - **Secrets**: `prev_env` holds the previous values of the changed keys only. It never appears in logs, responses or
   `error`, and a CHECK constraint keeps it out of finished rows.
-- **Images**: `--runtime-images` maps a runtime to its image. Only the repository is compared, so Hive keeps a
-  newer tag that a rollout installed.
+- **Images**: one runtime runs on several images with different tools, so `--runtime-images` maps a runtime to
+  variants and each variant to its image. It must list every image that agents run on. Hive decides before the drain:
+
+  | The agent's current image is | Hive |
+  |---|---|
+  | a variant of the wanted runtime | keeps it |
+  | a variant of another runtime | changes to the same variant of the wanted runtime, or fails if that is not listed |
+  | not listed | fails, because it cannot tell which runtime the image is for |
+
+  An exact match counts first, then the repository alone, so Hive keeps a newer tag that a rollout installed.
+  Without `--runtime-images`, or when neither the profile nor the agent names a runtime, Hive never changes the
+  image. An image may be listed only once. Runtime and variant names are case-insensitive.
 - **Lock**: whoever drains, stops or updates an agent's VM, Hive or a rollout tool, holds its expiring lock in
   `agent_replacement_locks`. Hive waits while someone else holds it.
 - **Audit**: requests, final outcomes, lock changes and mapping changes are written to the log as `audit` entries.
@@ -409,7 +419,7 @@ stopped. A failure before the stop leaves the agent running as it was.
 | `--nexus-url` | Nexus base URL; enables the feature |
 | `--nexus-client-cert`, `--nexus-client-key`, `--nexus-ca-cert` | mTLS identity (`service-hive`) and CA |
 | `--nexus-token-file` | Bearer token file, as an alternative to mTLS |
-| `--runtime-images` | JSON object of runtime to image |
+| `--runtime-images` | Runtime to variant to image, as a JSON object or a map in the config file |
 | `--runtime-env` | JSON object of runtime to the VM environment variables it needs |
 
 ## REST API

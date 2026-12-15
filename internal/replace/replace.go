@@ -41,7 +41,10 @@ const (
 	// maxRollbackErrors bounds rollback attempts that Nexus answers with an
 	// error. An unreachable Nexus does not count: the rollback waits for it.
 	maxRollbackErrors = 10
-	maxErrorLen       = 600
+	// maxStatusErrors is how many status reads in a row must fail, while Nexus
+	// itself answers, before a rollback stops an agent without a drain.
+	maxStatusErrors = 5
+	maxErrorLen     = 600
 )
 
 // VMs is the Nexus API used by the Service (see nexus.Client).
@@ -95,8 +98,8 @@ type Config struct {
 	Store   Store
 	VMs     VMs
 	Resolve ResolveFunc
-	// Images maps a runtime to its image.
-	Images map[string]string
+	// Images lists the images of each runtime. Empty: never change an image.
+	Images Images
 	// Env maps a runtime to the VM environment variables it needs.
 	Env map[string]map[string]string
 	// NewID generates replacement IDs.
@@ -295,7 +298,7 @@ func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *
 	if st.State != stateRunning {
 		return false, fmt.Errorf("the agent is already %s for someone else", st.State)
 	}
-	if r.TargetImage, err = s.targetImage(r.TargetRuntime, vm.Image); err != nil {
+	if r.TargetImage, err = s.Images.target(r.TargetRuntime, vm.Image); err != nil {
 		return false, err
 	}
 	if r.TargetImage != "" {
@@ -312,43 +315,6 @@ func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *
 	upToDate := *st.Ready && *st.ProfileRevision >= r.TargetRevision && (r.TargetRevision > 0 || *st.ProfileRevision == 0)
 	return r.Source == domain.ReplacementSourceProfile && upToDate &&
 		r.TargetImage == "" && len(s.changedEnv(r.TargetRuntime, vm.Env)) == 0, nil
-}
-
-// targetImage returns the image to change to, or "" to keep current. Rollout
-// tools own image versions, so another tag of the same repository is kept.
-func (s *Service) targetImage(runtime, current string) (string, error) {
-	if runtime == "" { // neither a profile nor the agent record names one
-		return "", nil
-	}
-	target := s.Images[runtime]
-	other := func(match func(image string) bool) bool {
-		for rt, image := range s.Images {
-			if rt != runtime && match(image) {
-				return true
-			}
-		}
-		return false
-	}
-	isCurrent := func(image string) bool { return image == current }
-	sameRepo := func(image string) bool { return imageRepo(image) == imageRepo(current) }
-	switch {
-	case target == "" && other(sameRepo):
-		return "", fmt.Errorf("no image is configured for runtime %q", runtime)
-	case target == "" || target == current:
-		return "", nil
-	case sameRepo(target) && !other(isCurrent):
-		return "", nil
-	}
-	return target, nil
-}
-
-// imageRepo strips the tag and digest of an image reference.
-func imageRepo(ref string) string {
-	ref, _, _ = strings.Cut(ref, "@")
-	if i := strings.LastIndexByte(ref, ':'); i > strings.LastIndexByte(ref, '/') {
-		ref = ref[:i]
-	}
-	return ref
 }
 
 // changedEnv returns the previous values of the environment keys that differ
@@ -674,13 +640,33 @@ func envMatches(env map[string]string, want map[string]*string) bool {
 	return true
 }
 
-// quiesce makes a running agent safe to stop. An agent whose session never
-// started has no turn to lose. It returns false when the agent stays busy.
+// quiesce makes a running agent safe to stop. Only an agent that says it is not
+// ready has no turn to lose; a failed status read says nothing about that and
+// is repeated. An agent that never answers is given up on, so that it can still
+// be rolled back. It returns false when the agent stays busy.
 func (s *Service) quiesce(ctx context.Context, r *domain.AgentReplacement) (bool, error) {
 	deadline := time.Now().Add(s.Timing.DrainTimeout)
-	for {
+	for failures := 0; ; {
 		st, err := s.VMs.DrainStatus(ctx, r.NexusVMID)
-		if err != nil || st.Ready == nil || !*st.Ready || st.State == stateDrained {
+		if err != nil {
+			log.Warn("replacement: status before rollback", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
+			if failures++; failures >= maxStatusErrors {
+				return true, ctx.Err()
+			}
+			if err := sleep(ctx, s.Timing.Retry); err != nil {
+				return false, err
+			}
+			// Sit out a Nexus outage here: it must not use up the attempts.
+			if _, err := s.vm(ctx, r); err != nil && !errors.Is(err, nexus.ErrVMNotFound) {
+				return false, err
+			}
+			if err := s.awaitLock(ctx, r); err != nil {
+				return false, err
+			}
+			continue
+		}
+		failures = 0
+		if st.State == stateDrained || (st.Ready != nil && !*st.Ready) {
 			return true, ctx.Err()
 		}
 		if time.Now().After(deadline) {

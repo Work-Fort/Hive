@@ -135,7 +135,7 @@ func TestAgentReplacement(t *testing.T) {
 			nexus := newStubNexus(t)
 			nexus.bootErr = tc.bootErr
 			h := newHarnessWithOpts(t, harnessOptions{ExtraArgs: []string{
-				"--nexus-url", nexus.URL, "--runtime-images", `{"adjutant-acp":"` + stubNewImage + `"}`,
+				"--nexus-url", nexus.URL, "--runtime-images", `{"adjutant-acp":{"base":"` + stubNewImage + `"},"old":{"base":"` + stubOldImage + `"}}`,
 			}})
 			ctx := context.Background()
 			team, err := h.Client.CreateTeam(ctx, "platform")

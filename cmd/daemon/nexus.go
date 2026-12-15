@@ -28,24 +28,33 @@ func addNexusFlags(flags *pflag.FlagSet) {
 	flags.String("nexus-client-key", "", "Path to Hive's client private key PEM for Nexus mTLS")
 	flags.String("nexus-ca-cert", "", "Path to CA bundle PEM for verifying Nexus")
 	flags.String("nexus-token-file", "", "Path to a file with Hive's Bearer token for Nexus")
-	flags.String("runtime-images", "", `JSON object of runtime to image, e.g. {"adjutant-acp":"localhost/adjutant-acp:v1"}`)
+	flags.String("runtime-images", "", `JSON object of runtime to variant to image, e.g. {"adjutant-acp":{"sharkfin":"localhost/adjutant-acp-sharkfin:v1"}}. List every image agents run on`)
 	flags.String("runtime-env", "", `JSON object of runtime to the VM environment variables it needs, e.g. {"adjutant-acp":{"KEY":"value"}}`)
 }
 
 // runtimeImages reads runtime-images: a JSON string, or a map in the config file.
-func runtimeImages() (map[string]string, error) {
-	var m map[string]string
-	if raw, ok := viper.Get("runtime-images").(string); !ok {
-		m = viper.GetStringMapString("runtime-images")
-	} else if strings.TrimSpace(raw) != "" && json.Unmarshal([]byte(raw), &m) != nil {
-		return nil, errors.New("runtime-images must be a JSON object of runtime to image")
-	}
-	for runtime, image := range m {
-		if runtime == "" || strings.TrimSpace(image) == "" || strings.ContainsAny(image, " \t\r\n") {
-			return nil, fmt.Errorf("runtime-images: invalid image for runtime %q", runtime)
+func runtimeImages() (replace.Images, error) {
+	v := viper.Get("runtime-images")
+	raw, ok := v.(string)
+	if !ok {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return nil, errors.New("runtime-images must map a runtime to an object of variant to image")
 		}
+		raw = string(b)
 	}
-	return m, nil
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	var m map[string]map[string]string
+	if json.Unmarshal([]byte(raw), &m) != nil {
+		return nil, errors.New("runtime-images must map a runtime to an object of variant to image")
+	}
+	images, err := replace.NewImages(m)
+	if err != nil {
+		return nil, fmt.Errorf("runtime-images: %w", err)
+	}
+	return images, nil
 }
 
 // runtimeEnv reads runtime-env. It is always a JSON string, because the config

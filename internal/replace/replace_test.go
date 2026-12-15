@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/charmbracelet/log"
@@ -25,8 +26,12 @@ import (
 const (
 	acpImage    = "localhost/adjutant-acp:v1"
 	openaiImage = "localhost/adjutant-openai:v1"
-	oldSecret   = "old-secret-value"
-	newSecret   = "new-secret-value"
+
+	acpAllotImage    = "localhost/adjutant-acp-allot:v1"
+	openaiAllotImage = "localhost/adjutant-openai-allot:v1"
+
+	oldSecret = "old-secret-value"
+	newSecret = "new-secret-value"
 )
 
 // fakeVMs behaves like Nexus with one VM that runs Adjutant.
@@ -211,7 +216,9 @@ type env struct {
 	logs  *bytes.Buffer
 }
 
-// newEnv has an agent on the ACP image whose profile now wants the OpenAI one.
+// newEnv must run in a synctest bubble: its fake clock only moves while all
+// goroutines wait, so the tests use the production timing and do not depend on
+// the machine's speed. It has an agent on the ACP image whose profile now wants the OpenAI one.
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	store, err := sqlite.Open(filepath.Join(t.TempDir(), "hive.db"))
@@ -233,17 +240,23 @@ func newEnv(t *testing.T) *env {
 		vm: nexus.VM{ID: "vm1", NodeID: "node-1", Name: "dev", State: "running", Image: acpImage,
 			Env: map[string]string{"TOKEN": oldSecret, "KEEP": "unrelated-secret"}},
 		container: true, drain: "running", ready: true, rev: 4, bootRev: 5, polls: 2,
-		images: []string{acpImage, openaiImage}, fail: map[string]error{}, failTimes: map[string]int{}, brokenBoot: map[string]bool{},
+		images: []string{acpImage, openaiImage, openaiAllotImage}, fail: map[string]error{}, failTimes: map[string]int{}, brokenBoot: map[string]bool{},
+	}
+	images, err := NewImages(map[string]map[string]string{
+		"adjutant-acp":    {"base": acpImage, "allot": acpAllotImage, "media": "localhost/adjutant-acp-media:v1"},
+		"adjutant-openai": {"base": openaiImage, "allot": openaiAllotImage},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	n := 0
 	e.svc = New(Config{
 		Store: store, VMs: e.vms,
 		Resolve: func(context.Context, *domain.Agent) (*domain.ResolvedProfile, error) { return e.prof, nil },
-		Images:  map[string]string{"adjutant-acp": acpImage, "adjutant-openai": openaiImage},
+		Images:  images,
 		Env:     map[string]map[string]string{"adjutant-openai": {"TOKEN": newSecret, "ADDED": "added-value"}},
 		NewID:   func() string { n++; return fmt.Sprintf("rp_%d", n) },
-		Timing: Timing{Interval: time.Hour, DrainPoll: time.Millisecond, DrainTimeout: 10 * time.Second, VerifyPoll: time.Millisecond,
-			VerifyTimeout: 10 * time.Second, Retry: time.Millisecond, LockTTL: time.Minute},
+		Timing:  DefaultTiming(),
 	})
 	log.SetOutput(e.logs)
 	log.SetLevel(log.DebugLevel)
@@ -311,58 +324,64 @@ func (e *env) config(image, token string, added bool) {
 }
 
 func TestReplace_ImageAndEnv(t *testing.T) {
-	e := newEnv(t)
-	e.request(domain.ReplacementSourceProfile)
-	var prevEnv map[string]*string
-	e.vms.hook = func(op string) {
-		if strings.HasPrefix(op, "image") {
-			prevEnv = e.latest().PrevEnv
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.request(domain.ReplacementSourceProfile)
+		var prevEnv map[string]*string
+		e.vms.hook = func(op string) {
+			if strings.HasPrefix(op, "image") {
+				prevEnv = e.latest().PrevEnv
+			}
 		}
-	}
-	r := e.finished(domain.ReplacementApplied, "")
-	e.calls("drain", "stop", "image "+openaiImage, "env", "start")
-	e.config(openaiImage, newSecret, true)
-	if r.PrevImage != acpImage || r.TargetImage != openaiImage || r.TargetRevision != 5 || r.DrainStartedAt.IsZero() || r.DrainedAt.IsZero() {
-		t.Errorf("replacement = %+v", r)
-	}
-	// Only the changed keys are ever stored.
-	if len(prevEnv) != 2 || *prevEnv["TOKEN"] != oldSecret || prevEnv["ADDED"] != nil {
-		t.Errorf("prev_env had %d keys", len(prevEnv))
-	}
-	for _, want := range []string{"action=agent.replacement.request", "action=agent.replacement.applied", "actor=kim", "nexus_vm_id=vm1"} {
-		if !strings.Contains(e.logs.String(), want) {
-			t.Errorf("audit log lacks %s", want)
+		r := e.finished(domain.ReplacementApplied, "")
+		e.calls("drain", "stop", "image "+openaiImage, "env", "start")
+		e.config(openaiImage, newSecret, true)
+		if r.PrevImage != acpImage || r.TargetImage != openaiImage || r.TargetRevision != 5 || r.DrainStartedAt.IsZero() || r.DrainedAt.IsZero() {
+			t.Errorf("replacement = %+v", r)
 		}
-	}
+		// Only the changed keys are ever stored.
+		if len(prevEnv) != 2 || *prevEnv["TOKEN"] != oldSecret || prevEnv["ADDED"] != nil {
+			t.Errorf("prev_env had %d keys", len(prevEnv))
+		}
+		for _, want := range []string{"action=agent.replacement.request", "action=agent.replacement.applied", "actor=kim", "nexus_vm_id=vm1"} {
+			if !strings.Contains(e.logs.String(), want) {
+				t.Errorf("audit log lacks %s", want)
+			}
+		}
+	})
 }
 
 func TestReplace_ProfileOnly(t *testing.T) {
-	e := newEnv(t)
-	e.prof.Runtime = "adjutant-acp"
-	e.request(domain.ReplacementSourceProfile)
-	e.finished(domain.ReplacementApplied, "")
-	e.calls("drain", "stop", "start")
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.prof.Runtime = "adjutant-acp"
+		e.request(domain.ReplacementSourceProfile)
+		e.finished(domain.ReplacementApplied, "")
+		e.calls("drain", "stop", "start")
 
-	// The agent has this revision now: a queued profile change has nothing to
-	// do, an explicit request still restarts.
-	e.vms.calls = nil
-	e.request(domain.ReplacementSourceProfile)
-	e.finished(domain.ReplacementApplied, "")
-	e.calls()
-	e.request(domain.ReplacementSourceManual)
-	e.finished(domain.ReplacementApplied, "")
-	e.calls("drain", "stop", "start")
+		// The agent has this revision now: a queued profile change has nothing to
+		// do, an explicit request still restarts.
+		e.vms.calls = nil
+		e.request(domain.ReplacementSourceProfile)
+		e.finished(domain.ReplacementApplied, "")
+		e.calls()
+		e.request(domain.ReplacementSourceManual)
+		e.finished(domain.ReplacementApplied, "")
+		e.calls("drain", "stop", "start")
+	})
 }
 
 // Without a profile the runtime reports revision 0, whatever Hive's counter is.
 func TestReplace_ProfileRemoved(t *testing.T) {
-	e := newEnv(t)
-	e.prof, e.vms.bootRev = nil, 0
-	e.request(domain.ReplacementSourceProfile)
-	if r := e.finished(domain.ReplacementApplied, ""); r.TargetRevision != 0 {
-		t.Errorf("target revision = %d", r.TargetRevision)
-	}
-	e.calls("drain", "stop", "start")
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.prof, e.vms.bootRev = nil, 0
+		e.request(domain.ReplacementSourceProfile)
+		if r := e.finished(domain.ReplacementApplied, ""); r.TargetRevision != 0 {
+			t.Errorf("target revision = %d", r.TargetRevision)
+		}
+		e.calls("drain", "stop", "start")
+	})
 }
 
 func TestReplace_PreflightLeavesAgentAlone(t *testing.T) {
@@ -377,7 +396,9 @@ func TestReplace_PreflightLeavesAgentAlone(t *testing.T) {
 		"old adjutant":  {func(e *env) { e.vms.old = true }, "older Adjutant"},
 		"exec fails":    {func(e *env) { e.vms.fail["status"] = errors.New("exited with code 1") }, "exited with code 1"},
 		"no image":      {func(e *env) { e.vms.images = []string{acpImage} }, "is not on node"},
-		"unmapped":      {func(e *env) { e.prof.Runtime = "custom" }, `no image is configured for runtime "custom"`},
+		"unmapped":      {func(e *env) { e.prof.Runtime = "custom" }, `no image is configured for variant "base" of runtime "custom"`},
+		"no variant":    {func(e *env) { e.vms.vm.Image = "localhost/adjutant-acp-media:v2" }, `variant "media" of runtime "adjutant-openai"`},
+		"unknown image": {func(e *env) { e.vms.vm.Image = "localhost/adjutant-acp-scope:v1" }, "localhost/adjutant-acp-scope:v1 is not listed in --runtime-images"},
 		"unregistered": {func(e *env) {
 			a := *e.agent
 			a.NexusVMID = ""
@@ -387,90 +408,103 @@ func TestReplace_PreflightLeavesAgentAlone(t *testing.T) {
 		}, "no nexus_vm_id"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := newEnv(t)
-			e.request(domain.ReplacementSourceManual)
-			tc.setup(e)
-			e.finished(domain.ReplacementFailed, tc.want)
-			e.calls()
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t)
+				e.request(domain.ReplacementSourceManual)
+				tc.setup(e)
+				e.finished(domain.ReplacementFailed, tc.want)
+				e.calls()
+			})
 		})
 	}
-	e := newEnv(t)
-	e.agent.NexusVMID = ""
-	if _, err := e.svc.Request(context.Background(), e.agent, "kim", ""); !errors.Is(err, ErrNoVM) {
-		t.Errorf("request without a VM err = %v", err)
-	}
-	if _, err := (*Service)(nil).Request(context.Background(), e.agent, "kim", ""); !errors.Is(err, ErrDisabled) {
-		t.Errorf("disabled err = %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.agent.NexusVMID = ""
+		if _, err := e.svc.Request(context.Background(), e.agent, "kim", ""); !errors.Is(err, ErrNoVM) {
+			t.Errorf("request without a VM err = %v", err)
+		}
+		if _, err := (*Service)(nil).Request(context.Background(), e.agent, "kim", ""); !errors.Is(err, ErrDisabled) {
+			t.Errorf("disabled err = %v", err)
+		}
+	})
 }
 
 func TestReplace_DrainTimeout(t *testing.T) {
-	e := newEnv(t)
-	e.vms.polls = -1
-	e.svc.Timing.DrainTimeout = 20 * time.Millisecond
-	e.request(domain.ReplacementSourceManual)
-	e.finished(domain.ReplacementFailed, "did not become idle")
-	e.calls("drain", "cancel")
-	if e.vms.drain != "running" {
-		t.Errorf("agent is %s", e.vms.drain)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.vms.polls = -1
+		e.request(domain.ReplacementSourceManual)
+		e.finished(domain.ReplacementFailed, "did not become idle")
+		e.calls("drain", "cancel")
+		if e.vms.drain != "running" {
+			t.Errorf("agent is %s", e.vms.drain)
+		}
 
-	e.vms.calls = nil
-	e.vms.fail["cancel"] = errors.New("exited with code 1")
-	e.request(domain.ReplacementSourceManual)
-	e.finished(domain.ReplacementFailed, "Cancelling the drain failed too")
-	e.calls("drain", "cancel", "cancel", "cancel") // never a stop
-	if !strings.Contains(e.logs.String(), "ALERT") {
-		t.Error("no alert logged")
-	}
+		e.vms.calls = nil
+		e.vms.fail["cancel"] = errors.New("exited with code 1")
+		e.request(domain.ReplacementSourceManual)
+		e.finished(domain.ReplacementFailed, "Cancelling the drain failed too")
+		e.calls("drain", "cancel", "cancel", "cancel") // never a stop
+		if !strings.Contains(e.logs.String(), "ALERT") {
+			t.Error("no alert logged")
+		}
+	})
 }
 
 func TestReplace_DrainCancelledOutside(t *testing.T) {
-	e := newEnv(t)
-	e.vms.polls = -1
-	e.request(domain.ReplacementSourceManual)
-	n := 0
-	e.vms.hook = func(op string) {
-		if op == "status" {
-			if n++; n == 4 {
-				e.vms.mu.Lock()
-				e.vms.drain = "running"
-				e.vms.mu.Unlock()
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.vms.polls = -1
+		e.request(domain.ReplacementSourceManual)
+		n := 0
+		e.vms.hook = func(op string) {
+			if op == "status" {
+				if n++; n == 4 {
+					e.vms.mu.Lock()
+					e.vms.drain = "running"
+					e.vms.mu.Unlock()
+				}
 			}
 		}
-	}
-	e.finished(domain.ReplacementFailed, "cancelled from outside")
-	e.calls("drain")
+		e.finished(domain.ReplacementFailed, "cancelled from outside")
+		e.calls("drain")
+	})
 }
 
 // A drained agent resumes work after 15 minutes; it must not be stopped then.
 func TestReplace_ResumedBeforeStop(t *testing.T) {
-	e := newEnv(t)
-	r := e.request(domain.ReplacementSourceManual)
-	r.State, r.DrainedAt = domain.ReplacementStopping, time.Now().Add(-time.Hour)
-	if err := e.store.UpdateAgentReplacement(context.Background(), r); err != nil {
-		t.Fatal(err)
-	}
-	e.finished(domain.ReplacementFailed, "went back to work")
-	e.calls("cancel")
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		r := e.request(domain.ReplacementSourceManual)
+		r.State, r.DrainedAt = domain.ReplacementStopping, time.Now().Add(-time.Hour)
+		if err := e.store.UpdateAgentReplacement(context.Background(), r); err != nil {
+			t.Fatal(err)
+		}
+		e.finished(domain.ReplacementFailed, "went back to work")
+		e.calls("cancel")
+	})
 }
 
 func TestReplace_StopFails(t *testing.T) {
-	e := newEnv(t)
-	e.vms.fail["stop"] = errState
-	e.request(domain.ReplacementSourceManual)
-	e.finished(domain.ReplacementFailed, "could not be stopped")
-	e.calls("drain", "stop", "stop", "stop", "cancel")
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.vms.fail["stop"] = errState
+		e.request(domain.ReplacementSourceManual)
+		e.finished(domain.ReplacementFailed, "could not be stopped")
+		e.calls("drain", "stop", "stop", "stop", "cancel")
+	})
 }
 
 func TestReplace_TransientErrorsAreRetried(t *testing.T) {
-	e := newEnv(t)
-	for _, op := range []string{"drain", "stop", "image " + openaiImage, "env", "start"} {
-		e.vms.fail[op], e.vms.failTimes[op] = errors.New("connection refused"), 1
-	}
-	e.request(domain.ReplacementSourceManual)
-	e.finished(domain.ReplacementApplied, "")
-	e.config(openaiImage, newSecret, true)
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		for _, op := range []string{"drain", "stop", "image " + openaiImage, "env", "start"} {
+			e.vms.fail[op], e.vms.failTimes[op] = errors.New("connection refused"), 1
+		}
+		e.request(domain.ReplacementSourceManual)
+		e.finished(domain.ReplacementApplied, "")
+		e.config(openaiImage, newSecret, true)
+	})
 }
 
 func TestReplace_RollsBack(t *testing.T) {
@@ -486,19 +520,20 @@ func TestReplace_RollsBack(t *testing.T) {
 		"verify": {func(e *env) { e.vms.brokenBoot[openaiImage] = true }, "credential folder is not mounted"},
 		"stale revision": {func(e *env) {
 			e.vms.bootRev = 4
-			e.svc.Timing.VerifyTimeout = 10 * time.Millisecond
 		}, "profile revision 4 of 5"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := newEnv(t)
-			tc.setup(e)
-			e.request(domain.ReplacementSourceManual)
-			e.finished(domain.ReplacementFailed, tc.want)
-			e.config(acpImage, oldSecret, false)
-			// The old container may be gone even if the image never changed.
-			if !slices.Contains(e.vms.calls, "image "+acpImage) {
-				t.Errorf("previous image was not set again: %v", e.vms.calls)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t)
+				tc.setup(e)
+				e.request(domain.ReplacementSourceManual)
+				e.finished(domain.ReplacementFailed, tc.want)
+				e.config(acpImage, oldSecret, false)
+				// The old container may be gone even if the image never changed.
+				if !slices.Contains(e.vms.calls, "image "+acpImage) {
+					t.Errorf("previous image was not set again: %v", e.vms.calls)
+				}
+			})
 		})
 	}
 }
@@ -506,35 +541,39 @@ func TestReplace_RollsBack(t *testing.T) {
 // A broken profile on an unchanged VM has nothing to restore, so the agent is
 // not stopped again: its runtime recovers once the profile is corrected.
 func TestReplace_BrokenProfileWithoutVMChange(t *testing.T) {
-	e := newEnv(t)
-	e.prof.Runtime = "adjutant-acp"
-	e.vms.brokenBoot[acpImage] = true
-	e.request(domain.ReplacementSourceManual)
-	e.finished(domain.ReplacementFailed, "credential folder")
-	e.calls("drain", "stop", "start")
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.prof.Runtime = "adjutant-acp"
+		e.vms.brokenBoot[acpImage] = true
+		e.request(domain.ReplacementSourceManual)
+		e.finished(domain.ReplacementFailed, "credential folder")
+		e.calls("drain", "stop", "start")
+	})
 }
 
 func TestReplace_RollbackFails(t *testing.T) {
-	e := newEnv(t)
-	e.vms.fail["image "+openaiImage] = errState
-	e.vms.fail["image "+acpImage] = errState
-	e.request(domain.ReplacementSourceManual)
-	e.svc.RunPending(context.Background())
-	r := e.latest()
-	if r.State != domain.ReplacementFailed || !strings.Contains(r.Error, "Rollback failed") || !strings.Contains(r.Error, "[ADDED TOKEN]") || r.PrevEnv != nil {
-		t.Fatalf("replacement = %+v", r)
-	}
-	if last := e.vms.calls[len(e.vms.calls)-1]; last != "start" {
-		t.Errorf("last call = %s, want a final start", last)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.vms.fail["image "+openaiImage] = errState
+		e.vms.fail["image "+acpImage] = errState
+		e.request(domain.ReplacementSourceManual)
+		e.svc.RunPending(context.Background())
+		r := e.latest()
+		if r.State != domain.ReplacementFailed || !strings.Contains(r.Error, "Rollback failed") || !strings.Contains(r.Error, "[ADDED TOKEN]") || r.PrevEnv != nil {
+			t.Fatalf("replacement = %+v", r)
+		}
+		if last := e.vms.calls[len(e.vms.calls)-1]; last != "start" {
+			t.Errorf("last call = %s, want a final start", last)
+		}
 
-	// While Nexus cannot be reached, the rollback keeps waiting instead.
-	e = newEnv(t)
-	e.vms.fail["image "+openaiImage] = errState
-	e.vms.fail["image "+acpImage], e.vms.failTimes["image "+acpImage] = errors.New("connection refused"), 50
-	e.request(domain.ReplacementSourceManual)
-	e.finished(domain.ReplacementFailed, "previous configuration")
-	e.config(acpImage, oldSecret, false)
+		// While Nexus cannot be reached, the rollback keeps waiting instead.
+		e = newEnv(t)
+		e.vms.fail["image "+openaiImage] = errState
+		e.vms.fail["image "+acpImage], e.vms.failTimes["image "+acpImage] = errors.New("connection refused"), 50
+		e.request(domain.ReplacementSourceManual)
+		e.finished(domain.ReplacementFailed, "previous configuration")
+		e.config(acpImage, oldSecret, false)
+	})
 }
 
 // Hive is stopped at every single Nexus call, before and after it took effect.
@@ -545,28 +584,30 @@ func TestReplace_ResumesAfterCrash(t *testing.T) {
 		for nth := 1; nth <= 4; nth++ {
 			for _, broken := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%d/broken=%t", strings.Fields(op)[0], nth, broken), func(t *testing.T) {
-					e := newEnv(t)
-					e.vms.brokenBoot[openaiImage] = broken
-					e.request(domain.ReplacementSourceManual)
-					ctx, cancel := context.WithCancel(context.Background())
-					defer cancel()
-					seen := 0
-					e.vms.hook = func(got string) {
-						if got == op {
-							if seen++; seen == nth {
-								cancel()
+					synctest.Test(t, func(t *testing.T) {
+						e := newEnv(t)
+						e.vms.brokenBoot[openaiImage] = broken
+						e.request(domain.ReplacementSourceManual)
+						ctx, cancel := context.WithCancel(context.Background())
+						defer cancel()
+						seen := 0
+						e.vms.hook = func(got string) {
+							if got == op {
+								if seen++; seen == nth {
+									cancel()
+								}
 							}
 						}
-					}
-					e.svc.RunPending(ctx)
-					e.vms.hook = nil
-					if broken {
-						e.finished(domain.ReplacementFailed, "credential folder")
-						e.config(acpImage, oldSecret, false)
-					} else {
-						e.finished(domain.ReplacementApplied, "")
-						e.config(openaiImage, newSecret, true)
-					}
+						e.svc.RunPending(ctx)
+						e.vms.hook = nil
+						if broken {
+							e.finished(domain.ReplacementFailed, "credential folder")
+							e.config(acpImage, oldSecret, false)
+						} else {
+							e.finished(domain.ReplacementApplied, "")
+							e.config(openaiImage, newSecret, true)
+						}
+					})
 				})
 			}
 		}
@@ -574,90 +615,146 @@ func TestReplace_ResumesAfterCrash(t *testing.T) {
 }
 
 func TestReplace_Lock(t *testing.T) {
-	ctx := context.Background()
-	steal := func(e *env, holder string) {
-		if err := e.store.ReleaseReplacementLock(ctx, "dev", "", true); err != nil {
-			t.Error(err)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		steal := func(e *env, holder string) {
+			if err := e.store.ReleaseReplacementLock(ctx, "dev", "", true); err != nil {
+				t.Error(err)
+			}
+			if _, err := e.store.AcquireReplacementLock(ctx, "dev", holder, "", time.Hour); err != nil {
+				t.Error(err)
+			}
 		}
-		if _, err := e.store.AcquireReplacementLock(ctx, "dev", holder, "", time.Minute); err != nil {
-			t.Error(err)
-		}
-	}
 
-	// Held by a rollout: wait, then proceed.
-	e := newEnv(t)
-	steal(e, "rollout")
-	e.request(domain.ReplacementSourceManual)
-	e.svc.RunPending(ctx)
-	if r := e.latest(); r.State != domain.ReplacementPending || len(e.vms.calls) != 0 {
-		t.Fatalf("state %s, calls %v", r.State, e.vms.calls)
-	}
-	if err := e.store.ReleaseReplacementLock(ctx, "dev", "rollout", false); err != nil {
-		t.Fatal(err)
-	}
-	e.finished(domain.ReplacementApplied, "")
-
-	// Lost before the stop: leave the agent, and the drain, to the new holder.
-	e = newEnv(t)
-	e.vms.polls = -1
-	e.request(domain.ReplacementSourceManual)
-	e.vms.hook = func(op string) {
-		if op == "drain" {
-			steal(e, "rollout")
+		// Held by a rollout: wait, then proceed.
+		e := newEnv(t)
+		steal(e, "rollout")
+		e.request(domain.ReplacementSourceManual)
+		e.svc.RunPending(ctx)
+		if r := e.latest(); r.State != domain.ReplacementPending || len(e.vms.calls) != 0 {
+			t.Fatalf("state %s, calls %v", r.State, e.vms.calls)
 		}
-	}
-	e.svc.RunPending(ctx)
-	if r := e.latest(); r.State != domain.ReplacementFailed || !strings.Contains(r.Error, "lock was lost") {
-		t.Fatalf("replacement = %+v", r)
-	}
-	e.calls("drain")
-
-	// Lost after the stop: wait for the lock, never leave the agent down.
-	e = newEnv(t)
-	e.request(domain.ReplacementSourceManual)
-	e.vms.hook = func(op string) {
-		if op == "stop" {
-			steal(e, "rollout")
-			time.AfterFunc(30*time.Millisecond, func() { _ = e.store.ReleaseReplacementLock(ctx, "dev", "rollout", false) })
+		if err := e.store.ReleaseReplacementLock(ctx, "dev", "rollout", false); err != nil {
+			t.Fatal(err)
 		}
-	}
-	e.finished(domain.ReplacementApplied, "")
+		e.finished(domain.ReplacementApplied, "")
+
+		// Lost before the stop: leave the agent, and the drain, to the new holder.
+		e = newEnv(t)
+		e.vms.polls = -1
+		e.request(domain.ReplacementSourceManual)
+		e.vms.hook = func(op string) {
+			if op == "drain" {
+				steal(e, "rollout")
+			}
+		}
+		e.svc.RunPending(ctx)
+		if r := e.latest(); r.State != domain.ReplacementFailed || !strings.Contains(r.Error, "lock was lost") {
+			t.Fatalf("replacement = %+v", r)
+		}
+		e.calls("drain")
+
+		// Lost after the stop: wait for the lock, never leave the agent down.
+		e = newEnv(t)
+		e.request(domain.ReplacementSourceManual)
+		e.vms.hook = func(op string) {
+			if op == "stop" {
+				steal(e, "rollout")
+				time.AfterFunc(time.Minute, func() { _ = e.store.ReleaseReplacementLock(ctx, "dev", "rollout", false) })
+			}
+		}
+		e.finished(domain.ReplacementApplied, "")
+	})
 }
 
 func TestReplace_WorkerRunsQueue(t *testing.T) {
-	e := newEnv(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); e.svc.Run(ctx) }()
-	e.request(domain.ReplacementSourceManual)
-	for end := time.Now().Add(10 * time.Second); !e.latest().State.Terminal(); time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatal("not processed")
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); e.svc.Run(ctx) }()
+		e.request(domain.ReplacementSourceManual)
+		for end := time.Now().Add(time.Hour); !e.latest().State.Terminal() && time.Now().Before(end); {
+			time.Sleep(time.Second)
 		}
-	}
-	cancel()
-	<-done
-	if r := e.latest(); r.State != domain.ReplacementApplied {
-		t.Errorf("state = %s (%s)", r.State, r.Error)
+		cancel()
+		<-done
+		if r := e.latest(); r.State != domain.ReplacementApplied {
+			t.Errorf("state = %s (%s)", r.State, r.Error)
+		}
+	})
+}
+
+// A change that does not switch the runtime keeps a customised image, whatever
+// its tag; a switch moves the agent to the same variant.
+func TestReplace_Variants(t *testing.T) {
+	for _, tc := range []struct{ runtime, want string }{
+		{"adjutant-acp", "localhost/adjutant-acp-allot:v7"},
+		{"adjutant-openai", openaiAllotImage},
+	} {
+		t.Run(tc.runtime, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t)
+				e.vms.vm.Image = "localhost/adjutant-acp-allot:v7"
+				e.prof.Runtime = tc.runtime
+				e.request(domain.ReplacementSourceProfile)
+				e.finished(domain.ReplacementApplied, "")
+				if e.vms.vm.Image != tc.want {
+					t.Errorf("image = %s, want %s", e.vms.vm.Image, tc.want)
+				}
+				if tc.runtime == "adjutant-acp" {
+					e.calls("drain", "stop", "start") // no PUT /image
+				}
+			})
+		})
 	}
 }
 
-func TestTargetImage(t *testing.T) {
-	s := New(Config{Images: map[string]string{"acp": "reg:5000/acp:v1", "openai": "reg:5000/openai:v1", "media": "reg:5000/acp:media"}})
-	for _, tc := range []struct{ runtime, current, want string }{
-		{"acp", "reg:5000/acp:v1", ""},
-		{"acp", "reg:5000/acp:v9", ""}, // a rollout's newer version stays
-		{"acp", "reg:5000/acp@sha256:00", ""},
-		{"acp", "reg:5000/openai:v9", "reg:5000/acp:v1"},
-		{"acp", "reg:5000/acp:media", "reg:5000/acp:v1"}, // told apart by tag only
-		{"acp", "elsewhere/acp:v1", "reg:5000/acp:v1"},
-		{"other", "elsewhere/other:v1", ""},
+// One failed status read must not cut off a turn, but an agent that never
+// answers must still be rolled back.
+func TestReplace_RollbackStatusErrors(t *testing.T) {
+	steps := []string{"drain", "stop", "image " + openaiImage, "env", "start"}
+	back := []string{"stop", "image " + acpImage, "env", "start"}
+	for name, tc := range map[string]struct {
+		failures int // 0 = always
+		outage   int // failed VM reads after the first failed status read
+		old      bool
+		want     []string
+	}{
+		"one error":           {failures: 1, want: slices.Concat(steps, []string{"drain"}, back)},
+		"last attempt":        {failures: maxStatusErrors - 1, want: slices.Concat(steps, []string{"drain"}, back)},
+		"nexus outage":        {failures: 1, outage: 100, want: slices.Concat(steps, []string{"drain"}, back)},
+		"never answers":       {want: slices.Concat(steps, back)},
+		"cannot report ready": {failures: 1, old: true, want: slices.Concat(steps, []string{"drain"}, back)},
 	} {
-		if got, err := s.targetImage(tc.runtime, tc.current); err != nil || got != tc.want {
-			t.Errorf("targetImage(%s, %s) = %q, %v; want %q", tc.runtime, tc.current, got, err, tc.want)
-		}
-	}
-	if _, err := s.targetImage("other", "reg:5000/openai:v2"); err == nil {
-		t.Error("unmapped runtime accepted on another runtime's image")
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t)
+				e.vms.bootRev = 4 // starts and works, but never reaches revision 5
+				e.request(domain.ReplacementSourceManual)
+				armed := false
+				e.vms.hook = func(op string) {
+					e.vms.mu.Lock()
+					defer e.vms.mu.Unlock()
+					if op == "start" {
+						e.vms.old, e.vms.polls = tc.old, 2
+					}
+					if op != "status" || armed || e.latest().State != domain.ReplacementRollingBack {
+						return
+					}
+					armed = true
+					e.vms.fail["status"] = errors.New("connection refused")
+					if tc.failures > 0 {
+						e.vms.failTimes["status"] = tc.failures
+					}
+					if tc.outage > 0 {
+						e.vms.fail["get"], e.vms.failTimes["get"] = errors.New("connection refused"), tc.outage
+					}
+				}
+				e.finished(domain.ReplacementFailed, "previous configuration")
+				e.calls(tc.want...)
+				e.config(acpImage, oldSecret, false)
+			})
+		})
 	}
 }

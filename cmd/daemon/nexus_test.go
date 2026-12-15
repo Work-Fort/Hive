@@ -12,16 +12,35 @@ func TestRuntimeConfig(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	set := func(key string, v any) { viper.Reset(); viper.Set(key, v) }
 
-	for _, v := range []any{`{"adjutant-acp":"localhost/acp:v1"}`, map[string]any{"adjutant-acp": "localhost/acp:v1"}} {
-		set("runtime-images", v)
-		if m, err := runtimeImages(); err != nil || len(m) != 1 || m["adjutant-acp"] != "localhost/acp:v1" {
-			t.Errorf("%v: %v, %v", v, m, err)
+	const json = `{"Adjutant-ACP":{"Sharkfin":"localhost/ACP:v1","allot":"localhost/acp-allot:v1"}}`
+	check := func(form string) {
+		t.Helper()
+		m, err := runtimeImages()
+		if err != nil || len(m) != 1 || m["adjutant-acp"]["sharkfin"] != "localhost/ACP:v1" || m["adjutant-acp"]["allot"] != "localhost/acp-allot:v1" {
+			t.Errorf("%s: %v, %v", form, m, err)
 		}
 	}
-	for _, v := range []string{"nope", `{"a":""}`, `{"":"b"}`, `{"a":"b c"}`} {
+	set("runtime-images", json)
+	check("JSON string")
+	for form, file := range map[string]string{
+		"config file map":    "runtime-images:\n  Adjutant-ACP:\n    Sharkfin: localhost/ACP:v1\n    allot: localhost/acp-allot:v1\n",
+		"config file string": "runtime-images: '" + json + "'\n",
+	} {
+		viper.Reset()
+		viper.SetConfigType("yaml")
+		viper.SetDefault("runtime-images", "")
+		if err := viper.ReadConfig(strings.NewReader(file)); err != nil {
+			t.Fatal(err)
+		}
+		check(form)
+	}
+	for _, v := range []any{
+		"nope", `{"a":"img:v1"}`, map[string]any{"a": "img:v1"}, map[string]any{"a": map[string]any{"b": 1}},
+		`{"a":{}}`, `{"a":{"b":""}}`, `{"a":{"b":"c","d":"c"}}`,
+	} {
 		set("runtime-images", v)
 		if _, err := runtimeImages(); err == nil {
-			t.Errorf("accepted images %s", v)
+			t.Errorf("accepted images %v", v)
 		}
 	}
 	set("runtime-env", `{"adjutant-acp":{"MixedCase":"v"}}`)
