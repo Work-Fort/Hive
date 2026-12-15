@@ -45,7 +45,18 @@ func TestProfiles_CatalogProfileAndProvisioning(t *testing.T) {
 		t.Fatalf("put catalog = %+v, %v", cat, err)
 	}
 
-	out, err := runHiveAs(t, h, tok, "profile", "set", "hive-dev", "--account", "local", "--model", "moonshot/kimi-k3",
+	out, err := runHiveAs(t, h, tok, "catalog", "models", "add", "local", "moonshot/kimi-k3", "--context-window", "262144",
+		"--default-settings", `{"max_output_tokens":8192}`, "--features", "vision,tools", "--json")
+	if err != nil {
+		t.Fatalf("catalog models add: %v\n%s", err, out)
+	}
+	var added client.CatalogModels
+	if err := json.Unmarshal([]byte(out), &added); err != nil || len(added.Models) != 1 || len(added.Models[0].Features) != 2 ||
+		added.Models[0].DefaultSettings["max_output_tokens"] != float64(8192) {
+		t.Fatalf("catalog models add = %+v (%v): %s", added, err, out)
+	}
+
+	out, err = runHiveAs(t, h, tok, "profile", "set", "hive-dev", "--account", "local", "--model", "moonshot/kimi-k3",
 		"--settings", `{"temperature":0.6}`, "--apply-now", "--json")
 	if err != nil {
 		t.Fatalf("profile set: %v\n%s", err, out)
@@ -63,7 +74,7 @@ func TestProfiles_CatalogProfileAndProvisioning(t *testing.T) {
 	p := prov.Profile
 	if p == nil || p.Runtime != "adjutant-openai" || p.Harness != "openai-loop" || p.Provider != "openai-compatible" ||
 		p.BaseURL != "http://127.0.0.1:8000/v1" || p.CredentialRef != "" || p.Settings["echo_reasoning_content"] != true ||
-		p.Settings["context_window"] != float64(262144) || p.ProfileRevision != 1 || p.RestartRequestedRevision != 1 {
+		p.Settings["context_window"] != float64(262144) || p.Settings["max_output_tokens"] != float64(8192) || p.ProfileRevision != 1 || p.RestartRequestedRevision != 1 {
 		t.Fatalf("provisioning profile = %+v", p)
 	}
 	if lead, err := c.GetAgentProvisioning(ctx(), "hive-lead"); err != nil || lead.Profile != nil {

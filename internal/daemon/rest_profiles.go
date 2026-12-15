@@ -122,13 +122,15 @@ type UpdateModelPresetInput struct {
 }
 
 type discoveredModelResponse struct {
-	ID            string         `json:"id" doc:"Model ID"`
-	DisplayName   string         `json:"display_name,omitempty" doc:"Display name"`
-	ContextWindow int64          `json:"context_window,omitempty" doc:"Reported context window"`
-	Preset        string         `json:"preset,omitempty" doc:"Auto-matched curated preset"`
-	Settings      map[string]any `json:"settings" doc:"Settings from discovery metadata and the matched preset"`
-	DiscoveredAt  time.Time      `json:"discovered_at" doc:"First discovery"`
-	LastSeenAt    time.Time      `json:"last_seen_at" doc:"Last report"`
+	ID              string         `json:"id" doc:"Model ID"`
+	DisplayName     string         `json:"display_name,omitempty" doc:"Display name"`
+	ContextWindow   int64          `json:"context_window,omitempty" doc:"Reported context window"`
+	DefaultSettings map[string]any `json:"default_settings,omitempty" doc:"Reported default settings (lowest settings layer)"`
+	Features        []string       `json:"features,omitempty" doc:"Reported capabilities"`
+	Preset          string         `json:"preset,omitempty" doc:"Auto-matched curated preset"`
+	Settings        map[string]any `json:"settings" doc:"Settings from discovery metadata and the matched preset"`
+	DiscoveredAt    time.Time      `json:"discovered_at" doc:"First discovery"`
+	LastSeenAt      time.Time      `json:"last_seen_at" doc:"Last report"`
 }
 
 type catalogModelsResponse struct {
@@ -142,15 +144,17 @@ type CatalogModelsOutput struct {
 }
 
 type discoveredModelInput struct {
-	ID            string `json:"id" doc:"Model ID" minLength:"1" maxLength:"256"`
-	DisplayName   string `json:"display_name,omitempty" doc:"Display name" maxLength:"256"`
-	ContextWindow int64  `json:"context_window,omitempty" doc:"Context window" minimum:"0"`
+	ID              string         `json:"id" doc:"Model ID" minLength:"1" maxLength:"256"`
+	DisplayName     string         `json:"display_name,omitempty" doc:"Display name" maxLength:"256"`
+	ContextWindow   int64          `json:"context_window,omitempty" doc:"Context window" minimum:"0"`
+	DefaultSettings map[string]any `json:"default_settings,omitempty" doc:"Provider-reported defaults, e.g. max_output_tokens, temperature, extra_body. context_window is top-level only."`
+	Features        []string       `json:"features,omitempty" doc:"Capability slugs, e.g. vision" maxItems:"32"`
 }
 
 type PutCatalogModelsInput struct {
 	Account string `path:"account" doc:"Provider account name"`
 	Body    struct {
-		Models []discoveredModelInput `json:"models" doc:"Models to add (additive; existing IDs are refreshed)" maxItems:"200"`
+		Models []discoveredModelInput `json:"models" doc:"Models to add (additive; metadata of existing IDs is replaced)" maxItems:"200"`
 	}
 }
 
@@ -590,12 +594,10 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		_, _, provider := acct.Effective()
 		resp := catalogModelsResponse{Account: account, Added: added, Models: make([]discoveredModelResponse, len(models))}
 		for i, m := range models {
-			var layers []map[string]any
-			if m.ContextWindow > 0 {
-				layers = append(layers, map[string]any{"context_window": m.ContextWindow})
-			}
+			layers := m.SettingsLayers()
 			dm := discoveredModelResponse{
 				ID: m.ModelID, DisplayName: m.DisplayName, ContextWindow: m.ContextWindow,
+				DefaultSettings: m.DefaultSettings, Features: m.Features,
 				DiscoveredAt: m.DiscoveredAt, LastSeenAt: m.LastSeenAt,
 			}
 			if p := domain.MatchPreset(presets, provider, m.ModelID); p != nil {
@@ -627,7 +629,8 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		Method:      http.MethodPut,
 		Path:        "/v1/catalog/accounts/{account}/models",
 		Summary:     "Add discovered models for an account",
-		Description: fmt.Sprintf("Additive only: new IDs are inserted and existing IDs refreshed; nothing is deleted. "+
+		Description: fmt.Sprintf("Additive only: new IDs are inserted and no model is deleted. The reported metadata (display_name, context_window, "+
+			"default_settings, features) of an existing ID is replaced, so omitted fields are reset. "+
 			"At most %d models per request and %d per account. Never modifies accounts, presets, base_url or credential_ref.",
 			MaxDiscoveredModelsPerRequest, MaxDiscoveredModelsPerAccount),
 		Tags: tags,
@@ -640,13 +643,13 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		}
 		models := make([]domain.DiscoveredModel, len(input.Body.Models))
 		for i, m := range input.Body.Models {
-			if err := domain.ValidateModelID(m.ID); err != nil {
+			models[i] = domain.DiscoveredModel{
+				ModelID: m.ID, DisplayName: m.DisplayName, ContextWindow: m.ContextWindow,
+				DefaultSettings: m.DefaultSettings, Features: m.Features,
+			}
+			if err := domain.ValidateDiscoveredModel(&models[i]); err != nil {
 				return nil, mapDomainErr(err)
 			}
-			if m.ContextWindow < 0 {
-				return nil, huma.Error422UnprocessableEntity("context_window must be >= 0")
-			}
-			models[i] = domain.DiscoveredModel{ModelID: m.ID, DisplayName: m.DisplayName, ContextWindow: m.ContextWindow}
 		}
 		added, err := store.AddDiscoveredModels(ctx, input.Account, models, MaxDiscoveredModelsPerAccount)
 		if err != nil {

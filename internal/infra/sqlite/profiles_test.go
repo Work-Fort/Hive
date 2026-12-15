@@ -7,7 +7,10 @@ package sqlite
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
+
+	"github.com/pressly/goose/v3"
 
 	"github.com/Work-Fort/Hive/internal/domain"
 )
@@ -69,8 +72,36 @@ func TestProfileStore(t *testing.T) {
 		t.Fatalf("unknown account err = %v", err)
 	}
 	models, err := s.ListDiscoveredModels(ctx, "claude-work")
-	if err != nil || len(models) != 2 || models[0].ModelID != "claude-opus-5-5" || models[0].DisplayName != "Opus" || models[0].ContextWindow != 200000 {
+	if err != nil || len(models) != 2 || models[0].ModelID != "claude-opus-5-5" || models[0].DisplayName != "Opus" || models[0].ContextWindow != 0 {
 		t.Fatalf("list models = %+v, %v", models, err)
+	}
+
+	// Each refresh replaces the reported metadata; omitted values reset.
+	refresh := func(m domain.DiscoveredModel) *domain.DiscoveredModel {
+		t.Helper()
+		m.ModelID = "claude-opus-5-5"
+		if _, err := s.AddDiscoveredModels(ctx, "claude-work", []domain.DiscoveredModel{m}, 3); err != nil {
+			t.Fatal(err)
+		}
+		all, err := s.ListDiscoveredModels(ctx, "claude-work")
+		if err != nil || len(all) != 2 {
+			t.Fatalf("list models = %+v, %v", all, err)
+		}
+		return all[0]
+	}
+	m := refresh(domain.DiscoveredModel{DisplayName: "Opus", ContextWindow: 200000, Features: []string{"vision", "tools"},
+		DefaultSettings: map[string]any{"max_output_tokens": 64000, "top_p": 0.9, "extra_body": map[string]any{"top_k": 40}}})
+	if extra, _ := m.DefaultSettings["extra_body"].(map[string]any); m.DefaultSettings["max_output_tokens"] != int64(64000) ||
+		m.DefaultSettings["top_p"] != 0.9 || extra["top_k"] != int64(40) || !slices.Equal(m.Features, []string{"vision", "tools"}) {
+		t.Fatalf("stored defaults = %+v", m)
+	}
+	if m = refresh(domain.DiscoveredModel{DefaultSettings: map[string]any{"temperature": 0.5}, Features: []string{"tools"}}); len(m.DefaultSettings) != 1 ||
+		m.DefaultSettings["temperature"] != 0.5 || !slices.Equal(m.Features, []string{"tools"}) {
+		t.Fatalf("replaced defaults = %+v", m)
+	}
+	if m = refresh(domain.DiscoveredModel{}); m.DefaultSettings == nil || len(m.DefaultSettings) != 0 || m.Features == nil || len(m.Features) != 0 ||
+		m.DisplayName != "" || m.ContextWindow != 0 {
+		t.Fatalf("reset defaults = %+v", m)
 	}
 
 	// Profiles.
@@ -147,5 +178,37 @@ func TestProfileStore(t *testing.T) {
 	}
 	if models, _ := s.ListDiscoveredModels(ctx, "claude-work"); len(models) != 0 {
 		t.Fatalf("discovered models should cascade: %v", models)
+	}
+}
+
+func TestDiscoveredModelDefaults_MigrationDownUp(t *testing.T) {
+	s := openPolicyTestStore(t)
+	ctx := context.Background()
+	goose.SetBaseFS(embedMigrations)
+	if err := goose.SetDialect(gooseDialect); err != nil {
+		t.Fatal(err)
+	}
+	acct := &domain.ProviderAccount{Name: "agy", Kind: domain.AccountKindAgyACP}
+	if err := s.CreateProviderAccount(ctx, acct); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddDiscoveredModels(ctx, "agy", []domain.DiscoveredModel{
+		{ModelID: "m", ContextWindow: 1000, DefaultSettings: map[string]any{"top_p": 1}, Features: []string{"tools"}},
+	}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.DownTo(s.db, "migrations", 12); err != nil {
+		t.Fatalf("migrate down to 12: %v", err)
+	}
+	if _, err := s.db.Exec("SELECT default_settings FROM discovered_models"); err == nil {
+		t.Error("default_settings still exists after down migration")
+	}
+	if err := goose.Up(s.db, "migrations"); err != nil {
+		t.Fatalf("migrate up: %v", err)
+	}
+	// Rows from before the migration read back with empty defaults.
+	models, err := s.ListDiscoveredModels(ctx, "agy")
+	if err != nil || len(models) != 1 || models[0].ContextWindow != 1000 || len(models[0].DefaultSettings) != 0 || len(models[0].Features) != 0 {
+		t.Fatalf("models after re-up = %+v, %v", models, err)
 	}
 }

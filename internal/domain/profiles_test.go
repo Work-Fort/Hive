@@ -3,6 +3,7 @@ package domain
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -111,13 +112,23 @@ func TestValidateProviderAccount(t *testing.T) {
 
 func TestValidateSettings(t *testing.T) {
 	good := map[string]any{"context_window": 200000.0, "temperature": 0.7, "top_p": 1, "echo_reasoning_content": true,
-		"extra_body": map[string]any{"chat_template_kwargs": map[string]any{"thinking": true}}, "custom_knob": "x"}
+		"extra_body": map[string]any{"chat_template_kwargs": map[string]any{"thinking": true}}, "custom_knob": "x",
+		"max_output_tokens": 8192.0, "compact_threshold": 1}
 	if err := ValidateSettings(good); err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []map[string]any{
 		{"context_window": 1.5},
 		{"context_window": -1},
+		{"max_output_tokens": 0},
+		{"max_output_tokens": -1},
+		{"max_output_tokens": 1.5},
+		{"max_output_tokens": "8192"},
+		{"compact_threshold": 0},
+		{"compact_threshold": -0.1},
+		{"compact_threshold": 1.01},
+		{"compact_threshold": "0.5"},
+		{"extra_body": "x"},
 		{"temperature": "hot"},
 		{"top_p": 2},
 		{"echo_reasoning_content": "yes"},
@@ -128,6 +139,70 @@ func TestValidateSettings(t *testing.T) {
 	} {
 		if err := ValidateSettings(bad); !errors.Is(err, ErrInvalidProfile) {
 			t.Errorf("%v: err = %v", bad, err)
+		}
+	}
+}
+
+func TestValidateSettings_NullClears(t *testing.T) {
+	if err := ValidateSettings(map[string]any{"max_output_tokens": nil, "compact_threshold": nil, "extra_body": nil}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestComputeProfile_DiscoveredDefaults(t *testing.T) {
+	acct := &ProviderAccount{Name: "local", Kind: AccountKindOpenAICompatible, BaseURL: "http://127.0.0.1:8080/v1"}
+	discovered := &DiscoveredModel{ModelID: "m", ContextWindow: 1000, DefaultSettings: map[string]any{
+		"max_output_tokens": 100, "temperature": 1.0, "top_p": 0.9, "compact_threshold": 0.5,
+		"extra_body": map[string]any{"top_k": 1, "min_p": 2, "seed": 3, "drop": 4},
+	}}
+	presets := []*ModelPreset{{Name: "p", ModelPattern: "*", Settings: map[string]any{
+		"temperature": 0.8, "top_p": 0.8, "compact_threshold": 0.6, "extra_body": map[string]any{"top_k": 10, "min_p": 20}}}}
+	team := &ProfileSpec{Account: "local", Model: "m", Settings: map[string]any{
+		"top_p": 0.7, "compact_threshold": 0.7, "extra_body": map[string]any{"top_k": 100, "drop": nil}}}
+	agent := &ProfileSpec{Settings: map[string]any{"compact_threshold": 0.8, "extra_body": map[string]any{"own": 5}}}
+
+	check := func(agent *ProfileSpec, want map[string]any) {
+		t.Helper()
+		r, err := ComputeProfile(agent, team, acct, presets, discovered)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(r.Settings, want) {
+			t.Errorf("settings = %v, want %v", r.Settings, want)
+		}
+	}
+	check(agent, map[string]any{
+		"context_window": int64(1000), "max_output_tokens": 100, "temperature": 0.8, "top_p": 0.7, "compact_threshold": 0.8,
+		"extra_body": map[string]any{"top_k": 100, "min_p": 20, "seed": 3, "own": 5},
+	})
+	check(&ProfileSpec{Settings: map[string]any{"max_output_tokens": nil, "extra_body": nil}}, map[string]any{
+		"context_window": int64(1000), "temperature": 0.8, "top_p": 0.7, "compact_threshold": 0.7,
+	})
+	// Merging must not write back into the source layers.
+	if eb := discovered.DefaultSettings["extra_body"].(map[string]any); len(eb) != 4 || eb["top_k"] != 1 {
+		t.Errorf("discovered defaults mutated: %v", eb)
+	}
+}
+
+func TestValidateDiscoveredModel(t *testing.T) {
+	ok := DiscoveredModel{ModelID: "m", DefaultSettings: map[string]any{"max_output_tokens": 1},
+		Features: append(slices.Repeat([]string{"vision"}, MaxModelFeatures-1), strings.Repeat("a", 64))}
+	if err := ValidateDiscoveredModel(&ok); err != nil {
+		t.Fatal(err)
+	}
+	for i, bad := range []DiscoveredModel{
+		{ModelID: "has space"},
+		{ModelID: "m", ContextWindow: -1},
+		{ModelID: "m", DefaultSettings: map[string]any{"max_output_tokens": 0}},
+		{ModelID: "m", DefaultSettings: map[string]any{"context_window": 1000}},
+		{ModelID: "m", DefaultSettings: map[string]any{"extra_body": map[string]any{"tools": 1}}},
+		{ModelID: "m", Features: []string{""}},
+		{ModelID: "m", Features: []string{"Not A Slug"}},
+		{ModelID: "m", Features: []string{strings.Repeat("a", 65)}},
+		{ModelID: "m", Features: slices.Repeat([]string{"a"}, MaxModelFeatures+1)},
+	} {
+		if err := ValidateDiscoveredModel(&bad); !errors.Is(err, ErrInvalidProfile) {
+			t.Errorf("bad[%d]: err = %v", i, err)
 		}
 	}
 }

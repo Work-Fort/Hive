@@ -21,7 +21,7 @@ func parseSettingsFlag(raw string) (map[string]any, error) {
 	}
 	var m map[string]any
 	if err := json.Unmarshal([]byte(raw), &m); err != nil {
-		return nil, fmt.Errorf("--settings must be a JSON object: %w", err)
+		return nil, fmt.Errorf("settings must be a JSON object: %w", err)
 	}
 	return m, nil
 }
@@ -224,11 +224,41 @@ func newCatalogCmd() *cobra.Command {
 		}
 		for _, d := range m.Models {
 			settings, _ := json.Marshal(d.Settings)
-			fmt.Fprintf(w, "%s\tpreset=%s\t%s\n", d.ID, d.Preset, settings)
+			fmt.Fprintf(w, "%s\tpreset=%s\t%s\tfeatures=%s\n", d.ID, d.Preset, settings, strings.Join(d.Features, ","))
 		}
 		return nil
 	}
-	models.AddCommand(&cobra.Command{
+	var modelIn client.DiscoveredModelInput
+	var modelSettings string
+	addModels := &cobra.Command{
+		Use: "add <account> <model-id>...", Short: "Add discovered model IDs (additive)", Args: cobra.MinimumNArgs(2),
+		Long: "Add discovered model IDs. Models are never removed, but the metadata of an ID that is\n" +
+			"already known is replaced: flags left out reset it. Flags apply to every listed ID.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			if modelIn.DefaultSettings, err = parseSettingsFlag(modelSettings); err != nil {
+				return err
+			}
+			in := make([]client.DiscoveredModelInput, 0, len(args)-1)
+			for _, id := range args[1:] {
+				m := modelIn
+				m.ID = id
+				in = append(in, m)
+			}
+			m, err := c.PutCatalogModels(cmd.Context(), args[0], in)
+			if err != nil {
+				return err
+			}
+			return printModels(cmd.OutOrStdout(), m)
+		},
+	}
+	addModels.Flags().Int64Var(&modelIn.ContextWindow, "context-window", 0, "Context window in tokens")
+	addModels.Flags().StringVar(&modelSettings, "default-settings", "", "Default settings JSON object")
+	addModels.Flags().StringSliceVar(&modelIn.Features, "features", nil, "Capability slugs (comma-separated)")
+	models.AddCommand(addModels, &cobra.Command{
 		Use: "list <account>", Short: "List discovered models", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newClient(cmd, &opts)
@@ -236,23 +266,6 @@ func newCatalogCmd() *cobra.Command {
 				return err
 			}
 			m, err := c.ListCatalogModels(cmd.Context(), args[0])
-			if err != nil {
-				return err
-			}
-			return printModels(cmd.OutOrStdout(), m)
-		},
-	}, &cobra.Command{
-		Use: "add <account> <model-id>...", Short: "Add discovered model IDs (additive)", Args: cobra.MinimumNArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := newClient(cmd, &opts)
-			if err != nil {
-				return err
-			}
-			in := make([]client.DiscoveredModelInput, 0, len(args)-1)
-			for _, id := range args[1:] {
-				in = append(in, client.DiscoveredModelInput{ID: id})
-			}
-			m, err := c.PutCatalogModels(cmd.Context(), args[0], in)
 			if err != nil {
 				return err
 			}

@@ -120,6 +120,8 @@ export interface DiscoveredModel {
   id: string;
   display_name?: string;
   context_window?: number;
+  default_settings?: Settings;
+  features?: string[];
   preset?: string;
   settings: Settings;
   discovered_at: string;
@@ -130,6 +132,8 @@ export interface DiscoveredModelInput {
   id: string;
   display_name?: string;
   context_window?: number;
+  default_settings?: Settings;
+  features?: string[];
 }
 
 export interface CatalogModels {

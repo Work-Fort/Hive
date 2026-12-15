@@ -239,7 +239,12 @@ Enforced in two places:
 - **Curated presets** (`/v1/catalog/presets`) match `(provider, model)` globs (`*` also spans `/`);
   the lowest-priority match applies unless a profile names a preset explicitly.
 - **Discovered models** (`PUT /v1/catalog/accounts/{account}/models`) are additive only, capped at
-  200 per request and 1000 per account, and never touch accounts or presets.
+  200 per request and 1000 per account, and never touch accounts or presets. Besides `display_name` and
+  `context_window`, an entry may report `default_settings` (migration 013; the same knobs as any settings
+  object, e.g. `max_output_tokens`, `temperature`, `extra_body`) and `features` (up to 32 slugs of at most
+  64 characters). `max_output_tokens` exists only inside settings; `context_window` is top-level only and
+  refused in `default_settings`. Each push replaces all of a model's reported metadata, so omitted fields
+  reset and values a provider drops do not linger. One invalid entry rejects the whole request (422).
 - **Credential inventory** (migration 012, `/v1/catalog/credentials`, `agent:manage` for both reads and
   writes) lists the bare names usable as `credential_ref`, so new keys show up without hardcoding.
   Each entry is `{source, ref, last_seen_at}`; `source` is `secret` (API keys, `/run/secrets/<ref>`) or
@@ -249,8 +254,11 @@ Enforced in two places:
   The inventory is informational: accounts may reference names that are not listed.
 - **Profiles**: `/v1/agents/{id}/profile` (the `<project>-dev` agent's profile is the project's default
   worker profile) layered over the optional `/v1/teams/{id}/profile` default. Settings merge
-  discovered metadata < preset < team < agent; `extra_body` merges per key and may not set
-  `model`, `messages` or `tools`; JSON `null` clears an inherited key.
+  discovered `default_settings` and `context_window` < preset < team < agent; `extra_body` merges per key
+  and may not set `model`, `messages` or `tools`; JSON `null` clears an inherited key, a key inside
+  `extra_body`, or the whole `extra_body`. Every layer is validated: `context_window` and
+  `max_output_tokens` are positive integers, `compact_threshold` is above 0 and up to 1, and
+  `extra_body` is an object.
 - **Revisions** (int64, per agent, from 0): every agent-profile save bumps `profile_revision`;
   `apply_immediately` also sets `restart_requested_revision` to it. Any other change of the resolved
   profile (team default, account or preset edits) bumps `profile_revision` (lazily, via a stored hash).

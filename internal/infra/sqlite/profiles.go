@@ -271,14 +271,24 @@ func (s *Store) AddDiscoveredModels(ctx context.Context, account string, models 
 
 	now := profileTS(time.Now().UTC())
 	for _, m := range models {
+		settings, err := domain.EncodeSettings(m.DefaultSettings)
+		if err != nil {
+			return 0, fmt.Errorf("encode default settings: %w", err)
+		}
+		features, err := domain.EncodeFeatures(m.Features)
+		if err != nil {
+			return 0, fmt.Errorf("encode features: %w", err)
+		}
 		if _, err := tx.ExecContext(ctx, profileQ(
-			`INSERT INTO discovered_models (account, model_id, display_name, context_window, discovered_at, last_seen_at)
-			 VALUES (?, ?, ?, ?, ?, ?)
+			`INSERT INTO discovered_models (account, model_id, display_name, context_window, default_settings, features, discovered_at, last_seen_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT (account, model_id) DO UPDATE SET
-			   display_name = CASE WHEN excluded.display_name <> '' THEN excluded.display_name ELSE discovered_models.display_name END,
-			   context_window = CASE WHEN excluded.context_window > 0 THEN excluded.context_window ELSE discovered_models.context_window END,
+			   display_name = excluded.display_name,
+			   context_window = excluded.context_window,
+			   default_settings = excluded.default_settings,
+			   features = excluded.features,
 			   last_seen_at = excluded.last_seen_at`),
-			account, m.ModelID, m.DisplayName, m.ContextWindow, now, now); err != nil {
+			account, m.ModelID, m.DisplayName, m.ContextWindow, settings, features, now, now); err != nil {
 			return 0, fmt.Errorf("upsert discovered model: %w", err)
 		}
 	}
@@ -290,7 +300,7 @@ func (s *Store) AddDiscoveredModels(ctx context.Context, account string, models 
 
 func (s *Store) ListDiscoveredModels(ctx context.Context, account string) ([]*domain.DiscoveredModel, error) {
 	rows, err := s.db.QueryContext(ctx, profileQ(
-		`SELECT account, model_id, display_name, context_window, discovered_at, last_seen_at
+		`SELECT account, model_id, display_name, context_window, default_settings, features, discovered_at, last_seen_at
 		 FROM discovered_models WHERE account = ? ORDER BY model_id`), account)
 	if err != nil {
 		return nil, fmt.Errorf("list discovered models: %w", err)
@@ -299,9 +309,16 @@ func (s *Store) ListDiscoveredModels(ctx context.Context, account string) ([]*do
 	out := []*domain.DiscoveredModel{}
 	for rows.Next() {
 		var m domain.DiscoveredModel
-		if err := rows.Scan(&m.Account, &m.ModelID, &m.DisplayName, &m.ContextWindow,
+		var settings, features string
+		if err := rows.Scan(&m.Account, &m.ModelID, &m.DisplayName, &m.ContextWindow, &settings, &features,
 			profileTime{&m.DiscoveredAt}, profileTime{&m.LastSeenAt}); err != nil {
 			return nil, fmt.Errorf("scan discovered model: %w", err)
+		}
+		if m.DefaultSettings, err = domain.DecodeSettings(settings); err != nil {
+			return nil, fmt.Errorf("decode default settings of %q: %w", m.ModelID, err)
+		}
+		if m.Features, err = domain.DecodeFeatures(features); err != nil {
+			return nil, fmt.Errorf("decode features of %q: %w", m.ModelID, err)
 		}
 		out = append(out, &m)
 	}
