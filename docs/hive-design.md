@@ -439,7 +439,7 @@ All REST/provisioning resources are exposed directly as self-documenting Cobra s
 
 ### Scope Micro-UI & `/ui/health` (`-tags ui`)
 
-`GET /ui/health` returns `{name: "hive", label: "Hive", route: "/hive", display: "nav", setup_mode: false, admin_only: false, ws_paths: [], notification_path: null, version, ui_hash}` (with `"ui_hash"` a deterministic 16-hex SHA-256 of embedded UI assets, omitted on headless builds) and `Cache-Control: no-cache`, returning HTTP `267` on headless binaries (`!ui`) and HTTP `200` when built with `-tags ui` (`web/embed_ui.go`). The SolidJS + `@voidable/ui` `0.23.0` + `@module-federation/vite` remote in `web/` exposes `./index` (`{manifest, mount, unmount}`) via `/ui/remoteEntry.js` (`Cache-Control: no-cache`) and responds to `workfort:deep-link` navigation events.
+`GET /ui/health` returns `{name: "hive", label: "Hive", route: "/hive", display: "nav", setup_mode: false, admin_only: false, ws_paths: [], notification_path: null, version, ui_hash}` (with `"ui_hash"` a deterministic 16-hex SHA-256 of embedded UI assets, omitted on headless builds) and `Cache-Control: no-cache`, returning HTTP `267` on headless binaries (`!ui`) and HTTP `200` when built with `-tags ui` (`web/embed_ui.go`). The SolidJS + `@voidable/ui` `0.23.0` + `@module-federation/vite` remote in `web/` exposes `./index` (`{manifest, mount, unmount}`) via `/ui/remoteEntry.js` (`Cache-Control: no-cache`) and responds to `workfort:deep-link` navigation events. While any editor or dialog is open, the remote sets `data-wf-busy="true"` on its mount root, so that the host does not reload it and lose unsaved work (`web/src/busy.ts`).
 
 ## Health Service
 

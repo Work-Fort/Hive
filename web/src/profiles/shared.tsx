@@ -1,6 +1,7 @@
 import { For, JSX, Show, createSignal } from 'solid-js';
 import { SetStoreFunction } from 'solid-js/store';
 import type { Settings } from '../api';
+import { useBusy } from '../busy';
 import { DEFAULT_COMPACT_THRESHOLD, Errors, NumberKnob, SettingsForm, Toggle, compactionTrigger, formatSetting } from './model';
 import { errorText } from './store';
 
@@ -103,6 +104,7 @@ export function ConfirmDialog(props: {
   onConfirm: (applyImmediately: boolean) => Promise<void>;
   onClose: () => void;
 }) {
+  useBusy();
   const [apply, setApply] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal('');
@@ -157,6 +159,7 @@ export function FormDrawer(props: {
   footer?: JSX.Element;
   children: JSX.Element;
 }) {
+  useBusy();
   const submit = () => {
     if (!props.busy) props.onSubmit();
   };

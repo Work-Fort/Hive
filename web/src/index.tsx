@@ -1,6 +1,7 @@
 import '@voidable/ui';
 import { render } from 'solid-js/web';
 import { App, HiveAppProps } from './App';
+import { BUSY_ATTRIBUTE, BusyContext, createBusyTracker } from './busy';
 
 export interface ScopeManifest {
   name: string;
@@ -28,7 +29,15 @@ const cleanups = new WeakMap<HTMLElement, () => void>();
 
 export function mount(el: HTMLElement, props: HiveAppProps): void {
   unmount(el);
-  const dispose = render(() => <App {...props} />, el);
+  const acquireBusy = createBusyTracker(el);
+  const dispose = render(
+    () => (
+      <BusyContext.Provider value={acquireBusy}>
+        <App {...props} />
+      </BusyContext.Provider>
+    ),
+    el,
+  );
   cleanups.set(el, dispose);
 }
 
@@ -38,5 +47,6 @@ export function unmount(el: HTMLElement): void {
     dispose();
     cleanups.delete(el);
   }
+  el.removeAttribute(BUSY_ATTRIBUTE);
   el.replaceChildren();
 }

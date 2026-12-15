@@ -1,7 +1,9 @@
+import solid from 'vite-plugin-solid';
 import { defineConfig } from 'vitest/config';
 
-// The tests cover plain TypeScript, so they skip the Solid and federation
-// plugins of vite.config.ts.
+// Skips the federation plugin of vite.config.ts. Component tests (.test.tsx)
+// choose a DOM with a @vitest-environment comment.
 export default defineConfig({
-  test: { environment: 'node', include: ['src/**/*.test.ts'] },
+  plugins: [solid()],
+  test: { environment: 'node', include: ['src/**/*.test.{ts,tsx}'] },
 });
