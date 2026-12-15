@@ -13,7 +13,7 @@ import (
 )
 
 // ProvisioningService resolves agent provisioning data by composing
-// role inheritance chains and agent memory into a hierarchical response.
+// role inheritance chains, base prompts, and team and agent memory into a hierarchical response.
 type ProvisioningService struct {
 	store        domain.Store
 	health       *HealthService
@@ -144,18 +144,29 @@ func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*do
 		memory = append(memory, *d)
 	}
 
+	teamDocs, err := ps.store.ListTeamMemory(ctx, agent.TeamID)
+	if err != nil {
+		return nil, fmt.Errorf("list team memory: %w", err)
+	}
+	teamMemory := make([]domain.Document, len(teamDocs))
+	for i, d := range teamDocs {
+		teamMemory[i] = *d
+	}
+
 	provider := domain.InferProvider(agent.Model)
 	allPrompts, err := ps.store.ListBasePrompts(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list base prompts: %w", err)
 	}
-	matched := domain.SelectBasePrompts(allPrompts, provider, agent.Runtime, agent.Model)
-	basePrompts := make([]domain.ProvisioningBasePrompt, len(matched))
-	for i, b := range matched {
-		basePrompts[i] = domain.ProvisioningBasePrompt{
-			ID: b.ID, Name: b.Name, Priority: b.Priority, Content: b.Content,
-		}
+	memberships, err := ps.store.ListTeamMemberships(ctx, domain.MemberKindAgent, agent.Name)
+	if err != nil {
+		return nil, fmt.Errorf("list agent teams: %w", err)
 	}
+	teamIDs := make([]string, len(memberships))
+	for i, m := range memberships {
+		teamIDs[i] = m.TeamID
+	}
+	basePrompts := domain.ComposeBasePrompts(allPrompts, provider, agent.Runtime, agent.Model, teamIDs...)
 
 	var shutdownPrompt string
 	for _, b := range allPrompts {
@@ -192,6 +203,7 @@ func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*do
 		CurrentAssignment: currentAssignment,
 		BasePrompts:       basePrompts,
 		Roles:             groups,
+		TeamMemory:        teamMemory,
 		Memory:            memory,
 
 		Handoff:               handoff,

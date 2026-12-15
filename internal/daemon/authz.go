@@ -376,3 +376,52 @@ func (a *AuthzService) resolveTeamName(ctx context.Context, teamID string) (stri
 	}
 	return team.Name, nil
 }
+
+// AuthorizeTeamMemoryRead allows members of teamID and holders of team:read or
+// team:manage on it. Membership of a scoped API key needs memory:read.
+func (a *AuthzService) AuthorizeTeamMemoryRead(ctx context.Context, teamID string) error {
+	denied := a.AuthorizeRESTAny(ctx, teamID, "team:read", "team:manage")
+	if !errors.Is(denied, domain.ErrPermissionDenied) || !hasScopeOrUnscoped(callerScopes(ctx), "memory:read") {
+		return denied
+	}
+	member, err := a.isTeamMember(ctx, teamID)
+	if err != nil {
+		return err
+	}
+	if !member {
+		return denied
+	}
+	return nil
+}
+
+// AuthorizeTeamMemoryWrite requires team:memory:write or team:manage on teamID.
+func (a *AuthzService) AuthorizeTeamMemoryWrite(ctx context.Context, teamID string) error {
+	return a.AuthorizeRESTAny(ctx, teamID, "team:memory:write", "team:manage")
+}
+
+// isTeamMember reports whether the REST caller is an effective member of
+// teamID, as an agent or as an OIDC user.
+func (a *AuthzService) isTeamMember(ctx context.Context, teamID string) (bool, error) {
+	id, ok := hiveauth.IdentityFromContext(ctx)
+	if !ok {
+		return false, nil
+	}
+	isMember := func(kind domain.MemberKind, principal string) (bool, error) {
+		teams, err := a.store.ListTeamMemberships(ctx, kind, principal)
+		return slices.ContainsFunc(teams, func(m domain.TeamMember) bool { return m.TeamID == teamID }), err
+	}
+	// User principals are OIDC subs; other methods' subjects are not.
+	if id.AuthMethod == "oidc" && id.Subject != "" {
+		if member, err := isMember(domain.MemberKindUser, id.Subject); member || err != nil {
+			return member, err
+		}
+	}
+	agent, err := a.store.GetAgent(ctx, id.CanonicalName())
+	if errors.Is(err, domain.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("resolve caller agent: %w", err)
+	}
+	return isMember(domain.MemberKindAgent, agent.Name)
+}

@@ -33,6 +33,9 @@ var KnownCapabilities = map[string]struct{}{
 	// team:manage implies it on every endpoint.
 	"team:read":   {},
 	"team:manage": {},
+	// team:memory:write covers changes to the shared memory of a team;
+	// team:manage implies it.
+	"team:memory:write": {},
 	// Policy administration (Decision 0047).
 	"policy:read":   {},
 	"policy:manage": {},

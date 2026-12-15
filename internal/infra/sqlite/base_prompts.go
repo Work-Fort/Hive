@@ -11,16 +11,18 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
-const basePromptCols = "id, name, provider_pattern, runtime_pattern, model_pattern, priority, enabled, content, created_at, updated_at"
+const basePromptCols = "id, name, provider_pattern, runtime_pattern, model_pattern, priority, enabled, content, team_id, created_at, updated_at"
 
 func scanBasePrompt(row interface{ Scan(dest ...any) error }) (*domain.BasePrompt, error) {
 	var b domain.BasePrompt
+	var teamID sql.NullString
 	var enabled int
 	var createdRaw, updatedRaw string
 	if err := row.Scan(&b.ID, &b.Name, &b.ProviderPattern, &b.RuntimePattern, &b.ModelPattern,
-		&b.Priority, &enabled, &b.Content, &createdRaw, &updatedRaw); err != nil {
+		&b.Priority, &enabled, &b.Content, &teamID, &createdRaw, &updatedRaw); err != nil {
 		return nil, err
 	}
+	b.TeamID = teamID.String
 	b.Enabled = enabled != 0
 	var err error
 	if b.CreatedAt, err = parseTimeString(createdRaw); err != nil {
@@ -47,18 +49,20 @@ func (s *Store) CreateBasePrompt(ctx context.Context, b *domain.BasePrompt) erro
 	if b.UpdatedAt.IsZero() {
 		b.UpdatedAt = now
 	}
-	_, err := s.db.ExecContext(ctx,
-		"INSERT INTO base_prompts ("+basePromptCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		b.ID, b.Name, b.ProviderPattern, b.RuntimePattern, b.ModelPattern, b.Priority,
-		boolToInt(b.Enabled), b.Content,
-		b.CreatedAt.UTC().Format(time.RFC3339Nano), b.UpdatedAt.UTC().Format(time.RFC3339Nano))
-	if err != nil {
-		if isUniqueViolation(err) {
-			return fmt.Errorf("%w: base prompt %q", domain.ErrAlreadyExists, b.Name)
+	return s.withLiveTeamTx(ctx, b.TeamID, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx,
+			"INSERT INTO base_prompts ("+basePromptCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			b.ID, b.Name, b.ProviderPattern, b.RuntimePattern, b.ModelPattern, b.Priority,
+			boolToInt(b.Enabled), b.Content, nullableString(b.TeamID),
+			b.CreatedAt.UTC().Format(time.RFC3339Nano), b.UpdatedAt.UTC().Format(time.RFC3339Nano))
+		if err != nil {
+			if isUniqueViolation(err) {
+				return fmt.Errorf("%w: base prompt %q", domain.ErrAlreadyExists, b.Name)
+			}
+			return fmt.Errorf("insert base prompt: %w", err)
 		}
-		return fmt.Errorf("insert base prompt: %w", err)
-	}
-	return nil
+		return nil
+	})
 }
 
 func (s *Store) GetBasePrompt(ctx context.Context, id string) (*domain.BasePrompt, error) {
@@ -93,21 +97,23 @@ func (s *Store) ListBasePrompts(ctx context.Context) ([]*domain.BasePrompt, erro
 
 func (s *Store) UpdateBasePrompt(ctx context.Context, b *domain.BasePrompt) error {
 	b.UpdatedAt = time.Now().UTC()
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE base_prompts SET name = ?, provider_pattern = ?, runtime_pattern = ?, model_pattern = ?,
-		 priority = ?, enabled = ?, content = ?, updated_at = ? WHERE id = ?`,
-		b.Name, b.ProviderPattern, b.RuntimePattern, b.ModelPattern, b.Priority,
-		boolToInt(b.Enabled), b.Content, b.UpdatedAt.Format(time.RFC3339Nano), b.ID)
-	if err != nil {
-		if isUniqueViolation(err) {
-			return fmt.Errorf("%w: base prompt %q", domain.ErrAlreadyExists, b.Name)
+	return s.withLiveTeamTx(ctx, b.TeamID, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			`UPDATE base_prompts SET name = ?, provider_pattern = ?, runtime_pattern = ?, model_pattern = ?,
+		 priority = ?, enabled = ?, content = ?, team_id = ?, updated_at = ? WHERE id = ?`,
+			b.Name, b.ProviderPattern, b.RuntimePattern, b.ModelPattern, b.Priority,
+			boolToInt(b.Enabled), b.Content, nullableString(b.TeamID), b.UpdatedAt.Format(time.RFC3339Nano), b.ID)
+		if err != nil {
+			if isUniqueViolation(err) {
+				return fmt.Errorf("%w: base prompt %q", domain.ErrAlreadyExists, b.Name)
+			}
+			return fmt.Errorf("update base prompt: %w", err)
 		}
-		return fmt.Errorf("update base prompt: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("%w: base prompt %q", domain.ErrNotFound, b.ID)
-	}
-	return nil
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("%w: base prompt %q", domain.ErrNotFound, b.ID)
+		}
+		return nil
+	})
 }
 
 func (s *Store) DeleteBasePrompt(ctx context.Context, id string) error {

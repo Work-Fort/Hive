@@ -42,7 +42,7 @@ func TestBashCLI_FullWorkflowViaHiveWorkspace(t *testing.T) {
 	  },
 	  "hive": [
 	    {"team": "*", "principals": ["group:admin"], "capabilities": ["*"]},
-	    {"team": "self", "principals": ["group:operators"], "capabilities": ["role:read", "memory:read", "memory:write", "task:read", "task:write"]},
+	    {"team": "self", "principals": ["group:operators"], "capabilities": ["role:read", "memory:read", "memory:write", "task:read", "task:write", "team:memory:write"]},
 	  ],
 	}`), 0o600); err != nil {
 		t.Fatalf("write policy: %v", err)
@@ -70,7 +70,7 @@ func TestBashCLI_FullWorkflowViaHiveWorkspace(t *testing.T) {
 	agentKeyFile := filepath.Join(wsDir, ".hive", "identities", "agent-cli-worker")
 	runHiveCLI(t, "", "", "admin", "key", "create", "--db", h.DBDSN, "--principal", "e2e-admin", "--output-file", adminKeyFile)
 	runHiveCLI(t, "", "", "admin", "key", "create", "--db", h.DBDSN, "--principal", "agent-cli-worker",
-		"--scope", "role:read", "--scope", "memory:read", "--scope", "memory:write", "--scope", "task:read", "--scope", "task:write",
+		"--scope", "role:read", "--scope", "memory:read", "--scope", "memory:write", "--scope", "team:memory:write", "--scope", "task:read", "--scope", "task:write",
 		"--output-file", agentKeyFile)
 
 	// 1. Skills & Health (read-only $HOME works cleanly without writing $HOME/.local/state/hive)
@@ -192,6 +192,40 @@ func TestBashCLI_FullWorkflowViaHiveWorkspace(t *testing.T) {
 	if _, err := h.Client.GetHandoff(ctx(), "agent-cli-worker"); !errors.Is(err, client.ErrNotFound) {
 		t.Fatalf("handoff after clear err = %v, want ErrNotFound", err)
 	}
+
+	// Team memory (own team by default) and team base prompts
+	var teamDoc client.Document
+	if err := json.Unmarshal([]byte(asAgent("Shared note", "memory", "create", "--team", "--title", "Shared", "--content-file", "-", "--json")), &teamDoc); err != nil ||
+		teamDoc.TeamID != team.ID || teamDoc.AuthorID != "agent-cli-worker" {
+		t.Fatalf("memory create --team: %v %+v", err, teamDoc)
+	}
+	runHiveCLI(t, workDir, "", "memory", "update", "--team", team.ID, teamDoc.ID, "--content", "Shared v2")
+	if out := asAgent("", "memory", "get", teamDoc.ID, "--json"); !strings.Contains(out, "Shared v2") || !strings.Contains(out, `"UpdatedBy": "e2e-admin"`) {
+		t.Fatalf("memory get team doc: %s", out)
+	}
+	if out := asAgent("", "memory", "list", "--team", "me"); !strings.Contains(out, teamDoc.ID) {
+		t.Fatalf("memory list --team me: %s", out)
+	}
+	var bp client.BasePrompt
+	if err := json.Unmarshal([]byte(runHiveCLI(t, workDir, "", "base-prompts", "create", "platform-rules", "--team", team.ID, "--priority", "0", "--content", "Platform rules", "--json")), &bp); err != nil || bp.TeamID != team.ID {
+		t.Fatalf("base-prompts create --team: %v %+v", err, bp)
+	}
+	if out := runHiveCLI(t, workDir, "", "base-prompts", "list", "--team", team.ID); !strings.Contains(out, "team="+team.ID) || strings.Contains(out, "global-bounded") {
+		t.Fatalf("base-prompts list --team: %s", out)
+	}
+	prov = client.ProvisioningResponse{}
+	if err := json.Unmarshal([]byte(asAgent("", "get-provisioning", "--json")), &prov); err != nil {
+		t.Fatalf("get-provisioning: %v", err)
+	}
+	if n := len(prov.BasePrompts); len(prov.TeamMemory) != 1 || prov.TeamMemory[0].ID != teamDoc.ID || n != 2 ||
+		prov.BasePrompts[1].ID != bp.ID || prov.BasePrompts[1].Priority <= prov.BasePrompts[0].Priority {
+		t.Fatalf("unexpected team provisioning: %+v", prov)
+	}
+	runHiveCLI(t, workDir, "", "base-prompts", "update", bp.ID, "--team", "")
+	if got, err := h.Client.GetBasePrompt(ctx(), bp.ID); err != nil || got.TeamID != "" {
+		t.Fatalf("base-prompts update --team '': %+v, %v", got, err)
+	}
+	asAgent("", "memory", "delete", "--team", teamDoc.ID)
 
 	// Tasks create (auto-resolves --team via GetMe!), list, partial update preserves AgentID, delete
 	var tk client.Task

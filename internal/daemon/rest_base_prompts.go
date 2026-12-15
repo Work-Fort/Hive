@@ -3,6 +3,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -17,7 +18,7 @@ func basePromptToResponse(b *domain.BasePrompt) basePromptResponse {
 	return basePromptResponse{
 		ID: b.ID, Name: b.Name,
 		ProviderPattern: b.ProviderPattern, RuntimePattern: b.RuntimePattern, ModelPattern: b.ModelPattern,
-		Priority: b.Priority, Enabled: b.Enabled, Content: b.Content,
+		Priority: b.Priority, Enabled: b.Enabled, Content: b.Content, TeamID: b.TeamID,
 		CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt,
 	}
 }
@@ -35,11 +36,56 @@ func validateBasePromptPatterns(b *domain.BasePrompt) error {
 	return nil
 }
 
-// registerBasePromptRoutes exposes CRUD for base_prompts profiles. They are
-// global (not team-scoped) prompt material, so they reuse the role
-// capabilities: role:read to view and role:write to change.
+// authorizeBasePromptWrite allows global role:write holders and, for a prompt
+// of a team, team:manage holders on that team.
+func authorizeBasePromptWrite(ctx context.Context, authz *AuthzService, teamID string) error {
+	err := authz.AuthorizeREST(ctx, "role:write", "")
+	if teamID != "" && errors.Is(err, domain.ErrPermissionDenied) {
+		return authz.AuthorizeREST(ctx, "team:manage", teamID)
+	}
+	return err
+}
+
+// authorizeBasePromptRead allows role:read holders and, for prompts of a team,
+// team:manage holders on that team.
+func authorizeBasePromptRead(ctx context.Context, authz *AuthzService, teamID string) error {
+	err := authz.AuthorizeRESTReadRole(ctx)
+	if teamID != "" && errors.Is(err, domain.ErrPermissionDenied) {
+		return authz.AuthorizeREST(ctx, "team:manage", teamID)
+	}
+	return err
+}
+
+// validateBasePromptTeam keeps the shutdown handoff prompt system-level: it is
+// delivered to every agent, whatever its team.
+func validateBasePromptTeam(b *domain.BasePrompt) error {
+	if b.TeamID != "" && b.ID == domain.ShutdownHandoffPromptID {
+		return huma.Error422UnprocessableEntity("the shutdown handoff prompt cannot belong to a team")
+	}
+	return nil
+}
+
+// registerBasePromptRoutes exposes CRUD for base_prompts profiles. System-level
+// ones reuse the global role capabilities (role:read to view, role:write to
+// change); team-scoped ones can also be managed with team:manage on the team.
 func registerBasePromptRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 	tags := []string{"Base Prompts"}
+
+	// authorized returns prompt id if check passes for its team. Callers
+	// without global access cannot tell a missing prompt from a denied one.
+	authorized := func(ctx context.Context, id string, check func(context.Context, *AuthzService, string) error) (*domain.BasePrompt, error) {
+		b, err := store.GetBasePrompt(ctx, id)
+		if err != nil {
+			if authErr := check(ctx, authz, ""); authErr != nil {
+				return nil, authErr
+			}
+			return nil, err
+		}
+		if err := check(ctx, authz, b.TeamID); err != nil {
+			return nil, err
+		}
+		return b, nil
+	}
 
 	huma.Register(api, huma.Operation{
 		OperationID: "list-base-prompts",
@@ -47,17 +93,19 @@ func registerBasePromptRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		Path:        "/v1/base-prompts",
 		Summary:     "List base prompt profiles",
 		Tags:        tags,
-	}, func(ctx context.Context, _ *struct{}) (*BasePromptListOutput, error) {
-		if err := authz.AuthorizeRESTReadRole(ctx); err != nil {
+	}, func(ctx context.Context, input *ListBasePromptsInput) (*BasePromptListOutput, error) {
+		if err := authorizeBasePromptRead(ctx, authz, input.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		all, err := store.ListBasePrompts(ctx)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		resp := make([]basePromptResponse, len(all))
-		for i, b := range all {
-			resp[i] = basePromptToResponse(b)
+		resp := []basePromptResponse{}
+		for _, b := range all {
+			if input.TeamID == "" || b.TeamID == input.TeamID {
+				resp = append(resp, basePromptToResponse(b))
+			}
 		}
 		return &BasePromptListOutput{Body: resp}, nil
 	})
@@ -70,7 +118,7 @@ func registerBasePromptRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		DefaultStatus: http.StatusCreated,
 		Tags:          tags,
 	}, func(ctx context.Context, input *CreateBasePromptInput) (*BasePromptOutput, error) {
-		if err := authz.AuthorizeREST(ctx, "role:write", ""); err != nil {
+		if err := authorizeBasePromptWrite(ctx, authz, input.Body.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		b := &domain.BasePrompt{
@@ -82,6 +130,7 @@ func registerBasePromptRoutes(api huma.API, store domain.Store, authz *AuthzServ
 			Priority:        defaultBasePromptPriority,
 			Enabled:         true,
 			Content:         input.Body.Content,
+			TeamID:          input.Body.TeamID,
 		}
 		if input.Body.Priority != nil {
 			b.Priority = *input.Body.Priority
@@ -109,10 +158,7 @@ func registerBasePromptRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		Summary:     "Get a base prompt profile",
 		Tags:        tags,
 	}, func(ctx context.Context, input *IDPathInput) (*BasePromptOutput, error) {
-		if err := authz.AuthorizeRESTReadRole(ctx); err != nil {
-			return nil, mapDomainErr(err)
-		}
-		b, err := store.GetBasePrompt(ctx, input.ID)
+		b, err := authorized(ctx, input.ID, authorizeBasePromptRead)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -127,10 +173,7 @@ func registerBasePromptRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		Description: "Partially updates a profile; omitted fields are unchanged. Set enabled=false to disable a profile without deleting it.",
 		Tags:        tags,
 	}, func(ctx context.Context, input *UpdateBasePromptInput) (*BasePromptOutput, error) {
-		if err := authz.AuthorizeREST(ctx, "role:write", ""); err != nil {
-			return nil, mapDomainErr(err)
-		}
-		b, err := store.GetBasePrompt(ctx, input.ID)
+		b, err := authorized(ctx, input.ID, authorizeBasePromptWrite)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -156,6 +199,15 @@ func registerBasePromptRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		if in.Content != nil {
 			b.Content = *in.Content
 		}
+		if in.TeamID != nil && *in.TeamID != b.TeamID {
+			if err := authorizeBasePromptWrite(ctx, authz, *in.TeamID); err != nil {
+				return nil, mapDomainErr(err)
+			}
+			b.TeamID = *in.TeamID
+			if err := validateBasePromptTeam(b); err != nil {
+				return nil, err
+			}
+		}
 		if err := validateBasePromptPatterns(b); err != nil {
 			return nil, err
 		}
@@ -177,7 +229,7 @@ func registerBasePromptRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		DefaultStatus: http.StatusNoContent,
 		Tags:          tags,
 	}, func(ctx context.Context, input *IDPathInput) (*struct{}, error) {
-		if err := authz.AuthorizeREST(ctx, "role:write", ""); err != nil {
+		if _, err := authorized(ctx, input.ID, authorizeBasePromptWrite); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		if err := store.DeleteBasePrompt(ctx, input.ID); err != nil {

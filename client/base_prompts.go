@@ -20,6 +20,7 @@ type BasePrompt struct {
 	Priority        int       `json:"priority"`
 	Enabled         bool      `json:"enabled"`
 	Content         string    `json:"content"`
+	TeamID          string    `json:"team_id,omitempty"` // empty for system-level prompts
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
 }
@@ -34,6 +35,7 @@ type CreateBasePromptRequest struct {
 	Priority        *int   `json:"priority,omitempty"`
 	Enabled         *bool  `json:"enabled,omitempty"`
 	Content         string `json:"content"`
+	TeamID          string `json:"team_id,omitempty"` // limit to members of this team
 }
 
 // UpdateBasePromptRequest is the PATCH body for UpdateBasePrompt; nil
@@ -46,6 +48,7 @@ type UpdateBasePromptRequest struct {
 	Priority        *int    `json:"priority,omitempty"`
 	Enabled         *bool   `json:"enabled,omitempty"`
 	Content         *string `json:"content,omitempty"`
+	TeamID          *string `json:"team_id,omitempty"` // "" makes the prompt system-level
 }
 
 // ListBasePrompts returns every base prompt profile (enabled or not),
@@ -53,6 +56,12 @@ type UpdateBasePromptRequest struct {
 func (c *Client) ListBasePrompts(ctx context.Context) ([]BasePrompt, error) {
 	var out []BasePrompt
 	return out, c.doWithQuery(ctx, http.MethodGet, "/v1/base-prompts", url.Values{}, &out)
+}
+
+// ListTeamBasePrompts returns the base prompt profiles scoped to one team.
+func (c *Client) ListTeamBasePrompts(ctx context.Context, teamID string) ([]BasePrompt, error) {
+	var out []BasePrompt
+	return out, c.doWithQuery(ctx, http.MethodGet, "/v1/base-prompts", url.Values{"team_id": {teamID}}, &out)
 }
 
 // CreateBasePrompt creates a base prompt profile.

@@ -80,6 +80,31 @@ func requireLiveTeam(ctx context.Context, q policyQuerier, id string) error {
 	return nil
 }
 
+// withLiveTeamTx runs fn in a transaction. When teamID is set, the team must be
+// live and cannot be deleted before the transaction ends.
+func (s *Store) withLiveTeamTx(ctx context.Context, teamID string, fn func(tx *sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if teamID != "" {
+		if err := lockDirectory(ctx, tx); err != nil {
+			return err
+		}
+		if err := requireLiveTeam(ctx, tx, teamID); err != nil {
+			return err
+		}
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit tx: %w", err)
+	}
+	return nil
+}
+
 func teamConflict(err error, action string) error {
 	if isUniqueViolation(err) {
 		return fmt.Errorf("%w: team name, slug or sharkfin handle is taken (deleted teams keep their name and slug)", domain.ErrAlreadyExists)
@@ -207,6 +232,8 @@ func (s *Store) DeleteTeam(ctx context.Context, id string) error {
 			"DELETE FROM team_members WHERE team_id = ?",
 			"DELETE FROM team_profiles WHERE team_id = ?",
 			"DELETE FROM agent_permissions WHERE scope_team_id = ?",
+			"DELETE FROM base_prompts WHERE team_id = ?",
+			"DELETE FROM documents WHERE team_id = ?",
 		} {
 			if _, err := tx.ExecContext(ctx, policySQL(q), id); err != nil {
 				return fmt.Errorf("clear team data: %w", err)
@@ -260,6 +287,10 @@ func (s *Store) ListTeamMembers(ctx context.Context, teamID string) ([]domain.Te
 		return nil, err
 	}
 	return queryMembers(ctx, s.db, effectiveMembersSQL+" AND team_id = ? ORDER BY kind, principal", teamID)
+}
+
+func (s *Store) ListTeamMemberships(ctx context.Context, kind domain.MemberKind, principal string) ([]domain.TeamMember, error) {
+	return queryMembers(ctx, s.db, effectiveMembersSQL+" AND kind = ? AND principal = ? ORDER BY team_id", string(kind), principal)
 }
 
 func (s *Store) UpsertTeamMember(ctx context.Context, m *domain.TeamMember) error {

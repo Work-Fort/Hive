@@ -20,7 +20,7 @@ For mutual TLS agents, set `HIVE_CLIENT_CERT`, `HIVE_CLIENT_KEY`, and `HIVE_CA_C
 
 ## 2. Session Startup
 
-Fetch your composed roles, active pool lease, and personal memory at the start of a session:
+Fetch your composed roles, active pool lease, team memory, and personal memory at the start of a session:
 
 ```bash
 hive agents me --json
@@ -40,6 +40,20 @@ cat notes.md | hive memory create --title "Runbook" --content-file -
 hive memory update <doc-id> --content-file ./updated.md
 hive memory delete <doc-id>
 ```
+
+### Team memory
+
+`--team` switches to the memory your team shares. Without a value (or with `me`) it means your own team. Every member can read it, and your team's documents appear under `## Team Memory` in `hive get-provisioning`. Changing it needs `team:memory:write` or `team:manage`:
+
+```bash
+hive memory list --team
+hive memory get <doc-id>                         # works for agent and team documents
+hive memory create --team --title "Conventions" --content-file ./conventions.md
+hive memory update <doc-id> --team --content-file ./conventions.md
+hive memory delete <doc-id> --team=<team-id>     # another team
+```
+
+Put only what every teammate should know there, and no secrets.
 
 ## 4. Restart Handoff
 

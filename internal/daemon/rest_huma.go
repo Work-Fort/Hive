@@ -58,7 +58,7 @@ func roleToResponse(r *domain.Role) roleResponse {
 func docToResponse(d *domain.Document) documentResponse {
 	return documentResponse{
 		ID: d.ID, Kind: string(d.Kind), Title: d.Title, Content: d.Content,
-		RoleID: d.RoleID, AgentID: d.AgentID,
+		RoleID: d.RoleID, AgentID: d.AgentID, TeamID: d.TeamID, AuthorID: d.AuthorID, UpdatedBy: d.UpdatedBy,
 		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
 	}
 }
@@ -101,6 +101,12 @@ func permEntityToResponse(p *domain.Permission) permissionEntityResponse {
 }
 
 func authorizeDocument(ctx context.Context, store domain.Store, authz *AuthzService, doc *domain.Document, write bool) error {
+	if doc.Kind == domain.DocumentKindTeamMemory {
+		if write {
+			return authz.AuthorizeTeamMemoryWrite(ctx, doc.TeamID)
+		}
+		return authz.AuthorizeTeamMemoryRead(ctx, doc.TeamID)
+	}
 	if !authz.PolicyActive() {
 		return nil
 	}
@@ -225,6 +231,27 @@ func registerRoleRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 // --- document routes ---
 
 func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzService) {
+	// authorized returns document id if the caller may read or write it.
+	authorized := func(ctx context.Context, id string, write bool) (*domain.Document, error) {
+		doc, err := store.GetDocument(ctx, id)
+		if err != nil {
+			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
+				caps := []string{"role:read", "memory:read"}
+				if write {
+					caps = []string{"role:write", "memory:write"}
+				}
+				if authErr := authz.AuthorizeRESTAny(ctx, "", caps...); authErr != nil {
+					return nil, authErr
+				}
+			}
+			return nil, err
+		}
+		if err := authorizeDocument(ctx, store, authz, doc, write); err != nil {
+			return nil, err
+		}
+		return doc, nil
+	}
+
 	huma.Register(api, huma.Operation{
 		OperationID: "list-role-documents",
 		Method:      http.MethodGet,
@@ -284,17 +311,26 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		Summary:     "Get a document",
 		Tags:        []string{"Documents"},
 	}, func(ctx context.Context, input *IDPathInput) (*DocumentOutput, error) {
-		doc, err := store.GetDocument(ctx, input.ID)
+		doc, err := authorized(ctx, input.ID, false)
 		if err != nil {
-			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
-				if authErr := authz.AuthorizeRESTAny(ctx, "", "role:read", "memory:read"); authErr != nil {
-					return nil, mapDomainErr(authErr)
-				}
-			}
 			return nil, mapDomainErr(err)
 		}
-		if err := authorizeDocument(ctx, store, authz, doc, false); err != nil {
+		return &DocumentOutput{Body: docToResponse(doc)}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "get-memory",
+		Method:      http.MethodGet,
+		Path:        "/v1/memory/{id}",
+		Summary:     "Get an agent or team memory document",
+		Tags:        []string{"Documents"},
+	}, func(ctx context.Context, input *IDPathInput) (*DocumentOutput, error) {
+		doc, err := authorized(ctx, input.ID, false)
+		if err != nil {
 			return nil, mapDomainErr(err)
+		}
+		if doc.Kind == domain.DocumentKindRole {
+			return nil, huma.Error404NotFound("document is not a memory document")
 		}
 		return &DocumentOutput{Body: docToResponse(doc)}, nil
 	})
@@ -306,19 +342,12 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		Summary:     "Update a document",
 		Tags:        []string{"Documents"},
 	}, func(ctx context.Context, input *UpdateDocumentInput) (*DocumentOutput, error) {
-		if authz.PolicyActive() {
-			doc, err := store.GetDocument(ctx, input.ID)
-			if err != nil {
-				if errors.Is(err, domain.ErrNotFound) {
-					if authErr := authz.AuthorizeRESTAny(ctx, "", "role:write", "memory:write"); authErr != nil {
-						return nil, mapDomainErr(authErr)
-					}
-				}
-				return nil, mapDomainErr(err)
-			}
-			if err := authorizeDocument(ctx, store, authz, doc, true); err != nil {
-				return nil, mapDomainErr(err)
-			}
+		doc, err := authorized(ctx, input.ID, true)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if doc.Kind == domain.DocumentKindTeamMemory {
+			return updateTeamMemory(ctx, store, doc.TeamID, input.ID, input.Body.Title, input.Body.Content)
 		}
 		if err := store.UpdateDocument(ctx, input.ID, input.Body.Title, input.Body.Content); err != nil {
 			return nil, mapDomainErr(err)
@@ -338,24 +367,14 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		DefaultStatus: http.StatusNoContent,
 		Tags:          []string{"Documents"},
 	}, func(ctx context.Context, input *IDPathInput) (*struct{}, error) {
-		if authz.PolicyActive() {
-			doc, err := store.GetDocument(ctx, input.ID)
-			if err != nil {
-				if errors.Is(err, domain.ErrNotFound) {
-					if authErr := authz.AuthorizeRESTAny(ctx, "", "role:write", "memory:write"); authErr != nil {
-						return nil, mapDomainErr(authErr)
-					}
-				}
-				return nil, mapDomainErr(err)
-			}
-			if err := authorizeDocument(ctx, store, authz, doc, true); err != nil {
-				return nil, mapDomainErr(err)
-			}
-		}
-		if err := store.DeleteDocument(ctx, input.ID); err != nil {
+		doc, err := authorized(ctx, input.ID, true)
+		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return nil, nil
+		if doc.Kind == domain.DocumentKindTeamMemory {
+			return nil, deleteTeamMemory(ctx, store, doc.TeamID, input.ID)
+		}
+		return nil, mapDomainErr(store.DeleteDocument(ctx, input.ID))
 	})
 
 	huma.Register(api, huma.Operation{

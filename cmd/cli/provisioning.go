@@ -23,7 +23,7 @@ func newGetProvisioningCmd() *cobra.Command {
 		Short: "Fetch composed role docs, lease assignment, and memory for an agent",
 		Long: "Retrieves the authenticated caller's provisioning bundle (or a target agent's\n" +
 			"bundle via --agent if permitted), including inherited role documents, active\n" +
-			"workflow assignment, and personal memory documents.",
+			"workflow assignment, and team and personal memory documents.",
 		Example: "  hive get-provisioning\n" +
 			"  hive get-provisioning --json\n" +
 			"  hive get-provisioning --agent agent-alpha-claude --json\n" +
@@ -119,7 +119,14 @@ func printProvisioningMarkdown(w io.Writer, p *client.ProvisioningResponse) {
 		fmt.Fprintf(w, "\n## Pending Handoff\n_Saved %s_\n\n%s\n", h.UpdatedAt.Format(time.RFC3339), strings.TrimSpace(h.Content))
 	}
 
-	fmt.Fprintf(w, "\n## Memory (%d)\n", len(p.Memory))
+	if len(p.TeamMemory) > 0 {
+		fmt.Fprintf(w, "\n## Team Memory (%d)\n", len(p.TeamMemory))
+		for _, doc := range p.TeamMemory {
+			fmt.Fprintf(w, "\n### %s (`%s`)\n%s\n", doc.Title, doc.ID, strings.TrimSpace(doc.Content))
+		}
+	}
+
+	fmt.Fprintf(w, "\n## Agent Memory (%d)\n", len(p.Memory))
 	for _, doc := range p.Memory {
 		fmt.Fprintf(w, "\n### %s (`%s`)\n%s\n", doc.Title, doc.ID, strings.TrimSpace(doc.Content))
 	}

@@ -46,7 +46,21 @@ it needs `team:manage` as well as `agent:manage`. Before upgrading, add `team:ma
 to the rules of operators who do this. Deploy a Hive build that knows `team:read`
 before granting it. Every change is written to the daemon log as an `audit` entry.
 
-`hive export` keeps team slugs, display names and handles, but not explicit members.
+`hive export` keeps team slugs, display names and handles, but not explicit members,
+team memory or base prompts.
+
+### Team memory
+
+Documents shared by a team. Members (agents and users) can read them without a rule
+and agents get those of their primary team in provisioning. Let a team's agents write
+with a `team:memory:write` rule; `team:manage` implies it. Deploy a Hive build that
+knows `team:memory:write` before granting it. Deleting a team deletes its memory.
+
+```bash
+hive policy rule create --team self --principal group:team-leads --cap team:memory:write
+hive memory list --team <team-id>
+hive memory create --team <team-id> --title "Conventions" --content-file ./conventions.md
+```
 
 ## 2. Agents and Role Composition
 
@@ -111,7 +125,7 @@ Deploy a Hive build that knows `agent:configure` before granting it in policy.
 
 ### Base prompt profiles
 
-`base_prompts` are global guardrails prepended to the provisioning of every
+`base_prompts` are guardrails prepended to the provisioning of every
 matching agent, whether free or claimed. Each profile matches on
 `provider_pattern` (inferred from the model: `anthropic`, `google`, `openai`),
 `runtime_pattern` and `model_pattern`. Patterns are case-insensitive globs,
@@ -125,6 +139,18 @@ hive base-prompts list
 hive base-prompts get bp_team_lead_neon
 hive base-prompts create opus-workers --model 'claude-opus-*' --priority 50 --content-file ./opus.md
 hive base-prompts update bp_team_lead_neon --disable
+```
+
+With `--team` a profile applies only to members of that team, including explicit
+members. Team profiles always come after all system-level ones, whatever their
+priority, so provisioning shows a different `priority` for them. `team:manage` on
+the team is enough to manage them; system-level profiles need global `role:write`.
+Names are unique across all teams, so start them with the team slug.
+
+```bash
+hive base-prompts create eng-rules --team <team-id> --content-file ./rules.md
+hive base-prompts list --team <team-id>
+hive base-prompts update <id> --team ""          # make it system-level
 ```
 
 `shutdown-handoff` (`bp_shutdown_handoff`) is the exception: it never appears in

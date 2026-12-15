@@ -105,16 +105,18 @@ func TestAgentHandoffsMigration(t *testing.T) {
 	if err := goose.DownTo(s.db, "migrations", 13); err != nil {
 		t.Fatalf("down: %v", err)
 	}
-	if _, err := s.GetBasePrompt(ctx, domain.ShutdownHandoffPromptID); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("seed after down err = %v", err)
+	// Raw SQL: the store expects the columns of the latest schema.
+	var seeds int
+	if err := s.db.QueryRow(policySQL("SELECT COUNT(*) FROM base_prompts WHERE id = ?"), seed.ID).Scan(&seeds); err != nil || seeds != 0 {
+		t.Fatalf("seeds after down = %d, %v", seeds, err)
 	}
 	if _, err := s.db.Exec("SELECT 1 FROM agent_handoffs"); err == nil {
 		t.Fatal("agent_handoffs still exists after down")
 	}
 
 	// An operator's existing row wins over the seed.
-	seed.Content = "custom"
-	if err := s.CreateBasePrompt(ctx, seed); err != nil {
+	if _, err := s.db.Exec(policySQL("INSERT INTO base_prompts (id, name, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?)"),
+		seed.ID, seed.Name, "custom", policyTS(seed.CreatedAt), policyTS(seed.UpdatedAt)); err != nil {
 		t.Fatal(err)
 	}
 	if err := goose.Up(s.db, "migrations"); err != nil {
