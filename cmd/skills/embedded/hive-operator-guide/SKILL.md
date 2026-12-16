@@ -131,6 +131,9 @@ hive agents replacements hive-dev                   # progress, failure reasons 
   `'{"adjutant-acp":{"sharkfin":"localhost/adjutant-acp-sharkfin:v1","allot":"localhost/adjutant-acp-allot:v1"},"adjutant-openai":{"sharkfin":"localhost/adjutant-openai-sharkfin:v1"}}'`.
   An agent keeps its image unless its runtime changes; then it gets the same variant of the new runtime. Tags are
   ignored when Hive looks up the current image. The new image must already be on the VM's node.
+- Agents without a profile use the runtime of their agent record. Keep Adjutant's names there (`acp`, `claude`,
+  `claude-agent-acp`, `agy`, `antigravity`, `openai`), because Adjutant does not start on `adjutant-acp`. Hive looks
+  them up as `adjutant-acp` or `adjutant-openai`, unless `--runtime-images` or `--runtime-env` lists the name itself.
 - "is not listed in --runtime-images" or "no image is configured for variant": add the image and restart Hive. The
   agent was left running.
 - "nexus has no VM with this ID" or "belongs to another agent": correct the mapping with `--nexus-vm-id`. Hive
@@ -158,6 +161,8 @@ needs the same setup and rights as a replacement.
 - Rollout tools and monitors must skip agents whose `Switch.enabled` is false (`hive agents list --json`). Any start
   call in Nexus turns the VM back on.
 - "an operator must tag it do-not-reap first": Nexus would delete the stopped VM. Add the tag and try again.
+- `switch=on` with "no image is configured for variant" or "is not listed in --runtime-images": Hive did not switch
+  the agent off, because it could not start it again. Add the image, restart Hive and try again.
 - `switch=failed`: the agent did not become ready. Fix the reason, then run `enable` again.
 - "Still waiting, because the agent does not answer": Hive never forces this stop. Use `--now` if it is stuck.
 

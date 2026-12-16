@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/Work-Fort/Hive/internal/domain"
 )
 
 // Images maps a runtime to its image variants, and a variant to its image. One
@@ -44,6 +46,34 @@ func NewImages(m map[string]map[string]string) (Images, error) {
 		}
 	}
 	return images, nil
+}
+
+// adjutantRuntimes maps the names an agent record may use for its runtime, which
+// are those Adjutant accepts, to the names in --runtime-images and --runtime-env.
+var adjutantRuntimes = map[string]string{
+	"acp":              "adjutant-acp",
+	"claude":           "adjutant-acp",
+	"claude-agent-acp": "adjutant-acp",
+	"agy":              "adjutant-acp",
+	"antigravity":      "adjutant-acp",
+	"openai":           "adjutant-openai",
+}
+
+// runtime returns the name under which the agent's images and environment are
+// configured. prof is the agent's profile, or nil without one.
+func (s *Service) runtime(agent *domain.Agent, prof *domain.ResolvedProfile) string {
+	if prof != nil {
+		return prof.Runtime
+	}
+	own := strings.ToLower(agent.Runtime)
+	name, ok := adjutantRuntimes[own]
+	if !ok || s.Env[agent.Runtime] != nil {
+		return agent.Runtime
+	}
+	if s.Images[own] != nil || s.Env[own] != nil {
+		return own
+	}
+	return name
 }
 
 // target returns the image that an agent on image current needs for runtime,

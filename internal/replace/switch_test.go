@@ -626,3 +626,95 @@ func TestSwitch_ResumesAfterRestart(t *testing.T) {
 		}
 	}
 }
+
+// noProfile leaves the agent with only the runtime of its record.
+func (e *env) noProfile(runtime string) {
+	e.t.Helper()
+	e.prof, e.vms.rev, e.vms.bootRev = nil, 0, 0
+	e.agent.Runtime = runtime
+	if err := e.store.UpdateAgent(context.Background(), e.agent); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// Agent records use Adjutant's runtime names, not those of --runtime-images.
+func TestRuntimeWithoutProfile(t *testing.T) {
+	for _, name := range []string{"acp", "claude", "claude-agent-acp", "agy", "antigravity", "openai", "ACP"} {
+		image, token, added := acpImage, oldSecret, false
+		update := []string{"start"}
+		if name == "openai" {
+			image, token, added = openaiImage, newSecret, true
+			update = []string{"env", "start"}
+		}
+		setup := func(e *env) {
+			e.noProfile(name)
+			e.vms.vm.Image = image
+		}
+		check := func(e *env) {
+			e.t.Helper()
+			e.calls(append([]string{"drain", "stop"}, update...)...)
+			e.config(image, token, added)
+			if a, err := e.store.GetAgent(context.Background(), "dev"); err != nil || a.Runtime != name {
+				e.t.Errorf("agent = %+v, %v", a, err)
+			}
+		}
+		t.Run("replace/"+name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t)
+				setup(e)
+				e.request(domain.ReplacementSourceManual)
+				e.finished(domain.ReplacementApplied, "")
+				check(e)
+			})
+		})
+		t.Run("switch/"+name, func(t *testing.T) {
+			switchTest(t, func(t *testing.T, e *env) {
+				setup(e)
+				e.switchTo(false, false)
+				e.await(time.Hour, domain.SwitchOff, "")
+				e.switchTo(true, false)
+				e.await(time.Hour, domain.SwitchOn, "")
+				check(e)
+			})
+		})
+	}
+}
+
+// An agent that could not be started again is not stopped.
+func TestSwitch_NoImageForNextStart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setup func(e *env)
+		want  string
+	}{
+		"runtime":         {func(e *env) { e.noProfile("custom") }, `no image is configured for variant "base" of runtime "custom"`},
+		"profile runtime": {func(e *env) { e.prof.Runtime = "acp" }, `no image is configured for variant "base" of runtime "acp"`},
+		"variant":         {func(e *env) { e.vms.vm.Image = "localhost/adjutant-acp-media:v1" }, `variant "media" of runtime "adjutant-openai"`},
+		"image":           {func(e *env) { e.vms.vm.Image = "localhost/other:v1" }, "is not listed in --runtime-images"},
+		"profile": {func(e *env) {
+			e.svc.Resolve = func(context.Context, *domain.Agent) (*domain.ResolvedProfile, error) {
+				return nil, errors.New("no such account")
+			}
+		}, "no such account"},
+	} {
+		for _, now := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/now=%t", name, now), func(t *testing.T) {
+				switchTest(t, func(t *testing.T, e *env) {
+					tc.setup(e)
+					e.switchTo(false, now)
+					time.Sleep(time.Minute)
+					if sw := e.await(time.Hour, domain.SwitchOn, tc.want); !sw.Enabled || e.vms.state() != "running" {
+						t.Errorf("switch = %+v, VM %s", sw, e.vms.state())
+					}
+					e.calls()
+				})
+			})
+		}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.noProfile("custom")
+		e.request(domain.ReplacementSourceManual)
+		e.finished(domain.ReplacementFailed, `of runtime "custom"`)
+		e.calls()
+	})
+}

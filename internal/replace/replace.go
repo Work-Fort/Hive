@@ -283,10 +283,7 @@ func (s *Service) preflight(ctx context.Context, r *domain.AgentReplacement) (bo
 	// The mapping and the profile may have changed since the request.
 	r.NexusVMID = agent.NexusVMID
 	r.TargetRevision = targetRevision(prof)
-	r.TargetRuntime = agent.Runtime
-	if prof != nil {
-		r.TargetRuntime = prof.Runtime
-	}
+	r.TargetRuntime = s.runtime(agent, prof)
 
 	satisfied, err := s.check(ctx, r, agent)
 	if err != nil {
