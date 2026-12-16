@@ -25,6 +25,7 @@ func TestCommands_RegistrationAndZeroSecretFlags(t *testing.T) {
 		"handoff",
 		"tasks",
 		"agents",
+		"tool-sets",
 		"pool",
 	}
 	var gotNames []string

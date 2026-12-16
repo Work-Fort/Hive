@@ -17,6 +17,7 @@ type ExportResult struct {
 	Teams       int
 	Roles       int
 	Permissions int
+	ToolSets    int
 	Agents      int
 	Documents   int
 	Tasks       int
@@ -25,7 +26,7 @@ type ExportResult struct {
 // Export fetches all entities from the DataSource and writes them
 // to the target directory in dependency order.
 func Export(ctx context.Context, ds DataSource, dir string) (*ExportResult, error) {
-	subdirs := []string{"teams", "roles", "permissions", "agents", "documents", "tasks"}
+	subdirs := []string{"teams", "roles", "permissions", "tool_sets", "agents", "documents", "tasks"}
 	for _, sub := range subdirs {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0755); err != nil {
 			return nil, fmt.Errorf("create directory %s: %w", sub, err)
@@ -85,6 +86,19 @@ func Export(ctx context.Context, ds DataSource, dir string) (*ExportResult, erro
 		result.Permissions++
 	}
 
+	// Tool sets
+	toolSets, err := ds.ListToolSets(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list tool sets: %w", err)
+	}
+	for _, t := range toolSets {
+		tf := ToolSetFile{Name: t.Name, Description: t.Description, ToolSetContent: t.ToolSetContent}
+		if err := writeYAML(filepath.Join(dir, "tool_sets", t.Name+".yaml"), tf); err != nil {
+			return nil, fmt.Errorf("write tool set %q: %w", t.Name, err)
+		}
+		result.ToolSets++
+	}
+
 	// Agents (with roles and permissions)
 	agents, err := ds.ListAllAgents(ctx)
 	if err != nil {
@@ -129,7 +143,7 @@ func Export(ctx context.Context, ds DataSource, dir string) (*ExportResult, erro
 
 		af := AgentFile{
 			Name: a.Name, Team: teamNames[a.TeamID],
-			Model: a.Model, Runtime: a.Runtime, Lead: agentNamesByID[a.LeadID],
+			Model: a.Model, Runtime: a.Runtime, Lead: agentNamesByID[a.LeadID], ToolSet: a.ToolSet,
 			CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
 			Roles: roleEntries, Permissions: permEntries,
 		}

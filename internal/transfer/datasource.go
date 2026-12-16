@@ -27,6 +27,10 @@ type DataSource interface {
 	EnsurePermission(ctx context.Context, name string) error
 	LookupPermissionByName(ctx context.Context, name string) (*domain.Permission, error)
 
+	// Tool sets
+	ListToolSets(ctx context.Context) ([]*domain.ToolSet, error)
+	PutToolSet(ctx context.Context, t *domain.ToolSet) error
+
 	// Agents
 	ListAllAgents(ctx context.Context) ([]*domain.Agent, error)
 	CreateAgent(ctx context.Context, a *domain.Agent) error

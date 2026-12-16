@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/Work-Fort/Hive/internal/domain"
 )
 
 // YAML types matching the spec file formats.
@@ -34,6 +36,14 @@ type PermissionFile struct {
 	Name string `yaml:"name"`
 }
 
+// ToolSetFile does not hold the reported images: they are on another system's
+// nodes.
+type ToolSetFile struct {
+	Name                  string `yaml:"name"`
+	Description           string `yaml:"description,omitempty"`
+	domain.ToolSetContent `yaml:",inline"`
+}
+
 type AgentRoleEntry struct {
 	Role     string `yaml:"role"`
 	Priority int    `yaml:"priority"`
@@ -50,6 +60,7 @@ type AgentFile struct {
 	Model       string                 `yaml:"model,omitempty"`
 	Runtime     string                 `yaml:"runtime,omitempty"`
 	Lead        string                 `yaml:"lead,omitempty"` // lead agent's name (org hierarchy)
+	ToolSet     string                 `yaml:"tool_set,omitempty"`
 	CreatedAt   time.Time              `yaml:"created_at"`
 	UpdatedAt   time.Time              `yaml:"updated_at"`
 	Roles       []AgentRoleEntry       `yaml:"roles,omitempty"`

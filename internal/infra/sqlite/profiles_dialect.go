@@ -47,3 +47,6 @@ const profileForUpdate = ""
 
 // credentialInventoryLock is empty: SQLite serializes writers itself.
 const credentialInventoryLock = ""
+
+// toolSetImagesLock is empty for the same reason.
+const toolSetImagesLock = ""

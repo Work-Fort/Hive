@@ -12,15 +12,16 @@ import (
 // State is pending, draining, stopping, updating, starting, verifying,
 // rolling_back, applied or failed; the last two are final.
 type AgentReplacement struct {
-	ID             string     `json:"id"`
-	AgentID        string     `json:"agent_id"`
-	NexusVMID      string     `json:"nexus_vm_id"`
-	TargetRevision int64      `json:"target_revision"`
-	State          string     `json:"state"`
-	PrevImage      string     `json:"prev_image,omitempty"`
-	TargetImage    string     `json:"target_image,omitempty"`
-	Error          string     `json:"error,omitempty"`
-	Actor          string     `json:"actor,omitempty"`
+	ID             string `json:"id"`
+	AgentID        string `json:"agent_id"`
+	NexusVMID      string `json:"nexus_vm_id"`
+	TargetRevision int64  `json:"target_revision"`
+	State          string `json:"state"`
+	PrevImage      string `json:"prev_image,omitempty"`
+	TargetImage    string `json:"target_image,omitempty"`
+	Error          string `json:"error,omitempty"`
+	Actor          string `json:"actor,omitempty"`
+	// Source is profile, manual or tool_set (a new image was reported).
 	Source         string     `json:"source"`
 	DrainStartedAt *time.Time `json:"drain_started_at,omitempty"`
 	DrainedAt      *time.Time `json:"drained_at,omitempty"`

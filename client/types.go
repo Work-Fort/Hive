@@ -82,6 +82,7 @@ type Agent struct {
 	Runtime           string    `json:"Runtime,omitempty"`
 	LeadID            string    `json:"LeadID,omitempty"`
 	NexusVMID         string    `json:"NexusVMID,omitempty"`
+	ToolSet           string    `json:"ToolSet,omitempty"`
 	AssignedRole      string    `json:"AssignedRole,omitempty"`
 	CurrentProject    string    `json:"CurrentProject,omitempty"`
 	CurrentWorkflowID string    `json:"CurrentWorkflowID,omitempty"`

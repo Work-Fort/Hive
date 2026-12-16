@@ -33,7 +33,7 @@ func mapDomainErr(err error) error {
 		return huma.NewError(http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrDepthExceeded):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
-	case errors.Is(err, domain.ErrInvalidProfile), errors.Is(err, domain.ErrInvalidTeam), errors.Is(err, domain.ErrInvalidAgent):
+	case errors.Is(err, domain.ErrInvalidProfile), errors.Is(err, domain.ErrInvalidTeam), errors.Is(err, domain.ErrInvalidAgent), errors.Is(err, domain.ErrInvalidToolSet):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, domain.ErrCycleDetected):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
@@ -68,7 +68,7 @@ func docToResponse(d *domain.Document) documentResponse {
 func agentToResponse(a *domain.Agent) agentResponse {
 	return agentResponse{
 		ID: a.ID, Name: a.Name, TeamID: a.TeamID,
-		Model: a.Model, Runtime: a.Runtime, LeadID: a.LeadID, NexusVMID: a.NexusVMID,
+		Model: a.Model, Runtime: a.Runtime, LeadID: a.LeadID, NexusVMID: a.NexusVMID, ToolSet: a.ToolSet,
 		AssignedRole: a.AssignedRole, CurrentProject: a.CurrentProject,
 		CurrentWorkflowID: a.CurrentWorkflowID, LeaseExpiresAt: a.LeaseExpiresAt,
 		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
@@ -466,6 +466,15 @@ func authorizeNexusVMID(ctx context.Context, authz *AuthzService, old, id string
 	return authz.AuthorizeREST(ctx, "agent:manage", "")
 }
 
+// authorizeToolSet checks a change of an agent's tool set. The set decides what
+// Hive runs in the agent's VM, so it needs org-wide agent:manage too.
+func authorizeToolSet(ctx context.Context, authz *AuthzService, old, name string) error {
+	if name == old {
+		return nil
+	}
+	return authz.AuthorizeREST(ctx, "agent:manage", "")
+}
+
 func registerAgentRoutes(api huma.API, store domain.Store, provisioning *ProvisioningService, authz *AuthzService) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-agents",
@@ -628,14 +637,20 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 			Model: input.Body.Model, Runtime: input.Body.Runtime,
 			LeadID: input.Body.LeadID,
 		}
-		agent.NexusVMID = input.Body.NexusVMID
+		agent.NexusVMID, agent.ToolSet = input.Body.NexusVMID, input.Body.ToolSet
 		if err := authorizeNexusVMID(ctx, authz, "", agent.NexusVMID); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if err := authorizeToolSet(ctx, authz, "", agent.ToolSet); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		if err := store.CreateAgent(ctx, agent); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		auditTeam(ctx, "agent.create", agent.TeamID, agent.ID, "agent_id", agent.ID)
+		if agent.ToolSet != "" {
+			auditTeam(ctx, "agent.tool_set", agent.TeamID, agent.ID, "agent_id", agent.ID, "tool_set", agent.ToolSet, "from_tool_set", "")
+		}
 		created, err := store.GetAgent(ctx, agent.ID)
 		if err != nil {
 			return nil, mapDomainErr(err)
@@ -671,7 +686,7 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		}
 		return &AgentDetailOutput{Body: agentDetailResponse{
 			ID: agent.ID, Name: agent.Name, TeamID: agent.TeamID,
-			Model: agent.Model, Runtime: agent.Runtime, LeadID: agent.LeadID, NexusVMID: agent.NexusVMID,
+			Model: agent.Model, Runtime: agent.Runtime, LeadID: agent.LeadID, NexusVMID: agent.NexusVMID, ToolSet: agent.ToolSet,
 			AssignedRole: agent.AssignedRole, CurrentProject: agent.CurrentProject,
 			CurrentWorkflowID: agent.CurrentWorkflowID, LeaseExpiresAt: agent.LeaseExpiresAt,
 			CreatedAt: agent.CreatedAt, UpdatedAt: agent.UpdatedAt,
@@ -732,6 +747,12 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if input.Body.NexusVMID != nil {
 			agent.NexusVMID = *input.Body.NexusVMID
 		}
+		if input.Body.ToolSet != nil {
+			agent.ToolSet = *input.Body.ToolSet
+		}
+		if err := authorizeToolSet(ctx, authz, existing.ToolSet, agent.ToolSet); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		if err := authorizeNexusVMID(ctx, authz, existing.NexusVMID, agent.NexusVMID); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -750,6 +771,9 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		}
 		if agent.NexusVMID != existing.NexusVMID {
 			auditTeam(ctx, "agent.nexus_vm_id", agent.TeamID, agent.ID, "agent_id", agent.ID, "nexus_vm_id", agent.NexusVMID, "from_nexus_vm_id", existing.NexusVMID)
+		}
+		if agent.ToolSet != existing.ToolSet {
+			auditTeam(ctx, "agent.tool_set", agent.TeamID, agent.ID, "agent_id", agent.ID, "tool_set", agent.ToolSet, "from_tool_set", existing.ToolSet)
 		}
 		updated, err := store.GetAgent(ctx, input.ID)
 		if err != nil {

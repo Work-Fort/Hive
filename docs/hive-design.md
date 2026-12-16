@@ -18,7 +18,7 @@ hive mcp-bridge [--url URL | --host 127.0.0.1 --port 17000] [--client-cert CERT 
 hive skills list|show <name>
 hive get-provisioning [--agent ID] [--json]
 hive health [--json]
-hive teams|roles|docs|memory|handoff|tasks|agents|pool <subcommand> [...]
+hive teams|roles|docs|memory|handoff|tasks|agents|tool-sets|pool <subcommand> [...]
 hive admin key create|list|revoke [--db DSN | --url URL ...]
 hive policy check <policy-file> [tests-file]
 hive export <dir> [--db DSN | --url URL ...]
@@ -94,12 +94,12 @@ Examples: `developer`, `frontend-developer` (parent: `developer`),
 ### Agents
 
 ```sql
-agents (id, name, team_id REFERENCES teams, nexus_vm_id, created_at, updated_at)
+agents (id, name, team_id REFERENCES teams, nexus_vm_id, tool_set REFERENCES tool_sets, created_at, updated_at)
 ```
 
 A provisioned identity. Belongs to one team. `nexus_vm_id` (optional, unique, migration 017) registers the
 Nexus VM the agent runs in; see [Agent Replacement](#agent-replacement-migration-017). `enabled` and `switch_*` (migration 019) are
-described in [Agent Switch](#agent-switch-migration-019).
+described in [Agent Switch](#agent-switch-migration-019), `tool_set` in [Tool Sets](#tool-sets-migration-021).
 
 ### Agent-Role Assignments
 
@@ -379,8 +379,9 @@ Hive can restart an agent with its current profile, and with another image when 
 cutting off a turn. It updates the agent's existing Nexus VM in place. The feature is off unless `--nexus-url`
 is set; `apply_immediately` then only sets `restart_requested_revision`.
 
-A replacement starts from a profile change with `apply_immediately` (`source: profile`) or from
-`POST /v1/agents/:id/replace` (`source: manual`). `internal/replace` works off one replacement at a time across
+A replacement starts from a profile change with `apply_immediately` (`source: profile`), from
+`POST /v1/agents/:id/replace` (`source: manual`) or from a new image of the agent's
+[tool set](#tool-sets-migration-021) (`source: tool_set`). `internal/replace` works off one replacement at a time across
 all agents, which a unique index enforces, and stores every step in `agent_replacements`:
 
 | State | What Hive does |
@@ -388,7 +389,7 @@ all agents, which a unique index enforces, and stores every step in `agent_repla
 | `pending` | Waits for its turn and the agent's lock. Then checks, while the agent still works: the VM exists, its saved `ADJUTANT_AGENT_NAME` is the agent's ID, it runs, reports its profile, and its node has the target image |
 | `draining` | `adjutant drain`, then reads the status once a minute. After 35 minutes it cancels the drain and fails |
 | `stopping` | Checks again that the agent is drained (it resumes by itself after 15 minutes), then stops the VM with 10 s grace and waits until it is `stopped` |
-| `updating` | `PUT /image` and `PATCH /env`, only for what differs |
+| `updating` | `PUT /image` and `PATCH /env`, only for what differs. Checks right before that the node still has the image, because Nexus deletes the old container first; if not, it rolls back |
 | `starting` | Starts the VM |
 | `verifying` | Waits up to 10 minutes for `ready == true` and `profile_revision >= target_revision` |
 | `rolling_back` | Drains the agent first if it may be in a turn. Restores the previous image and environment, starts the VM, and keeps trying while Nexus is unreachable |
@@ -414,7 +415,8 @@ stopped. A failure before the stop leaves the agent running as it was.
 - **Secrets**: `prev_env` holds the previous values of the changed keys only. It never appears in logs, responses or
   `error`, and a CHECK constraint keeps it out of finished rows.
 - **Images**: one runtime runs on several images with different tools, so `--runtime-images` maps a runtime to
-  variants and each variant to its image. It must list every image that agents run on. Hive decides before the drain:
+  variants and each variant to its image. It must list every image that agents run on, except those of tool sets.
+  Hive decides before the drain:
 
   | The agent's current image is | Hive |
   |---|---|
@@ -481,6 +483,53 @@ back on.
 - **Deletion**: an agent can be deleted while it is off, but not while it is being switched. Its `nexus_vm_id` cannot
   be changed then either (409).
 - **Audit**: every request and step is an `audit` log entry (`agent.switch.*`).
+
+### Tool Sets (migration 021)
+
+```sql
+tool_sets (name PRIMARY KEY, description, content JSON, revision, created_at, updated_at)
+tool_set_images (id, tool_set REFERENCES tool_sets ON DELETE CASCADE, set_revision, runtime, node_id, image,
+                 reported_by, reported_at, failed)
+```
+
+A tool set names the tools that a group of agents needs. **Hive stores it and builds nothing**: a build script reads
+the sets, builds one image per runtime and node, and reports each image. Hive then moves the set's agents to it. An
+agent refers to at most one set (`agents.tool_set`). Changing that does not restart it; its next replacement applies it.
+
+The content is validated strictly. Unknown fields and duplicate names are refused, and there is no field for build
+commands. At most 200 entries of each kind and 256 KiB in total.
+
+| Field | Entries |
+|---|---|
+| `packages` | `{name, source?}`. An RPM package name, never an option, path or URL. `source` is a slug that only the build knows; Hive does not check that it exists |
+| `binaries` | `{name, version, arch: {amd64\|arm64: {url, sha256, path?}}}`. An `https` URL without user info. `path` is the program inside the archive, absent when the download is the program |
+| `env` | Plain values that are not secret. Not `PATH`, `LD_*`, `ADJUTANT_*` or `HIVE_*` |
+| `checks` | `{name, script}`. Scripts (up to 16 KiB) with which the build tests the image. Hive never runs them |
+
+`revision` starts at 1 and rises when the content changes, not when only the description does.
+
+- **Reports**: every report is a new row. The *current* image of a set, runtime and node is the one reported last that
+  is not marked as failed. An image name belongs to one set and runtime, and must not be in `--runtime-images`.
+  Reporting an image again makes it current again, which is how to go back to an older image or to retry a failed one.
+  Deleting a set deletes its reports.
+- **Rollout**: a report queues a replacement with `source: tool_set` for every switched-on agent of the set whose
+  runtime and node match and whose image differs. The response lists them, and the set's other agents with the reason.
+  A pending replacement is reused. If the agent runs the image by the time it is its turn, nothing is restarted. A
+  later `manual` or `profile` request takes a pending `tool_set` replacement over, so that it does restart.
+- **Target image**: an agent with a set gets the current image for its runtime on its VM's node, in every kind of
+  replacement and when it is switched on. Without one, the rules of `--runtime-images` apply as for agents without a
+  set, except that an image of the agent's own set and runtime is kept.
+- **Bad images**: when a `tool_set` replacement fails after the image was changed, or because Nexus rejected the change,
+  the agent is rolled back and the image is marked as failed on all nodes. The pending `tool_set` replacements for it
+  end as failed with "Not started" and the reason. Failures before that, such as a drain timeout, an unreachable Nexus
+  or an image that is missing on the node, do not mark it.
+- **Switching on** has no rollback. The agent therefore keeps an image of its set and runtime that did not fail. Once
+  it is on, Hive queues a replacement if another image is current.
+- **Cleared reference**: while an agent without a set still runs a set's image, Hive refuses to replace it or to switch
+  it off or on, because it cannot tell which generic image it should get. An operator must set one first.
+- **Export and import** carry the sets and the agents' references, not the reports. An import does not clear a
+  reference. Imported sets get their own revisions.
+- **Audit**: `tool_set.put`, `tool_set.delete`, `tool_set.image_report`, `tool_set.image_failed`, `agent.tool_set`.
 
 ## REST API
 
@@ -598,6 +647,20 @@ Changes need the same rights as the agent's profile: `agent:manage`, or `agent:c
   someone else holds it
 - `DELETE /v1/agents/:id/replacement-lock` — release it (`?holder=`; `?force=true` releases anyone's and needs
   `agent:manage`)
+
+### Tool Sets
+
+Reading needs `agent:read` or `agent:manage`; changes need `agent:manage` across all teams, as does an agent's `tool_set`
+in `POST /v1/agents` and `PUT /v1/agents/:id` (omit it to keep it, `""` clears it).
+
+- `GET /v1/tool-sets`, `GET /v1/tool-sets/:name` — the content, `revision` and the current `images`:
+  `{runtime, node_id, image, set_revision, reported_by, reported_at}`
+- `PUT /v1/tool-sets/:name` — create or replace: `{description?, packages?, binaries?, env?, checks?}`
+- `DELETE /v1/tool-sets/:name` — 409 while an agent refers to it
+- `POST /v1/tool-sets/:name/images` — report an image: `{runtime, node_id, image, set_revision}`; returns
+  `{image, queued: [{agent_id, replacement_id}], skipped: [{agent_id, reason}]}`. 422 when the image is not on the node
+  or the set never had that revision, 409 when the image belongs to another set or runtime or is in `--runtime-images`,
+  503 without Nexus or when it cannot be reached
 
 ### Tasks
 

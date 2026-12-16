@@ -2,12 +2,14 @@
 package transfer
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Work-Fort/Hive/internal/domain"
@@ -26,6 +28,7 @@ type ImportResult struct {
 	Teams       int
 	Roles       int
 	Permissions int
+	ToolSets    int
 	Agents      int
 	Documents   int
 	Tasks       int
@@ -47,6 +50,10 @@ func Import(ctx context.Context, ds DataSource, dir string, opts ImportOptions) 
 	permissions, err := parseDir[PermissionFile](filepath.Join(dir, "permissions"), ".yaml")
 	if err != nil {
 		return nil, fmt.Errorf("parse permissions: %w", err)
+	}
+	toolSets, err := parseToolSets(filepath.Join(dir, "tool_sets"))
+	if err != nil {
+		return nil, fmt.Errorf("parse tool sets: %w", err)
 	}
 	agents, err := parseDir[AgentFile](filepath.Join(dir, "agents"), ".yaml")
 	if err != nil {
@@ -156,6 +163,11 @@ func Import(ctx context.Context, ds DataSource, dir string, opts ImportOptions) 
 			}
 		}
 		result.Permissions++
+	}
+
+	// Import tool sets, which the agents refer to
+	if err := importToolSets(ctx, ds, toolSets, agents, opts, &result); err != nil {
+		return nil, err
 	}
 
 	// Phase 5: Import agents (with roles and permissions), leads first
@@ -301,6 +313,76 @@ func parseDir[T any](dir, ext string) ([]T, error) {
 		items = append(items, item)
 	}
 	return items, nil
+}
+
+// parseToolSets is parseDir for tool sets, and validates them: unknown fields
+// are refused as in the API.
+func parseToolSets(dir string) ([]*domain.ToolSet, error) {
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var sets []*domain.ToolSet
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".yaml") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", e.Name(), err)
+		}
+		var tf ToolSetFile
+		dec := yaml.NewDecoder(bytes.NewReader(data))
+		dec.KnownFields(true)
+		if err := dec.Decode(&tf); err != nil {
+			return nil, fmt.Errorf("parse %s: %w", e.Name(), err)
+		}
+		t := &domain.ToolSet{Name: tf.Name, Description: tf.Description, ToolSetContent: tf.ToolSetContent}
+		if err := t.Normalize(); err != nil {
+			return nil, fmt.Errorf("validate %s: %w", e.Name(), err)
+		}
+		sets = append(sets, t)
+	}
+	return sets, nil
+}
+
+func importToolSets(ctx context.Context, ds DataSource, sets []*domain.ToolSet, agents []AgentFile, opts ImportOptions, result *ImportResult) error {
+	if len(sets) == 0 && !slices.ContainsFunc(agents, func(a AgentFile) bool { return a.ToolSet != "" }) {
+		return nil
+	}
+	existing, err := ds.ListToolSets(ctx)
+	if err != nil {
+		return fmt.Errorf("list tool sets: %w", err)
+	}
+	known := map[string]bool{}
+	for _, t := range existing {
+		known[t.Name] = true
+	}
+	for _, t := range sets {
+		if known[t.Name] && !opts.Upsert {
+			return fmt.Errorf("import tool set %q: it already exists", t.Name)
+		}
+		if !opts.DryRun {
+			if err := ds.PutToolSet(ctx, t); err != nil {
+				return fmt.Errorf("import tool set %q: %w", t.Name, err)
+			}
+		}
+		if known[t.Name] {
+			result.Updated++
+		} else {
+			result.ToolSets++
+		}
+		known[t.Name] = true
+	}
+	for _, a := range agents {
+		if a.ToolSet != "" && !known[a.ToolSet] {
+			return fmt.Errorf("resolve tool set %q for agent %q: %w", a.ToolSet, a.Name, domain.ErrNotFound)
+		}
+	}
+	return nil
 }
 
 func parseDocuments(dir string) ([]parsedDocument, error) {
@@ -497,7 +579,7 @@ func importAgent(ctx context.Context, ds DataSource, af AgentFile, teamID, leadI
 		if !opts.DryRun {
 			a := &domain.Agent{
 				ID: id, Name: af.Name, TeamID: teamID,
-				Model: af.Model, Runtime: af.Runtime, LeadID: leadID,
+				Model: af.Model, Runtime: af.Runtime, LeadID: leadID, ToolSet: af.ToolSet,
 				CreatedAt: af.CreatedAt, UpdatedAt: af.UpdatedAt,
 			}
 			if err := ds.CreateAgent(ctx, a); err != nil {
@@ -512,6 +594,9 @@ func importAgent(ctx context.Context, ds DataSource, af AgentFile, teamID, leadI
 			a := *existing
 			a.Name, a.TeamID = af.Name, teamID
 			a.Model, a.Runtime, a.LeadID = af.Model, af.Runtime, leadID
+			if af.ToolSet != "" { // older exports lack it
+				a.ToolSet = af.ToolSet
+			}
 			if err := ds.UpdateAgent(ctx, &a); err != nil {
 				return "", false, err
 			}

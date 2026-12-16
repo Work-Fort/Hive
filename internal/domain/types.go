@@ -61,6 +61,9 @@ type Agent struct {
 	// Empty when unknown; Hive then cannot replace the agent.
 	NexusVMID string
 
+	// ToolSet names the ToolSet whose images the agent runs on; empty for none.
+	ToolSet string
+
 	// Switch takes the agent out of service. CreateAgent sets it to on and
 	// UpdateAgent ignores it; only UpdateAgentSwitch changes it.
 	Switch AgentSwitch

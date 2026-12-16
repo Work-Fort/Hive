@@ -3,6 +3,7 @@ package transfer
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/Work-Fort/Hive/client"
@@ -138,11 +139,45 @@ func (r *restDataSource) LookupPermissionByName(ctx context.Context, name string
 	return nil, fmt.Errorf("%w: permission named %q", domain.ErrNotFound, name)
 }
 
+func (r *restDataSource) ListToolSets(ctx context.Context) ([]*domain.ToolSet, error) {
+	sets, err := r.c.ListToolSets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*domain.ToolSet, len(sets))
+	for i, t := range sets {
+		out[i] = &domain.ToolSet{Name: t.Name, Description: t.Description, Revision: t.Revision, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
+		if err := convertJSON(t.ToolSetInput, &out[i].ToolSetContent); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (r *restDataSource) PutToolSet(ctx context.Context, t *domain.ToolSet) error {
+	in := client.ToolSetInput{}
+	if err := convertJSON(t.ToolSetContent, &in); err != nil {
+		return err
+	}
+	in.Description = t.Description
+	_, err := r.c.PutToolSet(ctx, t.Name, in)
+	return err
+}
+
+// convertJSON copies from into to, whose types have the same JSON form.
+func convertJSON(from, to any) error {
+	b, err := json.Marshal(from)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, to)
+}
+
 // agentFromClient maps a REST agent record onto the domain type.
 func agentFromClient(a client.Agent) *domain.Agent {
 	return &domain.Agent{
 		ID: a.ID, Name: a.Name, TeamID: a.TeamID,
-		Model: a.Model, Runtime: a.Runtime, LeadID: a.LeadID, NexusVMID: a.NexusVMID,
+		Model: a.Model, Runtime: a.Runtime, LeadID: a.LeadID, NexusVMID: a.NexusVMID, ToolSet: a.ToolSet,
 		AssignedRole: a.AssignedRole, CurrentProject: a.CurrentProject,
 		CurrentWorkflowID: a.CurrentWorkflowID, LeaseExpiresAt: a.LeaseExpiresAt,
 		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
@@ -164,7 +199,7 @@ func (r *restDataSource) ListAllAgents(ctx context.Context) ([]*domain.Agent, er
 func (r *restDataSource) CreateAgent(ctx context.Context, a *domain.Agent) error {
 	_, err := r.c.CreateAgentWithInput(ctx, client.CreateAgentInput{
 		ID: a.ID, Name: a.Name, TeamID: a.TeamID,
-		Model: a.Model, Runtime: a.Runtime, LeadID: a.LeadID,
+		Model: a.Model, Runtime: a.Runtime, LeadID: a.LeadID, ToolSet: a.ToolSet,
 	})
 	return err
 }
@@ -173,9 +208,11 @@ func (r *restDataSource) UpdateAgent(ctx context.Context, a *domain.Agent) error
 	// a.LeadID is authoritative (callers start from the stored record), so
 	// always send it: "" clears the lead.
 	lead := a.LeadID
-	_, err := r.c.UpdateAgentWithInput(ctx, a.ID, client.UpdateAgentInput{
-		Name: a.Name, TeamID: a.TeamID, Model: a.Model, Runtime: a.Runtime, LeadID: &lead,
-	})
+	in := client.UpdateAgentInput{Name: a.Name, TeamID: a.TeamID, Model: a.Model, Runtime: a.Runtime, LeadID: &lead}
+	if a.ToolSet != "" { // an import never clears it
+		in.ToolSet = &a.ToolSet
+	}
+	_, err := r.c.UpdateAgentWithInput(ctx, a.ID, in)
 	return err
 }
 

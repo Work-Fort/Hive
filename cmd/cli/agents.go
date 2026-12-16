@@ -46,7 +46,7 @@ func newAgentsCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), a)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s%s\n",
-				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+switchSuffix(a.Switch))
+				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+toolSetSuffix(a.ToolSet)+switchSuffix(a.Switch))
 			return nil
 		},
 	}
@@ -87,7 +87,7 @@ func newAgentsCmd() *cobra.Command {
 			}
 			for _, a := range agents {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s%s\n",
-					a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+switchSuffix(a.Switch))
+					a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+toolSetSuffix(a.ToolSet)+switchSuffix(a.Switch))
 			}
 			return nil
 		},
@@ -112,12 +112,12 @@ func newAgentsCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), a)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s%s\troles=%d\n",
-				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+switchSuffix(a.Switch), len(a.Roles))
+				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+toolSetSuffix(a.ToolSet)+switchSuffix(a.Switch), len(a.Roles))
 			return nil
 		},
 	}
 
-	var createID, createName, createTeamID, createModel, createRuntime, createLeadID, createNexusVMID string
+	var createID, createName, createTeamID, createModel, createRuntime, createLeadID, createNexusVMID, createToolSet string
 	createCmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create an agent",
@@ -132,7 +132,7 @@ func newAgentsCmd() *cobra.Command {
 			}
 			a, err := c.CreateAgentWithInput(cmd.Context(), client.CreateAgentInput{
 				ID: createID, Name: createName, TeamID: createTeamID,
-				Model: createModel, Runtime: createRuntime, LeadID: createLeadID, NexusVMID: createNexusVMID,
+				Model: createModel, Runtime: createRuntime, LeadID: createLeadID, NexusVMID: createNexusVMID, ToolSet: createToolSet,
 			})
 			if err != nil {
 				return err
@@ -140,7 +140,7 @@ func newAgentsCmd() *cobra.Command {
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), a)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s%s\n", a.ID, a.Name, a.TeamID, leadSuffix(a.LeadID)+switchSuffix(a.Switch))
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s%s\n", a.ID, a.Name, a.TeamID, leadSuffix(a.LeadID)+toolSetSuffix(a.ToolSet)+switchSuffix(a.Switch))
 			return nil
 		},
 	}
@@ -151,8 +151,9 @@ func newAgentsCmd() *cobra.Command {
 	createCmd.Flags().StringVar(&createRuntime, "runtime", "", "Runtime variant")
 	createCmd.Flags().StringVar(&createLeadID, "lead", "", "Agent ID this agent reports to")
 	createCmd.Flags().StringVar(&createNexusVMID, "nexus-vm-id", "", "Nexus VM the agent runs in (enables replacement)")
+	createCmd.Flags().StringVar(&createToolSet, "tool-set", "", "Tool set whose images the agent runs on")
 
-	var updateName, updateTeamID, updateModel, updateRuntime, updateLeadID, updateNexusVMID string
+	var updateName, updateTeamID, updateModel, updateRuntime, updateLeadID, updateNexusVMID, updateToolSet string
 	updateCmd := &cobra.Command{
 		Use:   "update <id>",
 		Short: "Update an agent",
@@ -192,6 +193,9 @@ func newAgentsCmd() *cobra.Command {
 			if cmd.Flags().Changed("nexus-vm-id") {
 				in.NexusVMID = &updateNexusVMID
 			}
+			if cmd.Flags().Changed("tool-set") {
+				in.ToolSet = &updateToolSet
+			}
 			a, err := c.UpdateAgentWithInput(cmd.Context(), args[0], in)
 			if err != nil {
 				return err
@@ -200,7 +204,7 @@ func newAgentsCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), a)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s%s\n",
-				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+switchSuffix(a.Switch))
+				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+toolSetSuffix(a.ToolSet)+switchSuffix(a.Switch))
 			return nil
 		},
 	}
@@ -210,6 +214,7 @@ func newAgentsCmd() *cobra.Command {
 	updateCmd.Flags().StringVar(&updateRuntime, "runtime", "", "New runtime variant")
 	updateCmd.Flags().StringVar(&updateLeadID, "lead", "", "Agent ID this agent reports to (empty string clears)")
 	updateCmd.Flags().StringVar(&updateNexusVMID, "nexus-vm-id", "", "Nexus VM the agent runs in (empty string clears)")
+	updateCmd.Flags().StringVar(&updateToolSet, "tool-set", "", "Tool set whose images the agent runs on from its next replacement (empty string clears)")
 
 	deleteCmd := &cobra.Command{
 		Use:   "delete <id>",
@@ -378,6 +383,13 @@ func leadSuffix(leadID string) string {
 		return ""
 	}
 	return "\tlead=" + leadID
+}
+
+func toolSetSuffix(name string) string {
+	if name == "" {
+		return ""
+	}
+	return "\ttool_set=" + name
 }
 
 func parseRoleAssignments(specs []string) ([]client.RoleAssignment, error) {

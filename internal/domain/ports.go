@@ -232,8 +232,9 @@ type ProfileStore interface {
 // replacement locks.
 type ReplacementStore interface {
 	// CreateAgentReplacement queues r as pending. When the agent already has a
-	// pending replacement, that one is returned instead. Returns ErrNotFound
-	// when the agent does not exist.
+	// pending replacement, that one is returned instead; r's image then becomes
+	// the target of a tool_set replacement, and any other source of r replaces
+	// tool_set. Returns ErrNotFound when the agent does not exist.
 	CreateAgentReplacement(ctx context.Context, r *AgentReplacement) (*AgentReplacement, error)
 	// UpdateAgentReplacement saves r and increments r.Version. It returns
 	// ErrReplacementConflict when the stored version differs or another
@@ -256,6 +257,30 @@ type ReplacementStore interface {
 	// succeeds when there is no unexpired lock and returns
 	// ErrReplacementLocked when someone else holds it.
 	ReleaseReplacementLock(ctx context.Context, agentID, holder string, force bool) error
+}
+
+// ToolSetStore persists tool sets and the images reported for them.
+type ToolSetStore interface {
+	// PutToolSet creates or replaces the set t.Name and fills in the rest of t.
+	// The revision rises only when the content changes.
+	PutToolSet(ctx context.Context, t *ToolSet) error
+	GetToolSet(ctx context.Context, name string) (*ToolSet, error)
+	ListToolSets(ctx context.Context) ([]*ToolSet, error)
+	// DeleteToolSet also deletes the set's reported images. It returns
+	// ErrHasDependencies while an agent refers to the set.
+	DeleteToolSet(ctx context.Context, name string) error
+
+	// AddToolSetImage records a report. It returns ErrNotFound without the set,
+	// ErrInvalidToolSet for a revision the set never had, and ErrAlreadyExists
+	// when the image was reported for another set or runtime.
+	AddToolSetImage(ctx context.Context, i *ToolSetImage) error
+	// ListToolSetImages returns the reports, newest first. Empty arguments
+	// match everything.
+	ListToolSetImages(ctx context.Context, set, image string) ([]*ToolSetImage, error)
+	// FailToolSetImage marks all reports of image as failed and, with it, fails
+	// the pending tool_set replacements that were queued for it. It returns
+	// those; pendingError is their error.
+	FailToolSetImage(ctx context.Context, image, reason, pendingError string) ([]*AgentReplacement, error)
 }
 
 // SwitchStore persists AgentSwitch, which AgentStore returns with each agent.
@@ -293,6 +318,7 @@ type Store interface {
 	PolicyStore
 	ProfileStore
 	ReplacementStore
+	ToolSetStore
 	SwitchStore
 	LocalModeStore
 	// Ping verifies that the underlying storage is reachable.

@@ -47,6 +47,10 @@ const (
 	ReplacementSourceProfile = "profile"
 	// ReplacementSourceManual is an explicit replace request.
 	ReplacementSourceManual = "manual"
+	// ReplacementSourceToolSet is a newly reported image of the agent's tool
+	// set. It only changes the image: it ends without a restart when the agent
+	// runs the image already.
+	ReplacementSourceToolSet = "tool_set"
 )
 
 // AgentReplacement is one graceful replacement of an agent's VM contents.
@@ -54,6 +58,8 @@ type AgentReplacement struct {
 	ID        string
 	AgentID   string
 	NexusVMID string
+	// NodeID is the VM's Nexus node once the VM was stopped. It is not stored.
+	NodeID string `json:"-"`
 	// TargetRevision is the profile revision the restarted agent must report.
 	// It is 0 when no profile resolves.
 	TargetRevision int64
@@ -65,7 +71,8 @@ type AgentReplacement struct {
 	// leave the store and the replacement worker, and the store clears them in
 	// every terminal state.
 	PrevEnv map[string]*string `json:"-"`
-	// TargetImage is empty when the image does not change.
+	// TargetImage is empty when the image does not change. While a tool_set
+	// replacement is pending, it is the image it was queued for.
 	TargetImage string
 	// Error is safe to show: it never holds environment values.
 	Error          string

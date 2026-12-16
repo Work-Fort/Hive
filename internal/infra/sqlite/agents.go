@@ -12,7 +12,7 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
-const agentBaseCols = "id, name, team_id, model, runtime, assigned_role, current_project, current_workflow_id, lease_expires_at, created_at, updated_at, lead_id, nexus_vm_id"
+const agentBaseCols = "id, name, team_id, model, runtime, assigned_role, current_project, current_workflow_id, lease_expires_at, created_at, updated_at, lead_id, nexus_vm_id, tool_set"
 
 const agentCols = agentBaseCols + ", enabled, switch_step, switch_now, switch_revision, switch_error, switch_changed_by, switch_changed_at, switch_version"
 
@@ -22,16 +22,16 @@ func scanAgent(row interface {
 	var a domain.Agent
 	var role, project, workflowID sql.NullString
 	var leaseExpires sql.NullTime
-	var leadID, nexusVMID sql.NullString
+	var leadID, nexusVMID, toolSet sql.NullString
 	if err := row.Scan(
 		&a.ID, &a.Name, &a.TeamID, &a.Model, &a.Runtime,
 		&role, &project, &workflowID, &leaseExpires,
-		&a.CreatedAt, &a.UpdatedAt, &leadID, &nexusVMID,
+		&a.CreatedAt, &a.UpdatedAt, &leadID, &nexusVMID, &toolSet,
 		&a.Switch.Enabled, &a.Switch.Step, &a.Switch.Now, &a.Switch.TargetRevision, &a.Switch.Error, &a.Switch.ChangedBy, replacementTime{&a.Switch.ChangedAt}, &a.Switch.Version,
 	); err != nil {
 		return nil, err
 	}
-	a.NexusVMID = nexusVMID.String
+	a.NexusVMID, a.ToolSet = nexusVMID.String, toolSet.String
 	if leadID.Valid {
 		a.LeadID = leadID.String
 	}
@@ -92,14 +92,17 @@ func insertAgent(ctx context.Context, tx *sql.Tx, a *domain.Agent) error {
 		return err
 	}
 	_, err := tx.ExecContext(ctx,
-		"INSERT INTO agents ("+agentBaseCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		a.ID, a.Name, a.TeamID, a.Model, a.Runtime, role, project, workflowID, leaseExpires, a.CreatedAt.UTC(), a.UpdatedAt.UTC(), nullableString(a.LeadID), nullableString(a.NexusVMID))
+		"INSERT INTO agents ("+agentBaseCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		a.ID, a.Name, a.TeamID, a.Model, a.Runtime, role, project, workflowID, leaseExpires, a.CreatedAt.UTC(), a.UpdatedAt.UTC(), nullableString(a.LeadID), nullableString(a.NexusVMID), nullableString(a.ToolSet))
 	if err != nil {
 		if isUniqueViolation(err) {
 			if strings.Contains(err.Error(), "nexus_vm_id") {
 				return fmt.Errorf("%w: another agent has nexus_vm_id %q", domain.ErrAlreadyExists, a.NexusVMID)
 			}
 			return fmt.Errorf("%w: agent %q", domain.ErrAlreadyExists, a.Name)
+		}
+		if a.ToolSet != "" && isForeignKeyViolation(err) {
+			return fmt.Errorf("%w: tool set %q", domain.ErrNotFound, a.ToolSet)
 		}
 		return fmt.Errorf("insert agent: %w", err)
 	}
@@ -176,14 +179,17 @@ func (s *Store) UpdateAgent(ctx context.Context, a *domain.Agent) error {
 		return err
 	}
 	res, err := tx.ExecContext(ctx,
-		"UPDATE agents SET name = ?, team_id = ?, model = ?, runtime = ?, assigned_role = ?, current_project = ?, current_workflow_id = ?, lease_expires_at = ?, lead_id = ?, nexus_vm_id = ?, updated_at = datetime('now') WHERE id = ?",
-		a.Name, a.TeamID, a.Model, a.Runtime, role, project, workflowID, leaseExpires, nullableString(a.LeadID), nullableString(a.NexusVMID), a.ID)
+		"UPDATE agents SET name = ?, team_id = ?, model = ?, runtime = ?, assigned_role = ?, current_project = ?, current_workflow_id = ?, lease_expires_at = ?, lead_id = ?, nexus_vm_id = ?, tool_set = ?, updated_at = datetime('now') WHERE id = ?",
+		a.Name, a.TeamID, a.Model, a.Runtime, role, project, workflowID, leaseExpires, nullableString(a.LeadID), nullableString(a.NexusVMID), nullableString(a.ToolSet), a.ID)
 	if err != nil {
 		if isUniqueViolation(err) {
 			if strings.Contains(err.Error(), "nexus_vm_id") {
 				return fmt.Errorf("%w: another agent has nexus_vm_id %q", domain.ErrAlreadyExists, a.NexusVMID)
 			}
 			return fmt.Errorf("%w: agent %q", domain.ErrAlreadyExists, a.Name)
+		}
+		if a.ToolSet != "" && isForeignKeyViolation(err) {
+			return fmt.Errorf("%w: tool set %q", domain.ErrNotFound, a.ToolSet)
 		}
 		return fmt.Errorf("update agent: %w", err)
 	}

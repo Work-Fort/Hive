@@ -52,3 +52,6 @@ const profileForUpdate = " FOR UPDATE"
 
 // credentialInventoryLock blocks concurrent writers, not readers.
 const credentialInventoryLock = "LOCK TABLE credential_inventory IN SHARE ROW EXCLUSIVE MODE"
+
+// toolSetImagesLock keeps the reports in order and an image in one tool set.
+const toolSetImagesLock = "LOCK TABLE tool_set_images IN SHARE ROW EXCLUSIVE MODE"
