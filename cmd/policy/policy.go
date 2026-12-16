@@ -475,7 +475,7 @@ func newRuleCmd(opts *cliclient.Options, dbFlag *string) *cobra.Command {
 
 	ruleFlags := func(c *cobra.Command, in *client.PolicyRuleInput) {
 		c.Flags().StringVar(&in.Team, "team", "", "Team pattern: *, self, or a glob")
-		c.Flags().StringSliceVar(&in.Principals, "principal", nil, "Principal: username, group:<name>, or * (repeatable)")
+		c.Flags().StringSliceVar(&in.Principals, "principal", nil, "Principal: username, name prefix such as worker-*, group:<name>, or * (repeatable)")
 		c.Flags().StringSliceVar(&in.Capabilities, "cap", nil, "Capability or * (repeatable)")
 		c.Flags().StringVar(&in.Description, "description", "", "Description")
 	}

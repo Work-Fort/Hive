@@ -113,6 +113,11 @@ func teamConflict(err error, action string) error {
 }
 
 func (s *Store) CreateTeam(ctx context.Context, t *domain.Team) error {
+	return s.withDirectoryTx(ctx, func(tx *sql.Tx) error { return insertTeam(ctx, tx, t) })
+}
+
+// insertTeam requires a transaction that bumps the directory revision.
+func insertTeam(ctx context.Context, tx *sql.Tx, t *domain.Team) error {
 	if err := t.Normalize(); err != nil {
 		return err
 	}
@@ -123,15 +128,13 @@ func (s *Store) CreateTeam(ctx context.Context, t *domain.Team) error {
 	if t.UpdatedAt.IsZero() {
 		t.UpdatedAt = now
 	}
-	return s.withDirectoryTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx,
-			policySQL("INSERT INTO teams ("+teamCols+") VALUES (?, ?, ?, ?, ?, ?, ?)"),
-			t.ID, t.Name, t.Slug, t.DisplayName, nullableString(t.SharkfinHandle),
-			t.CreatedAt.UTC(), t.UpdatedAt.UTC()); err != nil {
-			return teamConflict(err, "insert")
-		}
-		return nil
-	})
+	if _, err := tx.ExecContext(ctx,
+		policySQL("INSERT INTO teams ("+teamCols+") VALUES (?, ?, ?, ?, ?, ?, ?)"),
+		t.ID, t.Name, t.Slug, t.DisplayName, nullableString(t.SharkfinHandle),
+		t.CreatedAt.UTC(), t.UpdatedAt.UTC()); err != nil {
+		return teamConflict(err, "insert")
+	}
+	return nil
 }
 
 func (s *Store) getTeamBy(ctx context.Context, col, value string) (*domain.Team, error) {

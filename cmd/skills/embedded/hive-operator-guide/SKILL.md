@@ -242,8 +242,11 @@ hive policy show [--json]
 hive policy eval --user agent-eng-worker --cap task:write --team alpha --caller-team alpha
 hive policy group list|create|update|delete|add-member|remove-member ...
 hive policy rule create --team self --principal group:workers --cap task:read --cap task:write
+hive policy rule create --team self --principal 'local-worker-*' --cap task:read   # every name with this prefix
 hive policy rule list|update|delete ...
 ```
+
+`*` is only allowed alone or at the end of a rule principal. Group members must be exact names. A rule whose prefix covers a protected principal needs `policy:admin`.
 
 ### Two-tier admin boundary
 
@@ -260,6 +263,15 @@ hive policy rule list|update|delete ...
   - Set `--bootstrap-admin` and name super-admins in rules by their OIDC `sub` value, not by a reusable username.
   - Never register an agent whose name collides with a human username.
 - The guard check and the policy or key write are not one transaction. A super-admin promoting a principal at the same moment as a delegated write can race it. The window is small and accepted for now.
+
+### Local WorkFort mode
+
+`--local-mode` / `HIVE_LOCAL_MODE` imports Pylon's seed from `--seed-file` / `HIVE_SEED_FILE` (default `/seed/seed.json`) if the database never had a policy. Without a valid seed the daemon exits and saves nothing. Later starts ignore the file. It cannot be combined with `--policy-file` or `--bootstrap-admin`.
+
+- The human, matched only by token `sub`, gets every capability. Flow gets `agent:manage`. `local-worker-*` gets `role:read`, `memory:read|write` and `task:read|write` on its own team.
+- `POST /v1/api-keys` for a new `local-worker-…` principal also registers the agent, in the `local-workers` team.
+- `--oidc-jwks-url` / `HIVE_OIDC_JWKS_URL` fetches signing keys without contacting the issuer. It also works without local mode.
+- No API key or client certificate works under the human's `sub`.
 
 ### Zero-downtime cutover from `--policy-file`
 

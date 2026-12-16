@@ -30,7 +30,7 @@ type policyGroupResponse struct {
 type policyRuleResponse struct {
 	ID           string     `json:"id,omitempty" doc:"Rule ID (empty in file mode)"`
 	Team         string     `json:"team" doc:"Team pattern: *, self, or a path.Match glob"`
-	Principals   []string   `json:"principals" doc:"Principals: usernames, subjects, group:<name>, or *"`
+	Principals   []string   `json:"principals" doc:"Principals: usernames, subjects, name prefixes such as worker-*, group:<name>, or *"`
 	Capabilities []string   `json:"capabilities" doc:"Granted capabilities (or *)"`
 	Description  string     `json:"description" doc:"Free-form description"`
 	CreatedAt    *time.Time `json:"created_at,omitempty" doc:"Creation timestamp"`
@@ -360,7 +360,8 @@ func requireExplicitKeyScopes(ctx context.Context, authz *AuthzService, scopes [
 
 // authorizeAPIKeyPrincipal enforces the API key no-escalation rule: callers
 // without policy:admin may only manage keys for registered, non-privileged
-// agent principals with non-privileged scopes.
+// agent principals with non-privileged scopes. Local workers need not be
+// registered yet: creating their first key registers them.
 //
 // The check runs against the policy snapshot at request time and is not in
 // the same transaction as the key write, so a concurrent promotion of the
@@ -376,7 +377,7 @@ func authorizeAPIKeyPrincipal(ctx context.Context, store domain.Store, authz *Au
 			return forbiddenAdmin("scope " + s + " is privileged")
 		}
 	}
-	if _, err := store.GetAgent(ctx, principal); err != nil {
+	if _, err := store.GetAgent(ctx, principal); err != nil && !(errors.Is(err, domain.ErrNotFound) && authz.isLocalWorker(principal)) {
 		if errors.Is(err, domain.ErrNotFound) {
 			return forbiddenAdmin(fmt.Sprintf("principal %q is not a registered agent", principal))
 		}
@@ -537,6 +538,11 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			}
 		}
 		g := &domain.PolicyGroup{Name: name, Description: in.Body.Description, Protected: in.Body.Protected, Members: trimNonEmpty(in.Body.Members)}
+		for _, m := range g.Members {
+			if err := policy.ValidateGroupMember(m); err != nil {
+				return nil, huma.Error400BadRequest(err.Error())
+			}
+		}
 		if err := store.CreatePolicyGroup(ctx, g); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -626,8 +632,8 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			return nil, err
 		}
 		principal := strings.TrimSpace(in.Body.Principal)
-		if principal == "" {
-			return nil, huma.Error400BadRequest("principal must not be empty")
+		if err := policy.ValidateGroupMember(principal); err != nil {
+			return nil, huma.Error400BadRequest(err.Error())
 		}
 		guard, err := p.guard(ctx)
 		if err != nil {

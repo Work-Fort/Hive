@@ -1,0 +1,87 @@
+# Local WorkFort mode
+
+In local mode Hive sets itself up from the seed file that Pylon writes for each
+service (`workfort.local-seed/v1`, specified in `docs/local-seed-schema.md` in
+the Pylon repo). Nobody has to import a policy or create keys.
+
+```bash
+hive daemon --local-mode --seed-file /seed/seed.json
+```
+
+| Flag | Environment | Default | Meaning |
+|---|---|---|---|
+| `--local-mode` | `HIVE_LOCAL_MODE` | `false` | Import the seed on the first start, and refuse to run without a policy |
+| `--seed-file` | `HIVE_SEED_FILE` | `/seed/seed.json` | Seed to import. An error without `--local-mode` |
+| `--oidc-jwks-url` | `HIVE_OIDC_JWKS_URL` | none | Fetch signing keys from here instead of through discovery |
+
+`--local-mode` cannot be combined with `--policy-file` or `--bootstrap-admin`,
+which would override the seeded policy.
+
+## Starting
+
+- **First start:** if the database never had a policy, Hive checks the seed and
+  imports all of it in one transaction. If the seed is missing or invalid,
+  nothing is saved and the daemon exits with an error.
+- **Later starts** do not read the file, which may be gone, and log
+  `seed ignored: already initialized`. This also holds after someone empties the
+  policy, so a later seed cannot regain access. To start over, use a new database.
+- Daemons that start together on one PostgreSQL database wait for each other,
+  and one of them imports the seed.
+
+Hive refuses a seed with another `schema` or `service`, one that the group or
+others can access, and malformed or duplicate keys. Unknown fields are ignored.
+Keys are stored as hashes, and logs and errors never contain any.
+
+The seed's issuer, JWKS URL and audience are saved in the database. Each applies
+only with `--local-mode`, and only if its flag is not set: `--oidc-issuer`,
+`--oidc-jwks-url`, and for the audience `--oidc-client-id` or `--oidc-audiences`.
+
+## Access
+
+| Who | Access |
+|---|---|
+| `human`, by token `sub` | Everything, on every team. Only `policy:admin` holders can change their rights |
+| `identities` with the role `admin` (Flow) | `agent:manage`: agents and their API keys, but nobody privileged |
+| `<principal_prefix>*`, and `identities` with the role `local-worker` | `role:read`, `memory:read`, `memory:write`, `task:read`, `task:write` on their own team |
+
+- **The human's `sub` is reserved.** Policy rules match subjects and usernames
+  alike, so Hive refuses (`401`) any API key, client certificate or other user
+  that goes by the human's `sub`. This stays on if the daemon later runs without
+  `--local-mode`. The human's username grants nothing.
+- Services and workers are matched by name, so the issuer must not give people
+  usernames such as `flow` or `local-worker-…`.
+- Seeded keys are also limited by their scopes to the access above.
+
+## Worker keys
+
+Flow asks for a key for each worker with `POST /v1/api-keys`. In local mode, if
+the principal starts with the seeded prefix and is not an agent yet, Hive
+registers it in the `local-workers` team in the same transaction. Existing
+agents keep their team. The caller still needs `agent:manage`, and without
+`policy:admin` also explicit, unprivileged scopes and an unprivileged principal.
+Listing the keys of a worker that does not exist returns an empty list.
+
+## Signing keys without discovery
+
+`--oidc-jwks-url` also works without local mode. Hive then never contacts the
+issuer, which helps if it cannot reach the issuer at the address in the tokens,
+as in a container network. Tokens must still name `--oidc-issuer` exactly,
+including any trailing slash, and the audience is still checked. The key cache on
+disk is used only for the issuer and JWKS URL that filled it.
+
+## Prefix principals
+
+A policy rule can name a prefix, with or without local mode:
+
+```bash
+hive policy rule create --team self --principal 'local-worker-*' --cap task:read
+```
+
+It covers every subject or username that starts with the text before `*`. A `*`
+anywhere else is rejected, as are group members that contain one. A rule whose
+prefix covers a protected principal needs `policy:admin`.
+
+Before this, a principal such as `agent-*` was accepted but matched only that
+literal name. Such a rule takes effect as a prefix after the upgrade, so check
+`hive policy show` for any. A `--policy-file` with another use of `*` in a
+principal or group member no longer loads.

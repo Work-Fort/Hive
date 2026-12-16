@@ -28,6 +28,10 @@ var (
 	// ErrPermissionDenied is returned when an agent lacks a required permission.
 	ErrPermissionDenied = errors.New("permission denied")
 
+	// ErrAlreadyInitialized is returned when importing a local-mode seed into a
+	// database that has, or once had, a policy.
+	ErrAlreadyInitialized = errors.New("already initialized")
+
 	// ErrPoolExhausted is returned when no free agent matches a claim.
 	ErrPoolExhausted = errors.New("no free agents available")
 

@@ -28,7 +28,6 @@ documented in the architecture reference:
 
 ### Current status
 
-As of 2026-04-18, **no `t.Skip` calls exist** in hive's test suite (unit or e2e).
-All tests run unconditionally. This section exists to enforce the paper-trail
-convention prospectively — any future skip must be documented here before the
-commit lands.
+- `TestLocalMode_TwoDaemonsAtOnce` (e2e) skips unless `HIVE_DB` is a PostgreSQL
+  DSN, because an SQLite database belongs to one daemon. The `e2e-postgres` CI
+  job runs it, so nothing is left to do.

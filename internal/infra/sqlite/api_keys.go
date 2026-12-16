@@ -82,6 +82,10 @@ func scanAPIKey(row interface {
 
 // CreateAPIKey persists a new API key record.
 func (s *Store) CreateAPIKey(ctx context.Context, k *domain.APIKey) error {
+	return insertAPIKey(ctx, s.db, k)
+}
+
+func insertAPIKey(ctx context.Context, q policyQuerier, k *domain.APIKey) error {
 	if k.CreatedAt.IsZero() {
 		k.CreatedAt = time.Now().UTC()
 	}
@@ -93,7 +97,7 @@ func (s *Store) CreateAPIKey(ctx context.Context, k *domain.APIKey) error {
 	if err != nil {
 		return fmt.Errorf("marshal scopes: %w", err)
 	}
-	_, err = s.db.ExecContext(ctx,
+	_, err = q.ExecContext(ctx,
 		"INSERT INTO api_keys ("+apiKeyCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		k.ID, k.Name, k.Principal, k.KeyPrefix, k.KeyHash, string(scopesJSON),
 		formatOptionalTime(k.ExpiresAt), formatOptionalTime(k.RevokedAt), formatOptionalTime(k.LastUsedAt),

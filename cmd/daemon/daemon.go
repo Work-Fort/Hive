@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -21,7 +22,9 @@ import (
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/config"
 	hiveDaemon "github.com/Work-Fort/Hive/internal/daemon"
+	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra"
+	"github.com/Work-Fort/Hive/internal/localseed"
 	"github.com/Work-Fort/Hive/internal/policy"
 	"github.com/Work-Fort/Hive/web"
 )
@@ -44,6 +47,7 @@ func NewCmd(version string) *cobra.Command {
 
 	// OIDC flags
 	flags.String("oidc-issuer", "", "OIDC issuer URL (enables Bearer JWT validation)")
+	flags.String("oidc-jwks-url", "", "Fetch OIDC signing keys from this URL and never contact the issuer (requires --oidc-issuer)")
 	flags.String("oidc-client-id", "", "Primary OIDC audience / client ID")
 	flags.String("oidc-audiences", "", "Comma-separated extra allowed OIDC audiences")
 	flags.String("oidc-groups-claim", "groups", "OIDC JWT claim name for groups")
@@ -54,6 +58,10 @@ func NewCmd(version string) *cobra.Command {
 	flags.String("policy-file", "", "DEPRECATED: path to HuJSON policy file (transitional; the DB-backed policy is used when unset)")
 	flags.String("bootstrap-admin", "", "Comma-separated immutable super-admin principals (env HIVE_BOOTSTRAP_ADMIN)")
 	flags.Duration("policy-poll-interval", policy.DefaultDBPollInterval, "How often to check the DB policy revision for out-of-band changes")
+
+	// Local WorkFort mode flags
+	flags.Bool("local-mode", false, "Local WorkFort mode: import the seed file on the first start, and refuse to run without a policy")
+	flags.String("seed-file", "", "Seed file that --local-mode imports on the first start (default "+localseed.DefaultPath+")")
 
 	// Dedicated mTLS listener flags
 	flags.String("mtls-addr", "", "Dedicated mTLS listen address (e.g. :17443)")
@@ -66,8 +74,9 @@ func NewCmd(version string) *cobra.Command {
 
 	bindKeys := append([]string{
 		"bind", "port", "db", "sweeper-interval",
-		"oidc-issuer", "oidc-client-id", "oidc-audiences", "oidc-groups-claim", "oidc-ca-cert", "jwks-cache-file",
+		"oidc-issuer", "oidc-jwks-url", "oidc-client-id", "oidc-audiences", "oidc-groups-claim", "oidc-ca-cert", "jwks-cache-file",
 		"policy-file", "bootstrap-admin", "policy-poll-interval",
+		"local-mode", "seed-file",
 		"mtls-addr", "mtls-cert", "mtls-key", "mtls-client-ca", "mtls-san-suffix",
 	}, nexusKeys...)
 	for _, k := range bindKeys {
@@ -82,8 +91,9 @@ func run(version string) error {
 	port := viper.GetInt("port")
 	db := viper.GetString("db")
 	oidcIssuer := strings.TrimSpace(viper.GetString("oidc-issuer"))
+	oidcJWKSURL := strings.TrimSpace(viper.GetString("oidc-jwks-url"))
 	oidcClientID := strings.TrimSpace(viper.GetString("oidc-client-id"))
-	oidcAudiencesRaw := viper.GetString("oidc-audiences")
+	oidcAudiences := splitList(viper.GetString("oidc-audiences"))
 	oidcGroupsClaim := viper.GetString("oidc-groups-claim")
 	oidcCACert := strings.TrimSpace(viper.GetString("oidc-ca-cert"))
 	jwksCacheFile := strings.TrimSpace(viper.GetString("jwks-cache-file"))
@@ -95,6 +105,12 @@ func run(version string) error {
 	mtlsKey := strings.TrimSpace(viper.GetString("mtls-key"))
 	mtlsClientCA := strings.TrimSpace(viper.GetString("mtls-client-ca"))
 	mtlsSANSuffix := strings.TrimSpace(viper.GetString("mtls-san-suffix"))
+
+	seedFile := strings.TrimSpace(viper.GetString("seed-file"))
+	localMode, err := parseLocalMode(viper.GetString("local-mode"), seedFile, policyFile, bootstrapAdmins)
+	if err != nil {
+		return err
+	}
 
 	health := hiveDaemon.NewHealthService()
 
@@ -122,22 +138,52 @@ func run(version string) error {
 		return fmt.Errorf("seed permissions: %w", err)
 	}
 
+	if localMode {
+		if seedFile == "" {
+			seedFile = localseed.DefaultPath
+		}
+		if err := localseed.Apply(context.Background(), store, seedFile); err != nil {
+			return fmt.Errorf("local mode: %w", err)
+		}
+	}
+	local, err := store.GetLocalMode(context.Background())
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
+	// The seeded user's sub stays reserved without --local-mode, because the
+	// rule that names it stays in the policy.
+	var localHumanSub string
+	var localWorkers *domain.LocalMode
+	if local != nil {
+		localHumanSub = local.HumanSub
+		if localMode {
+			localWorkers = local
+			if oidcIssuer == "" {
+				oidcIssuer = local.Issuer
+			}
+			if oidcJWKSURL == "" {
+				oidcJWKSURL = local.JWKSURL
+			}
+			if oidcClientID == "" && len(oidcAudiences) == 0 {
+				oidcAudiences = []string{local.Audience}
+			}
+		}
+	}
+	if oidcJWKSURL != "" && oidcIssuer == "" {
+		return errors.New("--oidc-jwks-url requires --oidc-issuer")
+	}
+
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	defer rootCancel()
 
 	// OIDC validator (optional)
 	var oidcValidator hiveauth.Validator
 	if oidcIssuer != "" {
-		var audiences []string
-		for _, part := range strings.Split(oidcAudiencesRaw, ",") {
-			if p := strings.TrimSpace(part); p != "" {
-				audiences = append(audiences, p)
-			}
-		}
 		prov, err := hiveauth.NewOIDCProvider(rootCtx, hiveauth.OIDCConfig{
 			Issuer:      oidcIssuer,
+			JWKSURL:     oidcJWKSURL,
 			ClientID:    oidcClientID,
-			Audiences:   audiences,
+			Audiences:   oidcAudiences,
 			GroupsClaim: oidcGroupsClaim,
 			CACertPath:  oidcCACert,
 			CacheFile:   jwksCacheFile,
@@ -231,6 +277,8 @@ func run(version string) error {
 		MTLSConfig:      mtlsCfg,
 		Policy:          policyProvider,
 		BootstrapAdmins: bootstrapAdmins,
+		LocalHumanSub:   localHumanSub,
+		LocalWorkers:    localWorkers,
 		Health:          health,
 		Store:           store,
 		Provisioning:    provisioning,
@@ -316,6 +364,34 @@ shutdown:
 	}
 
 	return nil
+}
+
+// parseLocalMode refuses an unclear value and options that contradict each
+// other, because the daemon would start without what local mode guarantees.
+func parseLocalMode(raw, seedFile, policyFile string, bootstrapAdmins []string) (bool, error) {
+	enabled, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, errors.New("--local-mode must be true or false")
+	}
+	switch {
+	case !enabled && seedFile != "":
+		return false, errors.New("--seed-file requires --local-mode")
+	case enabled && policyFile != "":
+		return false, errors.New("--local-mode cannot be combined with --policy-file, which would override the seeded policy")
+	case enabled && len(bootstrapAdmins) > 0:
+		return false, errors.New("--local-mode cannot be combined with --bootstrap-admin, which would override the seeded policy")
+	}
+	return enabled, nil
+}
+
+func splitList(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func sortedSet(set map[string]struct{}) []string {

@@ -30,10 +30,15 @@ type ServerConfig struct {
 	Policy policy.Provider
 	// BootstrapAdmins are immutable super-admin principals (--bootstrap-admin).
 	BootstrapAdmins []string
-	Health          *HealthService
-	Store           domain.Store
-	Provisioning    *ProvisioningService
-	UIAssets        fs.FS
+	// LocalHumanSub is the token sub of the seeded local user. No other
+	// identity may use that name.
+	LocalHumanSub string
+	// LocalWorkers is set in local mode only (see AuthzOptions).
+	LocalWorkers *domain.LocalMode
+	Health       *HealthService
+	Store        domain.Store
+	Provisioning *ProvisioningService
+	UIAssets     fs.FS
 	// Replacements replaces agents through Nexus; nil disables it.
 	Replacements *replace.Service
 }
@@ -50,6 +55,7 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 	authz := NewAuthzServiceWithOptions(cfg.Store, AuthzOptions{
 		Provider:        cfg.Policy,
 		BootstrapAdmins: cfg.BootstrapAdmins,
+		LocalWorkers:    cfg.LocalWorkers,
 	})
 
 	// REST API routes via Huma
@@ -97,6 +103,7 @@ func NewServer(cfg ServerConfig) *http.Server {
 		mw := hiveauth.NewMiddleware(hiveauth.MiddlewareOptions{
 			JWTValidator:    cfg.OIDCValidator,
 			APIKeyValidator: cfg.APIKeyValidator,
+			ReservedSubject: cfg.LocalHumanSub,
 		})
 		handler = publicPathSkip(mw(mux), mux)
 	}
@@ -121,6 +128,7 @@ func NewServers(cfg ServerConfig) (*http.Server, *http.Server, error) {
 		mw := hiveauth.NewMiddleware(hiveauth.MiddlewareOptions{
 			JWTValidator:    cfg.OIDCValidator,
 			APIKeyValidator: cfg.APIKeyValidator,
+			ReservedSubject: cfg.LocalHumanSub,
 		})
 		mainHandler = publicPathSkip(mw(mux), mux)
 	}
@@ -142,8 +150,9 @@ func NewServers(cfg ServerConfig) (*http.Server, *http.Server, error) {
 		return nil, nil, fmt.Errorf("init mtls listener: %w", err)
 	}
 	mtlsMW := hiveauth.NewMiddleware(hiveauth.MiddlewareOptions{
-		MTLSOnly:      true,
-		MTLSSANSuffix: cfg.MTLSConfig.SANSuffix,
+		MTLSOnly:        true,
+		MTLSSANSuffix:   cfg.MTLSConfig.SANSuffix,
+		ReservedSubject: cfg.LocalHumanSub,
 	})
 	mtlsSrv := &http.Server{
 		Addr:         cfg.MTLSConfig.Addr,

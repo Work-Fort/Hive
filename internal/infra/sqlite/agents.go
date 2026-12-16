@@ -69,6 +69,12 @@ func toNullable(a *domain.Agent) (any, any, any, any) {
 }
 
 func (s *Store) CreateAgent(ctx context.Context, a *domain.Agent) error {
+	return s.withDirectoryTx(ctx, func(tx *sql.Tx) error { return insertAgent(ctx, tx, a) })
+}
+
+// insertAgent requires a transaction that bumps the directory revision, as the
+// new agent is an effective member of its primary team.
+func insertAgent(ctx context.Context, tx *sql.Tx, a *domain.Agent) error {
 	now := time.Now().UTC()
 	if a.CreatedAt.IsZero() {
 		a.CreatedAt = now
@@ -79,22 +85,13 @@ func (s *Store) CreateAgent(ctx context.Context, a *domain.Agent) error {
 	a.Switch = domain.AgentSwitch{Enabled: true, Step: domain.SwitchOn}
 	role, project, workflowID, leaseExpires := toNullable(a)
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback()
-	// The new agent is an effective member of its primary team.
-	if err := bumpDirectory(ctx, tx); err != nil {
-		return err
-	}
 	if err := requireLiveTeam(ctx, tx, a.TeamID); err != nil {
 		return err
 	}
 	if err := validateLead(ctx, tx, a.ID, a.LeadID); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx,
+	_, err := tx.ExecContext(ctx,
 		"INSERT INTO agents ("+agentBaseCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		a.ID, a.Name, a.TeamID, a.Model, a.Runtime, role, project, workflowID, leaseExpires, a.CreatedAt.UTC(), a.UpdatedAt.UTC(), nullableString(a.LeadID), nullableString(a.NexusVMID))
 	if err != nil {
@@ -106,7 +103,7 @@ func (s *Store) CreateAgent(ctx context.Context, a *domain.Agent) error {
 		}
 		return fmt.Errorf("insert agent: %w", err)
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) GetAgent(ctx context.Context, id string) (*domain.Agent, error) {

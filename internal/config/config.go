@@ -84,6 +84,7 @@ func InitViper() {
 
 	// OIDC authentication
 	viper.SetDefault("oidc-issuer", "")
+	viper.SetDefault("oidc-jwks-url", "")
 	viper.SetDefault("oidc-client-id", "")
 	viper.SetDefault("oidc-audiences", "")
 	viper.SetDefault("oidc-groups-claim", "groups")
@@ -93,6 +94,10 @@ func InitViper() {
 	// HuJSON authorization policy
 	viper.SetDefault("policy-file", "")
 	viper.SetDefault("bootstrap-admin", "")
+
+	// Local WorkFort mode
+	viper.SetDefault("local-mode", false)
+	viper.SetDefault("seed-file", "")
 
 	// Dedicated mTLS listener
 	viper.SetDefault("mtls-addr", "")

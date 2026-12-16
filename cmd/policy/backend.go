@@ -237,6 +237,11 @@ func (b dbBackend) getGroup(ctx context.Context, name string) (*client.PolicyGro
 }
 
 func (b dbBackend) CreateGroup(ctx context.Context, in client.CreatePolicyGroupInput) (*client.PolicyGroup, error) {
+	for _, m := range in.Members {
+		if err := internalpolicy.ValidateGroupMember(m); err != nil {
+			return nil, err
+		}
+	}
 	g := &domain.PolicyGroup{Name: in.Name, Description: in.Description, Protected: in.Protected, Members: in.Members}
 	if err := b.s.CreatePolicyGroup(ctx, g); err != nil {
 		return nil, err
@@ -266,6 +271,9 @@ func (b dbBackend) DeleteGroup(ctx context.Context, name string) error {
 }
 
 func (b dbBackend) AddMember(ctx context.Context, group, principal string) (*client.PolicyGroup, error) {
+	if err := internalpolicy.ValidateGroupMember(principal); err != nil {
+		return nil, err
+	}
 	if err := b.s.AddPolicyGroupMember(ctx, group, principal); err != nil {
 		return nil, err
 	}

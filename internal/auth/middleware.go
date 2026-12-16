@@ -13,6 +13,17 @@ type MiddlewareOptions struct {
 	MTLSSANSuffix   string
 	JWTValidator    Validator
 	APIKeyValidator Validator
+	// ReservedSubject is an OIDC sub that only OIDC tokens issued for it may
+	// carry. Policy rules match subjects and usernames alike, so any other
+	// identity with this name would get its rights.
+	ReservedSubject string
+}
+
+func (o MiddlewareOptions) impersonatesReserved(id Identity) bool {
+	if o.ReservedSubject == "" || (id.AuthMethod == "oidc" && id.Subject == o.ReservedSubject) {
+		return false
+	}
+	return id.Subject == o.ReservedSubject || id.Username == o.ReservedSubject
 }
 
 // NewMiddleware creates HTTP authentication middleware.
@@ -27,6 +38,10 @@ func NewMiddleware(opts MiddlewareOptions) func(http.Handler) http.Handler {
 				id, err := ExtractMTLSIdentity(r.TLS, opts.MTLSSANSuffix)
 				if err != nil {
 					writeAuthError(w, http.StatusUnauthorized, err.Error())
+					return
+				}
+				if opts.impersonatesReserved(id) {
+					writeAuthError(w, http.StatusUnauthorized, "identity name is reserved")
 					return
 				}
 				next.ServeHTTP(w, r.WithContext(ContextWithIdentity(r.Context(), id)))
@@ -55,6 +70,10 @@ func NewMiddleware(opts MiddlewareOptions) func(http.Handler) http.Handler {
 					writeAuthError(w, http.StatusUnauthorized, "invalid api key")
 					return
 				}
+				if opts.impersonatesReserved(id) {
+					writeAuthError(w, http.StatusUnauthorized, "identity name is reserved")
+					return
+				}
 				next.ServeHTTP(w, r.WithContext(ContextWithIdentity(r.Context(), id)))
 				return
 			}
@@ -66,6 +85,10 @@ func NewMiddleware(opts MiddlewareOptions) func(http.Handler) http.Handler {
 			id, err := opts.JWTValidator.Validate(r.Context(), tok)
 			if err != nil {
 				writeAuthError(w, http.StatusUnauthorized, "invalid token")
+				return
+			}
+			if opts.impersonatesReserved(id) {
+				writeAuthError(w, http.StatusUnauthorized, "identity name is reserved")
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(ContextWithIdentity(r.Context(), id)))
