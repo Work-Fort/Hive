@@ -61,7 +61,7 @@ func report(image string) *domain.ToolSetImage {
 // report returns "queued", or why agent dev was skipped.
 func (e *env) report(image string) string {
 	e.t.Helper()
-	queued, skipped, err := e.svc.ReportImage(context.Background(), report(image))
+	queued, skipped, err := e.svc.ReportImage(context.Background(), report(image), "")
 	if err != nil || len(queued)+len(skipped) != 1 {
 		e.t.Fatalf("report %s: queued %v, skipped %v, %v", image, queued, skipped, err)
 	}
@@ -228,7 +228,7 @@ func TestToolSet_ReportRefused(t *testing.T) {
 		ctx := context.Background()
 		refused := func(i *domain.ToolSetImage, want error) {
 			t.Helper()
-			if _, _, err := e.svc.ReportImage(ctx, i); !errors.Is(err, want) {
+			if _, _, err := e.svc.ReportImage(ctx, i, ""); !errors.Is(err, want) {
 				t.Errorf("report %+v: err = %v, want %v", i, err, want)
 			}
 		}
@@ -240,7 +240,7 @@ func TestToolSet_ReportRefused(t *testing.T) {
 		i = report(mediaV1)
 		i.ToolSet = "nope"
 		refused(i, domain.ErrNotFound)
-		if _, _, err := (*Service)(nil).ReportImage(ctx, report(mediaV1)); !errors.Is(err, ErrDisabled) {
+		if _, _, err := (*Service)(nil).ReportImage(ctx, report(mediaV1), ""); !errors.Is(err, ErrDisabled) {
 			t.Errorf("without Nexus err = %v", err)
 		}
 		if list, _ := e.store.ListToolSetImages(ctx, "", ""); len(list) != 0 {
@@ -272,7 +272,7 @@ func TestToolSet_BadImage(t *testing.T) {
 		e.addAgent(vms, "elsewhere").vm.NodeID = "node-2"
 		roll := func(image string, wantQueued int) {
 			t.Helper()
-			queued, skipped, err := e.svc.ReportImage(ctx, report(image))
+			queued, skipped, err := e.svc.ReportImage(ctx, report(image), "")
 			if err != nil || len(queued) != wantQueued || len(queued)+len(skipped) != 5 {
 				t.Fatalf("report %s: queued %v, skipped %v, %v", image, queued, skipped, err)
 			}
@@ -476,6 +476,20 @@ func TestToolSet_SwitchOffWithClearedSet(t *testing.T) {
 		e.calls()
 		if e.vms.state() != nexus.StateRunning {
 			t.Errorf("VM %s", e.vms.state())
+		}
+	})
+}
+
+// An agent that reports an image for its own set is not replaced by it.
+func TestToolSet_ReporterNotReplaced(t *testing.T) {
+	toolSetTest(t, func(t *testing.T, e *env) {
+		vms := cluster{"vm1": e.vms}
+		e.svc.VMs = vms
+		e.addAgent(vms, "dev2")
+		queued, skipped, err := e.svc.ReportImage(context.Background(), report(mediaV1), "dev2")
+		if err != nil || len(queued) != 1 || queued[0].AgentID != e.agent.ID ||
+			len(skipped) != 1 || skipped[0].AgentID != "dev2" || !strings.Contains(skipped[0].Reason, "another agent or a person") {
+			t.Fatalf("queued %v, skipped %v, %v", queued, skipped, err)
 		}
 	})
 }

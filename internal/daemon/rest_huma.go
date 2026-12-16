@@ -750,6 +750,12 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if input.Body.ToolSet != nil {
 			agent.ToolSet = *input.Body.ToolSet
 		}
+		if agent.NexusVMID != existing.NexusVMID || agent.ToolSet != existing.ToolSet || agent.Runtime != existing.Runtime ||
+			agent.Model != existing.Model || agent.TeamID != existing.TeamID || agent.LeadID != existing.LeadID {
+			if err := refuseSelf(ctx, store, existing, "change the nexus_vm_id, tool_set, runtime, model, team_id or lead_id of"); err != nil {
+				return nil, mapDomainErr(err)
+			}
+		}
 		if err := authorizeToolSet(ctx, authz, existing.ToolSet, agent.ToolSet); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -797,6 +803,9 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 					return nil, mapDomainErr(authErr)
 				}
 			}
+			return nil, mapDomainErr(err)
+		}
+		if err := refuseSelf(ctx, store, existing, "delete"); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		if err := authz.AuthorizeREST(ctx, "agent:manage", existing.TeamID); err != nil {

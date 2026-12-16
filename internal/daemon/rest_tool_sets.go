@@ -217,7 +217,12 @@ func registerToolSetRoutes(api huma.API, store domain.Store, svc *replace.Servic
 			ToolSet: input.Name, SetRevision: input.Body.SetRevision, Runtime: input.Body.Runtime,
 			NodeID: input.Body.NodeID, Image: input.Body.Image, ReportedBy: callerName(ctx),
 		}
-		queued, skipped, err := svc.ReportImage(ctx, i)
+		// An agent reporting an image for its own set is not replaced by it.
+		self := ""
+		if caller := callerAgent(ctx, store); caller != nil {
+			self = caller.ID
+		}
+		queued, skipped, err := svc.ReportImage(ctx, i, self)
 		if !i.ReportedAt.IsZero() { // stored, even if queueing failed
 			auditTeam(ctx, "tool_set.image_report", "", "", "tool_set", i.ToolSet, "set_revision", i.SetRevision,
 				"runtime", i.Runtime, "node_id", i.NodeID, "image", i.Image, "queued", len(queued), "skipped", len(skipped))
