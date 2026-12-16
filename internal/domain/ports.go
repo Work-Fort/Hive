@@ -137,7 +137,8 @@ type PermissionStore interface {
 type APIKeyStore interface {
 	CreateAPIKey(ctx context.Context, k *APIKey) error
 	// CreateAPIKeyWithAgent stores k and, unless an agent with ID a.ID
-	// exists, a, in one transaction.
+	// exists, a, in one transaction. An existing agent only takes over
+	// a.Runtime, unless that is empty.
 	CreateAPIKeyWithAgent(ctx context.Context, k *APIKey, a *Agent) error
 	GetAPIKey(ctx context.Context, id string) (*APIKey, error)
 	LookupAPIKeyByHash(ctx context.Context, keyHash string) (*APIKey, error)

@@ -411,6 +411,7 @@ type CreateAPIKeyInput struct {
 		Principal string     `json:"principal" doc:"Target principal (username or agent name)" minLength:"1"`
 		Scopes    []string   `json:"scopes,omitempty" doc:"Optional capability scopes (empty = unscoped; narrows policy)"`
 		ExpiresAt *time.Time `json:"expires_at,omitempty" doc:"Optional RFC3339 expiration timestamp"`
+		Runtime   string     `json:"runtime,omitempty" doc:"Adjutant runtime variant to save on the principal's agent; only for local workers in local mode. Omitted or blank keeps the stored one"`
 	}
 }
 

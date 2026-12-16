@@ -115,6 +115,12 @@ func (s *Store) CreateAPIKeyWithAgent(ctx context.Context, k *domain.APIKey, a *
 		if err := insertAgent(ctx, tx, a); err != nil {
 			return err
 		}
+	} else if a.Runtime != "" {
+		if _, err := tx.ExecContext(ctx,
+			policySQL("UPDATE agents SET runtime = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND runtime <> ?"),
+			a.Runtime, a.ID, a.Runtime); err != nil {
+			return fmt.Errorf("update agent runtime: %w", err)
+		}
 	}
 	if err := insertAPIKey(ctx, tx, k); err != nil {
 		return err
