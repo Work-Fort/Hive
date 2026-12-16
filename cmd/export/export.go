@@ -47,8 +47,8 @@ func NewCmd() *cobra.Command {
 				return err
 			}
 
-			fmt.Printf("Exported %d teams, %d roles, %d permissions, %d agents, %d documents, %d tasks\n",
-				result.Teams, result.Roles, result.Permissions, result.Agents, result.Documents, result.Tasks)
+			fmt.Printf("Exported %d teams, %d roles, %d permissions, %d agents, %d documents, %d tasks, %d tool sets\n",
+				result.Teams, result.Roles, result.Permissions, result.Agents, result.Documents, result.Tasks, result.ToolSets)
 
 			return nil
 		},

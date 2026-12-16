@@ -291,7 +291,11 @@ func (s *Service) switchCheck(ctx context.Context, w *switchWork) (time.Duration
 	if err != nil {
 		return s.unresolved(ctx, w, err)
 	}
-	if _, err := s.Images.target(s.runtime(w.Agent, prof), w.vm.Image); err != nil {
+	_, err = s.switchTarget(ctx, w, s.runtime(w.Agent, prof))
+	if errors.Is(err, errReports) {
+		return s.Timing.Retry, err
+	}
+	if err != nil {
 		return 0, s.giveUp(ctx, w, err.Error())
 	}
 	return 0, s.advanceSwitch(ctx, w, domain.SwitchDraining)
@@ -436,7 +440,10 @@ func (s *Service) switchUpdate(ctx context.Context, w *switchWork) (time.Duratio
 		return 0, nil
 	}
 
-	image, err := s.Images.target(runtime, w.vm.Image)
+	image, err := s.switchTarget(ctx, w, runtime)
+	if errors.Is(err, errReports) {
+		return s.Timing.Retry, err
+	}
 	if err != nil {
 		return 0, s.giveUp(ctx, w, err.Error())
 	}
@@ -571,6 +578,11 @@ func (s *Service) advanceSwitch(ctx context.Context, w *switchWork, next domain.
 }
 
 func (s *Service) settle(ctx context.Context, w *switchWork, step domain.SwitchStep, msg string) error {
+	if step == domain.SwitchOn {
+		if err := s.followUp(ctx, w); err != nil {
+			return err
+		}
+	}
 	w.Switch.Step, w.Switch.Error, w.Switch.Now = step, s.scrubSwitch(w, msg), false
 	if err := s.saveSwitch(ctx, w); err != nil {
 		return err

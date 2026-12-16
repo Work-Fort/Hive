@@ -62,6 +62,7 @@ func NewCmd() *cobra.Command {
 			fmt.Printf("  teams:       %d create\n", result.Teams)
 			fmt.Printf("  roles:       %d create\n", result.Roles)
 			fmt.Printf("  permissions: %d create\n", result.Permissions)
+			fmt.Printf("  tool sets:   %d create\n", result.ToolSets)
 			fmt.Printf("  agents:      %d create\n", result.Agents)
 			fmt.Printf("  documents:   %d create\n", result.Documents)
 			fmt.Printf("  tasks:       %d create\n", result.Tasks)

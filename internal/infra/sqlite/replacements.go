@@ -75,10 +75,10 @@ func (s *Store) CreateAgentReplacement(ctx context.Context, r *domain.AgentRepla
 	// The pending row can start between the insert and the read, so try again.
 	for range 3 {
 		res, err := s.db.ExecContext(ctx, profileQ(
-			`INSERT INTO agent_replacements (id, agent_id, nexus_vm_id, target_revision, state, actor, source, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)
+			`INSERT INTO agent_replacements (id, agent_id, nexus_vm_id, target_revision, target_image, state, actor, source, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
 			 ON CONFLICT (agent_id) WHERE state = 'pending' DO NOTHING`),
-			r.ID, r.AgentID, r.NexusVMID, r.TargetRevision, r.Actor, r.Source, now, now)
+			r.ID, r.AgentID, r.NexusVMID, r.TargetRevision, r.TargetImage, r.Actor, r.Source, now, now)
 		if err != nil {
 			if isForeignKeyViolation(err) {
 				return nil, fmt.Errorf("%w: agent %q", domain.ErrNotFound, r.AgentID)
@@ -88,6 +88,8 @@ func (s *Store) CreateAgentReplacement(ctx context.Context, r *domain.AgentRepla
 		where, arg := "agent_id = ? AND state = 'pending'", r.AgentID
 		if n, _ := res.RowsAffected(); n == 1 {
 			where, arg = "id = ?", r.ID
+		} else if err := s.reusePendingReplacement(ctx, r, now); err != nil {
+			return nil, err
 		}
 		got, err := s.queryReplacements(ctx, where, arg)
 		if err != nil {
@@ -98,6 +100,21 @@ func (s *Store) CreateAgentReplacement(ctx context.Context, r *domain.AgentRepla
 		}
 	}
 	return nil, fmt.Errorf("%w: agent %q", domain.ErrReplacementConflict, r.AgentID)
+}
+
+// reusePendingReplacement makes the agent's pending replacement cover r too. The
+// new version makes a worker that is just starting it read it again.
+func (s *Store) reusePendingReplacement(ctx context.Context, r *domain.AgentReplacement, now any) error {
+	q, args := "source = ?, actor = ? WHERE source = 'tool_set' AND", []any{now, r.Source, r.Actor, r.AgentID}
+	if r.Source == domain.ReplacementSourceToolSet {
+		q, args = "target_image = ? WHERE", []any{now, r.TargetImage, r.AgentID}
+	}
+	_, err := s.db.ExecContext(ctx, profileQ(
+		"UPDATE agent_replacements SET version = version + 1, updated_at = ?, "+q+" agent_id = ? AND state = 'pending'"), args...)
+	if err != nil {
+		return fmt.Errorf("reuse agent replacement: %w", err)
+	}
+	return nil
 }
 
 // UpdateAgentReplacement saves r if nobody else changed it.

@@ -27,7 +27,7 @@ type replacementResponse struct {
 	TargetImage    string     `json:"target_image,omitempty" doc:"Absent when the image does not change"`
 	Error          string     `json:"error,omitempty" doc:"Why it failed or is being rolled back"`
 	Actor          string     `json:"actor,omitempty" doc:"Who requested it"`
-	Source         string     `json:"source" doc:"profile (apply_immediately) or manual"`
+	Source         string     `json:"source" doc:"profile (apply_immediately), manual or tool_set (a new image was reported)"`
 	DrainStartedAt *time.Time `json:"drain_started_at,omitempty"`
 	DrainedAt      *time.Time `json:"drained_at,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`

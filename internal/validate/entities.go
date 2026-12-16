@@ -37,6 +37,7 @@ var AgentSchema = EntitySchema{
 		{Name: "name", Type: "string", Required: true},
 		{Name: "team", Type: "string", Required: true},
 		{Name: "lead", Type: "string"},
+		{Name: "tool_set", Type: "string"},
 		{Name: "created_at", Type: "time"},
 		{Name: "updated_at", Type: "time"},
 	},

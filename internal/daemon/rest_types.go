@@ -201,6 +201,7 @@ type CreateAgentInput struct {
 		LeadID  string `json:"lead_id,omitempty" doc:"Agent ID this agent reports to (org hierarchy)"`
 
 		NexusVMID string `json:"nexus_vm_id,omitempty" doc:"Nexus VM the agent runs in; needs org-wide agent:manage"`
+		ToolSet   string `json:"tool_set,omitempty" doc:"Tool set whose images the agent runs on; needs org-wide agent:manage"`
 	}
 }
 
@@ -216,6 +217,8 @@ type UpdateAgentInput struct {
 		LeadID *string `json:"lead_id,omitempty" doc:"Agent ID this agent reports to; omit to leave unchanged, empty string to clear" required:"false"`
 		// NexusVMID is tri-state like LeadID.
 		NexusVMID *string `json:"nexus_vm_id,omitempty" doc:"Nexus VM the agent runs in; omit to leave unchanged, empty string to clear; changing it needs org-wide agent:manage" required:"false"`
+		// ToolSet is tri-state like LeadID.
+		ToolSet *string `json:"tool_set,omitempty" doc:"Tool set whose images the agent runs on, from its next replacement; omit to leave unchanged, empty string to clear; changing it needs org-wide agent:manage" required:"false"`
 	}
 }
 
@@ -262,6 +265,7 @@ type agentResponse struct {
 	Runtime           string    `json:"Runtime,omitempty" doc:"Adjutant runtime variant"`
 	LeadID            string    `json:"LeadID,omitempty" doc:"Agent ID this agent reports to"`
 	NexusVMID         string    `json:"NexusVMID,omitempty" doc:"Nexus VM the agent runs in"`
+	ToolSet           string    `json:"ToolSet,omitempty" doc:"Tool set whose images the agent runs on"`
 	AssignedRole      string    `json:"AssignedRole,omitempty" doc:"Role the agent is filling"`
 	CurrentProject    string    `json:"CurrentProject,omitempty" doc:"Project the agent is working on"`
 	CurrentWorkflowID string    `json:"CurrentWorkflowID,omitempty" doc:"Flow workflow holding the lease"`
@@ -290,6 +294,7 @@ type agentDetailResponse struct {
 	Runtime           string              `json:"Runtime,omitempty" doc:"Adjutant runtime variant"`
 	LeadID            string              `json:"LeadID,omitempty" doc:"Agent ID this agent reports to"`
 	NexusVMID         string              `json:"NexusVMID,omitempty" doc:"Nexus VM the agent runs in"`
+	ToolSet           string              `json:"ToolSet,omitempty" doc:"Tool set whose images the agent runs on"`
 	AssignedRole      string              `json:"AssignedRole,omitempty" doc:"Role the agent is filling"`
 	CurrentProject    string              `json:"CurrentProject,omitempty" doc:"Project the agent is working on"`
 	CurrentWorkflowID string              `json:"CurrentWorkflowID,omitempty" doc:"Flow workflow holding the lease"`

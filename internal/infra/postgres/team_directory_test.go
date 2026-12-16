@@ -270,15 +270,14 @@ func TestTeamDirectoryMigration(t *testing.T) {
 func TestTeamMemberAgentIDMigration(t *testing.T) {
 	s := openPolicyTestStore(t)
 	ctx := context.Background()
-	goose.SetBaseFS(embedMigrations)
-	mustDo(t, goose.SetDialect(gooseDialect), goose.DownTo(s.db, "migrations", 17))
-
 	// "b" and "c" are both IDs and other agents' names: a -> b -> c -> a.
 	mustDo(t, s.CreateTeam(ctx, &domain.Team{ID: "t1", Name: "t1"}), s.CreateTeam(ctx, &domain.Team{ID: "t2", Name: "t2"}),
 		s.CreateAgent(ctx, &domain.Agent{ID: "infrastructure-ops", Name: "Infrastructure Ops (boxite)", TeamID: "t1"}),
 		s.CreateAgent(ctx, &domain.Agent{ID: "a", Name: "b", TeamID: "t1"}),
 		s.CreateAgent(ctx, &domain.Agent{ID: "b", Name: "c", TeamID: "t1"}),
 		s.CreateAgent(ctx, &domain.Agent{ID: "c", Name: "a", TeamID: "t1"}))
+	goose.SetBaseFS(embedMigrations)
+	mustDo(t, goose.SetDialect(gooseDialect), goose.DownTo(s.db, "migrations", 17))
 	insert := func(team, kind, principal, username string, hold bool, day int) {
 		t.Helper()
 		_, err := s.db.Exec(policySQL("INSERT INTO team_members (team_id, kind, principal, username, can_hold_handle, created_at) VALUES (?, ?, ?, ?, ?, ?)"),

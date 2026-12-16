@@ -61,6 +61,14 @@ func (d *dbDataSource) LookupPermissionByName(ctx context.Context, name string) 
 	return d.store.LookupPermissionByName(ctx, name)
 }
 
+func (d *dbDataSource) ListToolSets(ctx context.Context) ([]*domain.ToolSet, error) {
+	return d.store.ListToolSets(ctx)
+}
+
+func (d *dbDataSource) PutToolSet(ctx context.Context, t *domain.ToolSet) error {
+	return d.store.PutToolSet(ctx, t)
+}
+
 func (d *dbDataSource) ListAllAgents(ctx context.Context) ([]*domain.Agent, error) {
 	return d.store.ListAgents(ctx, "")
 }

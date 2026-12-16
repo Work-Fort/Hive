@@ -31,6 +31,7 @@ func Commands() []*cobra.Command {
 		newHandoffCmd(),
 		newTasksCmd(),
 		newAgentsCmd(),
+		newToolSetsCmd(),
 		newPoolCmd(),
 	}
 }

@@ -47,8 +47,8 @@ Creating an agent or moving it to another team changes membership, so it needs
 upgrading, add `team:manage` to the rules of operators who do this. Deploy a Hive
 build that knows `team:read` before granting it. Every change is written to the daemon log as an `audit` entry.
 
-`hive export` keeps team slugs, display names and handles, but not explicit members,
-team memory or base prompts.
+`hive export` keeps team slugs, display names and handles, tool sets and the agents' references to them, but not
+explicit members, team memory, base prompts or the images reported for tool sets.
 
 ### Team memory
 
@@ -149,6 +149,63 @@ hive agents replacements hive-dev                   # progress, failure reasons 
 - Rollout tools must hold the agent's lock before they drain, stop or update its VM:
   `POST /v1/agents/<id>/replacement-lock` with `{"holder":"<run>","ttl_seconds":600}`. Repeat the call to renew,
   and `DELETE` with `?holder=<run>` when done. A 409 names the holder and `expires_at`.
+
+#### Tool sets
+
+A tool set lists the tools that a group of agents needs: RPM packages, downloaded binaries, environment variables and
+checks. Hive only stores it. A build script builds the images and reports them, and Hive then replaces the set's agents
+one at a time. Changes need `agent:manage` across all teams.
+
+```yaml
+# media.yaml
+description: Audio and video tools
+packages:
+  - name: ffmpeg-free
+  - {name: x264, source: rpmfusion-free}   # a source the build script knows
+binaries:
+  - name: tool
+    version: "1.10"                        # quoted: YAML reads 1.10 as 1.1
+    arch:
+      amd64: {url: "https://example.com/tool-amd64.tar.gz", sha256: <64 hex>, path: tool/bin/tool}
+      arm64: {url: "https://example.com/tool-arm64", sha256: <64 hex>}   # no path: the download is the program
+env: {TOOL_HOME: /opt/tool}                # never secrets; not PATH, LD_*, ADJUTANT_* or HIVE_*
+checks:
+  - name: tool-runs
+    script: tool --version
+```
+
+```bash
+hive tool-sets apply media --file media.yaml        # create or replace
+hive tool-sets list
+hive tool-sets get media                            # revision and current images
+hive agents update hive-dev --tool-set media        # applied by the next replacement; "" clears it
+hive tool-sets delete media                         # refused while an agent uses it
+```
+
+What the build script does:
+
+1. Read the sets with `hive tool-sets list --json`. For each runtime and node, build when `images` has no entry or its
+   `set_revision` is lower than `revision`.
+2. Install `packages` and `binaries` (check `sha256`), set `env`, and run `checks` in the finished image. Use a new image
+   name or tag for every build: a name belongs to one set and runtime, and must not be in `--runtime-images`.
+3. Load the image on the node, then report it with the `revision` it read in step 1:
+
+```bash
+hive tool-sets report-image media --runtime adjutant-acp --node <node-id> --image localhost/adjutant-acp-media:7 --revision 3
+```
+
+The output lists the agents that are `queued`, and those `skipped` with the reason. Follow a rollout with
+`hive agents replacements <id>`.
+
+- `--runtime` is the name used in `--runtime-images`, also for agents whose record says `claude` or `openai`.
+- If an agent does not come up on the image, it gets its old image back, the image is marked as failed and the
+  remaining agents are not touched ("Not started: image ... failed on agent ..."). Agents that were replaced before
+  that stay on it until their next replacement. Report a fixed image.
+- Report an older image again to go back to it, or a failed one to retry it.
+- An agent that is switched off is skipped. It starts on the image it has, and is replaced once it is on.
+- "belongs to tool set ..., but the agent has no tool set any more": set a generic image on the VM, or assign the set
+  again.
+- "no image of tool set ... is reported for runtime": build and report one for that runtime and node first.
 
 #### Taking agents offline
 

@@ -36,6 +36,7 @@ var (
 	ErrSwitchedOff = errors.New("the agent is switched off; it gets its current profile and image when it is switched on")
 
 	errKeepsRunning = errors.New("nexus accepted the stop, but the VM kept running")
+	errImageGone    = errors.New("the image is no longer on the node")
 )
 
 // AgentNameEnv is the VM environment variable that holds the Hive ID of the
@@ -76,7 +77,9 @@ type VMs interface {
 type Store interface {
 	domain.ReplacementStore
 	domain.SwitchStore
+	domain.ToolSetStore
 	GetAgent(ctx context.Context, id string) (*domain.Agent, error)
+	ListAgents(ctx context.Context, teamID string) ([]*domain.Agent, error)
 }
 
 // ResolveFunc returns the agent's effective profile, or nil without one.
@@ -154,11 +157,16 @@ func (s *Service) Request(ctx context.Context, agent *domain.Agent, actor, sourc
 	if err != nil {
 		return nil, err
 	}
-	r := &domain.AgentReplacement{
+	return s.queue(ctx, agent, prof, actor, source, "")
+}
+
+// queue stores a replacement. image is set for the source tool_set only.
+func (s *Service) queue(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile, actor, source, image string) (*domain.AgentReplacement, error) {
+	r, err := s.Store.CreateAgentReplacement(ctx, &domain.AgentReplacement{
 		ID: s.NewID(), AgentID: agent.ID, NexusVMID: agent.NexusVMID,
-		TargetRevision: targetRevision(prof), Actor: actor, Source: source,
-	}
-	if r, err = s.Store.CreateAgentReplacement(ctx, r); err != nil {
+		TargetRevision: targetRevision(prof), TargetImage: image, Actor: actor, Source: source,
+	})
+	if err != nil {
 		return nil, err
 	}
 	audit("agent.replacement.request", r, "requested_by", actor)
@@ -204,14 +212,23 @@ func (s *Service) Run(ctx context.Context) {
 
 // RunPending processes the open replacements once, one after the other.
 func (s *Service) RunPending(ctx context.Context) {
-	open, err := s.Store.ListOpenReplacements(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			log.Error("replacement: list open replacements", "err", err)
+	done := map[string]bool{}
+	for {
+		// Read again every time: an image that failed one agent also ends the
+		// replacements that wait for it.
+		open, err := s.Store.ListOpenReplacements(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Error("replacement: list open replacements", "err", err)
+			}
+			return
 		}
-		return
-	}
-	for _, r := range open {
+		i := slices.IndexFunc(open, func(r *domain.AgentReplacement) bool { return !done[r.ID] })
+		if i < 0 {
+			return
+		}
+		r := open[i]
+		done[r.ID] = true
 		if err := s.process(ctx, r); err != nil {
 			if ctx.Err() != nil {
 				return
@@ -286,6 +303,9 @@ func (s *Service) preflight(ctx context.Context, r *domain.AgentReplacement) (bo
 	r.TargetRuntime = s.runtime(agent, prof)
 
 	satisfied, err := s.check(ctx, r, agent)
+	if errors.Is(err, errReports) {
+		return false, err
+	}
 	if err != nil {
 		return true, s.finish(ctx, r, domain.ReplacementFailed, "Not started, the agent was left as it was: "+err.Error())
 	}
@@ -332,8 +352,14 @@ func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *
 	if st.State != stateRunning {
 		return false, fmt.Errorf("the agent is already %s for someone else", st.State)
 	}
-	if r.TargetImage, err = s.Images.target(r.TargetRuntime, vm.Image); err != nil {
+	image, fromSet, err := s.target(ctx, agent, r.TargetRuntime, vm)
+	if err != nil {
 		return false, err
+	}
+	r.TargetImage = image
+	if r.Source == domain.ReplacementSourceToolSet && (image == "" || !fromSet) {
+		r.TargetImage = ""
+		return true, nil
 	}
 	if r.TargetImage != "" {
 		ok, err := s.VMs.HasImage(ctx, vm.NodeID, r.TargetImage)
@@ -467,7 +493,7 @@ func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
 			held = true
 			continue
 		case vm.State != nexus.StateRunning:
-			r.PrevImage = vm.Image
+			r.PrevImage, r.NodeID = vm.Image, vm.NodeID
 			r.PrevEnv = s.changedEnv(r.TargetRuntime, vm.Env)
 			return s.advance(ctx, r, domain.ReplacementUpdating)
 		case vm.Draining: // wait for the stop to finish
@@ -511,9 +537,29 @@ func (s *Service) update(ctx context.Context, r *domain.AgentReplacement) error 
 			set[k] = v
 		}
 	}
+	changed := false // the image, or at least Nexus tried to
 	err := s.attempt(ctx, r, func() error {
 		if r.TargetImage != "" {
-			if err := s.VMs.SetImage(ctx, r.NexusVMID, r.TargetImage); err != nil {
+			if r.NodeID == "" { // Hive was restarted
+				vm, err := s.VMs.GetVM(ctx, r.NexusVMID)
+				if err != nil {
+					return err
+				}
+				r.NodeID = vm.NodeID
+			}
+			// Nexus deletes the old container before it notices that the new
+			// image is missing.
+			ok, err := s.VMs.HasImage(ctx, r.NodeID, r.TargetImage)
+			if err != nil {
+				return fmt.Errorf("check image: %w", err)
+			}
+			if !ok {
+				return fmt.Errorf("%w: %s, node %q", errImageGone, r.TargetImage, r.NodeID)
+			}
+			err = s.VMs.SetImage(ctx, r.NexusVMID, r.TargetImage)
+			var ae *nexus.APIError
+			changed = changed || err == nil || errors.As(err, &ae)
+			if err != nil {
 				return err
 			}
 		}
@@ -522,6 +568,9 @@ func (s *Service) update(ctx context.Context, r *domain.AgentReplacement) error 
 		}
 		return nil
 	})
+	if err != nil && !changed {
+		return s.rollBackFrom(ctx, r, "The VM could not be updated", err)
+	}
 	return s.advanceOrRollBack(ctx, r, domain.ReplacementStarting, "The VM could not be updated", err)
 }
 
@@ -548,7 +597,7 @@ func (s *Service) attempt(ctx context.Context, r *domain.AgentReplacement, chang
 			return err
 		}
 		err := change()
-		if err == nil || n >= maxAttempts {
+		if err == nil || n >= maxAttempts || errors.Is(err, errImageGone) {
 			return err
 		}
 		log.Warn("replacement: retrying", "replacement_id", r.ID, "agent_id", r.AgentID, "state", r.State, "err", s.scrub(r, err.Error()))
@@ -558,12 +607,25 @@ func (s *Service) attempt(ctx context.Context, r *domain.AgentReplacement, chang
 	}
 }
 
+// advanceOrRollBack ends a step after the image was changed.
 func (s *Service) advanceOrRollBack(ctx context.Context, r *domain.AgentReplacement, next domain.ReplacementState, what string, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if err == nil {
 		return s.advance(ctx, r, next)
+	}
+	if r.Source == domain.ReplacementSourceToolSet && r.TargetImage != "" {
+		if err := s.failImage(ctx, r, s.scrub(r, what+": "+err.Error())); err != nil {
+			return err
+		}
+	}
+	return s.rollBackFrom(ctx, r, what, err)
+}
+
+func (s *Service) rollBackFrom(ctx context.Context, r *domain.AgentReplacement, what string, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	r.Error = s.scrub(r, what+": "+err.Error())
 	return s.advance(ctx, r, domain.ReplacementRollingBack)
