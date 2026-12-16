@@ -29,12 +29,13 @@ CREATE UNIQUE INDEX idx_account_rollouts_one_active ON account_rollouts((state I
     WHERE state IN ('running', 'paused', 'cancelling');
 -- +goose StatementEnd
 
+-- agent_id has no foreign key, so a deleted agent stays in the rollout's history.
 -- prev_profile is the agent's own profile before the switch (JSON, NULL when it
 -- had none); prev_saved tells whether it was recorded.
 -- +goose StatementBegin
 CREATE TABLE account_rollout_agents (
     rollout_id     TEXT NOT NULL REFERENCES account_rollouts(id) ON DELETE CASCADE,
-    agent_id       TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    agent_id       TEXT NOT NULL,
     position       INTEGER NOT NULL,
     agent_name     TEXT NOT NULL DEFAULT '',
     team_id        TEXT NOT NULL DEFAULT '',

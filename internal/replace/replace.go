@@ -639,13 +639,7 @@ func (s *Service) rollBackFrom(ctx context.Context, r *domain.AgentReplacement, 
 		return ctx.Err()
 	}
 	r.Error = s.scrub(r, what+": "+err.Error())
-	if err := s.advance(ctx, r, domain.ReplacementRollingBack); err != nil {
-		return err
-	}
-	if s.onRollBack != nil {
-		s.onRollBack(ctx, r)
-	}
-	return nil
+	return s.advance(ctx, r, domain.ReplacementRollingBack)
 }
 
 // verify waits until the agent runs with the wanted profile.
@@ -700,6 +694,11 @@ func (s *Service) wantedRevision(ctx context.Context, r *domain.AgentReplacement
 // rollBack restores the previous image and environment and starts the VM. It
 // keeps trying while Nexus is unreachable.
 func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) error {
+	// Also when Hive resumes a rollback after a restart, so the hook must be
+	// idempotent.
+	if s.onRollBack != nil {
+		s.onRollBack(ctx, r)
+	}
 	held := false
 	stops := 0 // accepted stops of the running VM
 	for failures := 0; ; {

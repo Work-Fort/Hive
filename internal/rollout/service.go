@@ -419,7 +419,18 @@ func (s *Service) track(ctx context.Context, r *domain.AccountRollout, a *domain
 		if s.Replace == nil {
 			return true, s.fail(ctx, r, a, agent, "Hive can no longer restart agents (no Nexus).")
 		}
+		// The replacement may have been queued already.
+		if rp, err := s.queuedReplacement(ctx, r, a); err != nil || rp != nil {
+			if err == nil {
+				a.ReplacementID = rp.ID
+				err = s.Store.UpdateRolloutAgent(ctx, a)
+			}
+			return true, err
+		}
 		acct, err := s.Store.GetProviderAccount(ctx, r.Account)
+		if errors.Is(err, domain.ErrNotFound) {
+			return true, s.fail(ctx, r, a, agent, fmt.Sprintf("Account %s was deleted.", r.Account))
+		}
 		if err != nil {
 			return false, err
 		}
@@ -458,11 +469,34 @@ func (s *Service) track(ctx context.Context, r *domain.AccountRollout, a *domain
 	return false, nil
 }
 
+// queuedReplacement finds the replacement that the rollout queued for a before
+// Hive stopped without recording it: a profile replacement requested by the
+// rollout's actor since a began switching (a.UpdatedAt). One queued earlier
+// would check an older profile revision, so it does not count.
+func (s *Service) queuedReplacement(ctx context.Context, r *domain.AccountRollout, a *domain.RolloutAgent) (*domain.AgentReplacement, error) {
+	list, err := s.Store.ListAgentReplacements(ctx, a.AgentID, 50)
+	if err != nil {
+		return nil, err
+	}
+	for _, rp := range list { // newest first
+		if rp.CreatedAt.Before(a.UpdatedAt) {
+			break
+		}
+		if rp.Source == domain.ReplacementSourceProfile && rp.Actor == r.Actor {
+			return rp, nil
+		}
+	}
+	return nil, nil
+}
+
 // fail returns the agent to its previous profile and pauses the rollout.
 func (s *Service) fail(ctx context.Context, r *domain.AccountRollout, a *domain.RolloutAgent, agent *domain.Agent, reason string) error {
+	// A failed restore still ends the agent's step, so the rollout can pause
+	// or be cancelled; the reason tells to fix the profile by hand.
 	if a.PrevSaved {
 		if err := s.Profiles.RestoreAgentProfile(ctx, agent, a.PrevProfile); err != nil {
-			return err
+			log.Error("account rollout: restore the previous profile", "rollout_id", r.ID, "agent_id", a.AgentID, "err", err)
+			reason = fmt.Sprintf("Switch failed: %s Restoring the old profile also failed: %s; fix the agent's profile by hand.", reason, err)
 		}
 	}
 	a.Status, a.Reason = domain.RolloutAgentFailed, reason

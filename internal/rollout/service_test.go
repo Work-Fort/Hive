@@ -373,3 +373,118 @@ func TestRolloutWithoutNexus(t *testing.T) {
 		t.Errorf("done = %+v", got)
 	}
 }
+
+// brokenRestore cannot restore profiles, e.g. because the old account was
+// deleted during the rollout.
+type brokenRestore struct{ *daemon.ProfileService }
+
+func (brokenRestore) RestoreAgentProfile(context.Context, *domain.Agent, *domain.ProfileSpec) error {
+	return errors.New("account claude-work not found")
+}
+
+// A failed restore still fails the agent, so the rollout pauses and can be
+// cancelled.
+func TestRolloutRestoreFails(t *testing.T) {
+	for _, cancelFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cancelling=%t", cancelFirst), func(t *testing.T) {
+			e := newEnv(t)
+			e.svc = rollout.New(rollout.Config{Store: e.store, Profiles: brokenRestore{e.profiles}, Replace: e.repl, NewID: func() string { return "ro_x" }})
+			_, r, err := e.svc.Create(e.ctx, rollout.Request{AgentIDs: []string{"a1", "a2"}, Account: "agy"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.step()
+			if cancelFirst {
+				if _, err := e.svc.Cancel(e.ctx, r.ID, "kaz"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.finish("a1", domain.ReplacementFailed, "The agent was not ready.")
+			for e.step() {
+			}
+			e.step()
+			got := e.get(r.ID)
+			a := got.Agents[0]
+			if !strings.Contains(a.Reason, "The agent was not ready.") || !strings.Contains(a.Reason, "account claude-work not found") ||
+				!strings.Contains(a.Reason, "by hand") {
+				t.Errorf("reason = %q", a.Reason)
+			}
+			if cancelFirst {
+				if got.State != domain.RolloutCancelled || e.status(r) != "a1=cancelled a2=cancelled" {
+					t.Errorf("cancel: %s %s", got.State, e.status(r))
+				}
+				return
+			}
+			if got.State != domain.RolloutPaused || e.status(r) != "a1=failed a2=waiting" {
+				t.Fatalf("paused: %s %s", got.State, e.status(r))
+			}
+			if got, err := e.svc.Cancel(e.ctx, r.ID, "kaz"); err != nil || got.State != domain.RolloutCancelled {
+				t.Errorf("cancel: %v %v", err, got)
+			}
+		})
+	}
+}
+
+// lossyStore loses the next stored replacement ID, as if Hive stopped right
+// after queuing the replacement.
+type lossyStore struct {
+	rollout.Store
+	lose bool
+}
+
+func (s *lossyStore) UpdateRolloutAgent(ctx context.Context, a *domain.RolloutAgent) error {
+	if s.lose && a.ReplacementID != "" {
+		s.lose = false
+		return errors.New("hive stopped")
+	}
+	return s.Store.UpdateRolloutAgent(ctx, a)
+}
+
+func TestRolloutAdoptsQueuedReplacement(t *testing.T) {
+	e := newEnv(t)
+	store := &lossyStore{Store: e.store, lose: true}
+	e.svc = rollout.New(rollout.Config{Store: store, Profiles: e.profiles, Replace: e.repl, NewID: func() string { return "ro_x" }})
+	_, r, err := e.svc.Create(e.ctx, rollout.Request{AgentIDs: []string{"a1"}, Account: "agy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Step(e.ctx); err == nil {
+		t.Fatal("the lost update did not fail the step")
+	}
+	if a := e.get(r.ID).Agents[0]; a.Status != domain.RolloutAgentDraining || a.ReplacementID != "" {
+		t.Fatalf("after the stop: %+v", a)
+	}
+	e.step()
+	if a := e.get(r.ID).Agents[0]; a.ReplacementID != "rp_1" || e.repl.n != 1 {
+		t.Fatalf("replacement = %q, requested %d times", a.ReplacementID, e.repl.n)
+	}
+	e.finish("a1", domain.ReplacementApplied, "")
+	for e.step() {
+	}
+	if got := e.get(r.ID); got.State != domain.RolloutDone || e.status(r) != "a1=switched" {
+		t.Errorf("done: %s %s", got.State, e.status(r))
+	}
+}
+
+// A deleted agent stays in the rollout's history.
+func TestRolloutKeepsDeletedAgents(t *testing.T) {
+	e := newEnv(t)
+	_, r, err := e.svc.Create(e.ctx, rollout.Request{AgentIDs: []string{"a1", "a3"}, Account: "agy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.DeleteAgent(e.ctx, "a3"); err != nil {
+		t.Fatal(err)
+	}
+	if _, total := e.get(r.ID).Counts(); total != 2 {
+		t.Errorf("total = %d after the delete", total)
+	}
+	e.step()
+	e.finish("a1", domain.ReplacementApplied, "")
+	for e.step() {
+	}
+	got := e.get(r.ID)
+	if got.State != domain.RolloutDone || e.status(r) != "a1=switched a3=skipped" || !strings.Contains(got.Agents[1].Reason, "deleted") {
+		t.Errorf("done: %s %s %q", got.State, e.status(r), got.Agents[1].Reason)
+	}
+}

@@ -203,12 +203,27 @@ describe('account rollout', () => {
     // The profiles changed, so the agents are read again.
     await vi.waitFor(() => expect(server.agentReads).toBe(loads + 1));
 
-    // A finished rollout is not read again, and stays until dismissed.
+    // A finished rollout stays until dismissed; polling only looks for a new one.
+    server.active = undefined;
     const reads = server.rolloutReads;
     vi.advanceTimersByTime(20_000);
-    expect(server.rolloutReads).toBe(reads);
-    click('Dismiss', progress()!);
-    await vi.waitFor(() => expect(progress()).toBeNull());
+    await vi.waitFor(() => expect(server.rolloutReads).toBeGreaterThan(reads));
+    expect(progress()!.textContent).toContain('1 left unchanged');
+    // One started elsewhere (the CLI) replaces it.
+    server.active = rollout('running', ['draining', 'waiting', 'waiting'], 7, { id: 'r2' });
+    vi.advanceTimersByTime(5_000);
+    await vi.waitFor(() => expect(progress()!.textContent).toContain('0 of 3 agents switched'));
+    expect(button('Dismiss', progress()!)).toBeUndefined();
+  });
+
+  it('shows a rollout started elsewhere without a reload', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    await open();
+    await vi.waitFor(() => expect(server.rolloutReads).toBe(1));
+    expect(progress()).toBeNull();
+    server.active = rollout('running', ['switched', 'draining', 'waiting'], 1);
+    vi.advanceTimersByTime(5_000);
+    await vi.waitFor(() => expect(progress()?.textContent).toContain('1 of 3 agents switched'));
   });
 
   it('hides the progress when rollouts may not be read', async () => {

@@ -93,17 +93,12 @@ func TestAccountRolloutStore(t *testing.T) {
 	if err != nil || len(list) != 2 || list[0].ID != "ro_2" || list[1].FinishedAt.IsZero() || list[1].Message != "Paused by kaz." || list[0].Agents != nil {
 		t.Errorf("list = %+v, %v", list, err)
 	}
-	if err := s.CreateAccountRollout(ctx, &domain.AccountRollout{ID: "ro_3", State: domain.RolloutDone, Account: "agy", Scope: domain.RolloutScopeAll,
-		Agents: []*domain.RolloutAgent{{AgentID: "nope", Action: domain.RolloutActionSkip, Status: domain.RolloutAgentSkipped}}}); !errors.Is(err, domain.ErrNotFound) {
-		t.Errorf("unknown agent err = %v", err)
-	}
-
-	// Deleting an agent removes it from rollouts.
+	// A deleted agent stays in the rollout's history.
 	if err := s.DeleteAgent(ctx, "a1"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.GetAccountRollout(ctx, "ro_1"); len(got.Agents) != 1 {
-		t.Errorf("agents after delete = %d", len(got.Agents))
+	if got, _ := s.GetAccountRollout(ctx, "ro_1"); len(got.Agents) != 2 || got.Agents[0].AgentName == "" {
+		t.Errorf("agents after delete = %+v", got.Agents)
 	}
 }
 

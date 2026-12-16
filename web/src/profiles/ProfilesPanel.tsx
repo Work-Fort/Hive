@@ -38,7 +38,7 @@ export function ProfilesPanel(props: {
     }),
   );
   const poll = setInterval(() => void store.refreshReplacements(), REPLACEMENT_POLL_MS);
-  // Only reads while a rollout is active.
+  // Follows the shown rollout, or looks for one started elsewhere.
   const rolloutPoll = setInterval(() => void store.refreshRollout(), ROLLOUT_POLL_MS);
   onCleanup(() => {
     clearInterval(poll);

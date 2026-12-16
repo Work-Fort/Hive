@@ -543,10 +543,12 @@ commands. At most 200 entries of each kind and 256 KiB in total.
 ```sql
 account_rollouts (id, state, account, model, preset, scope, team_id, actor, message, confirmed, version,
                   created_at, updated_at, finished_at)
-account_rollout_agents (rollout_id REFERENCES account_rollouts ON DELETE CASCADE, agent_id REFERENCES agents
-                        ON DELETE CASCADE, position, agent_name, team_id, action, status, reason, from_account,
-                        from_model, to_model, prev_profile JSON, prev_saved, replacement_id, updated_at)
+account_rollout_agents (rollout_id REFERENCES account_rollouts ON DELETE CASCADE, agent_id, position, agent_name,
+                        team_id, action, status, reason, from_account, from_model, to_model, prev_profile JSON,
+                        prev_saved, replacement_id, updated_at)
 ```
+
+`agent_id` has no foreign key: a deleted agent stays in the rollout's history (a waiting one is `skipped`).
 
 A rollout switches many agents to another provider account, **one at a time**, for example from a Claude account
 to Antigravity when the tokens run out. Hive runs it with its own identity through the existing replacements
@@ -572,10 +574,15 @@ to Antigravity when the tokens run out. Hive runs it with its own identity throu
 - **Run**: a worker records the agent's own profile (`prev_profile`), saves the new one, queues the replacement and
   follows it. Agent status: `waiting`, `draining` (finishing its turn), `restarting`, `switched`, `updated`, `failed`,
   `skipped`, `cancelled`. When a replacement starts rolling back, the agent gets its previous profile back before its
-  VM starts again (`replace.Service.OnRollBack`); the rollout marks it `failed` and pauses. **Resume** tries failed
+  VM starts again (`replace.Service.OnRollBack`, run again when a restarted Hive resumes the rollback); the rollout marks it `failed` and pauses. **Resume** tries failed
   agents again, **skip** leaves a waiting or failed agent unchanged, **cancel** stops after the agent that is switching
   (state `cancelling`): switched agents stay switched, the rest are marked `cancelled` and left unchanged. A rollout
-  whose account is deleted ends `failed`. Every step is persisted, so a restarted Hive continues.
+  whose account is deleted ends `failed`. If restoring the previous profile fails, the agent is still marked `failed`
+  with both errors and a request to fix its profile by hand, so the rollout can pause or be cancelled. Every step is
+  persisted, so a restarted Hive continues; a replacement queued just before a restart is picked up, not queued again.
+- **CLI**: `hive rollout create` follows the rollout until it ends or pauses (exit 0 only when done; `--async` returns
+  at once); `hive rollout status --follow` does the same. With `--json` the progress is JSON Lines: one rollout object
+  per line at each change, the last line being the final state; hints go to stderr.
 - **Audit**: `account_rollout.create`, `.pause`, `.resume`, `.skip`, `.cancel`, `.cancelled`, `.done`, `.failed`, plus
   the per-replacement `agent.replacement.*` events.
 - **Not in scope**: checking that the login folder exists in each VM (a failed verification pauses the rollout

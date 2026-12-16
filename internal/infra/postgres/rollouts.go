@@ -92,9 +92,6 @@ func (s *Store) CreateAccountRollout(ctx context.Context, r *domain.AccountRollo
 			r.ID, a.AgentID, a.Position, a.AgentName, a.TeamID, string(a.Action), string(a.Status), a.Reason,
 			a.FromAccount, a.FromModel, a.ToModel, prev, a.PrevSaved, a.ReplacementID, profileTS(now))
 		if err != nil {
-			if isForeignKeyViolation(err) {
-				return fmt.Errorf("%w: agent %q", domain.ErrNotFound, a.AgentID)
-			}
 			return fmt.Errorf("create account rollout agent: %w", err)
 		}
 		a.RolloutID, a.UpdatedAt = r.ID, now

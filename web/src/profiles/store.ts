@@ -182,22 +182,30 @@ export function createProfilesStore(client: () => HiveClient) {
     if (ended) void load();
   }
 
+  /** Set when the caller may not read rollouts; only an initial read tries again. */
+  let rolloutDenied = false;
+
   /**
-   * Reads the active rollout, or the shown one while it is active. Without
-   * permission to read rollouts there is nothing to show; other failures keep
-   * the last state.
+   * Reads the shown rollout while it is active; otherwise looks for an active
+   * one, which may have been started elsewhere (the CLI or another browser).
+   * An ended rollout stays shown until another one starts or it is dismissed.
+   * Without permission to read rollouts there is nothing to show; other
+   * failures keep the last state.
    */
   async function refreshRollout(initial = false): Promise<void> {
+    if (initial) rolloutDenied = false;
+    if (rolloutDenied) return;
     const c = client();
     const current = state.rollout;
-    if (current ? !isActive(current.state) : !initial) return;
+    const following = !!current && isActive(current.state);
     try {
-      const next = await c.getRollout(current?.id ?? 'active');
+      const next = await c.getRollout(following ? current.id : 'active');
       if (c !== client() || state.rollout?.id !== current?.id) return;
       if (isRollout(next)) setRollout(next);
       else if (!current) setState('rollout', undefined);
     } catch (err) {
       if (c === client() && err instanceof APIError && (err.status === 401 || err.status === 403)) {
+        rolloutDenied = true;
         setState('rollout', undefined);
       }
     }

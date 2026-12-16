@@ -3,6 +3,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -61,7 +62,8 @@ func newRolloutCmd() *cobra.Command {
 		Use:   "create --account <account> (--all | --team <team> | --agent <agent>...)",
 		Short: "Preview or start a rollout",
 		Long: "Without --dry-run the rollout starts and its progress is shown until it is done, paused, failed or cancelled; the exit " +
-			"status is 0 only when it is done. Ctrl-C stops watching, not the rollout. With --async the rollout ID is printed at once.",
+			"status is 0 only when it is done. Ctrl-C stops watching, not the rollout. With --async the rollout ID is printed at once. " +
+			"With --json the progress is JSON Lines: one rollout object per line, at each change; the last line is the final state.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := newClient(cmd, &opts)
@@ -91,7 +93,9 @@ func newRolloutCmd() *cobra.Command {
 				fmt.Fprintf(out, "Watch it with: hive rollout status %s --follow\n", r.ID)
 				return nil
 			}
-			fmt.Fprintf(out, "Started rollout %s: %d agents to %s.\n", r.ID, r.Total, r.Account)
+			if !jsonOut {
+				fmt.Fprintf(out, "Started rollout %s: %d agents to %s.\n", r.ID, r.Total, r.Account)
+			}
 			return followRollout(cmd, c, r.ID, jsonOut)
 		},
 	}
@@ -237,7 +241,7 @@ func rolloutStatus(a client.RolloutAgent) string {
 	if label == "" {
 		label = a.Status
 	}
-	if a.Reason != "" && (a.Status == "failed" || a.Status == "skipped" || a.Status == "updated") {
+	if a.Reason != "" && (a.Status == "failed" || a.Status == "skipped" || a.Status == "updated" || a.Status == "cancelled") {
 		label += ": " + a.Reason
 	}
 	return label
@@ -295,49 +299,66 @@ func printRollout(w io.Writer, r *client.AccountRollout) {
 }
 
 // followRollout prints each change of an agent's status until the rollout
-// stops moving. Ctrl-C only stops watching.
+// stops moving. Ctrl-C only stops watching. With jsonOut it writes JSON Lines
+// instead: the whole rollout, one compact object per line, at each change; the
+// hints that are not data go to stderr.
 func followRollout(cmd *cobra.Command, c *client.Client, id string, jsonOut bool) error {
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	out := cmd.OutOrStdout()
+	out, hints := cmd.OutOrStdout(), cmd.OutOrStdout()
+	if jsonOut {
+		hints = cmd.ErrOrStderr()
+	}
+	enc := json.NewEncoder(out)
 	seen := map[string]string{}
+	last := ""
 	for {
 		r, err := c.GetAccountRollout(ctx, id)
 		if ctx.Err() != nil {
-			return detached(out, id)
+			return detached(hints, id)
 		}
 		if err != nil {
 			return err
 		}
-		for _, a := range r.Agents {
-			if a.Status == "waiting" || seen[a.AgentID] == a.Status+a.Reason {
-				continue
+		final := r.Final() || r.State == "paused"
+		if jsonOut {
+			key := r.State + "|" + r.Message
+			for _, a := range r.Agents {
+				key += "|" + a.AgentID + "=" + a.Status + ":" + a.Reason
 			}
-			seen[a.AgentID] = a.Status + a.Reason
-			fmt.Fprintf(out, "%d/%d %s: %s\n", r.Switched, r.Total, a.AgentName, rolloutStatus(a))
-		}
-		if r.Final() || r.State == "paused" {
-			if jsonOut {
-				if err := writeJSON(out, r); err != nil {
+			if key != last {
+				last = key
+				if err := enc.Encode(r); err != nil {
 					return err
 				}
-			} else {
+			}
+		} else {
+			for _, a := range r.Agents {
+				if a.Status == "waiting" || seen[a.AgentID] == a.Status+a.Reason {
+					continue
+				}
+				seen[a.AgentID] = a.Status + a.Reason
+				fmt.Fprintf(out, "%d/%d %s: %s\n", r.Switched, r.Total, a.AgentName, rolloutStatus(a))
+			}
+			if final {
 				fmt.Fprintf(out, "Rollout %s %s: %d of %d agents switched.\n", r.ID, r.State, r.Switched, r.Total)
 				if r.Message != "" {
 					fmt.Fprintln(out, r.Message)
 				}
 			}
+		}
+		if final {
 			if r.State == "done" {
 				return nil
 			}
 			if r.State == "paused" {
-				fmt.Fprintf(out, "Go on with: hive rollout resume %s | hive rollout skip <agent> %s | hive rollout cancel %s\n", r.ID, r.ID, r.ID)
+				fmt.Fprintf(hints, "Go on with: hive rollout resume %s | hive rollout skip <agent> %s | hive rollout cancel %s\n", r.ID, r.ID, r.ID)
 			}
 			return fmt.Errorf("rollout %s is %s", r.ID, r.State)
 		}
 		select {
 		case <-ctx.Done():
-			return detached(out, id)
+			return detached(hints, id)
 		case <-time.After(rolloutPoll):
 		}
 	}
