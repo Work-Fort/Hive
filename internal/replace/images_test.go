@@ -4,6 +4,8 @@ package replace
 import (
 	"strings"
 	"testing"
+
+	"github.com/Work-Fort/Hive/internal/domain"
 )
 
 func TestImagesTarget(t *testing.T) {
@@ -68,6 +70,33 @@ func TestNewImages_Rejects(t *testing.T) {
 	} {
 		if _, err := NewImages(m); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestServiceRuntime(t *testing.T) {
+	images := Images{"adjutant-acp": {"base": "acp:v1"}, "agy": {"base": "agy:v1"}}
+	env := map[string]map[string]string{"openai": {"K": "v"}, "Claude": {"K": "v"}}
+	for _, tc := range []struct{ record, profile, want string }{
+		{"acp", "", "adjutant-acp"},
+		{"Claude-Agent-ACP", "", "adjutant-acp"},
+		{"antigravity", "", "adjutant-acp"},
+		{"claude", "", "adjutant-acp"},
+		{"Claude", "", "Claude"}, // its own name is configured
+		{"AGY", "", "agy"},
+		{"OpenAI", "", "openai"},
+		{"adjutant-acp", "", "adjutant-acp"},
+		{"Custom", "", "Custom"},
+		{"", "", ""},
+		{"openai", "acp", "acp"}, // never mapped
+	} {
+		var prof *domain.ResolvedProfile
+		if tc.profile != "" {
+			prof = &domain.ResolvedProfile{Runtime: tc.profile}
+		}
+		s := New(Config{Images: images, Env: env})
+		if got := s.runtime(&domain.Agent{Runtime: tc.record}, prof); got != tc.want {
+			t.Errorf("record %q, profile %q: %q, want %q", tc.record, tc.profile, got, tc.want)
 		}
 	}
 }

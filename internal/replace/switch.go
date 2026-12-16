@@ -90,8 +90,8 @@ func nextSwitch(sw domain.AgentSwitch, enabled, now bool) (domain.AgentSwitch, b
 	return sw, true
 }
 
-// checkSwitchOff refuses early what the worker would refuse later. When Nexus
-// cannot tell, the worker waits for it.
+// checkSwitchOff refuses early when the worker would refuse the VM later. When
+// Nexus cannot tell, the worker waits for it. Only the worker checks the image.
 func (s *Service) checkSwitchOff(ctx context.Context, agent *domain.Agent) error {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
@@ -259,7 +259,7 @@ func (s *Service) stepSwitch(ctx context.Context, w *switchWork) (time.Duration,
 
 	switch w.step {
 	case domain.SwitchQueued:
-		return 0, s.advanceSwitch(ctx, w, domain.SwitchDraining)
+		return s.switchCheck(ctx, w)
 	case domain.SwitchDraining:
 		return s.switchDrain(ctx, w)
 	case domain.SwitchStopping:
@@ -282,6 +282,27 @@ func (w *switchWork) running() bool { return w.vm.State == nexus.StateRunning &&
 // not ready has no turn to lose.
 func idle(st *nexus.DrainStatus) bool {
 	return st.State == stateDrained || (st.Ready != nil && !*st.Ready)
+}
+
+// switchCheck refuses to switch off an agent that could not be started again,
+// because switchUpdate would not find its image.
+func (s *Service) switchCheck(ctx context.Context, w *switchWork) (time.Duration, error) {
+	prof, err := s.Resolve(ctx, w.Agent)
+	if err != nil {
+		return s.unresolved(ctx, w, err)
+	}
+	if _, err := s.Images.target(s.runtime(w.Agent, prof), w.vm.Image); err != nil {
+		return 0, s.giveUp(ctx, w, err.Error())
+	}
+	return 0, s.advanceSwitch(ctx, w, domain.SwitchDraining)
+}
+
+// unresolved handles a profile that does not resolve.
+func (s *Service) unresolved(ctx context.Context, w *switchWork, err error) (time.Duration, error) {
+	if w.failures++; w.failures < maxAttempts {
+		return s.Timing.Retry, nil
+	}
+	return 0, s.giveUp(ctx, w, "its profile does not resolve: "+err.Error())
 }
 
 // switchDrain waits until the agent is idle, however long its turn takes.
@@ -397,16 +418,10 @@ func (s *Service) switchResume(ctx context.Context, w *switchWork) (time.Duratio
 func (s *Service) switchUpdate(ctx context.Context, w *switchWork) (time.Duration, error) {
 	prof, err := s.Resolve(ctx, w.Agent)
 	if err != nil {
-		if w.failures++; w.failures < maxAttempts {
-			return s.Timing.Retry, nil
-		}
-		return 0, s.giveUp(ctx, w, "its profile does not resolve: "+err.Error())
+		return s.unresolved(ctx, w, err)
 	}
 	w.Switch.TargetRevision = targetRevision(prof)
-	runtime := w.Runtime
-	if prof != nil {
-		runtime = prof.Runtime
-	}
+	runtime := s.runtime(w.Agent, prof)
 	switch {
 	case w.running(): // someone else started it
 		return 0, s.advanceSwitch(ctx, w, domain.SwitchVerifying)

@@ -425,6 +425,11 @@ stopped. A failure before the stop leaves the agent running as it was.
   An exact match counts first, then the repository alone, so Hive keeps a newer tag that a rollout installed.
   Without `--runtime-images`, or when neither the profile nor the agent names a runtime, Hive never changes the
   image. An image may be listed only once. Runtime and variant names are case-insensitive.
+- **Runtime names**: a profile's runtime is used as it is. Without a profile Hive uses the agent record's `Runtime`,
+  which has Adjutant's own names, and looks up images and environment under `adjutant-acp` for `acp`, `claude`,
+  `claude-agent-acp`, `agy` and `antigravity`, and under `adjutant-openai` for `openai`. If `--runtime-images` or
+  `--runtime-env` lists the record's own name, that one is used for both. Any other name is used as it is. The record
+  never changes, because Adjutant refuses to start on a name it does not know.
 - **Lock**: whoever drains, stops or updates an agent's VM, Hive or a rollout tool, holds its expiring lock in
   `agent_replacement_locks`. Hive waits while someone else holds it.
 - **Audit**: requests, final outcomes, lock changes and mapping changes are written to the log as `audit` entries.
@@ -454,7 +459,7 @@ back on.
 | Step | What Hive does |
 |---|---|
 | `on` | Final. With `error`: why it could not be switched off |
-| `queued` | Waits for the agent's lock, then checks the VM |
+| `queued` | Waits for the agent's lock, then checks the VM and that the image for the next start can be determined |
 | `draining` | `adjutant drain`, then reads the status once a minute, without a time limit. Drains again when the drain ends by itself. Skipped with `now` |
 | `stopping` | Checks again that the agent is idle, then sends an async stop with 10 s grace (1 s with `now`) and waits for `stopped`. Sends it also to a VM that is down already, so that Nexus does not restart it |
 | `off` | Final |
@@ -467,7 +472,9 @@ back on.
   finished first, and a queued one ends as `failed`. `apply_immediately` queues nothing for an agent that is off, and
   Replace answers 409: the change is applied when it is switched on.
 - **Refusals**: besides the VM identity check, Hive refuses to stop a VM that Nexus would delete afterwards
-  (`stopped_ttl_sec` above 0 without the tag `do-not-reap`). The agent then stays on.
+  (`stopped_ttl_sec` above 0 without the tag `do-not-reap`), and an agent whose image for the next start cannot be
+  determined: its profile does not resolve, or `--runtime-images` lacks the runtime, the variant or the current image.
+  The agent then stays on.
 - **Restarts and outages**: each step is saved before it acts, can be repeated and starts from the real VM state.
   While Nexus cannot be reached, Hive waits.
 - **Pool**: `POST /v1/agents/claim` only returns agents in step `on`.

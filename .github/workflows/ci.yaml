@@ -35,7 +35,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: jdx/mise-action@v3
-      - run: mise run ci
+      - name: Run mise run ci
+        shell: bash # fails when mise does, not only when tee does
+        run: mise run ci 2>&1 | tee "$RUNNER_TEMP/ci.log"
+      # The log needs a sign-in with admin rights, annotations do not.
+      - name: Show the failure as an annotation
+        if: failure()
+        run: bash .github/annotate-failure.sh "$RUNNER_TEMP/ci.log"
 
   ui:
     runs-on: ubuntu-latest
