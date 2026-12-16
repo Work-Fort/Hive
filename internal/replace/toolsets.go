@@ -38,8 +38,9 @@ type SkippedAgent struct {
 }
 
 // ReportImage stores that image i was built and is on its node, and queues the
-// replacement of the agents that should run it.
-func (s *Service) ReportImage(ctx context.Context, i *domain.ToolSetImage) (queued []QueuedAgent, skipped []SkippedAgent, err error) {
+// replacement of the agents that should run it, except the agent reporter (the
+// caller, when it is an agent): an agent does not replace itself.
+func (s *Service) ReportImage(ctx context.Context, i *domain.ToolSetImage, reporter string) (queued []QueuedAgent, skipped []SkippedAgent, err error) {
 	if s == nil {
 		return nil, nil, ErrDisabled
 	}
@@ -79,6 +80,10 @@ func (s *Service) ReportImage(ctx context.Context, i *domain.ToolSetImage) (queu
 	}
 	for _, a := range agents {
 		if a.ToolSet != i.ToolSet {
+			continue
+		}
+		if reporter != "" && a.ID == reporter {
+			skipped = append(skipped, SkippedAgent{a.ID, "it reported the image; another agent or a person has to replace it"})
 			continue
 		}
 		r, err := s.queueImage(ctx, a, i, replacing[a.ID])

@@ -216,6 +216,13 @@ agent_permissions (
 - `scope_team_id` set means permission applies only to that team
 - All permission checks are per-agent, per-scope — no blanket team-level grants
 
+**No self-change.** An agent cannot change or restart its own container, whatever its permissions: Hive answers 403
+when the caller's agent ID is the target's for replace, switch, the replacement lock (also with `force`), setting or
+clearing its profile, deleting it, and an update that changes its `nexus_vm_id`, `tool_set`, `runtime`, `model`,
+`team_id` or `lead_id`. Another agent or a person has to do it. An image report for a tool set skips the reporting
+agent. Shared settings (team default profile, provider accounts, tool set contents) are not restricted, and callers
+that are not agents are not affected. This is a safety net in Hive's API only; direct access to Nexus is not covered.
+
 ## Provisioning Resolution
 
 The core operation: when an agent calls `get_provisioning`, Hive composes all
@@ -634,7 +641,8 @@ change that team's prompts; moving a prompt needs access to both its old and new
 
 ### Agent Replacement and Switch
 
-Changes need the same rights as the agent's profile: `agent:manage`, or `agent:configure` for the agent's lead.
+Changes need the same rights as the agent's profile: `agent:manage`, or `agent:configure` for the agent's lead. An
+agent can never do them to itself (see **No self-change**).
 
 - `PUT /v1/agents/:id/switch` — `{"enabled": false, "now"?: true}` or `{"enabled": true}`; returns the agent (202) at
   once. `now` stops it without waiting for its turn, also when it is already waiting. 503 when Nexus is not

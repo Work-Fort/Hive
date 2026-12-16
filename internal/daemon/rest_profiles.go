@@ -399,9 +399,23 @@ func isProfileAdmin(ctx context.Context, authz *AuthzService, teamID string) boo
 	return authz.AuthorizeREST(ctx, "agent:manage", teamID) == nil
 }
 
+// refuseSelf refuses when the caller is the target agent, whatever its
+// permissions: an agent must not change or restart its own container. It
+// compares resolved agent IDs; callers that are not agents are not affected.
+func refuseSelf(ctx context.Context, store domain.Store, target *domain.Agent, what string) error {
+	if caller := callerAgent(ctx, store); caller != nil && caller.ID == target.ID {
+		return fmt.Errorf("%w: an agent cannot %s itself; another agent or a person has to do it", domain.ErrPermissionDenied, what)
+	}
+	return nil
+}
+
 // authorizeConfigureAgent allows agent:manage on the target's team, or
 // agent:configure on the target's team when target.lead_id is the caller.
+// Nobody may configure, replace or switch itself.
 func authorizeConfigureAgent(ctx context.Context, store domain.Store, authz *AuthzService, target *domain.Agent) error {
+	if err := refuseSelf(ctx, store, target, "change or restart"); err != nil {
+		return err
+	}
 	if isProfileAdmin(ctx, authz, target.TeamID) {
 		return nil
 	}
