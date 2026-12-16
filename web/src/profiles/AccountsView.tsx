@@ -2,7 +2,7 @@ import { For, Show, createResource, createSignal } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { toast } from '@voidable/ui';
 import type { Credential, ProviderAccount, ProviderAccountInput } from '../api';
-import { ACCOUNT_KINDS, Errors, credentialChoices, isACP, isEmpty, knownKind, validateAccount, validateModelID } from './model';
+import { ACCOUNT_KINDS, Errors, credentialChoices, isACP, isEmpty, knownKind, usesSharedLogin, validateAccount, validateModelID } from './model';
 import { Choice, ConfirmDialog, ErrorAlert, FormDrawer, Text } from './shared';
 import { ProfilesStore, errorText } from './store';
 
@@ -148,10 +148,12 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
   const [failure, setFailure] = createSignal('');
 
   const known = () => knownKind(form.kind);
-  const acp = () => isACP(form);
+  const fixed = () => !!known()?.fixed;
+  const hidesBaseURL = () => isACP(form) || fixed();
   const input = (): ProviderAccountInput => ({
     ...form,
-    base_url: acp() ? '' : form.base_url.trim(),
+    ...(fixed() ? { runtime: '', harness: '', provider: '' } : {}),
+    base_url: hidesBaseURL() ? '' : form.base_url.trim(),
     credential_ref: form.credential_ref.trim(),
   });
   const errors = (): Errors => (submitted() ? validateAccount(name(), input()) : {});
@@ -203,7 +205,7 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
         label="Kind"
         required
         value={customKind() ? CUSTOM_KIND : form.kind}
-        helper={known() ? `Runs on ${form.runtime || known()!.runtime} with ${form.harness || known()!.harness}.` : undefined}
+        helper={known() ? `Runs on ${input().runtime || known()!.runtime} with ${input().harness || known()!.harness}.` : undefined}
         groups={[
           {
             options: [
@@ -220,7 +222,7 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
       <Show when={customKind()}>
         <Text label="Custom kind" required value={form.kind} error={errors().kind} placeholder="github-copilot" onChange={(v) => setForm('kind', v)} />
       </Show>
-      <Show when={!acp()}>
+      <Show when={!hidesBaseURL()}>
         <Text
           label="Base URL"
           required={!!known()?.baseURLRequired}
@@ -233,13 +235,13 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
       </Show>
       <CredentialPicker
         store={store}
-        acp={acp()}
+        sharedLogin={usesSharedLogin(form)}
         required={!!known()?.credentialRequired}
         value={form.credential_ref}
         error={errors().credential_ref}
         onChange={(v) => setForm('credential_ref', v)}
       />
-      <Show when={!known() || form.runtime || form.harness || form.provider}>
+      <Show when={!known() || input().runtime || input().harness || input().provider}>
         <Text label="Runtime" required={!known()} value={form.runtime} error={errors().runtime} placeholder="adjutant-openai" onChange={(v) => setForm('runtime', v)} />
         <Text label="Harness" required={!known()} value={form.harness} error={errors().harness} placeholder="openai-loop" onChange={(v) => setForm('harness', v)} />
         <Text label="Provider" required={!known()} value={form.provider} error={errors().provider} placeholder="openai-compatible" onChange={(v) => setForm('provider', v)} />
@@ -252,7 +254,8 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
 /** Picks a credential name that Hive knows, or takes any other as free text. */
 function CredentialPicker(props: {
   store: ProfilesStore;
-  acp: boolean;
+  /** Lists shared logins before secrets. */
+  sharedLogin: boolean;
   required: boolean;
   value: string;
   error?: string;
@@ -272,11 +275,11 @@ function CredentialPicker(props: {
   const pickable = () => catalog.loading || known().length > 0;
   const custom = () =>
     !pickable() || typing() || (!catalog.loading && props.value !== '' && !known().some((c) => c.ref === props.value));
-  const choices = () => credentialChoices(known(), props.acp);
+  const choices = () => credentialChoices(known(), props.sharedLogin);
   const options = (list: Credential[]) => list.map((c) => ({ value: c.ref, label: c.ref }));
 
-  const shares = () => ({ label: 'Shared logins', options: options(props.acp ? choices().preferred : choices().other) });
-  const secrets = () => ({ label: 'Secrets', options: options(props.acp ? choices().other : choices().preferred) });
+  const shares = () => ({ label: 'Shared logins', options: options(props.sharedLogin ? choices().preferred : choices().other) });
+  const secrets = () => ({ label: 'Secrets', options: options(props.sharedLogin ? choices().other : choices().preferred) });
   const optional = () => (props.required ? '' : ' Optional.');
 
   return (
@@ -296,7 +299,7 @@ function CredentialPicker(props: {
                 ...(catalog.loading && props.value ? [{ value: props.value, label: props.value }] : []),
               ],
             },
-            ...(props.acp ? [shares(), secrets()] : [secrets(), shares()]),
+            ...(props.sharedLogin ? [shares(), secrets()] : [secrets(), shares()]),
             { label: 'Other', options: [{ value: CUSTOM_CREDENTIAL, label: 'Custom...' }] },
           ]}
           onChange={(v) => {

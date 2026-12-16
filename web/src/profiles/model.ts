@@ -27,6 +27,14 @@ export interface AccountKind {
   provider: string;
   credentialRequired: boolean;
   baseURLRequired: boolean;
+  /** The server refuses a base URL and runtime, harness or provider overrides. */
+  fixed?: boolean;
+  /** Signs in with a shared login rather than a secret. */
+  sharedLogin?: boolean;
+  /** Settings the server refuses for this kind. */
+  unsupportedSettings?: string[];
+  /** Offers the reasoning effort settings. */
+  effort?: boolean;
 }
 
 export const ACCOUNT_KINDS: AccountKind[] = [
@@ -35,19 +43,40 @@ export const ACCOUNT_KINDS: AccountKind[] = [
   { kind: 'anthropic-api', label: 'Anthropic API', runtime: 'adjutant-openai', harness: 'anthropic-loop', provider: 'anthropic', credentialRequired: true, baseURLRequired: false },
   { kind: 'google-api', label: 'Google API', runtime: 'adjutant-openai', harness: 'openai-loop', provider: 'google', credentialRequired: true, baseURLRequired: false },
   { kind: 'openai-compatible', label: 'OpenAI-compatible endpoint', runtime: 'adjutant-openai', harness: 'openai-loop', provider: 'openai-compatible', credentialRequired: false, baseURLRequired: true },
+  {
+    kind: 'openai-chatgpt', label: 'ChatGPT (subscription)', runtime: 'adjutant-openai', harness: 'responses-loop', provider: 'openai-chatgpt', credentialRequired: true, baseURLRequired: false,
+    fixed: true, sharedLogin: true, effort: true,
+    unsupportedSettings: ['temperature', 'top_p', 'max_output_tokens', 'echo_reasoning_content', 'extra_body'],
+  },
 ];
 
 export const knownKind = (kind: string): AccountKind | undefined =>
   ACCOUNT_KINDS.find((k) => k.kind === kind);
 
+/** What decides how an account behaves. */
+export type AccountRef = { kind: string; runtime?: string };
+
 /** ACP accounts drive a vendor CLI, which owns sampling and endpoint settings. */
-export function isACP(account: { kind: string; runtime?: string } | undefined): boolean {
+export function isACP(account: AccountRef | undefined): boolean {
   if (!account) return false;
   return account.kind.endsWith('-acp') || account.runtime === 'adjutant-acp';
 }
 
+/** Whether the account signs in with a shared login rather than a secret. */
+export const usesSharedLogin = (account: AccountRef): boolean =>
+  isACP(account) || !!knownKind(account.kind)?.sharedLogin;
+
 /** Settings that only the API runtimes understand. */
 export const API_ONLY_SETTINGS = ['temperature', 'top_p', 'compact_threshold', 'echo_reasoning_content', 'extra_body'];
+
+/** Settings to hide and drop for an account; none without one. */
+export const unsupportedSettings = (account: AccountRef | undefined): string[] =>
+  isACP(account) ? API_ONLY_SETTINGS : ((account && knownKind(account.kind)?.unsupportedSettings) ?? []);
+
+/** Settings for the effort fields, which only some kinds show. The form keeps them in `other`. */
+export const EFFORT_SETTINGS = ['reasoning_effort', 'compact_reasoning_effort'];
+
+export const hasEffort = (account: AccountRef | undefined): boolean => !!account && !!knownKind(account.kind)?.effort;
 
 const KNOWN_SETTINGS = ['context_window', ...API_ONLY_SETTINGS];
 
@@ -401,11 +430,13 @@ export function compactionTrigger(f: SettingsForm, inherited: Settings = {}): st
   return `${formatSetting(threshold)} × ${formatSetting(window)} = ${formatSetting(Math.round(threshold * window))} tokens`;
 }
 
-/** Serializes the form; API-only settings are dropped for ACP accounts. */
-export function formToSettings(f: SettingsForm, acp: boolean): { settings: Settings; errors: Errors } {
-  const settings: Settings = { ...f.other };
+/** Serializes the form without the settings the account does not support. */
+export function formToSettings(f: SettingsForm, account?: AccountRef): { settings: Settings; errors: Errors } {
+  const drop = unsupportedSettings(account);
+  const settings: Settings = Object.fromEntries(Object.entries(f.other).filter(([k]) => !drop.includes(k)));
   const errors: Errors = {};
   const put = (key: string, k: NumberKnob, ok: (n: number) => boolean, message: string) => {
+    if (drop.includes(key)) return;
     if (k.clear) settings[key] = null;
     else if (k.value !== null) {
       settings[key] = k.value;
@@ -413,14 +444,23 @@ export function formToSettings(f: SettingsForm, acp: boolean): { settings: Setti
     }
   };
   put('context_window', f.contextWindow, validWindow, 'Enter a positive whole number.');
-  if (acp) return { settings, errors };
-
   put('temperature', f.temperature, (n) => n >= 0 && n <= 2, 'Enter a number from 0 to 2.');
   put('top_p', f.topP, (n) => n >= 0 && n <= 1, 'Enter a number from 0 to 1.');
   put('compact_threshold', f.compactThreshold, validThreshold, 'Enter a number above 0, up to 1.');
-  if (f.echo === 'clear') settings.echo_reasoning_content = null;
-  else if (f.echo !== 'inherit') settings.echo_reasoning_content = f.echo === 'on';
+  if (hasEffort(account)) {
+    for (const key of EFFORT_SETTINGS) {
+      const v = settings[key];
+      if (v === undefined || v === null) continue;
+      const error = typeof v === 'string' ? validateSlug(v, 32) : 'Enter a word such as high.';
+      if (error) errors[key] = error;
+    }
+  }
 
+  if (!drop.includes('echo_reasoning_content') && f.echo !== 'inherit') {
+    settings.echo_reasoning_content = f.echo === 'clear' ? null : f.echo === 'on';
+  }
+
+  if (drop.includes('extra_body')) return { settings, errors };
   if (f.extraBodyClear) settings.extra_body = null;
   else if (f.extraBody.trim() !== '') {
     const { value, error } = parseExtraBody(f.extraBody);
@@ -552,7 +592,7 @@ export function formToInput(
   form: ProfileForm,
   opts: { team?: ProfileSpec; account?: ProviderAccount; applyImmediately: boolean },
 ): { input: ProfileInput; errors: Errors } {
-  const { settings, errors } = formToSettings(form.settings, isACP(opts.account));
+  const { settings, errors } = formToSettings(form.settings, opts.account);
   if (!form.account && !opts.team?.account) errors.account = 'Choose an account.';
   let model = form.model;
   if (model === NO_MODEL || (model === '' && !opts.team?.model)) {
@@ -583,7 +623,7 @@ export function bulkInput(
   target: { account: ProviderAccount; model: string; preset: string; keepSettings: boolean; applyImmediately: boolean },
 ): ProfileInput {
   const settings: Settings = target.keepSettings ? { ...current?.settings } : {};
-  if (isACP(target.account)) API_ONLY_SETTINGS.forEach((k) => delete settings[k]);
+  unsupportedSettings(target.account).forEach((k) => delete settings[k]);
   return {
     account: target.account.name,
     model: target.model,
@@ -641,9 +681,9 @@ export interface CredentialChoices {
   other: Credential[];
 }
 
-/** ACP accounts sign in with a shared login; API accounts read a secret. */
-export function credentialChoices(credentials: Credential[], acp: boolean): CredentialChoices {
-  const source = acp ? 'auth_share' : 'secret';
+/** Some accounts sign in with a shared login; the others read a secret. */
+export function credentialChoices(credentials: Credential[], sharedLogin: boolean): CredentialChoices {
+  const source = sharedLogin ? 'auth_share' : 'secret';
   const seen = new Set<string>();
   const pick = (match: (c: Credential) => boolean) =>
     credentials

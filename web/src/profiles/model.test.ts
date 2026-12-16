@@ -42,6 +42,7 @@ const preset = (name: string, provider_pattern: string, model_pattern: string, p
 });
 const claude = account('claude-work', 'claude-acp', 'anthropic', 'adjutant-acp');
 const local = account('local', 'openai-compatible', 'openai-compatible');
+const chatgpt = account('chatgpt', 'openai-chatgpt', 'openai-chatgpt');
 const everySetting = {
   context_window: 1000,
   temperature: 0.5,
@@ -203,31 +204,47 @@ describe('presets and models', () => {
 
 describe('settings', () => {
   it('round-trips every setting, unknown keys and nulls', () => {
-    expect(formToSettings(settingsToForm(everySetting), false)).toEqual({ settings: everySetting, errors: {} });
+    expect(formToSettings(settingsToForm(everySetting))).toEqual({ settings: everySetting, errors: {} });
     const cleared = { temperature: null, echo_reasoning_content: null, extra_body: null };
-    expect(formToSettings(settingsToForm(cleared), false).settings).toEqual(cleared);
-    expect(formToSettings(settingsToForm(undefined), false).settings).toEqual({});
+    expect(formToSettings(settingsToForm(cleared)).settings).toEqual(cleared);
+    expect(formToSettings(settingsToForm(undefined)).settings).toEqual({});
   });
 
   it('drops API-only settings for ACP accounts', () => {
     expect(isACP(claude)).toBe(true);
     expect(isACP(local)).toBe(false);
-    expect(formToSettings(settingsToForm(everySetting), true).settings).toEqual({ context_window: 1000, custom: 'kept' });
+    expect(formToSettings(settingsToForm(everySetting), claude).settings).toEqual({ context_window: 1000, custom: 'kept' });
+  });
+
+  it('drops what a ChatGPT account does not support, valid or not', () => {
+    const supported = { context_window: 1000, compact_threshold: 0.6, reasoning_effort: 'high', compact_reasoning_effort: null };
+    const form = settingsToForm({ ...everySetting, ...supported, temperature: 9, max_output_tokens: 5 });
+    form.extraBody = '{';
+    expect(isACP(chatgpt)).toBe(false);
+    expect(formToSettings(form, chatgpt)).toEqual({ settings: { ...supported, custom: 'kept' }, errors: {} });
+  });
+
+  it('checks effort values for ChatGPT accounts and leaves them alone elsewhere', () => {
+    const stored = { reasoning_effort: 'Very High', compact_reasoning_effort: 'a'.repeat(33) };
+    expect(Object.keys(formToSettings(settingsToForm(stored), chatgpt).errors)).toEqual(Object.keys(stored));
+    for (const a of [local, claude, undefined]) {
+      expect(formToSettings(settingsToForm(stored), a)).toEqual({ settings: stored, errors: {} });
+    }
   });
 
   it('rejects what the server rejects', () => {
     const form = settingsToForm({ context_window: 1.5, temperature: 3, top_p: -1 });
     form.extraBody = '{"model":"x"}';
-    expect(Object.keys(formToSettings(form, false).errors).sort()).toEqual([
+    expect(Object.keys(formToSettings(form).errors).sort()).toEqual([
       'context_window', 'extra_body', 'temperature', 'top_p',
     ]);
     for (const bad of ['[1]', 'null', '{']) {
-      expect(formToSettings({ ...settingsToForm({}), extraBody: bad }, false).errors.extra_body).toBeTruthy();
+      expect(formToSettings({ ...settingsToForm({}), extraBody: bad }).errors.extra_body).toBeTruthy();
     }
   });
 
   it('accepts a compact threshold above 0 and up to 1', () => {
-    const save = (compact_threshold: unknown) => formToSettings(settingsToForm({ compact_threshold }), false);
+    const save = (compact_threshold: unknown) => formToSettings(settingsToForm({ compact_threshold }));
     for (const ok of [0.01, 0.75, 1]) expect(save(ok)).toEqual({ settings: { compact_threshold: ok }, errors: {} });
     for (const bad of [0, -0.5, 1.01]) expect(save(bad).errors.compact_threshold).toBeTruthy();
     expect(save(undefined).settings).toEqual({});
@@ -328,6 +345,10 @@ describe('profile form', () => {
     });
     expect(bulkInput(current, { ...target, keepSettings: false }).settings).toEqual({});
     expect(current.settings).toEqual(everySetting);
+    const own = { ...current, settings: { ...everySetting, max_output_tokens: 5, reasoning_effort: 'low' } };
+    expect(bulkInput(own, { ...target, account: chatgpt }).settings).toEqual({
+      context_window: 1000, compact_threshold: 0.6, custom: 'kept', reasoning_effort: 'low',
+    });
   });
 });
 

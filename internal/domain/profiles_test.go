@@ -18,6 +18,7 @@ func TestComputeProfile_KindMapping(t *testing.T) {
 		{AccountKindAnthropicAPI, "adjutant-openai", "anthropic-loop", "anthropic"},
 		{AccountKindGoogleAPI, "adjutant-openai", "openai-loop", "google"},
 		{AccountKindOpenAICompatible, "adjutant-openai", "openai-loop", "openai-compatible"},
+		{AccountKindOpenAIChatGPT, "adjutant-openai", "responses-loop", "openai-chatgpt"},
 	}
 	for _, c := range cases {
 		acct := &ProviderAccount{Name: "a", Kind: c.kind, CredentialRef: "a"}
@@ -88,6 +89,8 @@ func TestValidateProviderAccount(t *testing.T) {
 		{Name: "local", Kind: AccountKindOpenAICompatible, BaseURL: "http://127.0.0.1:11434/v1"},
 		{Name: "gemini-alt1", Kind: AccountKindGoogleAPI, CredentialRef: "gemini-api-key-alt1", BaseURL: "https://example.com"},
 		{Name: "copilot", Kind: "github-copilot", Runtime: "adjutant-openai", Harness: "openai-loop", Provider: "github"},
+		{Name: "claude-alt", Kind: AccountKindAnthropicAPI, CredentialRef: "k", Runtime: "r", Harness: "h", Provider: "p"},
+		{Name: "chatgpt", Kind: AccountKindOpenAIChatGPT, CredentialRef: "chatgpt"},
 	}
 	for _, a := range ok {
 		if err := ValidateProviderAccount(a); err != nil {
@@ -113,7 +116,7 @@ func TestValidateProviderAccount(t *testing.T) {
 func TestValidateSettings(t *testing.T) {
 	good := map[string]any{"context_window": 200000.0, "temperature": 0.7, "top_p": 1, "echo_reasoning_content": true,
 		"extra_body": map[string]any{"chat_template_kwargs": map[string]any{"thinking": true}}, "custom_knob": "x",
-		"max_output_tokens": 8192.0, "compact_threshold": 1}
+		"max_output_tokens": 8192.0, "compact_threshold": 1, "reasoning_effort": "some-new-level", "compact_reasoning_effort": strings.Repeat("a", 32)}
 	if err := ValidateSettings(good); err != nil {
 		t.Fatal(err)
 	}
@@ -128,6 +131,10 @@ func TestValidateSettings(t *testing.T) {
 		{"compact_threshold": -0.1},
 		{"compact_threshold": 1.01},
 		{"compact_threshold": "0.5"},
+		{"reasoning_effort": ""},
+		{"reasoning_effort": 1},
+		{"reasoning_effort": "High"},
+		{"compact_reasoning_effort": strings.Repeat("a", 33)},
 		{"extra_body": "x"},
 		{"temperature": "hot"},
 		{"top_p": 2},
@@ -251,5 +258,37 @@ func TestValidateCredentialSource(t *testing.T) {
 		if err := ValidateCredentialSource(source); (err == nil) != ok || (!ok && !errors.Is(err, ErrInvalidProfile)) {
 			t.Errorf("%q: err = %v", source, err)
 		}
+	}
+}
+
+func TestComputeProfile_DropsUnsupportedSettings(t *testing.T) {
+	all := func() map[string]any {
+		return map[string]any{"temperature": 0.5, "top_p": 0.9, "max_output_tokens": 100, "echo_reasoning_content": true,
+			"extra_body": map[string]any{"top_k": 1}}
+	}
+	with := func(k string, v any) map[string]any {
+		s := all()
+		s[k] = v
+		return s
+	}
+	discovered := &DiscoveredModel{ModelID: "m", ContextWindow: 1000, DefaultSettings: all()}
+	presets := []*ModelPreset{{Name: "any", Settings: with("reasoning_effort", "low")}}
+	team := &ProfileSpec{Account: "a", Model: "m", Settings: with("compact_threshold", 0.5)}
+	agent := &ProfileSpec{Settings: with("reasoning_effort", "high")}
+
+	acct := &ProviderAccount{Name: "a", Kind: AccountKindOpenAIChatGPT, CredentialRef: "a"}
+	r, err := ComputeProfile(agent, team, acct, presets, discovered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"context_window": int64(1000), "compact_threshold": 0.5, "reasoning_effort": "high"}
+	if !reflect.DeepEqual(r.Settings, want) {
+		t.Errorf("settings = %v, want %v", r.Settings, want)
+	}
+
+	// Other kinds keep them.
+	acct.Kind = AccountKindAnthropicAPI
+	if r, err = ComputeProfile(agent, team, acct, presets, discovered); err != nil || len(r.Settings) != len(want)+len(all()) {
+		t.Errorf("settings = %v, err = %v", r.Settings, err)
 	}
 }

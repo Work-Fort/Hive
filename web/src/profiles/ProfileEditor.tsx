@@ -55,7 +55,6 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
 
   const accountName = () => form.account || team?.account || '';
   const account = createMemo(() => store.account(accountName()));
-  const acp = () => isACP(account());
 
   const [catalog] = createResource(() => accountName() || undefined, (name) =>
     store
@@ -284,10 +283,10 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
           set={((...args: unknown[]) =>
             (setForm as (...a: unknown[]) => void)('settings', ...args)) as SetStoreFunction<SettingsForm>}
           errors={errors()}
-          acp={acp()}
+          account={account()}
           inherited={inherited()}
         />
-        <Show when={!acp() && account()?.base_url}>
+        <Show when={!isACP(account()) && account()?.base_url}>
           <p data-void-type="caption">Endpoint: {account()!.base_url}</p>
         </Show>
       </Show>
