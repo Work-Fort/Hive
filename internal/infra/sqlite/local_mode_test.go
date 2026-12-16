@@ -4,6 +4,7 @@ package sqlite
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"testing"
 
@@ -149,5 +150,68 @@ func TestCreateAPIKeyWithAgent(t *testing.T) {
 	wg.Wait()
 	if err := errors.Join(errs...); err != nil {
 		t.Errorf("concurrent mints: %v", err)
+	}
+}
+
+func TestCreateAPIKeyWithAgent_Runtime(t *testing.T) {
+	s := openPolicyTestStore(t)
+	ctx := context.Background()
+	for _, id := range []string{"tm_1", "tm_2"} {
+		if err := s.CreateTeam(ctx, &domain.Team{ID: id, Name: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.CreateAgent(ctx, &domain.Agent{ID: "lead", Name: "lead", TeamID: "tm_1"}); err != nil {
+		t.Fatal(err)
+	}
+	mint := func(agent, hash, runtime string) error {
+		return s.CreateAPIKeyWithAgent(ctx,
+			&domain.APIKey{ID: "ak_" + hash, Name: agent, Principal: agent, KeyHash: hash},
+			&domain.Agent{ID: agent, Name: agent, TeamID: "tm_1", Runtime: runtime})
+	}
+	get := func(id string) domain.Agent {
+		t.Helper()
+		a, err := s.GetAgent(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *a
+	}
+
+	if err := mint("w-1", "a", "acp"); err != nil {
+		t.Fatalf("new agent: %v", err)
+	}
+	if got := get("w-1").Runtime; got != "acp" {
+		t.Errorf("new agent runtime = %q", got)
+	}
+
+	// An agent registered without a runtime, with every other field set.
+	if err := s.CreateAgent(ctx, &domain.Agent{
+		ID: "w-2", Name: "renamed", TeamID: "tm_2", Model: "m", LeadID: "lead", NexusVMID: "vm-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := get("w-2")
+	for _, c := range []struct{ hash, runtime, want string }{
+		{"b", "acp", "acp"},
+		{"c", "openai", "openai"},
+		{"d", "", "openai"},
+	} {
+		if err := mint("w-2", c.hash, c.runtime); err != nil {
+			t.Fatalf("runtime %q: %v", c.runtime, err)
+		}
+		got := get("w-2")
+		want.Runtime, want.UpdatedAt = c.want, got.UpdatedAt
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("runtime %q: agent = %+v, want %+v", c.runtime, got, want)
+		}
+	}
+
+	// A failed key must not change the runtime.
+	if err := mint("w-2", "a", "acp"); !errors.Is(err, domain.ErrAlreadyExists) {
+		t.Errorf("duplicate key: %v", err)
+	}
+	if got := get("w-2").Runtime; got != "openai" {
+		t.Errorf("runtime after the failed key = %q", got)
 	}
 }

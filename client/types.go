@@ -191,6 +191,9 @@ type CreateAPIKeyInput struct {
 	Principal string     `json:"principal"`
 	Scopes    []string   `json:"scopes,omitempty"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// Runtime is saved on the principal's agent. The server refuses it unless
+	// it runs in local mode and Principal is a local worker.
+	Runtime string `json:"runtime,omitempty"`
 }
 
 // CreateAPIKeyResponse is returned once on API key creation and includes Key.

@@ -269,7 +269,7 @@ hive policy rule list|update|delete ...
 `--local-mode` / `HIVE_LOCAL_MODE` imports Pylon's seed from `--seed-file` / `HIVE_SEED_FILE` (default `/seed/seed.json`) if the database never had a policy. Without a valid seed the daemon exits and saves nothing. Later starts ignore the file. It cannot be combined with `--policy-file` or `--bootstrap-admin`.
 
 - The human, matched only by token `sub`, gets every capability. Flow gets `agent:manage`. `local-worker-*` gets `role:read`, `memory:read|write` and `task:read|write` on its own team.
-- `POST /v1/api-keys` for a new `local-worker-…` principal also registers the agent, in the `local-workers` team.
+- `POST /v1/api-keys` for a new `local-worker-…` principal also registers the agent, in the `local-workers` team. An optional `runtime` (for example `acp`) is saved on the agent; it is refused with `400` for other principals and outside local mode.
 - `--oidc-jwks-url` / `HIVE_OIDC_JWKS_URL` fetches signing keys without contacting the issuer. It also works without local mode.
 - No API key or client certificate works under the human's `sub`.
 

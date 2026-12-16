@@ -86,10 +86,87 @@ func TestLocalWorkers_KeyRegistersAgent(t *testing.T) {
 	}
 }
 
+func TestLocalWorkers_KeySetsRuntime(t *testing.T) {
+	e := newLocalWorkersEnv(t, true)
+	ctx := context.Background()
+	const worker = "local-worker-wi-1"
+	withRuntime := func(body map[string]any, runtime string) map[string]any {
+		body["runtime"] = runtime
+		return body
+	}
+	expectRuntime := func(name, want string) {
+		t.Helper()
+		if a, err := e.store.GetAgent(ctx, worker); err != nil || a.Runtime != want || a.TeamID != e.teamA.ID {
+			t.Errorf("%s: agent = %+v, %v, want runtime %q", name, a, err, want)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		body map[string]any
+		want string
+	}{
+		{"new worker without runtime", keyFor(worker, "task:read"), ""},
+		{"runtime added", withRuntime(keyFor(worker, "task:read"), " acp "), "acp"},
+		{"runtime changed", withRuntime(keyFor(worker, "task:read"), "openai"), "openai"},
+		{"omitted", keyFor(worker, "task:read"), "openai"},
+		{"blank", withRuntime(keyFor(worker, "task:read"), "  "), "openai"},
+	} {
+		e.expect(http.StatusCreated, http.MethodPost, "/v1/api-keys", "flow-tok", c.body)
+		expectRuntime(c.name, c.want)
+	}
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/api-keys", "flow-tok", withRuntime(keyFor("local-worker-wi-2", "task:read"), "acp"))
+	if a, err := e.store.GetAgent(ctx, "local-worker-wi-2"); err != nil || a.Runtime != "acp" {
+		t.Errorf("new worker with runtime = %+v, %v", a, err)
+	}
+
+	// A refused key changes nothing.
+	expired := withRuntime(keyFor(worker, "task:read"), "acp")
+	expired["expires_at"] = "2020-01-01T00:00:00Z"
+	for _, c := range []struct {
+		name, token string
+		body        map[string]any
+		want        int
+	}{
+		{"unscoped", "flow-tok", withRuntime(keyFor(worker), "acp"), http.StatusForbidden},
+		{"privileged scope", "flow-tok", withRuntime(keyFor(worker, "policy:admin"), "acp"), http.StatusForbidden},
+		{"no agent:manage", "delegate-tok", withRuntime(keyFor(worker, "task:read"), "acp"), http.StatusForbidden},
+		{"expired", "flow-tok", expired, http.StatusBadRequest},
+	} {
+		if code, out := e.do(http.MethodPost, "/v1/api-keys", c.token, c.body); code != c.want {
+			t.Errorf("%s: %d %s", c.name, code, out)
+		}
+		expectRuntime(c.name, "openai")
+	}
+
+	e.expectRuntimeRefused("other-agent")
+}
+
+// expectRuntimeRefused checks that a key for principal, a new agent that is not
+// a local worker, is refused with a runtime but not with a blank one.
+func (e *dbPolicyEnv) expectRuntimeRefused(principal string) {
+	e.t.Helper()
+	ctx := context.Background()
+	if err := e.store.CreateAgent(ctx, &domain.Agent{ID: principal, Name: principal, TeamID: e.teamA.ID, Runtime: "go-adk"}); err != nil {
+		e.t.Fatal(err)
+	}
+	body := keyFor(principal, "task:read")
+	body["runtime"] = "acp"
+	e.expect(http.StatusBadRequest, http.MethodPost, "/v1/api-keys", "flow-tok", body)
+	if keys, err := e.store.ListAPIKeys(ctx, principal); err != nil || len(keys) != 0 {
+		e.t.Errorf("keys after the refusal = %d, %v", len(keys), err)
+	}
+	body["runtime"] = " "
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/api-keys", "flow-tok", body)
+	if a, err := e.store.GetAgent(ctx, principal); err != nil || a.Runtime != "go-adk" {
+		e.t.Errorf("agent = %+v, %v", a, err)
+	}
+}
+
 func TestLocalWorkers_OnlyInLocalMode(t *testing.T) {
 	e := newLocalWorkersEnv(t, false)
 	e.expect(http.StatusForbidden, http.MethodPost, "/v1/api-keys", "flow-tok", keyFor("local-worker-wi-1", "task:read"))
 	e.expect(http.StatusForbidden, http.MethodGet, "/v1/api-keys?principal=local-worker-wi-1", "flow-tok", nil)
+	e.expectRuntimeRefused("local-worker-wi-1")
 }
 
 // TestLocalHuman_NameIsReserved covers an agent that is named like the human's

@@ -1245,6 +1245,11 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			}
 			expiresAt = &exp
 		}
+		localWorker := authz.isLocalWorker(principal)
+		runtime := strings.TrimSpace(input.Body.Runtime)
+		if runtime != "" && !localWorker {
+			return nil, huma.Error400BadRequest("runtime is only accepted in local mode, for a local worker principal")
+		}
 		plaintext, prefix, hash, err := hiveauth.GenerateAPIKey()
 		if err != nil {
 			return nil, mapDomainErr(err)
@@ -1259,8 +1264,10 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			ExpiresAt: expiresAt,
 			CreatedAt: now,
 		}
-		if authz.isLocalWorker(principal) {
-			err = store.CreateAPIKeyWithAgent(ctx, key, &domain.Agent{ID: principal, Name: principal, TeamID: authz.localWorkers.WorkerTeamID})
+		if localWorker {
+			err = store.CreateAPIKeyWithAgent(ctx, key, &domain.Agent{
+				ID: principal, Name: principal, TeamID: authz.localWorkers.WorkerTeamID, Runtime: runtime,
+			})
 		} else {
 			err = store.CreateAPIKey(ctx, key)
 		}

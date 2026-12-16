@@ -59,6 +59,13 @@ the principal starts with the seeded prefix and is not an agent yet, Hive
 registers it in the `local-workers` team in the same transaction. Existing
 agents keep their team. The caller still needs `agent:manage`, and without
 `policy:admin` also explicit, unprivileged scopes and an unprivileged principal.
+
+Flow can send `runtime` with the request, for example `acp` or `openai`, to say
+which Adjutant it starts. Hive saves it on the worker's agent together with the
+key, replacing another runtime. Without it, or if it is blank, the stored runtime
+stays. For any other principal, or outside local mode, a `runtime` is refused
+with `400`.
+
 Listing the keys of a worker that does not exist returns an empty list.
 
 ## Signing keys without discovery

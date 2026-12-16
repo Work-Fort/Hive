@@ -182,7 +182,7 @@ func TestLocalMode_FirstStartAndRestart(t *testing.T) {
 	// Flow mints, lists and revokes a key for a worker nobody has registered.
 	flow := client.New(d.url, localFlowKey)
 	scopes := []string{"role:read", "memory:read", "memory:write", "task:read", "task:write"}
-	minted, err := flow.CreateAPIKey(ctx(), client.CreateAPIKeyInput{Name: localWorker, Principal: localWorker, Scopes: scopes})
+	minted, err := flow.CreateAPIKey(ctx(), client.CreateAPIKeyInput{Name: localWorker, Principal: localWorker, Scopes: scopes, Runtime: "acp"})
 	if err != nil {
 		t.Fatalf("flow mints a worker key: %v", err)
 	}
@@ -243,6 +243,24 @@ func TestLocalMode_FirstStartAndRestart(t *testing.T) {
 		}
 	}
 	checkWorker(d, minted.Key)
+
+	// The worker sees the runtime that Flow last sent.
+	checkRuntime := func(key, want string) {
+		t.Helper()
+		worker := client.New(d.url, key)
+		if me, err := worker.GetMe(ctx()); err != nil || me.Runtime != want {
+			t.Errorf("worker's own agent = %+v, %v, want runtime %q", me, err, want)
+		}
+		if p, err := worker.GetMyProvisioning(ctx()); err != nil || p.Agent.Runtime != want {
+			t.Errorf("worker provisioning = %+v, %v, want runtime %q", p, err, want)
+		}
+	}
+	checkRuntime(minted.Key, "acp")
+	second, err := flow.CreateAPIKey(ctx(), client.CreateAPIKeyInput{Name: localWorker, Principal: localWorker, Scopes: scopes, Runtime: "openai"})
+	if err != nil {
+		t.Fatalf("flow mints a second worker key: %v", err)
+	}
+	checkRuntime(second.Key, "openai")
 
 	// An agent and key named like the human's sub do not inherit their rights.
 	if _, err := human.CreateAgent(ctx(), localSub, "namesake", agent.TeamID, "", ""); err != nil {
