@@ -267,6 +267,10 @@ func run(version string) error {
 	if err != nil {
 		return err
 	}
+	rollouts := hiveDaemon.NewRollouts(store, provisioning.Profiles(), replacements)
+	if replacements != nil {
+		replacements.OnRollBack(rollouts.RolledBack)
+	}
 
 	mainSrv, mtlsSrv, err := hiveDaemon.NewServers(hiveDaemon.ServerConfig{
 		Bind:            bind,
@@ -284,6 +288,7 @@ func run(version string) error {
 		Provisioning:    provisioning,
 		UIAssets:        web.Assets(),
 		Replacements:    replacements,
+		Rollouts:        rollouts,
 	})
 	if err != nil {
 		return err
@@ -311,6 +316,15 @@ func run(version string) error {
 	go health.StartPeriodic(rootCtx, 30*time.Second)
 	sweeper := hiveDaemon.NewSweeperService(store)
 	go sweeper.Start(rootCtx, sweeperInterval)
+	rolloutsDone := make(chan struct{})
+	go func() {
+		defer close(rolloutsDone)
+		rollouts.Run(rootCtx)
+	}()
+	defer func() {
+		rootCancel()
+		<-rolloutsDone
+	}()
 	if replacements != nil {
 		done := make(chan struct{})
 		go func() {

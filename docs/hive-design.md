@@ -538,6 +538,49 @@ commands. At most 200 entries of each kind and 256 KiB in total.
   reference. Imported sets get their own revisions.
 - **Audit**: `tool_set.put`, `tool_set.delete`, `tool_set.image_report`, `tool_set.image_failed`, `agent.tool_set`.
 
+### Account Rollouts (migration 023)
+
+```sql
+account_rollouts (id, state, account, model, preset, scope, team_id, actor, message, confirmed, version,
+                  created_at, updated_at, finished_at)
+account_rollout_agents (rollout_id REFERENCES account_rollouts ON DELETE CASCADE, agent_id REFERENCES agents
+                        ON DELETE CASCADE, position, agent_name, team_id, action, status, reason, from_account,
+                        from_model, to_model, prev_profile JSON, prev_saved, replacement_id, updated_at)
+```
+
+A rollout switches many agents to another provider account, **one at a time**, for example from a Claude account
+to Antigravity when the tokens run out. Hive runs it with its own identity through the existing replacements
+(drain, stop, start, verify); Nexus needs nothing new.
+
+- **One at a time**: a partial unique index allows a single rollout in `running`, `paused` or `cancelling`. A second
+  one is refused with 409, which names the active one. Previews are always allowed.
+- **Plan** (also the preview): each agent keeps its model when the account offers it (discovered models, exact models
+  of curated presets for the account's provider, models agents already run on it), else gets the account's default
+  model: the one most agents on it run, or its only known model. Without one the rollout is refused, as for an
+  unknown account, model or preset; `model` then sets it for every agent. The agent's own profile is moved to the
+  account; an explicit preset is dropped unless `preset` is given, and settings the account kind does not support are
+  dropped. Helper and infrastructure agents (ID, name or team containing `infrastructure` or `helper`) are switched
+  last.
+- **Actions**: `switch` saves the profile with a restart request and queues a `profile` replacement. `update` only
+  saves the profile: agents without a `nexus_vm_id` (Flow worker identities such as `*-dev`; restart requested, not
+  verified), switched-off agents (no restart; applies when switched on) and every agent when Hive has no Nexus. `skip`:
+  the caller itself (an agent cannot switch itself), agents already on the account and model, and agents whose
+  profile would not resolve.
+- **Danger**: with more than one account in the catalog, a plan that leaves no switched-on agent on another account
+  sets `danger` and `requires_confirmation`. Starting it then needs `confirm_all_agents` (`--i-understand-all-agents`),
+  else 422. `fallback_candidates` lists the helper agents to keep (add them to `exclude`).
+- **Run**: a worker records the agent's own profile (`prev_profile`), saves the new one, queues the replacement and
+  follows it. Agent status: `waiting`, `draining` (finishing its turn), `restarting`, `switched`, `updated`, `failed`,
+  `skipped`, `cancelled`. When a replacement starts rolling back, the agent gets its previous profile back before its
+  VM starts again (`replace.Service.OnRollBack`); the rollout marks it `failed` and pauses. **Resume** tries failed
+  agents again, **skip** leaves a waiting or failed agent unchanged, **cancel** stops after the agent that is switching
+  (state `cancelling`): switched agents stay switched, the rest are marked `cancelled` and left unchanged. A rollout
+  whose account is deleted ends `failed`. Every step is persisted, so a restarted Hive continues.
+- **Audit**: `account_rollout.create`, `.pause`, `.resume`, `.skip`, `.cancel`, `.cancelled`, `.done`, `.failed`, plus
+  the per-replacement `agent.replacement.*` events.
+- **Not in scope**: checking that the login folder exists in each VM (a failed verification pauses the rollout
+  instead) and switching automatically when tokens run out.
+
 ## REST API
 
 All endpoints under `/v1`. JSON request/response bodies. Authenticated via OIDC Bearer JWT (`--oidc-issuer`) on the main listener or via TLS 1.3 client certificates (`--mtls-addr`) on the dedicated agent/service mTLS listener. When `--policy-file` is set, the HuJSON policy file is the sole RBAC authority for both REST and MCP; otherwise, DB-backed RBAC is used as fallback for MCP tools.
@@ -655,6 +698,20 @@ agent can never do them to itself (see **No self-change**).
   someone else holds it
 - `DELETE /v1/agents/:id/replacement-lock` — release it (`?holder=`; `?force=true` releases anyone's and needs
   `agent:manage`)
+
+### Account Rollouts
+
+Starting, previewing and changing a rollout need `agent:manage` on the team of every agent it covers; reading needs
+`agent:read` or `agent:manage`. `{id}` may be `active`.
+
+- `POST /v1/account-rollouts` — `{agents?: [id|name] | team_id? (ID or name) | all?: true, exclude?, account, model?,
+  preset?, dry_run?, confirm_all_agents?}`; returns `{preview, rollout?}`: 200 for `dry_run`, 201 when started. 409
+  while another rollout is active, 422 for an unknown account, model or preset, without a default model, or without
+  the confirmation the preview asks for
+- `GET /v1/account-rollouts` (`?limit=`, newest first, without agents), `GET /v1/account-rollouts/{id}` — `switched`
+  of `total` plus each agent's status and reason
+- `POST /v1/account-rollouts/{id}/pause|resume|cancel`, `POST /v1/account-rollouts/{id}/skip/{agent}` — 409 when the
+  rollout or agent is not in a state that allows it
 
 ### Tool Sets
 

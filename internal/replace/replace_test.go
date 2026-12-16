@@ -678,8 +678,19 @@ func TestReplace_RollsBack(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				e := newEnv(t)
 				tc.setup(e)
+				// The hook runs before the VM is restored and started.
+				hooked := 0
+				e.svc.OnRollBack(func(_ context.Context, r *domain.AgentReplacement) {
+					if r.State != domain.ReplacementRollingBack || slices.Contains(e.vms.calls, "image "+acpImage) {
+						t.Errorf("hook ran in state %s after %v", r.State, e.vms.calls)
+					}
+					hooked++
+				})
 				e.request(domain.ReplacementSourceManual)
 				e.finished(domain.ReplacementFailed, tc.want)
+				if hooked != 1 {
+					t.Errorf("rollback hook ran %d times", hooked)
+				}
 				e.config(acpImage, oldSecret, false)
 				// The old container may be gone even if the image never changed.
 				if !slices.Contains(e.vms.calls, "image "+acpImage) {

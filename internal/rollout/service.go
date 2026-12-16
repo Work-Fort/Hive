@@ -1,0 +1,511 @@
+// SPDX-License-Identifier: Apache-2.0
+package rollout
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/charmbracelet/log"
+
+	"github.com/Work-Fort/Hive/internal/domain"
+)
+
+// Store is the persistence used by the Service.
+type Store interface {
+	domain.RolloutStore
+	GetAgent(ctx context.Context, id string) (*domain.Agent, error)
+	ListAgents(ctx context.Context, teamID string) ([]*domain.Agent, error)
+	LookupAgentByName(ctx context.Context, name string) (*domain.Agent, error)
+	GetTeam(ctx context.Context, id string) (*domain.Team, error)
+	LookupTeamByName(ctx context.Context, name string) (*domain.Team, error)
+	GetAgentProfile(ctx context.Context, agentID string) (*domain.AgentProfile, error)
+	GetProviderAccount(ctx context.Context, name string) (*domain.ProviderAccount, error)
+	ListProviderAccounts(ctx context.Context) ([]*domain.ProviderAccount, error)
+	ListDiscoveredModels(ctx context.Context, account string) ([]*domain.DiscoveredModel, error)
+	GetModelPreset(ctx context.Context, name string) (*domain.ModelPreset, error)
+	ListModelPresets(ctx context.Context) ([]*domain.ModelPreset, error)
+	GetToolSet(ctx context.Context, name string) (*domain.ToolSet, error)
+	ListAgentReplacements(ctx context.Context, agentID string, limit int) ([]*domain.AgentReplacement, error)
+}
+
+// Profiles resolves and saves agent profiles (see daemon.ProfileService).
+type Profiles interface {
+	Compute(ctx context.Context, agent *domain.Agent) (*domain.ResolvedProfile, error)
+	ComputeSpec(ctx context.Context, agent *domain.Agent, spec *domain.ProfileSpec) (*domain.ResolvedProfile, error)
+	SaveAgentProfileQuietly(ctx context.Context, agent *domain.Agent, spec domain.ProfileSpec, restart bool) (*domain.ResolvedProfile, error)
+	RestoreAgentProfile(ctx context.Context, agent *domain.Agent, spec *domain.ProfileSpec) error
+}
+
+// Replacer queues agent replacements (see replace.Service).
+type Replacer interface {
+	Request(ctx context.Context, agent *domain.Agent, actor, source string) (*domain.AgentReplacement, error)
+}
+
+// Config configures a Service.
+type Config struct {
+	Store    Store
+	Profiles Profiles
+	// Replace is nil when Hive has no Nexus: agents then only get their
+	// profile.
+	Replace Replacer
+	// Images lists the images of each runtime, for the preview only.
+	Images map[string]map[string]string
+	NewID  func() string
+	// Interval is how often a running rollout looks at its agent.
+	Interval time.Duration
+}
+
+// Service creates rollouts and works off the active one.
+type Service struct {
+	Config
+	kick chan struct{}
+	// mu keeps requests from interleaving with a step of the worker.
+	mu sync.Mutex
+}
+
+// New creates a Service.
+func New(cfg Config) *Service {
+	if cfg.Interval <= 0 {
+		cfg.Interval = 5 * time.Second
+	}
+	return &Service{Config: cfg, kick: make(chan struct{}, 1)}
+}
+
+func (s *Service) wake() {
+	select {
+	case s.kick <- struct{}{}:
+	default:
+	}
+}
+
+// Create plans req and, unless the plan needs a confirmation it did not get,
+// starts the rollout. It returns the plan also when it refuses.
+func (s *Service) Create(ctx context.Context, req Request) (*Plan, *domain.AccountRollout, error) {
+	p, err := s.Plan(ctx, req)
+	if err != nil {
+		return nil, nil, err
+	}
+	if p.AllOnOneAccount && !req.Confirm {
+		return p, nil, fmt.Errorf("%w: %s Confirm to start it anyway.", ErrConfirmationRequired, p.DangerMessage())
+	}
+	switched, updated, _ := p.Counts()
+	if switched+updated == 0 {
+		return p, nil, invalid("no agent needs to be switched")
+	}
+	r := &domain.AccountRollout{
+		ID: s.NewID(), State: domain.RolloutRunning, Account: p.Account, Model: p.Model, Preset: p.Preset,
+		Scope: p.Scope, TeamID: p.TeamID, Actor: req.Actor, Confirmed: p.AllOnOneAccount,
+	}
+	for _, a := range p.Agents {
+		ra := a.RolloutAgent
+		r.Agents = append(r.Agents, &ra)
+	}
+	s.mu.Lock()
+	err = s.Store.CreateAccountRollout(ctx, r)
+	s.mu.Unlock()
+	if err != nil {
+		return p, nil, err
+	}
+	audit("account_rollout.create", r, "switch", switched, "update", updated, "agents", len(r.Agents))
+	s.wake()
+	return p, r, nil
+}
+
+// Get returns a rollout; id "active" (or empty) is the active one.
+func (s *Service) Get(ctx context.Context, id string) (*domain.AccountRollout, error) {
+	if id == "" || id == "active" {
+		r, err := s.Store.GetActiveAccountRollout(ctx)
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil, fmt.Errorf("%w: no account rollout is active", domain.ErrNotFound)
+		}
+		return r, err
+	}
+	return s.Store.GetAccountRollout(ctx, id)
+}
+
+// change loads the rollout, applies fn and saves it, retrying when the worker
+// changed it in between.
+func (s *Service) change(ctx context.Context, id string, fn func(r *domain.AccountRollout) error) (*domain.AccountRollout, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for range 3 {
+		r, err := s.Get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if err := fn(r); err != nil {
+			return nil, err
+		}
+		err = s.Store.UpdateAccountRollout(ctx, r)
+		if errors.Is(err, domain.ErrRolloutConflict) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		s.wake()
+		return s.Store.GetAccountRollout(ctx, r.ID)
+	}
+	return nil, fmt.Errorf("%w: the rollout keeps changing; try again", domain.ErrRolloutConflict)
+}
+
+func notActive(r *domain.AccountRollout) error {
+	return fmt.Errorf("%w: rollout %s is %s", domain.ErrRolloutConflict, r.ID, r.State)
+}
+
+// Pause starts no further agent; one that is switching finishes.
+func (s *Service) Pause(ctx context.Context, id, actor string) (*domain.AccountRollout, error) {
+	return s.change(ctx, id, func(r *domain.AccountRollout) error {
+		switch r.State {
+		case domain.RolloutPaused:
+			return nil
+		case domain.RolloutRunning:
+			r.State, r.Message = domain.RolloutPaused, "Paused by "+orSomeone(actor)+"."
+			audit("account_rollout.pause", r, "by", actor)
+			return nil
+		}
+		return notActive(r)
+	})
+}
+
+// Resume continues a paused rollout and tries failed agents again.
+func (s *Service) Resume(ctx context.Context, id, actor string) (*domain.AccountRollout, error) {
+	return s.change(ctx, id, func(r *domain.AccountRollout) error {
+		switch r.State {
+		case domain.RolloutRunning:
+			return nil
+		case domain.RolloutPaused:
+		default:
+			return notActive(r)
+		}
+		for _, a := range r.Agents {
+			if a.Status == domain.RolloutAgentFailed {
+				a.Status, a.Reason, a.ReplacementID = domain.RolloutAgentWaiting, "", ""
+				if err := s.Store.UpdateRolloutAgent(ctx, a); err != nil {
+					return err
+				}
+			}
+		}
+		r.State, r.Message = domain.RolloutRunning, ""
+		audit("account_rollout.resume", r, "by", actor)
+		return nil
+	})
+}
+
+// Cancel leaves the agents that were not switched yet unchanged. An agent that
+// is switching finishes first.
+func (s *Service) Cancel(ctx context.Context, id, actor string) (*domain.AccountRollout, error) {
+	return s.change(ctx, id, func(r *domain.AccountRollout) error {
+		switch r.State {
+		case domain.RolloutCancelling, domain.RolloutCancelled:
+			return nil
+		case domain.RolloutRunning, domain.RolloutPaused:
+		default:
+			return notActive(r)
+		}
+		r.Message = "Cancelled by " + orSomeone(actor) + "."
+		audit("account_rollout.cancel", r, "by", actor)
+		for _, a := range r.Agents {
+			if a.Status.InProgress() {
+				r.State = domain.RolloutCancelling
+				return nil
+			}
+		}
+		return s.cancelRest(ctx, r)
+	})
+}
+
+// cancelRest marks the remaining agents cancelled and ends r.
+func (s *Service) cancelRest(ctx context.Context, r *domain.AccountRollout) error {
+	for _, a := range r.Agents {
+		if a.Status == domain.RolloutAgentWaiting || a.Status == domain.RolloutAgentFailed {
+			if a.Status == domain.RolloutAgentWaiting {
+				a.Reason = "The rollout was cancelled."
+			}
+			a.Status = domain.RolloutAgentCancelled
+			if err := s.Store.UpdateRolloutAgent(ctx, a); err != nil {
+				return err
+			}
+		}
+	}
+	r.State, r.FinishedAt = domain.RolloutCancelled, time.Now().UTC()
+	return nil
+}
+
+// Skip leaves one waiting or failed agent unchanged.
+func (s *Service) Skip(ctx context.Context, id, agent, actor string) (*domain.AccountRollout, error) {
+	return s.change(ctx, id, func(r *domain.AccountRollout) error {
+		if !r.State.Active() {
+			return notActive(r)
+		}
+		for _, a := range r.Agents {
+			if a.AgentID != agent && a.AgentName != agent {
+				continue
+			}
+			switch {
+			case a.Status == domain.RolloutAgentSkipped:
+				return nil
+			case a.Status == domain.RolloutAgentWaiting || a.Status == domain.RolloutAgentFailed:
+				reason := "Skipped by " + orSomeone(actor) + "."
+				if a.Status == domain.RolloutAgentFailed {
+					reason += " It had failed: " + a.Reason
+				}
+				a.Status, a.Reason = domain.RolloutAgentSkipped, reason
+				audit("account_rollout.skip", r, "by", actor, "agent_id", a.AgentID)
+				return s.Store.UpdateRolloutAgent(ctx, a)
+			default:
+				return fmt.Errorf("%w: agent %s is %s and cannot be skipped", domain.ErrRolloutConflict, a.AgentName, a.Status)
+			}
+		}
+		return fmt.Errorf("%w: agent %q is not part of rollout %s", domain.ErrNotFound, agent, r.ID)
+	})
+}
+
+func orSomeone(actor string) string {
+	if actor == "" {
+		return "someone"
+	}
+	return actor
+}
+
+// Run works off the active rollout until ctx ends.
+func (s *Service) Run(ctx context.Context) {
+	t := time.NewTicker(s.Interval)
+	defer t.Stop()
+	for {
+		for {
+			busy, err := s.Step(ctx)
+			if err != nil && ctx.Err() == nil {
+				log.Error("account rollout: step failed, will try again", "err", err)
+			}
+			if !busy || err != nil {
+				break
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.kick:
+		case <-t.C:
+		}
+	}
+}
+
+// Step moves the active rollout forward once. busy reports that another step
+// can make progress right away.
+func (s *Service) Step(ctx context.Context) (busy bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := s.Store.GetActiveAccountRollout(ctx)
+	if errors.Is(err, domain.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, a := range r.Agents {
+		if a.Status.InProgress() {
+			return s.track(ctx, r, a)
+		}
+	}
+	switch r.State {
+	case domain.RolloutCancelling:
+		if err := s.cancelRest(ctx, r); err != nil {
+			return false, err
+		}
+		return false, s.save(ctx, r, "account_rollout.cancelled")
+	case domain.RolloutRunning:
+		for _, a := range r.Agents {
+			if a.Status == domain.RolloutAgentWaiting {
+				return true, s.start(ctx, r, a)
+			}
+		}
+		r.State, r.FinishedAt = domain.RolloutDone, time.Now().UTC()
+		done, total := r.Counts()
+		r.Message = fmt.Sprintf("%d of %d agents switched.", done, total)
+		return false, s.save(ctx, r, "account_rollout.done")
+	}
+	return false, nil
+}
+
+func (s *Service) save(ctx context.Context, r *domain.AccountRollout, action string) error {
+	if err := s.Store.UpdateAccountRollout(ctx, r); err != nil {
+		return err
+	}
+	audit(action, r)
+	return nil
+}
+
+// start switches one agent: it records the agent's profile, saves the new one
+// and queues the replacement.
+func (s *Service) start(ctx context.Context, r *domain.AccountRollout, a *domain.RolloutAgent) error {
+	agent, err := s.Store.GetAgent(ctx, a.AgentID)
+	if errors.Is(err, domain.ErrNotFound) {
+		a.Status, a.Reason = domain.RolloutAgentSkipped, "The agent was deleted."
+		return s.Store.UpdateRolloutAgent(ctx, a)
+	}
+	if err != nil {
+		return err
+	}
+	acct, err := s.Store.GetProviderAccount(ctx, r.Account)
+	if errors.Is(err, domain.ErrNotFound) {
+		r.State, r.FinishedAt = domain.RolloutFailed, time.Now().UTC()
+		r.Message = fmt.Sprintf("Account %s was deleted; the remaining agents were left unchanged.", r.Account)
+		if err := s.cancelRest(ctx, r); err != nil {
+			return err
+		}
+		r.State = domain.RolloutFailed
+		return s.save(ctx, r, "account_rollout.failed")
+	}
+	if err != nil {
+		return err
+	}
+	if !a.PrevSaved {
+		if a.PrevProfile, err = s.ownProfile(ctx, a.AgentID); err != nil {
+			return err
+		}
+		a.PrevSaved = true
+		if err := s.Store.UpdateRolloutAgent(ctx, a); err != nil {
+			return err
+		}
+	}
+	eff, _ := s.Profiles.ComputeSpec(ctx, agent, a.PrevProfile)
+	spec := targetSpec(a.PrevProfile, acct, a.ToModel, r.Preset, eff)
+	action, reason := s.action(agent)
+	if action == domain.RolloutActionUpdate {
+		if _, err := s.Profiles.SaveAgentProfileQuietly(ctx, agent, *spec, agent.Switch.Enabled); err != nil {
+			return s.fail(ctx, r, a, agent, "The profile could not be saved: "+err.Error())
+		}
+		a.Status, a.Reason = domain.RolloutAgentUpdated, reason
+		log.Info("account rollout: profile updated", "rollout_id", r.ID, "agent_id", a.AgentID)
+		return s.Store.UpdateRolloutAgent(ctx, a)
+	}
+	// Recorded first: after a restart the worker then knows that the profile
+	// may have been saved already.
+	a.Status, a.Reason, a.ReplacementID = domain.RolloutAgentDraining, "", ""
+	if err := s.Store.UpdateRolloutAgent(ctx, a); err != nil {
+		return err
+	}
+	return s.queue(ctx, r, a, agent, spec)
+}
+
+func (s *Service) queue(ctx context.Context, r *domain.AccountRollout, a *domain.RolloutAgent, agent *domain.Agent, spec *domain.ProfileSpec) error {
+	if _, err := s.Profiles.SaveAgentProfileQuietly(ctx, agent, *spec, true); err != nil {
+		return s.fail(ctx, r, a, agent, "The profile could not be saved: "+err.Error())
+	}
+	rp, err := s.Replace.Request(ctx, agent, r.Actor, domain.ReplacementSourceProfile)
+	if err != nil {
+		return s.fail(ctx, r, a, agent, "The agent's replacement could not be queued: "+err.Error())
+	}
+	a.ReplacementID = rp.ID
+	return s.Store.UpdateRolloutAgent(ctx, a)
+}
+
+// track follows the replacement of the agent that is switching.
+func (s *Service) track(ctx context.Context, r *domain.AccountRollout, a *domain.RolloutAgent) (bool, error) {
+	agent, err := s.Store.GetAgent(ctx, a.AgentID)
+	if errors.Is(err, domain.ErrNotFound) {
+		a.Status, a.Reason = domain.RolloutAgentSkipped, "The agent was deleted."
+		return true, s.Store.UpdateRolloutAgent(ctx, a)
+	}
+	if err != nil {
+		return false, err
+	}
+	if a.ReplacementID == "" {
+		// Hive stopped between recording the step and queuing the replacement.
+		if s.Replace == nil {
+			return true, s.fail(ctx, r, a, agent, "Hive can no longer restart agents (no Nexus).")
+		}
+		acct, err := s.Store.GetProviderAccount(ctx, r.Account)
+		if err != nil {
+			return false, err
+		}
+		eff, _ := s.Profiles.ComputeSpec(ctx, agent, a.PrevProfile)
+		return false, s.queue(ctx, r, a, agent, targetSpec(a.PrevProfile, acct, a.ToModel, r.Preset, eff))
+	}
+	list, err := s.Store.ListAgentReplacements(ctx, a.AgentID, 50)
+	if err != nil {
+		return false, err
+	}
+	var rp *domain.AgentReplacement
+	for _, x := range list {
+		if x.ID == a.ReplacementID {
+			rp = x
+			break
+		}
+	}
+	if rp == nil {
+		return true, s.fail(ctx, r, a, agent, "Its replacement "+a.ReplacementID+" disappeared.")
+	}
+	status := domain.RolloutAgentRestarting
+	switch rp.State {
+	case domain.ReplacementApplied:
+		a.Status, a.Reason = domain.RolloutAgentSwitched, ""
+		log.Info("account rollout: agent switched", "rollout_id", r.ID, "agent_id", a.AgentID)
+		return true, s.Store.UpdateRolloutAgent(ctx, a)
+	case domain.ReplacementFailed:
+		return true, s.fail(ctx, r, a, agent, rp.Error)
+	case domain.ReplacementPending, domain.ReplacementDraining:
+		status = domain.RolloutAgentDraining
+	}
+	if status != a.Status {
+		a.Status = status
+		return false, s.Store.UpdateRolloutAgent(ctx, a)
+	}
+	return false, nil
+}
+
+// fail returns the agent to its previous profile and pauses the rollout.
+func (s *Service) fail(ctx context.Context, r *domain.AccountRollout, a *domain.RolloutAgent, agent *domain.Agent, reason string) error {
+	if a.PrevSaved {
+		if err := s.Profiles.RestoreAgentProfile(ctx, agent, a.PrevProfile); err != nil {
+			return err
+		}
+	}
+	a.Status, a.Reason = domain.RolloutAgentFailed, reason
+	if err := s.Store.UpdateRolloutAgent(ctx, a); err != nil {
+		return err
+	}
+	log.Warn("account rollout: agent failed", "rollout_id", r.ID, "agent_id", a.AgentID, "reason", reason)
+	if r.State == domain.RolloutRunning || r.State == domain.RolloutPaused {
+		r.State = domain.RolloutPaused
+		r.Message = fmt.Sprintf("Paused because %s failed: %s Resume to try it again, skip it, or cancel.", a.AgentName, reason)
+		return s.save(ctx, r, "account_rollout.pause")
+	}
+	return nil
+}
+
+// RolledBack is a replace.Service hook: when the replacement of an agent that
+// a rollout is switching rolls back, the agent gets its previous profile back
+// before it starts again.
+func (s *Service) RolledBack(ctx context.Context, rp *domain.AgentReplacement) {
+	r, err := s.Store.GetActiveAccountRollout(ctx)
+	if err != nil {
+		return
+	}
+	for _, a := range r.Agents {
+		if a.ReplacementID != rp.ID || !a.Status.InProgress() || !a.PrevSaved {
+			continue
+		}
+		agent, err := s.Store.GetAgent(ctx, a.AgentID)
+		if err == nil {
+			err = s.Profiles.RestoreAgentProfile(ctx, agent, a.PrevProfile)
+		}
+		if err != nil {
+			log.Error("account rollout: restore the previous profile before the rollback", "rollout_id", r.ID, "agent_id", a.AgentID, "err", err)
+		}
+	}
+}
+
+// audit logs a rollout event.
+func audit(action string, r *domain.AccountRollout, extra ...any) {
+	done, total := r.Counts()
+	log.Info("audit", append([]any{
+		"actor", r.Actor, "action", action, "rollout_id", r.ID, "account", r.Account, "model", r.Model,
+		"scope", string(r.Scope), "outcome", string(r.State), "switched", done, "total", total, "message", r.Message,
+		"timestamp", time.Now().UTC().Format(time.RFC3339Nano),
+	}, extra...)...)
+}

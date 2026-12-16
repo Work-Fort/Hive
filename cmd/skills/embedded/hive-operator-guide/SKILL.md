@@ -207,6 +207,28 @@ The output lists the agents that are `queued`, and those `skipped` with the reas
   again.
 - "no image of tool set ... is reported for runtime": build and report one for that runtime and node first.
 
+#### Switching many agents to another account
+
+```bash
+hive rollout create --account agy-work --all --dry-run          # preview: old -> new account/model, skips, warnings
+hive rollout create --account agy-work --team team-a            # start and follow it; exit 0 only when done
+hive rollout create --account agy-work --all --exclude infrastructure-ops --async
+hive rollout status --follow                                    # N of M switched and each agent's status
+hive rollout pause | resume | cancel                            # without an ID: the active rollout
+hive rollout skip <agent>                                       # then resume
+```
+
+- One agent at a time: its profile is saved, it finishes its turn, restarts and must report the new profile revision
+  before the next one starts. The web UI does the same from the agent list (select agents, "Switch account").
+- Only one rollout may be active; previews always work. Ctrl-C stops watching, not the rollout.
+- At the first failure the agent gets its previous profile back and the rollout pauses: fix the cause (for example the
+  login folder in its VM), then `resume` to retry it, or `skip` it, or `cancel`. Cancel keeps switched agents.
+- Agents without a VM of their own (Flow worker identities) and switched-off agents only get the profile; it applies
+  to the next worker or the next start. The caller and agents already on the account are skipped.
+- When no agent would be left on another account, the preview warns that everything may stop answering, including
+  the helper you would use to fix it. Keep one (ideally the infrastructure agent) with `--exclude`; starting anyway
+  needs `--i-understand-all-agents`.
+
 #### Taking agents offline
 
 ```bash
