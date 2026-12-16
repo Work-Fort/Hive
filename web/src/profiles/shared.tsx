@@ -2,7 +2,19 @@ import { For, JSX, Show, createSignal } from 'solid-js';
 import { SetStoreFunction } from 'solid-js/store';
 import type { Settings } from '../api';
 import { useBusy } from '../busy';
-import { DEFAULT_COMPACT_THRESHOLD, Errors, NumberKnob, SettingsForm, Toggle, compactionTrigger, formatSetting } from './model';
+import {
+  AccountRef,
+  DEFAULT_COMPACT_THRESHOLD,
+  EFFORT_SETTINGS,
+  Errors,
+  NumberKnob,
+  SettingsForm,
+  Toggle,
+  compactionTrigger,
+  formatSetting,
+  hasEffort,
+  unsupportedSettings,
+} from './model';
 import { errorText } from './store';
 
 export interface ChoiceOption {
@@ -57,10 +69,12 @@ export function Text(props: {
   error?: string;
   placeholder?: string;
   required?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <void-field label={props.label} helper={props.helper ?? ''} error={props.error ?? ''} required={!!props.required}>
       <void-input
+        disabled={!!props.disabled}
         value={props.value}
         placeholder={props.placeholder ?? ''}
         autocomplete="off"
@@ -195,15 +209,20 @@ export function FormDrawer(props: {
   );
 }
 
-/** Controls for the settings Hive knows; `acp` hides the API-only ones. */
+/** Controls for the settings Hive knows, without those the account does not support. */
 export function SettingsFields(props: {
   form: SettingsForm;
   set: SetStoreFunction<SettingsForm>;
   errors: Errors;
-  acp: boolean;
+  /** The account the settings are for; presets have none. */
+  account?: AccountRef;
   /** Values that apply where this form leaves a setting empty. */
   inherited?: Settings;
 }) {
+  const supports = (key: string) => !unsupportedSettings(props.account).includes(key);
+  /** Settings kept without a control. */
+  const others = () =>
+    Object.keys(props.form.other).filter((k) => supports(k) && !(hasEffort(props.account) && EFFORT_SETTINGS.includes(k)));
   const inherits = (key: string) => props.inherited?.[key] !== undefined;
   const hint = (key: string, fallback: string) =>
     inherits(key) ? `Empty inherits ${formatSetting(props.inherited![key])}.` : fallback;
@@ -245,14 +264,37 @@ export function SettingsFields(props: {
     );
   };
 
+  const effort = (label: string, key: string) => {
+    const value = () => props.form.other[key];
+    return (
+      <void-stack gap="tight">
+        <Text
+          label={label}
+          value={typeof value() === 'string' ? (value() as string) : ''}
+          helper={hint(key, 'Such as low, medium or high; the model decides which it accepts. Empty uses the default.')}
+          error={props.errors[key]}
+          disabled={value() === null}
+          onChange={(v) => props.set('other', key, v.trim() || undefined)}
+        />
+        <ClearInherited
+          show={inherits(key) || value() === null}
+          checked={value() === null}
+          onChange={(clear) => props.set('other', key, clear ? null : undefined)}
+        />
+      </void-stack>
+    );
+  };
+
   return (
     <void-stack gap="stack">
       {number('Context window', 'context_window', 'contextWindow', 'Tokens. Empty uses the model default.', { min: 1, step: 1000 })}
-      <Show when={!props.acp}>
+      <Show when={supports('temperature')}>
         <void-split>
           {number('Temperature', 'temperature', 'temperature', '0 to 2. Empty uses the provider default.', { min: 0, max: 2, step: 0.1 })}
           {number('Top P', 'top_p', 'topP', '0 to 1. Empty uses the provider default.', { min: 0, max: 1, step: 0.05 })}
         </void-split>
+      </Show>
+      <Show when={supports('compact_threshold')}>
         {number(
           'Compact threshold',
           'compact_threshold',
@@ -261,6 +303,12 @@ export function SettingsFields(props: {
           { min: 0, max: 1, step: 0.05 },
           compaction,
         )}
+      </Show>
+      <Show when={hasEffort(props.account)}>
+        {effort('Reasoning effort', 'reasoning_effort')}
+        {effort('Compaction reasoning effort', 'compact_reasoning_effort')}
+      </Show>
+      <Show when={supports('extra_body')}>
         <Choice
           label="Echo reasoning content"
           value={props.form.echo}
@@ -309,9 +357,9 @@ export function SettingsFields(props: {
           />
         </void-stack>
       </Show>
-      <Show when={Object.keys(props.form.other).length > 0}>
+      <Show when={others().length > 0}>
         <p data-void-type="caption">
-          Other settings kept as they are: {Object.keys(props.form.other).join(', ')}
+          Other settings kept as they are: {others().join(', ')}
         </p>
       </Show>
     </void-stack>

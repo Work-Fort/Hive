@@ -118,10 +118,10 @@ function PresetEditor(props: { store: ProfilesStore; preset?: ModelPreset; onClo
   const input = (): ModelPresetInput => ({
     ...form,
     priority: form.priority ?? 100,
-    settings: formToSettings(settings, false).settings,
+    settings: formToSettings(settings).settings,
   });
   const errors = (): Errors =>
-    submitted() ? { ...validatePreset(name(), input()), ...formToSettings(settings, false).errors } : {};
+    submitted() ? { ...validatePreset(name(), input()), ...formToSettings(settings).errors } : {};
 
   const save = async () => {
     setSubmitted(true);
@@ -179,7 +179,7 @@ function PresetEditor(props: { store: ProfilesStore; preset?: ModelPreset; onClo
           on:void-change={(ev) => setForm('priority', ev.detail.value)}
         />
       </void-field>
-      <SettingsFields form={settings} set={setSettings} errors={errors()} acp={false} />
+      <SettingsFields form={settings} set={setSettings} errors={errors()} />
       <Text label="Description" value={form.description} onChange={(v) => setForm('description', v)} />
     </FormDrawer>
   );

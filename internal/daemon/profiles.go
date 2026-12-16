@@ -190,6 +190,9 @@ func (s *ProfileService) SaveAgentProfile(ctx context.Context, agent *domain.Age
 	if r == nil {
 		return nil, fmt.Errorf("%w: profile must select an account and a model (directly or via the team default)", domain.ErrInvalidProfile)
 	}
+	if err := domain.ValidateOwnSettings(r.AccountKind, spec.Settings); err != nil {
+		return nil, err
+	}
 	if err := s.store.PutAgentProfile(ctx, &domain.AgentProfile{AgentID: agent.ID, ProfileSpec: spec}); err != nil {
 		return nil, err
 	}
@@ -228,6 +231,8 @@ func (s *ProfileService) SaveTeamProfile(ctx context.Context, teamID string, spe
 		return err
 	} else if r == nil {
 		return fmt.Errorf("%w: team default profile does not resolve", domain.ErrInvalidProfile)
+	} else if err := domain.ValidateOwnSettings(r.AccountKind, spec.Settings); err != nil {
+		return err
 	}
 	if err := s.store.PutTeamProfile(ctx, &domain.TeamProfile{TeamID: teamID, ProfileSpec: spec}); err != nil {
 		return err

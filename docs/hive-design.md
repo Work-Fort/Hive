@@ -304,9 +304,11 @@ Enforced in two places:
   and never calls providers. `kind` is open-ended; well-known kinds map to provisioning:
   `claude-acp` → `adjutant-acp`/`claude-agent-acp`/`anthropic`, `agy-acp` → `adjutant-acp`/`agy`/`google`,
   `anthropic-api` → `adjutant-openai`/`anthropic-loop`/`anthropic`, `google-api` →
-  `adjutant-openai`/`openai-loop`/`google`, `openai-compatible` → `adjutant-openai`/`openai-loop`/`openai-compatible`.
+  `adjutant-openai`/`openai-loop`/`google`, `openai-compatible` → `adjutant-openai`/`openai-loop`/`openai-compatible`,
+  `openai-chatgpt` (a ChatGPT subscription) → `adjutant-openai`/`responses-loop`/`openai-chatgpt`.
   Custom kinds supply `runtime`, `harness` and `provider`. `base_url` is any http(s) URL (no allowlist,
   no embedded credentials); required for `openai-compatible`.
+  `openai-chatgpt` requires `credential_ref` and refuses `base_url`, `runtime`, `harness` and `provider` (422).
 - **Curated presets** (`/v1/catalog/presets`) match `(provider, model)` globs (`*` also spans `/`);
   the lowest-priority match applies unless a profile names a preset explicitly.
 - **Discovered models** (`PUT /v1/catalog/accounts/{account}/models`) are additive only, capped at
@@ -328,8 +330,12 @@ Enforced in two places:
   discovered `default_settings` and `context_window` < preset < team < agent; `extra_body` merges per key
   and may not set `model`, `messages` or `tools`; JSON `null` clears an inherited key, a key inside
   `extra_body`, or the whole `extra_body`. Every layer is validated: `context_window` and
-  `max_output_tokens` are positive integers, `compact_threshold` is above 0 and up to 1, and
-  `extra_body` is an object.
+  `max_output_tokens` are positive integers, `compact_threshold` is above 0 and up to 1,
+  `reasoning_effort` and `compact_reasoning_effort` are slugs of at most 32 characters (the model decides
+  which values it accepts), and `extra_body` is an object.
+- **Unsupported settings**: `openai-chatgpt` does not support `temperature`, `top_p`, `max_output_tokens`,
+  `echo_reasoning_content` or `extra_body`. Saving a profile whose own settings hold one of them with a
+  non-null value is refused (422); inherited values are dropped from the resolved profile.
 - **Revisions** (int64, per agent, from 0): every agent-profile save bumps `profile_revision`;
   `apply_immediately` also sets `restart_requested_revision` to it. Any other change of the resolved
   profile (team default, account or preset edits) bumps `profile_revision` (lazily, via a stored hash).
@@ -344,8 +350,8 @@ Enforced in two places:
   guarded by `agent:manage` and by comparing `lead_id` with `/v1/agents/me`; the server authorizes every write.
   The agent list filters in the browser by type, account, provider and credential name; the credential filter and
   column are left out when the server redacts every `credential_ref`.
-  The account form offers names from `GET /v1/catalog/credentials` (shared logins first for ACP kinds, secrets
-  first for API kinds) and takes any other name as free text, which is all it shows when that list is empty or 404.
+  The account form offers names from `GET /v1/catalog/credentials` (shared logins first for ACP kinds and
+  `openai-chatgpt`, secrets first for API kinds) and takes any other name as free text, which is all it shows when that list is empty or 404.
   `settings.compact_threshold` (above 0, up to 1; API accounts only) is left out when blank, so the runtime's
   `ADJUTANT_COMPACT_THRESHOLD` (normally 0.75) applies.
 - `GET /v1/agents/by-identity/{handle}/card` (`agent:read`) returns the public card with the resolved

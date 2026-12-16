@@ -58,6 +58,7 @@ func newCatalogCmd() *cobra.Command {
 			"and presets requires agent:manage.",
 		Example: "  hive catalog accounts create claude-work --kind claude-acp --credential-ref claude-work\n" +
 			"  hive catalog accounts create local --kind openai-compatible --base-url http://127.0.0.1:8000/v1\n" +
+			"  hive catalog accounts create chatgpt --kind openai-chatgpt --credential-ref chatgpt\n" +
 			"  hive catalog presets create kimi --provider openai-compatible --model '*kimi*' --settings '{\"echo_reasoning_content\":true}'\n" +
 			"  hive catalog models add local moonshot/kimi-k3 deepseek-v4\n" +
 			"  hive catalog credentials sync --source secret gemini-api-key",
@@ -102,7 +103,7 @@ func newCatalogCmd() *cobra.Command {
 			return writeJSON(cmd.OutOrStdout(), a)
 		},
 	}
-	createAcct.Flags().StringVar(&acctReq.Kind, "kind", "", "Account kind (claude-acp, agy-acp, anthropic-api, google-api, openai-compatible, or custom)")
+	createAcct.Flags().StringVar(&acctReq.Kind, "kind", "", "Account kind (claude-acp, agy-acp, anthropic-api, google-api, openai-compatible, openai-chatgpt, or custom)")
 	createAcct.Flags().StringVar(&acctReq.BaseURL, "base-url", "", "http(s) base URL")
 	createAcct.Flags().StringVar(&acctReq.CredentialRef, "credential-ref", "", "Bare credential name (never a raw key)")
 	createAcct.Flags().StringVar(&acctReq.Runtime, "runtime", "", "Runtime override (custom kinds)")
@@ -384,7 +385,7 @@ func newProfileCmd() *cobra.Command {
 		c.Flags().StringVar(&req.Account, "account", "", "Provider account name")
 		c.Flags().StringVar(&req.Model, "model", "", "Model ID (free text)")
 		c.Flags().StringVar(&req.Preset, "preset", "", "Explicit preset (default: auto-match)")
-		c.Flags().StringVar(&settings, "settings", "", "Settings JSON object (context_window, temperature, top_p, echo_reasoning_content, extra_body, ...)")
+		c.Flags().StringVar(&settings, "settings", "", "Settings JSON object (context_window, temperature, top_p, echo_reasoning_content, reasoning_effort, extra_body, ...)")
 		c.Flags().BoolVar(&req.ApplyImmediately, "apply-now", false, "Request an immediate runtime restart")
 	}
 	var applyNow bool

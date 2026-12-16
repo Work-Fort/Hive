@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -326,5 +327,89 @@ func TestCatalogModelDefaults_REST(t *testing.T) {
 	s := effective()
 	if _, ok := s["max_output_tokens"]; ok || s["context_window"] != nil {
 		t.Errorf("dropped defaults linger: %v", s)
+	}
+}
+
+func TestChatGPTAccount_REST(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	const root, accounts = "root-tok", "/v1/catalog/accounts"
+	if err := e.store.CreateAgent(context.Background(), &domain.Agent{ID: "hive-dev", Name: "hive-dev", TeamID: e.teamA.ID}); err != nil {
+		t.Fatal(err)
+	}
+	e.tokens["dev-tok"] = hiveauth.Identity{Subject: "hive-dev", Username: "hive-dev", AuthMethod: "mtls"}
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/rules", root,
+		map[string]any{"team": "self", "principals": []string{"hive-dev"}, "capabilities": []string{"role:read", "memory:read"}})
+
+	// Create and update refuse the fixed fields and a missing credential.
+	fixed := map[string]string{"base_url": "https://example.com/v1", "runtime": "adjutant-openai", "harness": "responses-loop", "provider": "openai-chatgpt"}
+	body := func(extra ...string) map[string]any {
+		b := map[string]any{"name": "chatgpt", "kind": "openai-chatgpt", "credential_ref": "chatgpt-login"}
+		for _, f := range extra {
+			b[f] = fixed[f]
+		}
+		return b
+	}
+	for f := range fixed {
+		e.expect(http.StatusUnprocessableEntity, http.MethodPost, accounts, root, body(f))
+	}
+	e.expect(http.StatusUnprocessableEntity, http.MethodPost, accounts, root, map[string]any{"name": "chatgpt", "kind": "openai-chatgpt"})
+	e.expect(http.StatusCreated, http.MethodPost, accounts, root, body())
+	for f, v := range fixed {
+		e.expect(http.StatusUnprocessableEntity, http.MethodPatch, accounts+"/chatgpt", root, map[string]any{f: v})
+	}
+	e.expect(http.StatusUnprocessableEntity, http.MethodPatch, accounts+"/chatgpt", root, map[string]any{"credential_ref": ""})
+
+	// Switching the kind checks what the account already stores.
+	e.expect(http.StatusCreated, http.MethodPost, accounts, root,
+		map[string]any{"name": "api", "kind": "openai-compatible", "base_url": "http://127.0.0.1:8000/v1", "credential_ref": "k", "harness": "custom"})
+	toChatGPT := map[string]any{"kind": "openai-chatgpt"}
+	e.expect(http.StatusUnprocessableEntity, http.MethodPatch, accounts+"/api", root, toChatGPT)
+	toChatGPT["base_url"] = ""
+	e.expect(http.StatusUnprocessableEntity, http.MethodPatch, accounts+"/api", root, toChatGPT)
+	toChatGPT["harness"] = ""
+	e.expect(http.StatusOK, http.MethodPatch, accounts+"/api", root, toChatGPT)
+
+	// Own unsupported values are refused on agents and teams; null is not.
+	unsupported := map[string]any{"temperature": 0.5, "top_p": 0.5, "max_output_tokens": 100, "echo_reasoning_content": false, "extra_body": map[string]any{"top_k": 1}}
+	profile := func(settings map[string]any) map[string]any {
+		return map[string]any{"account": "chatgpt", "model": "gpt", "settings": settings}
+	}
+	agentPath, teamPath := "/v1/agents/hive-dev/profile", "/v1/teams/"+e.teamA.ID+"/profile"
+	for _, path := range []string{agentPath, teamPath} {
+		nulls := map[string]any{"reasoning_effort": "high"}
+		for k, v := range unsupported {
+			e.expect(http.StatusUnprocessableEntity, http.MethodPut, path, root, profile(map[string]any{k: v}))
+			nulls[k] = nil
+		}
+		e.expect(http.StatusOK, http.MethodPut, path, root, profile(nulls))
+	}
+	// The account counts also when it is inherited from the team.
+	e.expect(http.StatusUnprocessableEntity, http.MethodPut, agentPath, root, map[string]any{"settings": map[string]any{"temperature": 0.5}})
+
+	// Inherited values from model defaults, a preset and the team are dropped.
+	e.expect(http.StatusCreated, http.MethodPost, accounts, root,
+		map[string]any{"name": "local", "kind": "openai-compatible", "base_url": "http://127.0.0.1:8000/v1"})
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/catalog/presets", root,
+		map[string]any{"name": "any", "settings": unsupported})
+	cat := decodeJSON[catalogModelsResponse](t, e.expect(http.StatusOK, http.MethodPut, accounts+"/chatgpt/models", root,
+		map[string]any{"models": []map[string]any{{"id": "gpt", "context_window": 1000, "default_settings": unsupported}}}))
+	if s := cat.Models[0].Settings; len(s) != 1 || s["context_window"] != float64(1000) {
+		t.Errorf("catalog settings = %v", s)
+	}
+	e.expect(http.StatusOK, http.MethodPut, teamPath, root, map[string]any{"account": "local", "model": "gpt", "settings": unsupported})
+	e.expect(http.StatusOK, http.MethodPut, agentPath, root, profile(map[string]any{"reasoning_effort": "high"}))
+
+	got := decodeJSON[struct {
+		Profile map[string]any `json:"profile"`
+	}](t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/me/provisioning", "dev-tok", nil)).Profile
+	delete(got, "profile_revision")
+	delete(got, "restart_requested_revision")
+	want := map[string]any{
+		"account": "chatgpt", "account_kind": "openai-chatgpt", "runtime": "adjutant-openai", "harness": "responses-loop",
+		"provider": "openai-chatgpt", "model": "gpt", "credential_ref": "chatgpt-login",
+		"settings": map[string]any{"context_window": float64(1000), "reasoning_effort": "high"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("provisioned profile = %v, want %v", got, want)
 	}
 }

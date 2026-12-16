@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
 	"regexp"
@@ -32,6 +33,8 @@ const (
 	AccountKindAnthropicAPI     = "anthropic-api"
 	AccountKindGoogleAPI        = "google-api"
 	AccountKindOpenAICompatible = "openai-compatible"
+	// AccountKindOpenAIChatGPT is a ChatGPT subscription.
+	AccountKindOpenAIChatGPT = "openai-chatgpt"
 )
 
 // AccountKindDefaults is the provisioning mapping for a well-known kind.
@@ -43,6 +46,22 @@ type AccountKindDefaults struct {
 	CredentialRequired bool
 	// BaseURLRequired reports whether base_url is mandatory.
 	BaseURLRequired bool
+	// Fixed reports whether base_url, runtime, harness and provider must be
+	// empty on the account.
+	Fixed bool
+	// UnsupportedSettings are refused in a profile's own settings and dropped
+	// when inherited.
+	UnsupportedSettings []string
+}
+
+// SupportedSettings returns settings without the keys the kind does not
+// support.
+func (d AccountKindDefaults) SupportedSettings(settings map[string]any) map[string]any {
+	out := maps.Clone(settings)
+	for _, k := range d.UnsupportedSettings {
+		delete(out, k)
+	}
+	return out
 }
 
 // KnownAccountKinds maps well-known account kinds to their runtime, harness
@@ -53,6 +72,8 @@ var KnownAccountKinds = map[string]AccountKindDefaults{
 	AccountKindAnthropicAPI:     {Runtime: "adjutant-openai", Harness: "anthropic-loop", Provider: "anthropic", CredentialRequired: true},
 	AccountKindGoogleAPI:        {Runtime: "adjutant-openai", Harness: "openai-loop", Provider: "google", CredentialRequired: true},
 	AccountKindOpenAICompatible: {Runtime: "adjutant-openai", Harness: "openai-loop", Provider: "openai-compatible", BaseURLRequired: true},
+	AccountKindOpenAIChatGPT: {Runtime: "adjutant-openai", Harness: "responses-loop", Provider: "openai-chatgpt", CredentialRequired: true, Fixed: true,
+		UnsupportedSettings: []string{"temperature", "top_p", "max_output_tokens", "echo_reasoning_content", "extra_body"}},
 }
 
 // ProviderAccount is a keyless reference to model-provider credentials.
@@ -260,7 +281,8 @@ func (r *ResolvedProfile) Hash() string {
 // team may be nil; acct is the provider account named by the merged
 // account (nil when none). It returns nil when no account/model resolves.
 // Settings merge order (lowest first): discovered model defaults and
-// context window, preset, team default, agent override.
+// context window, preset, team default, agent override. Settings the account's
+// kind does not support are dropped from the result.
 func ComputeProfile(agent, team *ProfileSpec, acct *ProviderAccount, presets []*ModelPreset, discovered *DiscoveredModel) (*ResolvedProfile, error) {
 	if agent == nil && team == nil {
 		return nil, nil
@@ -296,7 +318,7 @@ func ComputeProfile(agent, team *ProfileSpec, acct *ProviderAccount, presets []*
 	if agent != nil {
 		layers = append(layers, agent.Settings)
 	}
-	settings := MergeSettings(layers...)
+	settings := KnownAccountKinds[acct.Kind].SupportedSettings(MergeSettings(layers...))
 	if err := ValidateSettings(settings); err != nil {
 		return nil, err
 	}
@@ -514,8 +536,14 @@ func ValidateProviderAccount(a *ProviderAccount) error {
 	} else if d.BaseURLRequired {
 		return invalid("base_url is required for kind %q", a.Kind)
 	}
+	if d.Fixed && a.BaseURL != "" {
+		return invalid("base_url must be empty for kind %q", a.Kind)
+	}
 	for field, v := range map[string]string{"runtime": a.Runtime, "harness": a.Harness, "provider": a.Provider} {
 		if v != "" {
+			if d.Fixed {
+				return invalid("%s must be empty for kind %q", field, a.Kind)
+			}
 			if err := ValidateSlug(field, v, 64); err != nil {
 				return err
 			}
@@ -564,6 +592,17 @@ func ValidateProfileSpec(s *ProfileSpec) error {
 	return ValidateSettings(s.Settings)
 }
 
+// ValidateOwnSettings refuses values in a profile's own settings that the kind
+// of its resolved account does not support. JSON null is allowed.
+func ValidateOwnSettings(kind string, s map[string]any) error {
+	for _, k := range KnownAccountKinds[kind].UnsupportedSettings {
+		if s[k] != nil {
+			return invalid("settings.%s is not supported by account kind %q", k, kind)
+		}
+	}
+	return nil
+}
+
 // ValidateSettings checks the known knobs' types and the extra_body
 // restrictions. Unknown keys are passed through opaquely. JSON null values
 // are allowed (they clear an inherited key).
@@ -606,6 +645,15 @@ func ValidateSettings(s map[string]any) error {
 		case "echo_reasoning_content":
 			if _, ok := v.(bool); !ok {
 				return invalid("settings.echo_reasoning_content must be a boolean")
+			}
+		case "reasoning_effort", "compact_reasoning_effort":
+			// The accepted values depend on the model, so any slug passes.
+			e, ok := v.(string)
+			if !ok {
+				return invalid("settings.%s must be a string", k)
+			}
+			if err := ValidateSlug("settings."+k, e, 32); err != nil {
+				return err
 			}
 		case "extra_body":
 			m, ok := v.(map[string]any)

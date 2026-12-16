@@ -27,7 +27,7 @@ const (
 
 type providerAccountResponse struct {
 	Name          string    `json:"name" doc:"Unique account handle"`
-	Kind          string    `json:"kind" doc:"Account kind (claude-acp, agy-acp, anthropic-api, google-api, openai-compatible, or a custom kind)"`
+	Kind          string    `json:"kind" doc:"Account kind (claude-acp, agy-acp, anthropic-api, google-api, openai-compatible, openai-chatgpt, or a custom kind)"`
 	BaseURL       string    `json:"base_url,omitempty" doc:"Provider base URL (admins only)"`
 	CredentialRef string    `json:"credential_ref,omitempty" doc:"Bare credential name resolved by the runtime (admins only)"`
 	Runtime       string    `json:"runtime" doc:"Effective runtime"`
@@ -54,11 +54,11 @@ type CreateProviderAccountInput struct {
 	Body struct {
 		Name          string `json:"name" doc:"Unique account handle (^[a-z0-9][a-z0-9._-]*$)" minLength:"1" maxLength:"64"`
 		Kind          string `json:"kind" doc:"Account kind" minLength:"1" maxLength:"64"`
-		BaseURL       string `json:"base_url,omitempty" doc:"http(s) base URL; required for openai-compatible"`
+		BaseURL       string `json:"base_url,omitempty" doc:"http(s) base URL; required for openai-compatible, refused for openai-chatgpt"`
 		CredentialRef string `json:"credential_ref,omitempty" doc:"Bare credential name (never a raw key); optional for agy-acp and openai-compatible"`
-		Runtime       string `json:"runtime,omitempty" doc:"Runtime override (required for custom kinds)"`
-		Harness       string `json:"harness,omitempty" doc:"Harness override (required for custom kinds)"`
-		Provider      string `json:"provider,omitempty" doc:"Provider override (required for custom kinds)"`
+		Runtime       string `json:"runtime,omitempty" doc:"Runtime override (required for custom kinds, refused for openai-chatgpt)"`
+		Harness       string `json:"harness,omitempty" doc:"Harness override (required for custom kinds, refused for openai-chatgpt)"`
+		Provider      string `json:"provider,omitempty" doc:"Provider override (required for custom kinds, refused for openai-chatgpt)"`
 		Description   string `json:"description,omitempty" doc:"Free-form description"`
 	}
 }
@@ -128,7 +128,7 @@ type discoveredModelResponse struct {
 	DefaultSettings map[string]any `json:"default_settings,omitempty" doc:"Reported default settings (lowest settings layer)"`
 	Features        []string       `json:"features,omitempty" doc:"Reported capabilities"`
 	Preset          string         `json:"preset,omitempty" doc:"Auto-matched curated preset"`
-	Settings        map[string]any `json:"settings" doc:"Settings from discovery metadata and the matched preset"`
+	Settings        map[string]any `json:"settings" doc:"Settings from discovery metadata and the matched preset that the account's kind supports"`
 	DiscoveredAt    time.Time      `json:"discovered_at" doc:"First discovery"`
 	LastSeenAt      time.Time      `json:"last_seen_at" doc:"Last report"`
 }
@@ -239,7 +239,7 @@ type profileSpecInput struct {
 	Account          string         `json:"account,omitempty" doc:"Existing provider account name"`
 	Preset           string         `json:"preset,omitempty" doc:"Existing preset name (empty = auto-match)"`
 	Model            string         `json:"model,omitempty" doc:"Model ID; free text allowed"`
-	Settings         map[string]any `json:"settings,omitempty" doc:"Setting overrides; null clears an inherited key"`
+	Settings         map[string]any `json:"settings,omitempty" doc:"Setting overrides; null clears an inherited key. A value that the resolved account's kind does not support is refused"`
 	ApplyImmediately bool           `json:"apply_immediately,omitempty" doc:"Request a runtime restart (bumps restart_requested_revision) and, when the agent has a nexus_vm_id and Nexus is configured, queue its replacement"`
 }
 
@@ -604,7 +604,7 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 				dm.Preset = p.Name
 				layers = append(layers, p.Settings)
 			}
-			dm.Settings = domain.MergeSettings(layers...)
+			dm.Settings = domain.KnownAccountKinds[acct.Kind].SupportedSettings(domain.MergeSettings(layers...))
 			resp.Models[i] = dm
 		}
 		return &CatalogModelsOutput{Body: resp}, nil
