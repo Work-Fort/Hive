@@ -20,6 +20,9 @@ import {
 } from './model';
 import { AgentSwitchCell, DisableDialog } from './AgentSwitch';
 import { EditorTarget, ProfileEditor } from './ProfileEditor';
+import { RolloutDialog } from './RolloutDialog';
+import { RolloutProgress } from './RolloutProgress';
+import { isActive } from './rollout';
 import { ConfirmDialog } from './shared';
 import type { ProfilesStore } from './store';
 
@@ -47,6 +50,8 @@ export function AgentsView(props: {
   const [resetting, setResetting] = createSignal<AgentRow>();
   const [disabling, setDisabling] = createSignal<AgentRow>();
   const [replacing, setReplacing] = createSignal<AgentRow>();
+  const [rollingOut, setRollingOut] = createSignal<AgentRow[]>();
+  const [teamPick, setTeamPick] = createSignal('');
   let table: HTMLElementTagNameMap['void-table'] | undefined;
 
   const choices = createMemo(() => filterChoices(store.state.agents, store.state.accounts));
@@ -72,12 +77,37 @@ export function AgentsView(props: {
   };
   const visible = createMemo(() => filterRows(store.state.agents, store.state.accounts, filters()));
   const targets = () => visible().filter((r) => r.editable && selected().includes(r.agent.ID));
+  const rolloutActive = () => !!store.state.rollout && isActive(store.state.rollout.state);
+  /** Teams with agents the caller may switch. */
+  const selectableTeams = createMemo(() =>
+    store.state.teams
+      .map((t) => t.team)
+      .filter((t) => store.state.agents.some((r) => r.editable && r.agent.TeamID === t.ID)),
+  );
+
+  const select = (ids: string[]) => {
+    if (table) table.value = ids;
+    setSelected(ids);
+  };
+
+  /** Selects every agent of a team that the caller may switch, with no filter hiding one. */
+  const selectTeam = (teamID: string) => {
+    setTeamPick(teamID);
+    if (!teamID) return;
+    clearFilters();
+    // The table is shown again only after the filters cleared.
+    queueMicrotask(() =>
+      select(store.state.agents.filter((r) => r.editable && r.agent.TeamID === teamID).map((r) => r.agent.ID)),
+    );
+  };
+
+  const closeRollout = (started: boolean) => {
+    if (started) select([]);
+    setRollingOut(undefined);
+  };
 
   const closeEditor = (saved: boolean) => {
-    if (saved && editing()?.type === 'bulk' && table) {
-      table.value = [];
-      setSelected([]);
-    }
+    if (saved && editing()?.type === 'bulk') select([]);
     setEditing(undefined);
   };
 
@@ -105,6 +135,7 @@ export function AgentsView(props: {
         <h2>Agents</h2>
         <p>What each agent runs on. Select several to move them to another account at once.</p>
       </void-section-head>
+      <RolloutProgress store={store} />
       <void-toolbar>
         <void-input
           type="search"
@@ -155,6 +186,14 @@ export function AgentsView(props: {
             </select>
           </void-select>
         </Show>
+        <Show when={selectableTeams().length > 0}>
+          <void-select aria-label="Select the agents of a team" value={teamPick()} on:void-change={(ev) => selectTeam(ev.detail.value)}>
+            <select>
+              <option value="">Select team</option>
+              <For each={selectableTeams()}>{(t) => <option value={t.ID}>{t.Name}</option>}</For>
+            </select>
+          </void-select>
+        </Show>
         <Show when={hasFilters(filters())}>
           <void-button variant="ghost" size="sm" on:void-click={clearFilters}>
             Clear filters
@@ -180,7 +219,9 @@ export function AgentsView(props: {
           hoverable
           aria-label="Agent profiles"
           on:void-change={(ev) => {
-            if (ev.target === ev.currentTarget) setSelected(ev.detail.value);
+            if (ev.target !== ev.currentTarget) return;
+            setSelected(ev.detail.value);
+            setTeamPick('');
           }}
         >
           <void-table-selection hidden>
@@ -194,6 +235,14 @@ export function AgentsView(props: {
               on:void-click={() => setEditing({ type: 'bulk', rows: targets() })}
             >
               Switch account or model
+            </void-button>
+            <void-button
+              size="sm"
+              disabled={targets().length === 0 || rolloutActive()}
+              title={rolloutActive() ? 'Another rollout is active. Wait for it, or cancel it first.' : ''}
+              on:void-click={() => setRollingOut(targets())}
+            >
+              Switch account one at a time
             </void-button>
           </void-table-selection>
           <table>
@@ -239,6 +288,9 @@ export function AgentsView(props: {
       </Show>
       <Show when={editing()} keyed>
         {(target) => <ProfileEditor store={store} target={target} onClose={closeEditor} />}
+      </Show>
+      <Show when={rollingOut()} keyed>
+        {(rows) => <RolloutDialog store={store} rows={rows} onClose={closeRollout} />}
       </Show>
       <Show when={resetting()} keyed>
         {(row) => (

@@ -27,6 +27,7 @@ func TestCommands_RegistrationAndZeroSecretFlags(t *testing.T) {
 		"agents",
 		"tool-sets",
 		"pool",
+		"rollout",
 	}
 	var gotNames []string
 	for _, c := range cmds {

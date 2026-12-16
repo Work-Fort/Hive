@@ -15,6 +15,7 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/policy"
 	"github.com/Work-Fort/Hive/internal/replace"
+	"github.com/Work-Fort/Hive/internal/rollout"
 )
 
 // ServerConfig holds configuration for the HTTP server(s).
@@ -41,6 +42,9 @@ type ServerConfig struct {
 	UIAssets     fs.FS
 	// Replacements replaces agents through Nexus; nil disables it.
 	Replacements *replace.Service
+	// Rollouts runs account rollouts. When nil, one is created that plans and
+	// records rollouts but does not work them off.
+	Rollouts *rollout.Service
 }
 
 // buildMux constructs the shared HTTP handler mux (REST, health, and MCP) and
@@ -79,6 +83,11 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 	registerProfileRoutes(api, cfg.Store, profiles, authz)
 	registerReplacementRoutes(api, cfg.Store, cfg.Replacements, authz)
 	registerToolSetRoutes(api, cfg.Store, cfg.Replacements, authz)
+	rollouts := cfg.Rollouts
+	if rollouts == nil {
+		rollouts = NewRollouts(cfg.Store, profiles, cfg.Replacements)
+	}
+	registerRolloutRoutes(api, cfg.Store, rollouts, authz)
 
 	// Health & Micro-UI discovery/assets
 	mux.HandleFunc("GET /v1/health", HandleHealth(cfg.Health))

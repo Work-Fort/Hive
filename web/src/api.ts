@@ -248,6 +248,118 @@ export interface AgentReplacements {
   replacements: Replacement[];
 }
 
+export type RolloutAction = 'switch' | 'update' | 'skip';
+
+export interface RolloutRequest {
+  /** Agent IDs or names; exactly one of agents, team_id and all. */
+  agents?: string[];
+  team_id?: string;
+  all?: boolean;
+  /** Agents to leave on their account, e.g. as a fallback. */
+  exclude?: string[];
+  account: string;
+  /** Default: each agent keeps its model when the account offers it, else gets the account's default. */
+  model?: string;
+  /** Default: auto-match. */
+  preset?: string;
+  dry_run?: boolean;
+  /** Start although no agent would be left on another account. */
+  confirm_all_agents?: boolean;
+}
+
+export interface RolloutPreviewAgent {
+  agent_id: string;
+  agent_name: string;
+  team_id?: string;
+  team_name?: string;
+  action: RolloutAction;
+  /** Why the agent is skipped or only updated. */
+  reason?: string;
+  from_account?: string;
+  from_model?: string;
+  to_model?: string;
+  from_runtime?: string;
+  to_runtime?: string;
+  warnings?: string[];
+}
+
+export interface RolloutPreview {
+  account: string;
+  account_kind: string;
+  runtime: string;
+  harness: string;
+  model?: string;
+  preset?: string;
+  default_model?: string;
+  /** In the order they are switched. */
+  agents: RolloutPreviewAgent[];
+  switch: number;
+  update: number;
+  skip: number;
+  warnings?: string[];
+  /** Set when no agent would be left on another account. */
+  danger?: string;
+  requires_confirmation: boolean;
+  /** Agent IDs worth keeping on their account. */
+  fallback_candidates?: string[];
+}
+
+export type RolloutState = 'running' | 'paused' | 'cancelling' | 'done' | 'cancelled' | 'failed';
+
+export type RolloutAgentStatus =
+  | 'waiting'
+  | 'draining'
+  | 'restarting'
+  | 'switched'
+  | 'updated'
+  | 'failed'
+  | 'skipped'
+  | 'cancelled';
+
+export interface RolloutAgent {
+  agent_id: string;
+  agent_name: string;
+  team_id?: string;
+  action: RolloutAction;
+  status: RolloutAgentStatus;
+  reason?: string;
+  from_account?: string;
+  from_model?: string;
+  to_model?: string;
+  replacement_id?: string;
+  updated_at: string;
+}
+
+/** Switches many agents to an account, one at a time. */
+export interface Rollout {
+  id: string;
+  state: RolloutState;
+  account: string;
+  model?: string;
+  preset?: string;
+  scope: 'all' | 'team' | 'agents';
+  team_id?: string;
+  actor?: string;
+  /** Why it paused, failed or ended. */
+  message?: string;
+  confirmed_all_agents?: boolean;
+  /** Agents on the new account so far. */
+  switched: number;
+  /** Agents the rollout switches, skipped ones excluded. */
+  total: number;
+  created_at: string;
+  updated_at: string;
+  finished_at?: string;
+  /** Absent in lists. */
+  agents?: RolloutAgent[];
+}
+
+export interface RolloutStart {
+  preview: RolloutPreview;
+  /** Absent for a dry run. */
+  rollout?: Rollout;
+}
+
 export class APIError extends Error {
   constructor(
     public readonly status: number,
@@ -461,6 +573,47 @@ export class HiveClient {
       `${profilePath('teams', teamID)}?apply_immediately=${applyImmediately}`,
     );
   }
+  /** Previews (dry_run) or starts an account rollout. */
+  createRollout(input: RolloutRequest): Promise<RolloutStart> {
+    return this.request<RolloutStart>('POST', '/v1/account-rollouts', input);
+  }
+
+  listRollouts(limit = 20): Promise<Rollout[]> {
+    return this.get<Rollout[]>(`/v1/account-rollouts?limit=${limit}`);
+  }
+
+  /** The rollout, or the active one; undefined when there is none. */
+  async getRollout(id: string | 'active'): Promise<Rollout | undefined> {
+    try {
+      return await this.get<Rollout>(rolloutPath(id));
+    } catch (err) {
+      if (err instanceof APIError && err.status === 404) return undefined;
+      throw err;
+    }
+  }
+
+  pauseRollout(id: string): Promise<Rollout> {
+    return this.request<Rollout>('POST', `${rolloutPath(id)}/pause`);
+  }
+
+  /** Continues a paused rollout and retries its failed agents. */
+  resumeRollout(id: string): Promise<Rollout> {
+    return this.request<Rollout>('POST', `${rolloutPath(id)}/resume`);
+  }
+
+  /** Agents already switched stay switched; the rest are left unchanged. */
+  cancelRollout(id: string): Promise<Rollout> {
+    return this.request<Rollout>('POST', `${rolloutPath(id)}/cancel`);
+  }
+
+  /** Leaves out a waiting or failed agent; a paused rollout stays paused. */
+  skipRolloutAgent(id: string, agentID: string): Promise<Rollout> {
+    return this.request<Rollout>('POST', `${rolloutPath(id)}/skip/${encodeURIComponent(agentID)}`);
+  }
+}
+
+function rolloutPath(id: string): string {
+  return `/v1/account-rollouts/${encodeURIComponent(id)}`;
 }
 
 function accountPath(name: string): string {

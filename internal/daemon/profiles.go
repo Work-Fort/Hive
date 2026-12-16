@@ -115,6 +115,11 @@ func (s *ProfileService) Resolve(ctx context.Context, agent *domain.Agent) (*dom
 }
 
 func (s *ProfileService) sync(ctx context.Context, agentID string, r *domain.ResolvedProfile, force, restart bool) (*domain.ResolvedProfile, error) {
+	return s.syncHook(ctx, agentID, r, force, restart, true)
+}
+
+// syncHook is sync; hook tells whether a requested restart runs onRestart.
+func (s *ProfileService) syncHook(ctx context.Context, agentID string, r *domain.ResolvedProfile, force, restart, hook bool) (*domain.ResolvedProfile, error) {
 	hash := r.Hash()
 	var rev *domain.ProfileRevision
 	if !force {
@@ -132,7 +137,7 @@ func (s *ProfileService) sync(ctx context.Context, agentID string, r *domain.Res
 		if rev, err = s.store.AdvanceProfileRevision(ctx, agentID, hash, force, restart); err != nil {
 			return nil, err
 		}
-		if restart && s.onRestart != nil {
+		if restart && hook && s.onRestart != nil {
 			if err := s.onRestart(ctx, agentID); err != nil {
 				return nil, fmt.Errorf("profile saved, but the agent's replacement was not queued: %w", err)
 			}
@@ -173,6 +178,42 @@ func (s *ProfileService) validateRefs(ctx context.Context, spec *domain.ProfileS
 // (restart requested when applyImmediately). The merged result (agent over
 // team default) must resolve an account and a model.
 func (s *ProfileService) SaveAgentProfile(ctx context.Context, agent *domain.Agent, spec domain.ProfileSpec, applyImmediately bool) (*domain.ResolvedProfile, error) {
+	return s.saveAgentProfile(ctx, agent, spec, applyImmediately, true)
+}
+
+// SaveAgentProfileQuietly is SaveAgentProfile without queuing a replacement:
+// restart only records the requested restart. The caller replaces the agent
+// itself.
+func (s *ProfileService) SaveAgentProfileQuietly(ctx context.Context, agent *domain.Agent, spec domain.ProfileSpec, restart bool) (*domain.ResolvedProfile, error) {
+	return s.saveAgentProfile(ctx, agent, spec, restart, false)
+}
+
+// ComputeSpec resolves the profile the agent would have with spec as its own
+// profile, without saving anything.
+func (s *ProfileService) ComputeSpec(ctx context.Context, agent *domain.Agent, spec *domain.ProfileSpec) (*domain.ResolvedProfile, error) {
+	_, teamP, err := s.loadLayers(ctx, agent)
+	if err != nil {
+		return nil, err
+	}
+	return s.computeLayers(ctx, spec, teamP)
+}
+
+// RestoreAgentProfile puts back an agent's own profile as it was (nil: none)
+// without validating it again and without a restart. The revision follows the
+// resolved content.
+func (s *ProfileService) RestoreAgentProfile(ctx context.Context, agent *domain.Agent, spec *domain.ProfileSpec) error {
+	if spec == nil {
+		if err := s.store.DeleteAgentProfile(ctx, agent.ID); err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+	} else if err := s.store.PutAgentProfile(ctx, &domain.AgentProfile{AgentID: agent.ID, ProfileSpec: *spec}); err != nil {
+		return err
+	}
+	_, err := s.Resolve(ctx, agent)
+	return err
+}
+
+func (s *ProfileService) saveAgentProfile(ctx context.Context, agent *domain.Agent, spec domain.ProfileSpec, applyImmediately, hook bool) (*domain.ResolvedProfile, error) {
 	if err := s.validateRefs(ctx, &spec); err != nil {
 		return nil, err
 	}
@@ -196,7 +237,7 @@ func (s *ProfileService) SaveAgentProfile(ctx context.Context, agent *domain.Age
 	if err := s.store.PutAgentProfile(ctx, &domain.AgentProfile{AgentID: agent.ID, ProfileSpec: spec}); err != nil {
 		return nil, err
 	}
-	return s.sync(ctx, agent.ID, r, true, applyImmediately)
+	return s.syncHook(ctx, agent.ID, r, true, applyImmediately, hook)
 }
 
 // DeleteAgentProfile removes the agent's own profile (the team default, if

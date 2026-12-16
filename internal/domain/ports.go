@@ -321,7 +321,29 @@ type Store interface {
 	ToolSetStore
 	SwitchStore
 	LocalModeStore
+	RolloutStore
 	// Ping verifies that the underlying storage is reachable.
 	Ping(ctx context.Context) error
 	io.Closer
+}
+
+// RolloutStore persists account rollouts and their agents.
+type RolloutStore interface {
+	// CreateAccountRollout stores r and its agents. It returns
+	// ErrRolloutActive while another rollout is active; the database enforces
+	// that.
+	CreateAccountRollout(ctx context.Context, r *AccountRollout) error
+	// GetAccountRollout returns the rollout with its agents in order.
+	GetAccountRollout(ctx context.Context, id string) (*AccountRollout, error)
+	// GetActiveAccountRollout returns ErrNotFound when no rollout is active.
+	GetActiveAccountRollout(ctx context.Context) (*AccountRollout, error)
+	// ListAccountRollouts returns rollouts without their agents, newest first.
+	ListAccountRollouts(ctx context.Context, limit int) ([]*AccountRollout, error)
+	// UpdateAccountRollout saves the rollout's own fields (not its agents)
+	// and increments r.Version. It returns ErrRolloutConflict when the stored
+	// version differs.
+	UpdateAccountRollout(ctx context.Context, r *AccountRollout) error
+	// UpdateRolloutAgent saves the agent's status, reason, previous profile
+	// and replacement.
+	UpdateRolloutAgent(ctx context.Context, a *RolloutAgent) error
 }

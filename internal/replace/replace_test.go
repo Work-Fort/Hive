@@ -678,8 +678,19 @@ func TestReplace_RollsBack(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				e := newEnv(t)
 				tc.setup(e)
+				// The hook runs before the VM is restored and started.
+				hooked := 0
+				e.svc.OnRollBack(func(_ context.Context, r *domain.AgentReplacement) {
+					if r.State != domain.ReplacementRollingBack || slices.Contains(e.vms.calls, "image "+acpImage) {
+						t.Errorf("hook ran in state %s after %v", r.State, e.vms.calls)
+					}
+					hooked++
+				})
 				e.request(domain.ReplacementSourceManual)
 				e.finished(domain.ReplacementFailed, tc.want)
+				if hooked != 1 {
+					t.Errorf("rollback hook ran %d times", hooked)
+				}
 				e.config(acpImage, oldSecret, false)
 				// The old container may be gone even if the image never changed.
 				if !slices.Contains(e.vms.calls, "image "+acpImage) {
@@ -764,6 +775,36 @@ func TestReplace_ResumesAfterCrash(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A rollback that Hive resumes after a restart runs the hook again before it
+// restores the VM.
+func TestReplace_RollBackHookAfterRestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.vms.fail["image "+openaiImage] = errState
+		e.request(domain.ReplacementSourceManual)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		hooked := 0
+		e.svc.OnRollBack(func(_ context.Context, r *domain.AgentReplacement) {
+			if r.State != domain.ReplacementRollingBack || slices.Contains(e.vms.calls, "image "+acpImage) {
+				t.Errorf("hook ran in state %s after %v", r.State, e.vms.calls)
+			}
+			if hooked++; hooked == 1 {
+				cancel() // Hive stops right after the rollback began.
+			}
+		})
+		e.svc.RunPending(ctx)
+		if r := e.latest(); r.State != domain.ReplacementRollingBack {
+			t.Fatalf("state %s after the stop, want rolling_back", r.State)
+		}
+		e.finished(domain.ReplacementFailed, "could not be updated")
+		if hooked != 2 {
+			t.Errorf("rollback hook ran %d times, want once per run", hooked)
+		}
+		e.config(acpImage, oldSecret, false)
+	})
 }
 
 func TestReplace_Lock(t *testing.T) {

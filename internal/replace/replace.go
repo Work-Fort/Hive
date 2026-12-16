@@ -130,6 +130,9 @@ type Service struct {
 	kick chan struct{}
 
 	switchKick chan struct{}
+	// onRollBack runs when a replacement starts rolling back, before the VM is
+	// restored and started.
+	onRollBack func(ctx context.Context, r *domain.AgentReplacement)
 	mu         sync.Mutex
 	switching  map[string]chan struct{} // wakes the worker of each agent
 }
@@ -140,6 +143,14 @@ func New(cfg Config) *Service {
 		Config: cfg, kick: make(chan struct{}, 1),
 		switchKick: make(chan struct{}, 1), switching: map[string]chan struct{}{},
 	}
+}
+
+// OnRollBack sets a hook that runs when a replacement starts rolling back,
+// before the previous image and environment are restored and the VM starts.
+// It may run again for the same replacement after a Hive restart. Call it
+// before Run.
+func (s *Service) OnRollBack(hook func(ctx context.Context, r *domain.AgentReplacement)) {
+	s.onRollBack = hook
 }
 
 // Request queues a replacement of agent. A pending one is reused.
@@ -683,6 +694,11 @@ func (s *Service) wantedRevision(ctx context.Context, r *domain.AgentReplacement
 // rollBack restores the previous image and environment and starts the VM. It
 // keeps trying while Nexus is unreachable.
 func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) error {
+	// Also when Hive resumes a rollback after a restart, so the hook must be
+	// idempotent.
+	if s.onRollBack != nil {
+		s.onRollBack(ctx, r)
+	}
 	held := false
 	stops := 0 // accepted stops of the running VM
 	for failures := 0; ; {

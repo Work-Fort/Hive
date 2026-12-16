@@ -4,6 +4,7 @@ import { AccountsView } from './AccountsView';
 import { AgentsView } from './AgentsView';
 import { PresetsView } from './PresetsView';
 import { ErrorAlert } from './shared';
+import { ROLLOUT_POLL_MS } from './rollout';
 import { createProfilesStore } from './store';
 import { TeamsView } from './TeamsView';
 
@@ -30,9 +31,19 @@ export function ProfilesPanel(props: {
   const store = createProfilesStore(() => props.client);
   const [accountFilter, setAccountFilter] = createSignal('');
 
-  createEffect(on([() => props.client, () => props.refresh], () => void store.load()));
+  createEffect(
+    on([() => props.client, () => props.refresh], () => {
+      void store.load();
+      void store.refreshRollout(true);
+    }),
+  );
   const poll = setInterval(() => void store.refreshReplacements(), REPLACEMENT_POLL_MS);
-  onCleanup(() => clearInterval(poll));
+  // Follows the shown rollout, or looks for one started elsewhere.
+  const rolloutPoll = setInterval(() => void store.refreshRollout(), ROLLOUT_POLL_MS);
+  onCleanup(() => {
+    clearInterval(poll);
+    clearInterval(rolloutPoll);
+  });
 
   // Accounts and presets are admin views; a deep link to one falls back.
   const tab = () =>

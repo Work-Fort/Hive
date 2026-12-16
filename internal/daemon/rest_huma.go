@@ -43,6 +43,8 @@ func mapDomainErr(err error) error {
 		return huma.NewError(http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrWorkflowMismatch):
 		return huma.NewError(http.StatusConflict, err.Error())
+	case errors.Is(err, domain.ErrRolloutActive), errors.Is(err, domain.ErrRolloutConflict):
+		return huma.NewError(http.StatusConflict, err.Error())
 	default:
 		return huma.NewError(http.StatusInternalServerError, "internal error")
 	}

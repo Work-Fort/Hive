@@ -6,10 +6,12 @@ import {
   HiveClient,
   ModelPreset,
   ProviderAccount,
+  Rollout,
   Team,
   TeamProfile,
 } from '../api';
 import { AgentRow, categorize, isReplacing, isSwitching, mapLimit, sortRows } from './model';
+import { isActive, isRollout } from './rollout';
 
 type TeamRef = Pick<Team, 'ID' | 'Name'>;
 
@@ -30,6 +32,8 @@ interface ProfilesState {
   presets: ModelPreset[];
   agents: AgentRow[];
   teams: TeamRow[];
+  /** The active account rollout, or the last one followed until it is dismissed. */
+  rollout?: Rollout;
 }
 
 /** Profile reads in flight at once while the agent list loads. */
@@ -162,6 +166,53 @@ export function createProfilesStore(client: () => HiveClient) {
     await refreshReplacements((r) => r.agent.ID === id);
   }
 
+  /**
+   * Shows a rollout. One that just ended reloads the agents, whose profiles it
+   * changed. An older copy of the shown rollout is ignored.
+   */
+  function setRollout(next: Rollout | undefined): void {
+    const current = state.rollout;
+    // Read before the store changes: current is a live view of it.
+    const ended = !!next && current?.id === next.id && isActive(current.state) && !isActive(next.state);
+    if (next && current?.id === next.id) {
+      if (Date.parse(next.updated_at) < Date.parse(current.updated_at)) return;
+      next = { ...next, agents: next.agents ?? current.agents };
+    }
+    setState('rollout', next && reconcile(next, { key: 'agent_id' }));
+    if (ended) void load();
+  }
+
+  /** Set when the caller may not read rollouts; only an initial read tries again. */
+  let rolloutDenied = false;
+
+  /**
+   * Reads the shown rollout while it is active; otherwise looks for an active
+   * one, which may have been started elsewhere (the CLI or another browser).
+   * An ended rollout stays shown until another one starts or it is dismissed.
+   * Without permission to read rollouts there is nothing to show; other
+   * failures keep the last state.
+   */
+  async function refreshRollout(initial = false): Promise<void> {
+    if (initial) rolloutDenied = false;
+    if (rolloutDenied) return;
+    const c = client();
+    const current = state.rollout;
+    const following = !!current && isActive(current.state);
+    try {
+      const next = await c.getRollout(following ? current.id : 'active');
+      if (c !== client() || state.rollout?.id !== current?.id) return;
+      if (isRollout(next)) setRollout(next);
+      else if (!current) setState('rollout', undefined);
+    } catch (err) {
+      if (c === client() && err instanceof APIError && (err.status === 401 || err.status === 403)) {
+        rolloutDenied = true;
+        setState('rollout', undefined);
+      }
+    }
+  }
+
+  const dismissRollout = () => setState('rollout', undefined);
+
   const account = (name: string | undefined) => state.accounts.find((a) => a.name === name);
 
   /** Models that agents already run on an account. */
@@ -174,7 +225,20 @@ export function createProfilesStore(client: () => HiveClient) {
     ),
   ];
 
-  return { state, client, load, applyAgentProfile, refreshReplacements, replaceAgent, switchAgent, account, modelsInUse };
+  return {
+    state,
+    client,
+    load,
+    applyAgentProfile,
+    refreshReplacements,
+    replaceAgent,
+    switchAgent,
+    account,
+    modelsInUse,
+    setRollout,
+    refreshRollout,
+    dismissRollout,
+  };
 }
 
 /** Team IDs the caller manages, found by probing one agent in each team. */

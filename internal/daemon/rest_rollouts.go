@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: Apache-2.0
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/replace"
+	"github.com/Work-Fort/Hive/internal/rollout"
+)
+
+type createRolloutBody struct {
+	Agents  []string `json:"agents,omitempty" maxItems:"1000" doc:"Agent IDs or names to switch"`
+	TeamID  string   `json:"team_id,omitempty" doc:"Switch every agent of this team"`
+	All     bool     `json:"all,omitempty" doc:"Switch every agent"`
+	Exclude []string `json:"exclude,omitempty" maxItems:"1000" doc:"Agent IDs or names to leave out, e.g. to keep one on its account as a fallback"`
+	Account string   `json:"account" minLength:"1" doc:"Provider account to switch to"`
+	Model   string   `json:"model,omitempty" doc:"Model for every agent. Default: each agent keeps its model when the account offers it, else gets the account's default model"`
+	Preset  string   `json:"preset,omitempty" doc:"Explicit preset for every agent. Default: auto-match"`
+	DryRun  bool     `json:"dry_run,omitempty" doc:"Only preview what would happen"`
+	Confirm bool     `json:"confirm_all_agents,omitempty" doc:"Start although no agent would be left on another account (see the preview's danger)"`
+}
+
+type CreateRolloutInput struct {
+	Body createRolloutBody
+}
+
+type rolloutPreviewAgent struct {
+	AgentID     string   `json:"agent_id"`
+	AgentName   string   `json:"agent_name"`
+	TeamID      string   `json:"team_id,omitempty"`
+	TeamName    string   `json:"team_name,omitempty"`
+	Action      string   `json:"action" enum:"switch,update,skip" doc:"switch: save the profile and restart the agent; update: save the profile only; skip: leave unchanged"`
+	Reason      string   `json:"reason,omitempty" doc:"Why the agent is skipped or only updated"`
+	FromAccount string   `json:"from_account,omitempty"`
+	FromModel   string   `json:"from_model,omitempty"`
+	ToModel     string   `json:"to_model,omitempty"`
+	FromRuntime string   `json:"from_runtime,omitempty"`
+	ToRuntime   string   `json:"to_runtime,omitempty"`
+	Warnings    []string `json:"warnings,omitempty"`
+}
+
+type rolloutPreviewResponse struct {
+	Account      string                `json:"account"`
+	AccountKind  string                `json:"account_kind"`
+	Runtime      string                `json:"runtime"`
+	Harness      string                `json:"harness"`
+	Model        string                `json:"model,omitempty" doc:"The model asked for"`
+	Preset       string                `json:"preset,omitempty"`
+	DefaultModel string                `json:"default_model,omitempty" doc:"Given to agents whose model the account does not offer"`
+	Agents       []rolloutPreviewAgent `json:"agents" doc:"In the order they are switched"`
+	Switch       int                   `json:"switch" doc:"Agents that are restarted"`
+	Update       int                   `json:"update" doc:"Agents whose profile is only saved"`
+	Skip         int                   `json:"skip"`
+	Warnings     []string              `json:"warnings,omitempty"`
+	// Danger is set when no agent would be left on another account.
+	Danger               string   `json:"danger,omitempty" doc:"Set when no agent would be left on another account; starting then needs confirm_all_agents"`
+	RequiresConfirmation bool     `json:"requires_confirmation"`
+	FallbackCandidates   []string `json:"fallback_candidates,omitempty" doc:"Helper or infrastructure agents of the rollout to keep on their account (add them to exclude)"`
+}
+
+type rolloutAgentResponse struct {
+	AgentID       string    `json:"agent_id"`
+	AgentName     string    `json:"agent_name"`
+	TeamID        string    `json:"team_id,omitempty"`
+	Action        string    `json:"action" enum:"switch,update,skip"`
+	Status        string    `json:"status" enum:"waiting,draining,restarting,switched,updated,failed,skipped,cancelled" doc:"draining: finishing its turn"`
+	Reason        string    `json:"reason,omitempty"`
+	FromAccount   string    `json:"from_account,omitempty"`
+	FromModel     string    `json:"from_model,omitempty"`
+	ToModel       string    `json:"to_model,omitempty"`
+	ReplacementID string    `json:"replacement_id,omitempty"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+type rolloutResponse struct {
+	ID         string                 `json:"id"`
+	State      string                 `json:"state" enum:"running,paused,cancelling,done,cancelled,failed"`
+	Account    string                 `json:"account"`
+	Model      string                 `json:"model,omitempty"`
+	Preset     string                 `json:"preset,omitempty"`
+	Scope      string                 `json:"scope" enum:"all,team,agents"`
+	TeamID     string                 `json:"team_id,omitempty"`
+	Actor      string                 `json:"actor,omitempty"`
+	Message    string                 `json:"message,omitempty" doc:"Why it paused, failed or ended"`
+	Confirmed  bool                   `json:"confirmed_all_agents,omitempty"`
+	Switched   int                    `json:"switched" doc:"Agents on the new account so far"`
+	Total      int                    `json:"total" doc:"Agents the rollout switches (skipped ones excluded)"`
+	CreatedAt  time.Time              `json:"created_at"`
+	UpdatedAt  time.Time              `json:"updated_at"`
+	FinishedAt *time.Time             `json:"finished_at,omitempty"`
+	Agents     []rolloutAgentResponse `json:"agents,omitempty"`
+}
+
+type CreateRolloutOutput struct {
+	Status int
+	Body   struct {
+		Preview rolloutPreviewResponse `json:"preview"`
+		Rollout *rolloutResponse       `json:"rollout,omitempty" doc:"Absent for a dry run"`
+	}
+}
+
+type RolloutOutput struct {
+	Body rolloutResponse
+}
+
+type RolloutListOutput struct {
+	Body []rolloutResponse
+}
+
+type ListRolloutsInput struct {
+	Limit int `query:"limit" default:"20" minimum:"1" maximum:"100"`
+}
+
+type RolloutIDInput struct {
+	ID string `path:"id" doc:"Rollout ID, or active"`
+}
+
+type SkipRolloutAgentInput struct {
+	ID    string `path:"id" doc:"Rollout ID, or active"`
+	Agent string `path:"agent" doc:"Agent ID or name"`
+}
+
+func previewToResponse(p *rollout.Plan) rolloutPreviewResponse {
+	sw, up, sk := p.Counts()
+	out := rolloutPreviewResponse{
+		Account: p.Account, AccountKind: p.AccountKind, Runtime: p.Runtime, Harness: p.Harness, Model: p.Model, Preset: p.Preset,
+		DefaultModel: p.DefaultModel, Switch: sw, Update: up, Skip: sk, Warnings: p.Warnings,
+		RequiresConfirmation: p.AllOnOneAccount, FallbackCandidates: p.FallbackCandidates,
+		Agents: make([]rolloutPreviewAgent, len(p.Agents)),
+	}
+	if p.AllOnOneAccount {
+		out.Danger = p.DangerMessage()
+	}
+	for i, a := range p.Agents {
+		out.Agents[i] = rolloutPreviewAgent{
+			AgentID: a.AgentID, AgentName: a.AgentName, TeamID: a.TeamID, TeamName: a.TeamName, Action: string(a.Action), Reason: a.Reason,
+			FromAccount: a.FromAccount, FromModel: a.FromModel, ToModel: a.ToModel, FromRuntime: a.FromRuntime, ToRuntime: a.ToRuntime,
+			Warnings: a.Warnings,
+		}
+	}
+	return out
+}
+
+func rolloutToResponse(r *domain.AccountRollout) rolloutResponse {
+	done, total := r.Counts()
+	out := rolloutResponse{
+		ID: r.ID, State: string(r.State), Account: r.Account, Model: r.Model, Preset: r.Preset, Scope: string(r.Scope), TeamID: r.TeamID,
+		Actor: r.Actor, Message: r.Message, Confirmed: r.Confirmed, Switched: done, Total: total,
+		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, FinishedAt: timePtr(r.FinishedAt),
+	}
+	for _, a := range r.Agents {
+		out.Agents = append(out.Agents, rolloutAgentResponse{
+			AgentID: a.AgentID, AgentName: a.AgentName, TeamID: a.TeamID, Action: string(a.Action), Status: string(a.Status), Reason: a.Reason,
+			FromAccount: a.FromAccount, FromModel: a.FromModel, ToModel: a.ToModel, ReplacementID: a.ReplacementID, UpdatedAt: a.UpdatedAt,
+		})
+	}
+	return out
+}
+
+// registerRolloutRoutes exposes account rollouts. Starting, previewing and
+// changing one needs agent:manage on the team of every agent it covers.
+func registerRolloutRoutes(api huma.API, store domain.Store, svc *rollout.Service, authz *AuthzService) {
+	tags := []string{"Account rollouts"}
+
+	// manageAll checks agent:manage on the team of every agent of r.
+	manageAll := func(ctx context.Context, r *domain.AccountRollout) error {
+		seen := map[string]bool{}
+		for _, a := range r.Agents {
+			if !seen[a.TeamID] {
+				seen[a.TeamID] = true
+				if err := authz.AuthorizeREST(ctx, "agent:manage", a.TeamID); err != nil {
+					return err
+				}
+			}
+		}
+		if len(seen) == 0 {
+			return authz.AuthorizeREST(ctx, "agent:manage", "")
+		}
+		return nil
+	}
+	// activeErr names the active rollout in the conflict.
+	activeErr := func(ctx context.Context) error {
+		msg := "another account rollout is active; wait for it, or cancel it first"
+		if r, err := store.GetActiveAccountRollout(ctx); err == nil {
+			done, total := r.Counts()
+			msg = fmt.Sprintf("account rollout %s (to %s, %s, %d of %d agents switched) is active; wait for it, or cancel it first (hive rollout cancel %s)",
+				r.ID, r.Account, r.State, done, total, r.ID)
+		}
+		return huma.Error409Conflict(msg)
+	}
+
+	huma.Register(api, huma.Operation{
+		OperationID: "create-account-rollout",
+		Method:      http.MethodPost,
+		Path:        "/v1/account-rollouts",
+		Summary:     "Switch many agents to another account",
+		Description: "Previews (dry_run) or starts a rollout that switches the chosen agents to an account one at a time: it saves each agent's profile, " +
+			"restarts the agent after its current turn and waits until it runs on the new profile. At the first failure the agent gets its previous " +
+			"profile back and the rollout pauses. Agents without a VM of their own or switched off only get the profile. Only one rollout may be " +
+			"active (409). Needs agent:manage on the team of every chosen agent. Returns 201 with the rollout, 200 for a dry run.",
+		Tags: tags,
+	}, func(ctx context.Context, input *CreateRolloutInput) (*CreateRolloutOutput, error) {
+		req := rollout.Request{
+			AgentIDs: input.Body.Agents, TeamID: input.Body.TeamID, All: input.Body.All, Exclude: input.Body.Exclude,
+			Account: input.Body.Account, Model: input.Body.Model, Preset: input.Body.Preset, Confirm: input.Body.Confirm,
+			Actor: callerName(ctx),
+			Authorize: func(teamID string) error {
+				return authz.AuthorizeREST(ctx, "agent:manage", teamID)
+			},
+		}
+		if caller := callerAgent(ctx, store); caller != nil {
+			req.CallerID = caller.ID
+		}
+		out := &CreateRolloutOutput{Status: http.StatusOK}
+		if input.Body.DryRun {
+			p, err := svc.Plan(ctx, req)
+			if err != nil {
+				return nil, mapDomainErr(err)
+			}
+			out.Body.Preview = previewToResponse(p)
+			return out, nil
+		}
+		p, r, err := svc.Create(ctx, req)
+		switch {
+		case errors.Is(err, rollout.ErrConfirmationRequired):
+			return nil, huma.Error422UnprocessableEntity(err.Error())
+		case errors.Is(err, domain.ErrRolloutActive):
+			return nil, activeErr(ctx)
+		case err != nil:
+			return nil, mapDomainErr(err)
+		}
+		out.Status = http.StatusCreated
+		out.Body.Preview = previewToResponse(p)
+		resp := rolloutToResponse(r)
+		out.Body.Rollout = &resp
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "list-account-rollouts",
+		Method:      http.MethodGet,
+		Path:        "/v1/account-rollouts",
+		Summary:     "List account rollouts",
+		Description: "Newest first, without their agents.",
+		Tags:        tags,
+	}, func(ctx context.Context, input *ListRolloutsInput) (*RolloutListOutput, error) {
+		if err := authorizeAnyTeam(ctx, store, authz, "agent:manage", "agent:read"); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		list, err := store.ListAccountRollouts(ctx, input.Limit)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		out := &RolloutListOutput{Body: make([]rolloutResponse, len(list))}
+		for i, r := range list {
+			out.Body[i] = rolloutToResponse(r)
+		}
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "get-account-rollout",
+		Method:      http.MethodGet,
+		Path:        "/v1/account-rollouts/{id}",
+		Summary:     "Get an account rollout with the status of each agent",
+		Description: "The ID active returns the running, paused or cancelling rollout (404 without one).",
+		Tags:        tags,
+	}, func(ctx context.Context, input *RolloutIDInput) (*RolloutOutput, error) {
+		if err := authorizeAnyTeam(ctx, store, authz, "agent:manage", "agent:read"); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		r, err := svc.Get(ctx, input.ID)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		return &RolloutOutput{Body: rolloutToResponse(r)}, nil
+	})
+
+	type op func(ctx context.Context, id, actor string) (*domain.AccountRollout, error)
+	change := func(id, summary, description string, do op) {
+		huma.Register(api, huma.Operation{
+			OperationID: id + "-account-rollout",
+			Method:      http.MethodPost,
+			Path:        "/v1/account-rollouts/{id}/" + id,
+			Summary:     summary,
+			Description: description,
+			Tags:        tags,
+		}, func(ctx context.Context, input *RolloutIDInput) (*RolloutOutput, error) {
+			r, err := svc.Get(ctx, input.ID)
+			if err == nil {
+				err = manageAll(ctx, r)
+			}
+			if err == nil {
+				r, err = do(ctx, r.ID, callerName(ctx))
+			}
+			if err != nil {
+				return nil, mapDomainErr(err)
+			}
+			return &RolloutOutput{Body: rolloutToResponse(r)}, nil
+		})
+	}
+	change("pause", "Pause an account rollout", "No further agent is started; an agent that is switching finishes.", svc.Pause)
+	change("resume", "Resume a paused account rollout", "Failed agents are tried again (skip them first to leave them).", svc.Resume)
+	change("cancel", "Cancel an account rollout",
+		"Agents that were switched stay switched; the rest are left unchanged and marked cancelled. An agent that is switching finishes first.", svc.Cancel)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "skip-account-rollout-agent",
+		Method:      http.MethodPost,
+		Path:        "/v1/account-rollouts/{id}/skip/{agent}",
+		Summary:     "Leave one agent of a rollout unchanged",
+		Description: "Only a waiting or failed agent can be skipped. A paused rollout stays paused: resume it to go on.",
+		Tags:        tags,
+	}, func(ctx context.Context, input *SkipRolloutAgentInput) (*RolloutOutput, error) {
+		r, err := svc.Get(ctx, input.ID)
+		if err == nil {
+			err = manageAll(ctx, r)
+		}
+		if err == nil {
+			r, err = svc.Skip(ctx, r.ID, input.Agent, callerName(ctx))
+		}
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		return &RolloutOutput{Body: rolloutToResponse(r)}, nil
+	})
+}
+
+// NewRollouts builds the account rollout service. svc may be nil (no Nexus):
+// agents then only get their profile.
+func NewRollouts(store domain.Store, profiles *ProfileService, svc *replace.Service) *rollout.Service {
+	cfg := rollout.Config{Store: store, Profiles: profiles, NewID: func() string { return NewID("ro") }}
+	if svc != nil {
+		cfg.Replace = svc
+		cfg.Images = svc.Images
+	}
+	return rollout.New(cfg)
+}

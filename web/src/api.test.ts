@@ -55,4 +55,14 @@ describe('HiveClient', () => {
     respond(200, []);
     expect(await new HiveClient('').canManageAgent('a')).toBe(true);
   });
+  it('reads no active rollout as undefined and posts rollout changes', async () => {
+    respond(404, { detail: 'no active account rollout' });
+    await expect(new HiveClient('').getRollout('active')).resolves.toBeUndefined();
+    respond(403, { detail: 'denied' });
+    await expect(new HiveClient('').getRollout('active')).rejects.toMatchObject({ status: 403 });
+    const fetch = respond(200, { id: 'r1' });
+    await new HiveClient('').skipRolloutAgent('r1', 'a/b');
+    expect(fetch.mock.calls[0][0]).toBe('/v1/account-rollouts/r1/skip/a%2Fb');
+    expect(fetch.mock.calls[0][1]).toMatchObject({ method: 'POST', body: undefined });
+  });
 });
