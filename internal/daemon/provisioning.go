@@ -2,9 +2,11 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/charmbracelet/log"
@@ -148,9 +150,17 @@ func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*do
 	if err != nil {
 		return nil, fmt.Errorf("list team memory: %w", err)
 	}
-	teamMemory := make([]domain.Document, len(teamDocs))
-	for i, d := range teamDocs {
-		teamMemory[i] = *d
+	teamMemory := derefDocs(teamDocs)
+
+	orgDocs, err := ps.store.ListOrgMemory(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list org memory: %w", err)
+	}
+	orgMemory := derefDocs(orgDocs)
+
+	projectMemory, err := ps.projectMemory(ctx, agent)
+	if err != nil {
+		return nil, err
 	}
 
 	provider := domain.InferProvider(agent.Model)
@@ -199,16 +209,63 @@ func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*do
 			Runtime:  agent.Runtime,
 			Provider: provider,
 			LeadID:   agent.LeadID,
+			Project:  agent.Project,
 		},
 		CurrentAssignment: currentAssignment,
 		BasePrompts:       basePrompts,
 		Roles:             groups,
+		OrgMemory:         orgMemory,
 		TeamMemory:        teamMemory,
+		ProjectMemory:     projectMemory,
 		Memory:            memory,
 
 		Handoff:               handoff,
 		ShutdownHandoffPrompt: shutdownPrompt,
 	}, nil
+}
+
+// derefDocs copies documents out of their pointers; nil when there are none,
+// so empty memory levels are left out of the response.
+func derefDocs(docs []*domain.Document) []domain.Document {
+	if len(docs) == 0 {
+		return nil
+	}
+	out := make([]domain.Document, len(docs))
+	for i, d := range docs {
+		out[i] = *d
+	}
+	return out
+}
+
+// projectMemory returns the memory of the agent's project, then that of the
+// project named by its current assignment when that is another known project.
+func (ps *ProvisioningService) projectMemory(ctx context.Context, agent *domain.Agent) ([]domain.Document, error) {
+	var out []domain.Document
+	seen := map[string]bool{}
+	for _, name := range []string{agent.Project, agent.CurrentProject} {
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		p, err := ps.store.LookupProjectByName(ctx, name)
+		if errors.Is(err, domain.ErrNotFound) {
+			// current_assignment.project is free-form; only known projects count.
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("lookup project %q: %w", name, err)
+		}
+		docs, err := ps.store.ListProjectMemory(ctx, p.ID)
+		if err != nil {
+			return nil, fmt.Errorf("list project memory: %w", err)
+		}
+		out = append(out, derefDocs(docs)...)
+	}
+	// Both projects' memory together, most recently updated first.
+	slices.SortStableFunc(out, func(a, b domain.Document) int {
+		return cmp.Or(b.UpdatedAt.Compare(a.UpdatedAt), cmp.Compare(a.ID, b.ID))
+	})
+	return out, nil
 }
 
 // ValidateRoleParent checks that setting roleID's parent to newParentID

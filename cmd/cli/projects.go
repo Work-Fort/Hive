@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: Apache-2.0
+package cli
+
+import (
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/Work-Fort/Hive/client"
+	"github.com/Work-Fort/Hive/internal/cliclient"
+	"github.com/Work-Fort/Hive/internal/domain"
+)
+
+func newProjectsCmd() *cobra.Command {
+	var opts cliclient.Options
+	var jsonOut bool
+
+	cmd := &cobra.Command{
+		Use:     "project",
+		Aliases: []string{"projects"},
+		Short:   "Manage projects, whose agents share project memory",
+		Long: "A project is an application or service, such as sharkfin, that some agents of a\n" +
+			"team work on. Its agents (set with hive agents update --project) share its memory\n" +
+			"(hive memory --project). Creating and deleting projects needs agent:manage on the\n" +
+			"project's team.",
+		Example: "  hive project create sharkfin --team tm_abc123\n" +
+			"  hive agents update sharkfin-lead --project sharkfin\n" +
+			"  hive project suggest",
+	}
+	bindClientFlags(cmd, &opts, &jsonOut)
+
+	var createTeam string
+	createCmd := &cobra.Command{
+		Use:   "create <name>",
+		Short: "Create a project",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if createTeam == "" {
+				return fmt.Errorf("--team is required")
+			}
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			teamID, err := resolveTeam(cmd.Context(), c, createTeam)
+			if err != nil {
+				return err
+			}
+			p, err := c.CreateProject(cmd.Context(), args[0], teamID)
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), p)
+			}
+			printProject(cmd.OutOrStdout(), *p)
+			return nil
+		},
+	}
+	createCmd.Flags().StringVar(&createTeam, "team", "", "Team the project belongs to (\"me\" = your own team; required)")
+
+	var listTeam string
+	listCmd := &cobra.Command{
+		Use:   "list",
+		Short: "List the projects you can read",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			teamID := listTeam
+			if teamID != "" {
+				if teamID, err = resolveTeam(cmd.Context(), c, teamID); err != nil {
+					return err
+				}
+			}
+			projects, err := c.ListProjects(cmd.Context(), teamID)
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), projects)
+			}
+			for _, p := range projects {
+				printProject(cmd.OutOrStdout(), p)
+			}
+			return nil
+		},
+	}
+	listCmd.Flags().StringVar(&listTeam, "team", "", "Only projects of this team (\"me\" = your own team)")
+
+	getCmd := &cobra.Command{
+		Use:   "get <name-or-id>",
+		Short: "Get a project",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			p, err := c.GetProject(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), p)
+			}
+			printProject(cmd.OutOrStdout(), *p)
+			return nil
+		},
+	}
+
+	deleteCmd := &cobra.Command{
+		Use:   "delete <name-or-id>",
+		Short: "Delete a project and its memory (refused while agents belong to it)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			if err := c.DeleteProject(cmd.Context(), args[0]); err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), map[string]string{"id": args[0], "status": "deleted"})
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Deleted project %s\n", args[0])
+			return nil
+		},
+	}
+
+	suggestCmd := &cobra.Command{
+		Use:   "suggest",
+		Short: "Preview projects suggested by <project>-<role> agent names; changes nothing",
+		Long: "Groups the agents that have no project by the first part of their name\n" +
+			"(<project>-<role>, ignoring a legacy agent- prefix) and prints the commands that\n" +
+			"would assign them. Hive never assigns projects by itself: check each group (agents\n" +
+			"that work across projects, such as workfort-lead or infrastructure-*, should stay\n" +
+			"without one) and run only the commands you confirm.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			agents, err := c.ListAgents(cmd.Context(), "")
+			if err != nil {
+				return err
+			}
+			projects, err := c.ListProjects(cmd.Context(), "")
+			if err != nil {
+				return err
+			}
+			suggestions := suggestProjects(agents, projects)
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), suggestions)
+			}
+			printProjectSuggestions(cmd.OutOrStdout(), suggestions)
+			return nil
+		},
+	}
+
+	cmd.AddCommand(createCmd, listCmd, getCmd, deleteCmd, suggestCmd)
+	return cmd
+}
+
+func printProject(w io.Writer, p client.Project) {
+	fmt.Fprintf(w, "%s\t%s\tteam=%s\n", p.ID, p.Name, p.TeamID)
+}
+
+// projectSuggestion is a group of agents without a project whose names start
+// with the same project name.
+type projectSuggestion struct {
+	Project string `json:"project"`
+	// Exists tells whether a project of that name exists already.
+	Exists bool `json:"exists"`
+	// TeamIDs are the primary teams of the agents, sorted.
+	TeamIDs []string           `json:"team_ids"`
+	Agents  []suggestedAgentID `json:"agents"`
+}
+
+type suggestedAgentID struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// suggestProjects groups the agents without a project by the prefix of their
+// names (see domain.ProjectPrefix), sorted by project.
+func suggestProjects(agents []client.Agent, projects []client.Project) []projectSuggestion {
+	byName := map[string]*projectSuggestion{}
+	for _, a := range agents {
+		prefix := domain.ProjectPrefix(a.Name)
+		if a.Project != "" || prefix == "" {
+			continue
+		}
+		s := byName[prefix]
+		if s == nil {
+			s = &projectSuggestion{Project: prefix, Exists: slices.ContainsFunc(projects, func(p client.Project) bool { return p.Name == prefix })}
+			byName[prefix] = s
+		}
+		if !slices.Contains(s.TeamIDs, a.TeamID) {
+			s.TeamIDs = append(s.TeamIDs, a.TeamID)
+		}
+		s.Agents = append(s.Agents, suggestedAgentID{ID: a.ID, Name: a.Name})
+	}
+	out := make([]projectSuggestion, 0, len(byName))
+	for _, s := range byName {
+		slices.Sort(s.TeamIDs)
+		slices.SortFunc(s.Agents, func(a, b suggestedAgentID) int { return strings.Compare(a.Name, b.Name) })
+		out = append(out, *s)
+	}
+	slices.SortFunc(out, func(a, b projectSuggestion) int { return strings.Compare(a.Project, b.Project) })
+	return out
+}
+
+func printProjectSuggestions(w io.Writer, suggestions []projectSuggestion) {
+	if len(suggestions) == 0 {
+		fmt.Fprintln(w, "Every agent with a <project>-<role> name has a project.")
+		return
+	}
+	fmt.Fprintln(w, "# Preview only: nothing was changed. Run the commands you confirm.")
+	for _, s := range suggestions {
+		names := make([]string, len(s.Agents))
+		for i, a := range s.Agents {
+			names[i] = a.Name
+		}
+		fmt.Fprintf(w, "\n# %s: %s (teams: %s)\n", s.Project, strings.Join(names, ", "), strings.Join(s.TeamIDs, ", "))
+		if !s.Exists {
+			team := "<team-id>"
+			if len(s.TeamIDs) == 1 {
+				team = s.TeamIDs[0]
+			}
+			fmt.Fprintf(w, "hive project create %s --team %s\n", s.Project, team)
+		}
+		for _, a := range s.Agents {
+			fmt.Fprintf(w, "hive agents update %s --project %s\n", a.ID, s.Project)
+		}
+	}
+}

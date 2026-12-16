@@ -227,6 +227,43 @@ func TestBashCLI_FullWorkflowViaHiveWorkspace(t *testing.T) {
 	}
 	asAgent("", "memory", "delete", "--team", teamDoc.ID)
 
+	// Organization and project memory
+	var proj client.Project
+	if err := json.Unmarshal([]byte(runHiveCLI(t, workDir, "", "project", "create", "cli", "--team", team.ID, "--json")), &proj); err != nil || proj.Name != "cli" {
+		t.Fatalf("project create: %v %+v", err, proj)
+	}
+	if out := runHiveCLI(t, workDir, "", "project", "suggest"); !strings.Contains(out, "hive agents update agent-cli-worker --project cli") {
+		t.Fatalf("project suggest: %s", out)
+	}
+	if out := runHiveCLI(t, workDir, "", "agents", "update", "agent-cli-worker", "--project", "cli"); !strings.Contains(out, "project=cli") {
+		t.Fatalf("agents update --project: %s", out)
+	}
+	var orgDoc, projDoc client.Document
+	if err := json.Unmarshal([]byte(runHiveCLI(t, workDir, "Be kind", "memory", "create", "--org", "--title", "Org", "--content-file", "-", "--json")), &orgDoc); err != nil || orgDoc.Kind != "org_memory" {
+		t.Fatalf("memory create --org: %v %+v", err, orgDoc)
+	}
+	if err := json.Unmarshal([]byte(asAgent("Ship it", "memory", "create", "--project", "me", "--title", "Proj", "--content-file", "-", "--json")), &projDoc); err != nil ||
+		projDoc.ProjectID != proj.ID || projDoc.AuthorID != "agent-cli-worker" {
+		t.Fatalf("memory create --project me: %v %+v", err, projDoc)
+	}
+	if out := asAgent("", "memory", "list", "--org"); !strings.Contains(out, orgDoc.ID) {
+		t.Fatalf("memory list --org: %s", out)
+	}
+	prov = client.ProvisioningResponse{}
+	if err := json.Unmarshal([]byte(asAgent("", "get-provisioning", "--json")), &prov); err != nil {
+		t.Fatalf("get-provisioning: %v", err)
+	}
+	if prov.Agent.Project != "cli" || len(prov.OrgMemory) != 1 || prov.OrgMemory[0].ID != orgDoc.ID ||
+		len(prov.ProjectMemory) != 1 || prov.ProjectMemory[0].ID != projDoc.ID {
+		t.Fatalf("unexpected memory levels in provisioning: %+v", prov)
+	}
+	if out := asAgent("", "get-provisioning"); !strings.Contains(out, "## Organization Memory (1)") || !strings.Contains(out, "## Project Memory (1)") {
+		t.Fatalf("provisioning text missing memory levels: %s", out)
+	}
+	runHiveCLI(t, workDir, "", "memory", "delete", "--org", orgDoc.ID)
+	runHiveCLI(t, workDir, "", "agents", "update", "agent-cli-worker", "--project", "")
+	runHiveCLI(t, workDir, "", "project", "delete", "cli")
+
 	// Tasks create (auto-resolves --team via GetMe!), list, partial update preserves AgentID, delete
 	var tk client.Task
 	taskOut := runHiveCLI(t, workDir, "", "tasks", "create", "--identity", "agent-cli-worker", "--title", "Run checks", "--agent", "agent-cli-worker", "--status", "pending", "--json")

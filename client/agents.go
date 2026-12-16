@@ -52,6 +52,8 @@ type CreateAgentInput struct {
 	NexusVMID string `json:"nexus_vm_id,omitempty"`
 	// ToolSet names the tool set whose images the agent runs on.
 	ToolSet string `json:"tool_set,omitempty"`
+	// Project names the project the agent works on.
+	Project string `json:"project,omitempty"`
 }
 
 // CreateAgentWithInput creates a new agent from in, including the optional
@@ -131,6 +133,8 @@ type UpdateAgentInput struct {
 	NexusVMID *string `json:"nexus_vm_id,omitempty"`
 	// ToolSet is tri-state like LeadID.
 	ToolSet *string `json:"tool_set,omitempty"`
+	// Project is tri-state like LeadID.
+	Project *string `json:"project,omitempty"`
 }
 
 // UpdateAgentWithInput updates the agent with the given ID from in.

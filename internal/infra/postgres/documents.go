@@ -16,16 +16,16 @@ import (
 // This file is shared verbatim (modulo package clause) between the sqlite and
 // postgres stores.
 
-const documentCols = "id, kind, title, content, role_id, agent_id, team_id, author_id, updated_by, created_at, updated_at"
+const documentCols = "id, kind, title, content, role_id, agent_id, team_id, project_id, author_id, updated_by, created_at, updated_at"
 
 func scanDocument(row interface{ Scan(dest ...any) error }) (*domain.Document, error) {
 	var d domain.Document
-	var roleID, agentID, teamID sql.NullString
-	if err := row.Scan(&d.ID, &d.Kind, &d.Title, &d.Content, &roleID, &agentID, &teamID,
+	var roleID, agentID, teamID, projectID sql.NullString
+	if err := row.Scan(&d.ID, &d.Kind, &d.Title, &d.Content, &roleID, &agentID, &teamID, &projectID,
 		&d.AuthorID, &d.UpdatedBy, &d.CreatedAt, &d.UpdatedAt); err != nil {
 		return nil, err
 	}
-	d.RoleID, d.AgentID, d.TeamID = roleID.String, agentID.String, teamID.String
+	d.RoleID, d.AgentID, d.TeamID, d.ProjectID = roleID.String, agentID.String, teamID.String, projectID.String
 	return &d, nil
 }
 
@@ -39,10 +39,13 @@ func (s *Store) CreateDocument(ctx context.Context, d *domain.Document) error {
 	}
 	return s.withLiveTeamTx(ctx, d.TeamID, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
-			policySQL("INSERT INTO documents ("+documentCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+			policySQL("INSERT INTO documents ("+documentCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
 			d.ID, d.Kind, d.Title, d.Content, nullableString(d.RoleID), nullableString(d.AgentID), nullableString(d.TeamID),
-			d.AuthorID, d.UpdatedBy, d.CreatedAt.UTC(), d.UpdatedAt.UTC())
+			nullableString(d.ProjectID), d.AuthorID, d.UpdatedBy, d.CreatedAt.UTC(), d.UpdatedAt.UTC())
 		if err != nil {
+			if d.ProjectID != "" && isForeignKeyViolation(err) {
+				return fmt.Errorf("%w: project %q", domain.ErrNotFound, d.ProjectID)
+			}
 			return fmt.Errorf("insert document: %w", err)
 		}
 		return nil
@@ -85,6 +88,12 @@ func (s *Store) UpdateTeamMemory(ctx context.Context, teamID, id, title, content
 		title, content, updatedBy, time.Now().UTC(), id, teamID)
 }
 
+func (s *Store) UpdateSharedMemory(ctx context.Context, kind domain.DocumentKind, id, title, content, updatedBy string) error {
+	return s.execDocument(ctx, "update", id,
+		"UPDATE documents SET title = ?, content = ?, updated_by = ?, updated_at = ? WHERE id = ? AND kind = ?",
+		title, content, updatedBy, time.Now().UTC(), id, kind)
+}
+
 func (s *Store) DeleteDocument(ctx context.Context, id string) error {
 	return s.execDocument(ctx, "delete", id, "DELETE FROM documents WHERE id = ?", id)
 }
@@ -98,22 +107,34 @@ func (s *Store) ListAgentMemory(ctx context.Context, agentID string) ([]*domain.
 }
 
 func (s *Store) ListTeamMemory(ctx context.Context, teamID string) ([]*domain.Document, error) {
-	docs, err := s.listDocuments(ctx, "team_id", teamID)
+	return s.listNewestFirst(s.listDocuments(ctx, "team_id", teamID))
+}
+
+func (s *Store) ListProjectMemory(ctx context.Context, projectID string) ([]*domain.Document, error) {
+	return s.listNewestFirst(s.listDocuments(ctx, "project_id", projectID))
+}
+
+func (s *Store) ListOrgMemory(ctx context.Context) ([]*domain.Document, error) {
+	return s.listNewestFirst(s.listDocuments(ctx, "kind", string(domain.DocumentKindOrgMemory)))
+}
+
+// listNewestFirst sorts listed documents most recently updated first. Sorted
+// here because SQLite stores timestamps as text that does not always sort
+// chronologically.
+func (s *Store) listNewestFirst(docs []*domain.Document, err error) ([]*domain.Document, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Sorted here because SQLite stores timestamps as text that does not
-	// always sort chronologically.
 	slices.SortFunc(docs, func(a, b *domain.Document) int {
 		return cmp.Or(b.UpdatedAt.Compare(a.UpdatedAt), cmp.Compare(a.ID, b.ID))
 	})
 	return docs, nil
 }
 
-// listDocuments returns the documents whose ownerCol is ownerID, by title.
-func (s *Store) listDocuments(ctx context.Context, ownerCol, ownerID string) ([]*domain.Document, error) {
+// listDocuments returns the documents whose column col is value, by title.
+func (s *Store) listDocuments(ctx context.Context, col, value string) ([]*domain.Document, error) {
 	rows, err := s.db.QueryContext(ctx,
-		policySQL("SELECT "+documentCols+" FROM documents WHERE "+ownerCol+" = ? ORDER BY title"), ownerID)
+		policySQL("SELECT "+documentCols+" FROM documents WHERE "+col+" = ? ORDER BY title"), value)
 	if err != nil {
 		return nil, fmt.Errorf("list documents: %w", err)
 	}

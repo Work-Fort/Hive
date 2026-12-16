@@ -86,3 +86,63 @@ func (c *Client) UpdateTeamMemory(ctx context.Context, teamID, id, title, conten
 func (c *Client) DeleteTeamMemory(ctx context.Context, teamID, id string) error {
 	return c.do(ctx, http.MethodDelete, teamMemoryPath(teamID)+"/"+url.PathEscape(id), nil, nil)
 }
+
+const orgMemoryPath = "/v1/org/memory"
+
+// ListOrgMemory returns the organization memory documents, shared by every
+// agent, most recently updated first.
+func (c *Client) ListOrgMemory(ctx context.Context) ([]Document, error) {
+	var out []Document
+	return out, c.do(ctx, http.MethodGet, orgMemoryPath, nil, &out)
+}
+
+// CreateOrgMemory adds an organization memory document.
+func (c *Client) CreateOrgMemory(ctx context.Context, title, content string) (*Document, error) {
+	body := map[string]string{"title": title, "content": content}
+	var out Document
+	return &out, c.do(ctx, http.MethodPost, orgMemoryPath, body, &out)
+}
+
+// UpdateOrgMemory replaces the title and content of an organization memory
+// document.
+func (c *Client) UpdateOrgMemory(ctx context.Context, id, title, content string) (*Document, error) {
+	body := map[string]string{"title": title, "content": content}
+	var out Document
+	return &out, c.do(ctx, http.MethodPut, orgMemoryPath+"/"+url.PathEscape(id), body, &out)
+}
+
+// DeleteOrgMemory deletes an organization memory document.
+func (c *Client) DeleteOrgMemory(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, orgMemoryPath+"/"+url.PathEscape(id), nil, nil)
+}
+
+func projectMemoryPath(project string) string {
+	return "/v1/projects/" + url.PathEscape(project) + "/memory"
+}
+
+// ListProjectMemory returns the shared memory documents of a project (ID or
+// name), most recently updated first.
+func (c *Client) ListProjectMemory(ctx context.Context, project string) ([]Document, error) {
+	var out []Document
+	return out, c.do(ctx, http.MethodGet, projectMemoryPath(project), nil, &out)
+}
+
+// CreateProjectMemory adds a shared memory document to a project (ID or name).
+func (c *Client) CreateProjectMemory(ctx context.Context, project, title, content string) (*Document, error) {
+	body := map[string]string{"title": title, "content": content}
+	var out Document
+	return &out, c.do(ctx, http.MethodPost, projectMemoryPath(project), body, &out)
+}
+
+// UpdateProjectMemory replaces the title and content of a project memory
+// document.
+func (c *Client) UpdateProjectMemory(ctx context.Context, project, id, title, content string) (*Document, error) {
+	body := map[string]string{"title": title, "content": content}
+	var out Document
+	return &out, c.do(ctx, http.MethodPut, projectMemoryPath(project)+"/"+url.PathEscape(id), body, &out)
+}
+
+// DeleteProjectMemory deletes a project memory document.
+func (c *Client) DeleteProjectMemory(ctx context.Context, project, id string) error {
+	return c.do(ctx, http.MethodDelete, projectMemoryPath(project)+"/"+url.PathEscape(id), nil, nil)
+}

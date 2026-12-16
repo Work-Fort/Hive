@@ -16,8 +16,8 @@ const (
 	TaskStatusCompleted  TaskStatus = "completed"
 )
 
-// DocumentKind identifies whether a document belongs to a role, an agent or a
-// team.
+// DocumentKind identifies whether a document belongs to a role, an agent, a
+// team, a project or the whole organization.
 type DocumentKind string
 
 const (
@@ -25,7 +25,28 @@ const (
 	DocumentKindMemory DocumentKind = "memory"
 	// DocumentKindTeamMemory is memory shared by the members of a team.
 	DocumentKindTeamMemory DocumentKind = "team_memory"
+	// DocumentKindOrgMemory is memory shared by every agent of the Hive
+	// instance. It has no owner column.
+	DocumentKindOrgMemory DocumentKind = "org_memory"
+	// DocumentKindProjectMemory is memory shared by the agents of a project.
+	DocumentKindProjectMemory DocumentKind = "project_memory"
 )
+
+// IsSharedMemory reports whether k is memory shared by more than one agent,
+// which records its author and last editor.
+func (k DocumentKind) IsSharedMemory() bool {
+	return k == DocumentKindTeamMemory || k == DocumentKindOrgMemory || k == DocumentKindProjectMemory
+}
+
+// Project is an application or service that some agents of a team work on,
+// such as "sharkfin". Its name is unique and never changes.
+type Project struct {
+	ID        string
+	Name      string
+	TeamID    string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
 
 // Role is a reusable capability definition with optional single-parent
 // inheritance. Roles are composable — an agent can have multiple roles.
@@ -64,6 +85,10 @@ type Agent struct {
 	// ToolSet names the ToolSet whose images the agent runs on; empty for none.
 	ToolSet string
 
+	// Project names the Project the agent works on; empty for none (agents
+	// that work across projects).
+	Project string
+
 	// Switch takes the agent out of service. CreateAgent sets it to on and
 	// UpdateAgent ignores it; only UpdateAgentSwitch changes it.
 	Switch AgentSwitch
@@ -88,8 +113,9 @@ type AgentRole struct {
 	Priority int
 }
 
-// Document holds markdown content attached to a role, an agent or a team.
-// Exactly one of RoleID, AgentID or TeamID must be set.
+// Document holds markdown content attached to a role, an agent, a team, a
+// project or the organization. Exactly one of RoleID, AgentID, TeamID or
+// ProjectID is set, except for organization memory, which has none.
 type Document struct {
 	ID      string
 	Kind    DocumentKind
@@ -98,8 +124,10 @@ type Document struct {
 	RoleID  string // set when Kind == DocumentKindRole
 	AgentID string // set when Kind == DocumentKindMemory
 	TeamID  string `json:"TeamID,omitempty"` // set when Kind == DocumentKindTeamMemory
+	// ProjectID is set when Kind == DocumentKindProjectMemory.
+	ProjectID string `json:"ProjectID,omitempty"`
 	// AuthorID and UpdatedBy are the canonical names of the callers who created
-	// and last changed a team memory document.
+	// and last changed a shared (organization, team or project) memory document.
 	AuthorID  string `json:"AuthorID,omitempty"`
 	UpdatedBy string `json:"UpdatedBy,omitempty"`
 	CreatedAt time.Time
@@ -155,10 +183,18 @@ type ProvisioningResponse struct {
 	// whether the agent is free or claimed.
 	BasePrompts []ProvisioningBasePrompt `json:"base_prompts"`
 	Roles       []ProvisioningRoleGroup  `json:"roles"`
+	// OrgMemory is the memory shared by every agent, most recently updated
+	// first. Runtimes render the memory levels in the order org, team,
+	// project, agent.
+	OrgMemory []Document `json:"org_memory,omitempty"`
 	// TeamMemory is the shared memory of the agent's primary team, most
 	// recently updated first.
 	TeamMemory []Document `json:"team_memory,omitempty"`
-	Memory     []Document `json:"memory"`
+	// ProjectMemory is the shared memory of the agent's project, followed by
+	// that of the project of its current assignment when that names another
+	// known project; each most recently updated first.
+	ProjectMemory []Document `json:"project_memory,omitempty"`
+	Memory        []Document `json:"memory"`
 	// Profile is the resolved effective worker profile (account, model,
 	// settings, revisions). Absent when no agent/team profile resolves;
 	// the runtime then keeps its env-based configuration.
@@ -184,6 +220,8 @@ type AgentIdentity struct {
 	Provider string `json:"provider,omitempty"`
 	// LeadID is the agent this agent reports to (org hierarchy), if any.
 	LeadID string `json:"lead_id,omitempty"`
+	// Project is the name of the agent's project, if any.
+	Project string `json:"project,omitempty"`
 }
 
 // ProvisioningRoleGroup is a single role assignment with its full
