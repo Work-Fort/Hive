@@ -9,6 +9,9 @@ import (
 	"testing"
 	"testing/fstest"
 
+	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
+	"github.com/Work-Fort/Proto/wire"
+
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 )
 
@@ -42,24 +45,12 @@ func TestUIHealth_HeadlessAndEnabled(t *testing.T) {
 			t.Errorf("headless /ui/health Cache-Control = %q, want no-cache", cc)
 		}
 
-		var body map[string]any
-		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
-			t.Fatalf("decode manifest: %v", err)
+		if ct := rr.Header().Get("Content-Type"); ct != "application/json" {
+			t.Errorf("headless /ui/health Content-Type = %q, want application/json", ct)
 		}
-		if body["name"] != "hive" || body["label"] != "Hive" || body["route"] != "/hive" || body["display"] != "nav" {
-			t.Fatalf("unexpected manifest identity fields: %+v", body)
-		}
-		if body["version"] != "v0.11.0" {
-			t.Fatalf("version = %v, want v0.11.0", body["version"])
-		}
+		body := assertUIHealthWire(t, rr.Body.Bytes(), "v0.11.0", "")
 		if _, exists := body["ui_hash"]; exists {
 			t.Fatalf("ui_hash should be omitted when headless, got %v", body["ui_hash"])
-		}
-		if ws, ok := body["ws_paths"].([]any); !ok || len(ws) != 0 {
-			t.Fatalf("ws_paths = %T (%v), want empty JSON array []", body["ws_paths"], body["ws_paths"])
-		}
-		if v, exists := body["notification_path"]; !exists || v != nil {
-			t.Fatalf("notification_path = %v (exists=%v), want null", v, exists)
 		}
 	})
 
@@ -88,18 +79,14 @@ func TestUIHealth_HeadlessAndEnabled(t *testing.T) {
 			t.Errorf("GET /ui/health Cache-Control = %q, want no-cache", cc)
 		}
 
-		var body map[string]any
-		if err := json.Unmarshal(rrHealth.Body.Bytes(), &body); err != nil {
-			t.Fatalf("decode ui /ui/health: %v", err)
-		}
-		if body["version"] != "v0.11.0" {
-			t.Fatalf("version = %v, want v0.11.0", body["version"])
+		if ct := rrHealth.Header().Get("Content-Type"); ct != "application/json" {
+			t.Errorf("GET /ui/health Content-Type = %q, want application/json", ct)
 		}
 		wantHash := computeUIHash(fsys)
-		gotHash, _ := body["ui_hash"].(string)
-		if len(gotHash) != 16 || gotHash != wantHash {
-			t.Fatalf("ui_hash = %q (len=%d), want deterministic 16-hex %q", gotHash, len(gotHash), wantHash)
+		if len(wantHash) != 16 {
+			t.Fatalf("computeUIHash = %q, want 16 hex chars", wantHash)
 		}
+		assertUIHealthWire(t, rrHealth.Body.Bytes(), "v0.11.0", wantHash)
 
 		reqEntry := httptest.NewRequest(http.MethodGet, "/ui/remoteEntry.js", nil)
 		rrEntry := httptest.NewRecorder()
@@ -167,5 +154,77 @@ func TestComputeUIHash(t *testing.T) {
 	}
 	if h4 := computeUIHash(fsChangedAsset); h4 == h1 {
 		t.Fatalf("expected different hash when asset content changes, both %q", h1)
+	}
+}
+
+// assertUIHealthWire checks the /ui/health body is snake_case ProtoJSON for
+// workfort.common.v1.ServiceManifest with Hive's identity fields, and returns
+// it decoded as a generic map.
+func assertUIHealthWire(t *testing.T, raw []byte, wantVersion, wantHash string) map[string]any {
+	t.Helper()
+	var body map[string]any
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatalf("decode manifest: %v (%s)", err, raw)
+	}
+	want := map[string]any{"name": "hive", "label": "Hive", "route": "/hive", "display": "nav"}
+	if wantVersion != "" {
+		want["version"] = wantVersion
+	}
+	if wantHash != "" {
+		want["ui_hash"] = wantHash
+	}
+	for k, v := range want {
+		if body[k] != v {
+			t.Errorf("manifest[%q] = %v, want %v (%s)", k, body[k], v, raw)
+		}
+	}
+	for k := range body {
+		if _, ok := want[k]; !ok {
+			t.Errorf("unexpected manifest key %q (%s)", k, raw)
+		}
+	}
+	for _, camel := range []string{"uiHash", "setupMode", "adminOnly", "wsPaths", "notificationPath"} {
+		if _, exists := body[camel]; exists {
+			t.Errorf("manifest contains camelCase key %q (%s)", camel, raw)
+		}
+	}
+
+	var m commonv1.ServiceManifest
+	if err := wire.Unmarshal(raw, &m); err != nil {
+		t.Fatalf("wire.Unmarshal ServiceManifest: %v", err)
+	}
+	if m.GetName() != "hive" || m.GetLabel() != "Hive" || m.GetRoute() != "/hive" || m.GetDisplay() != "nav" {
+		t.Errorf("round-trip identity = %q/%q/%q/%q", m.GetName(), m.GetLabel(), m.GetRoute(), m.GetDisplay())
+	}
+	if m.GetSetupMode() || m.GetAdminOnly() {
+		t.Errorf("round-trip setup_mode=%v admin_only=%v, want false", m.GetSetupMode(), m.GetAdminOnly())
+	}
+	if (m.Version != nil) != (wantVersion != "") || m.GetVersion() != wantVersion {
+		t.Errorf("round-trip version = %v, want %q", m.Version, wantVersion)
+	}
+	if (m.UiHash != nil) != (wantHash != "") || m.GetUiHash() != wantHash {
+		t.Errorf("round-trip ui_hash = %v, want %q", m.UiHash, wantHash)
+	}
+	again, err := wire.Marshal(&m)
+	if err != nil {
+		t.Fatalf("wire.Marshal ServiceManifest: %v", err)
+	}
+	if string(again) != string(raw) {
+		t.Errorf("round-trip not byte-stable:\n got %s\nwant %s", again, raw)
+	}
+	return body
+}
+
+func TestUIHealthManifest_OptionalFields(t *testing.T) {
+	m := uiHealthManifest("", "")
+	if m.Version != nil || m.UiHash != nil {
+		t.Fatalf("empty version/hash must leave optional fields unset: %+v", m)
+	}
+	raw, err := wire.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(raw), `{"name":"hive","label":"Hive","route":"/hive","display":"nav"}`; got != want {
+		t.Fatalf("manifest = %s, want %s", got, want)
 	}
 }
