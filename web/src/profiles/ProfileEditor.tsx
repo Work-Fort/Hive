@@ -1,7 +1,7 @@
-import { For, Show, createEffect, createMemo, createResource, createSignal, on } from 'solid-js';
-import { SetStoreFunction, createStore } from 'solid-js/store';
+import { For, Show, createEffect, createMemo, createSignal, createStore, flush } from 'solid-js';
 import { toast } from '@voidable/ui';
-import type { ProfileSpec, Settings } from '../api';
+import { on } from '../events';
+import type { DiscoveredModel, ProfileSpec, Settings } from '../api';
 import {
   AgentRow,
   CATEGORY_LABEL,
@@ -10,7 +10,6 @@ import {
   ModelOptionGroup,
   NO_MODEL,
   ProfileForm,
-  SettingsForm,
   bulkInput,
   formToInput,
   hasModel,
@@ -56,12 +55,33 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
   const accountName = () => form.account || team?.account || '';
   const account = createMemo(() => store.account(accountName()));
 
-  const [catalog] = createResource(() => accountName() || undefined, (name) =>
-    store
-      .client()
-      .listModels(name)
-      .then((r) => ({ name, models: r.models, error: '' }))
-      .catch((err: unknown) => ({ name, models: [], error: errorText(err) })),
+  // The models discovered on the account; the last answer stays while the
+  // next account's models load.
+  const [catalog, setCatalog] = createSignal<{ name: string; models: DiscoveredModel[]; error: string }>();
+  const [catalogLoading, setCatalogLoading] = createSignal(false);
+  createEffect(
+    () => accountName(),
+    (name) => {
+      if (!name) {
+        setCatalogLoading(false);
+        return;
+      }
+      let current = true;
+      setCatalogLoading(true);
+      void store
+        .client()
+        .listModels(name)
+        .then((r) => ({ name, models: r.models, error: '' }))
+        .catch((err: unknown) => ({ name, models: [] as DiscoveredModel[], error: errorText(err) }))
+        .then((c) => {
+          if (!current) return;
+          setCatalog(c);
+          setCatalogLoading(false);
+        });
+      return () => {
+        current = false;
+      };
+    },
   );
   const discovered = () => {
     const c = catalog();
@@ -84,7 +104,10 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
   let modelAccount = accountName();
   const commitModel = (text: string) => {
     modelAccount = accountName();
-    setForm('model', modelFromText(text, options(), form.model));
+    const next = modelFromText(text, options(), form.model);
+    setForm((f) => {
+      f.model = next;
+    });
     setDraft(undefined);
   };
 
@@ -92,17 +115,21 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
   // if the new account is known to have it; otherwise ask again. A model chosen
   // since the switch, or before any account, stays.
   createEffect(
-    on(
-      () => catalog.latest?.name === accountName() && catalog.latest.name,
-      (ready) => {
-        if (!ready || ready === modelAccount) return;
-        const switched = modelAccount !== '';
-        modelAccount = ready;
-        if (!switched || (form.model === '' && ready === team?.account)) return;
-        const kept = form.model || team?.model || '';
-        setForm('model', hasModel(choices(), kept) ? kept : NO_MODEL);
-      },
-    ),
+    () => {
+      const c = catalog();
+      return c?.name === accountName() && c.name;
+    },
+    (ready) => {
+      if (!ready || ready === modelAccount) return;
+      const switched = modelAccount !== '';
+      modelAccount = ready;
+      if (!switched || (form.model === '' && ready === team?.account)) return;
+      const kept = form.model || team?.model || '';
+      const next = hasModel(choices(), kept) ? kept : NO_MODEL;
+      setForm((f) => {
+        f.model = next;
+      });
+    },
   );
 
   const modelID = () => (model() === NO_MODEL ? '' : model() || team?.model || '');
@@ -237,15 +264,19 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
             options: store.state.accounts.map((a) => ({ value: a.name, label: `${a.name} (${a.kind})` })),
           },
         ]}
-        onChange={(v) => setForm('account', v)}
+        onChange={(v) =>
+          setForm((f) => {
+            f.account = v;
+          })
+        }
       />
       <ModelPicker
         model={form.model}
         groups={optionGroups()}
         error={errors().model}
         inheritedModel={team?.model}
-        loading={catalog.loading}
-        catalogError={catalog.latest?.error}
+        loading={catalogLoading()}
+        catalogError={catalog()?.error}
         onDraft={setDraft}
         onCommit={commitModel}
       />
@@ -266,13 +297,17 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
             ],
           },
         ]}
-        onChange={(v) => setForm('preset', v)}
+        onChange={(v) =>
+          setForm((f) => {
+            f.preset = v;
+          })
+        }
       />
       <Show
         when={!bulk}
         fallback={
           <void-field helper="Uncheck if they were tuned for the previous model. Settings the new account does not support are dropped.">
-            <void-checkbox checked={keepSettings()} on:void-change={(ev) => setKeepSettings(ev.detail.checked)}>
+            <void-checkbox checked={keepSettings()} ref={on('void-checkbox', { 'void-change': (ev) => setKeepSettings(ev.detail.checked) })}>
               Keep each agent's setting overrides
             </void-checkbox>
           </void-field>
@@ -280,8 +315,11 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
       >
         <SettingsFields
           form={form.settings}
-          set={((...args: unknown[]) =>
-            (setForm as (...a: unknown[]) => void)('settings', ...args)) as SetStoreFunction<SettingsForm>}
+          set={(change) =>
+            setForm((f) => {
+              change(f.settings);
+            })
+          }
           errors={errors()}
           account={account()}
           inherited={inherited()}
@@ -328,19 +366,22 @@ function ModelPicker(props: {
       }
     >
       <void-combobox
-        attr:allow-custom=""
+        allow-custom=""
         value={value()}
         placeholder={placeholder()}
-        on:void-input={(ev) => props.onDraft(ev.detail.value)}
-        on:void-change={(ev) => {
-          const field = ev.currentTarget as HTMLElement & { value: string };
-          props.onCommit(ev.detail.value);
-          // The field holds what was typed or the inherit option's value; show
-          // the model even if the form already had it.
-          field.value = value();
-        }}
-        // Escape discards the text without a void-change.
-        on:void-close={() => props.onDraft(undefined)}
+        ref={on('void-combobox', {
+          'void-input': (ev) => props.onDraft(ev.detail.value),
+          'void-change': (ev) => {
+            const field = ev.currentTarget as HTMLElement & { value: string };
+            props.onCommit(ev.detail.value);
+            flush();
+            // The field holds what was typed or the inherit option's value; show
+            // the model even if the form already had it.
+            field.value = value();
+          },
+          // Escape discards the text without a void-change.
+          'void-close': () => props.onDraft(undefined),
+        })}
       >
         <void-combobox-content>
           <For each={props.groups}>

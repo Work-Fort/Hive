@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { flush } from 'solid-js';
 import type { ProfileSpec } from '../api';
 import { mount, unmount } from '../index';
 
@@ -55,6 +56,7 @@ describe('model field', () => {
       el.querySelector('void-table[aria-label="Agent profiles"]')!.dispatchEvent(
         new CustomEvent('void-change', { detail: { value: ['a1', 'a2'] } }),
       );
+      flush();
     }
     click(edit);
     await vi.waitFor(() => expect(input()).toBeTruthy());
@@ -66,8 +68,11 @@ describe('model field', () => {
   });
 
   const button = (name: string) =>
-    [...el.querySelectorAll('void-button')].find((b) => b.ariaLabel === name || b.textContent?.trim() === name);
-  const click = (name: string) => button(name)!.dispatchEvent(new CustomEvent('void-click', { bubbles: true }));
+    [...el.querySelectorAll('void-button')].find((b) => b.getAttribute('aria-label') === name || b.textContent?.trim() === name);
+  const click = (name: string) => {
+    button(name)!.dispatchEvent(new CustomEvent('void-click', { bubbles: true }));
+    flush();
+  };
   const combobox = () => el.querySelector<Combobox>('void-drawer void-combobox')!;
   const input = () => combobox()?.querySelector('input')!;
   const field = () => combobox().closest('void-field') as HTMLElement & { error: string; helper: string };
@@ -81,15 +86,21 @@ describe('model field', () => {
     input().focus();
     input().value = text;
     input().dispatchEvent(new Event('input', { bubbles: true }));
+    flush();
   };
-  const key = (k: string) =>
+  const key = (k: string) => {
     input().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+    flush();
+  };
   const pick = (label: string) => {
     const option = [...combobox().querySelectorAll('void-option')].find((o) => o.textContent === label)!;
     option.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    flush();
   };
-  const switchTo = (account: string) =>
+  const switchTo = (account: string) => {
     el.querySelector('void-drawer void-select')!.dispatchEvent(new CustomEvent('void-change', { detail: { value: account } }));
+    flush();
+  };
   const shown = async () => {
     await combobox().updateComplete;
     return input().value;

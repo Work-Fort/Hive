@@ -1,5 +1,6 @@
-import { For, Show, createMemo, createSignal } from 'solid-js';
+import { For, Show, createMemo, createSignal, flush } from 'solid-js';
 import { toast } from '@voidable/ui';
+import { on } from '../events';
 import {
   AgentCategory,
   AgentFilters,
@@ -96,9 +97,8 @@ export function AgentsView(props: {
     if (!teamID) return;
     clearFilters();
     // The table is shown again only after the filters cleared.
-    queueMicrotask(() =>
-      select(store.state.agents.filter((r) => r.editable && r.agent.TeamID === teamID).map((r) => r.agent.ID)),
-    );
+    flush();
+    select(store.state.agents.filter((r) => r.editable && r.agent.TeamID === teamID).map((r) => r.agent.ID));
   };
 
   const closeRollout = (started: boolean) => {
@@ -142,12 +142,12 @@ export function AgentsView(props: {
           placeholder="Search agents"
           aria-label="Search agents"
           value={search()}
-          on:void-input={(ev) => setSearch(ev.detail.value)}
+          ref={on('void-input', { 'void-input': (ev) => setSearch(ev.detail.value) })}
         />
         <void-segmented-control
           aria-label="Agent type"
           value={category()}
-          on:void-change={(ev) => setCategory(ev.detail.value as AgentCategory | 'all')}
+          ref={on('void-segmented-control', { 'void-change': (ev) => setCategory(ev.detail.value as AgentCategory | 'all') })}
         >
           <void-segmented-control-item value="all">All</void-segmented-control-item>
           <void-segmented-control-item value="lead">Leads</void-segmented-control-item>
@@ -157,7 +157,7 @@ export function AgentsView(props: {
         <void-select
           aria-label="Account"
           value={props.accountFilter}
-          on:void-change={(ev) => props.onAccountFilter(ev.detail.value)}
+          ref={on('void-select', { 'void-change': (ev) => props.onAccountFilter(ev.detail.value) })}
         >
           <select>
             <option value="">All accounts</option>
@@ -167,7 +167,7 @@ export function AgentsView(props: {
         <void-select
           aria-label="Provider"
           value={filters().provider}
-          on:void-change={(ev) => setProvider(ev.detail.value)}
+          ref={on('void-select', { 'void-change': (ev) => setProvider(ev.detail.value) })}
         >
           <select>
             <option value="">All providers</option>
@@ -178,7 +178,7 @@ export function AgentsView(props: {
           <void-select
             aria-label="Credential"
             value={filters().credential}
-            on:void-change={(ev) => setCredential(ev.detail.value)}
+            ref={on('void-select', { 'void-change': (ev) => setCredential(ev.detail.value) })}
           >
             <select>
               <option value="">All credentials</option>
@@ -187,7 +187,7 @@ export function AgentsView(props: {
           </void-select>
         </Show>
         <Show when={selectableTeams().length > 0}>
-          <void-select aria-label="Select the agents of a team" value={teamPick()} on:void-change={(ev) => selectTeam(ev.detail.value)}>
+          <void-select aria-label="Select the agents of a team" value={teamPick()} ref={on('void-select', { 'void-change': (ev) => selectTeam(ev.detail.value) })}>
             <select>
               <option value="">Select team</option>
               <For each={selectableTeams()}>{(t) => <option value={t.ID}>{t.Name}</option>}</For>
@@ -195,7 +195,7 @@ export function AgentsView(props: {
           </void-select>
         </Show>
         <Show when={hasFilters(filters())}>
-          <void-button variant="ghost" size="sm" on:void-click={clearFilters}>
+          <void-button variant="ghost" size="sm" ref={on('void-button', { 'void-click': clearFilters })}>
             Clear filters
           </void-button>
         </Show>
@@ -213,16 +213,20 @@ export function AgentsView(props: {
         }
       >
         <void-table
-          ref={(el) => (table = el)}
-          attr:selectable=""
-          attr:stack="60rem"
+          selectable=""
+          stack="60rem"
           hoverable
           aria-label="Agent profiles"
-          on:void-change={(ev) => {
-            if (ev.target !== ev.currentTarget) return;
-            setSelected(ev.detail.value);
-            setTeamPick('');
-          }}
+          ref={[
+            (el) => (table = el),
+            on('void-table', {
+              'void-change': (ev) => {
+                if (ev.target !== ev.currentTarget) return;
+                setSelected(ev.detail.value);
+                setTeamPick('');
+              },
+            }),
+          ]}
         >
           <void-table-selection hidden>
             <span>
@@ -232,7 +236,7 @@ export function AgentsView(props: {
               size="sm"
               variant="filled"
               disabled={targets().length === 0}
-              on:void-click={() => setEditing({ type: 'bulk', rows: targets() })}
+              ref={on('void-button', { 'void-click': () => setEditing({ type: 'bulk', rows: targets() }) })}
             >
               Switch account or model
             </void-button>
@@ -240,7 +244,7 @@ export function AgentsView(props: {
               size="sm"
               disabled={targets().length === 0 || rolloutActive()}
               title={rolloutActive() ? 'Another rollout is active. Wait for it, or cancel it first.' : ''}
-              on:void-click={() => setRollingOut(targets())}
+              ref={on('void-button', { 'void-click': () => setRollingOut(targets()) })}
             >
               Switch account one at a time
             </void-button>
@@ -395,7 +399,7 @@ function Row(props: {
       </td>
       <td>
         <Show when={!props.row.error} fallback={<void-state color="error">{props.row.error}</void-state>}>
-          <void-state attr:color={state().color}>{state().label}</void-state>
+          <void-state color={state().color}>{state().label}</void-state>
         </Show>
       </td>
       <td>
@@ -416,12 +420,12 @@ function Row(props: {
             size="sm"
             aria-label={`Edit ${agent().Name}`}
             disabled={!props.row.editable || !props.row.profile}
-            on:void-click={props.onEdit}
+            ref={on('void-button', { 'void-click': () => props.onEdit() })}
           >
             Edit
           </void-button>
           <Show when={props.row.editable && props.row.profile?.profile}>
-            <void-button variant="ghost" size="sm" aria-label={`Reset ${agent().Name}`} on:void-click={props.onReset}>
+            <void-button variant="ghost" size="sm" aria-label={`Reset ${agent().Name}`} ref={on('void-button', { 'void-click': () => props.onReset() })}>
               Reset
             </void-button>
           </Show>
@@ -431,7 +435,7 @@ function Row(props: {
               size="sm"
               aria-label={`Replace ${agent().Name}`}
               disabled={isReplacing(props.row) || isSwitching(props.row) || agent().Switch?.enabled === false}
-              on:void-click={props.onReplace}
+              ref={on('void-button', { 'void-click': () => props.onReplace() })}
             >
               Replace
             </void-button>
@@ -450,7 +454,7 @@ function ReplacementStatus(props: { row: AgentRow }) {
   return (
     <Show when={latest()}>
       <div role="status">
-        <void-state attr:color={view().color}>{view().label}</void-state>
+        <void-state color={view().color}>{view().label}</void-state>
         <div data-void-type="caption">
           <Show when={latest()!.state === 'pending' && lock()}>
             Waiting for {lock()!.holder}, which holds the agent until {new Date(lock()!.expires_at).toLocaleTimeString()}

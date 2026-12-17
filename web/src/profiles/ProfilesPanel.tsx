@@ -1,4 +1,5 @@
-import { Show, createEffect, createSignal, on, onCleanup } from 'solid-js';
+import { Show, createEffect, createSignal, onSettled } from 'solid-js';
+import { on } from '../events';
 import type { HiveClient } from '../api';
 import { AccountsView } from './AccountsView';
 import { AgentsView } from './AgentsView';
@@ -32,17 +33,20 @@ export function ProfilesPanel(props: {
   const [accountFilter, setAccountFilter] = createSignal('');
 
   createEffect(
-    on([() => props.client, () => props.refresh], () => {
+    () => [props.client, props.refresh],
+    () => {
       void store.load();
       void store.refreshRollout(true);
-    }),
+    },
   );
-  const poll = setInterval(() => void store.refreshReplacements(), REPLACEMENT_POLL_MS);
-  // Follows the shown rollout, or looks for one started elsewhere.
-  const rolloutPoll = setInterval(() => void store.refreshRollout(), ROLLOUT_POLL_MS);
-  onCleanup(() => {
-    clearInterval(poll);
-    clearInterval(rolloutPoll);
+  onSettled(() => {
+    const poll = setInterval(() => void store.refreshReplacements(), REPLACEMENT_POLL_MS);
+    // Follows the shown rollout, or looks for one started elsewhere.
+    const rolloutPoll = setInterval(() => void store.refreshRollout(), ROLLOUT_POLL_MS);
+    return () => {
+      clearInterval(poll);
+      clearInterval(rolloutPoll);
+    };
   });
 
   // Accounts and presets are admin views; a deep link to one falls back.
@@ -56,26 +60,28 @@ export function ProfilesPanel(props: {
         <void-tabs
           size="sm"
           value={tab()}
-          on:void-change={(ev) => {
-            if (ev.target === ev.currentTarget) props.onTab(ev.detail.value as ProfilesTab);
-          }}
+          ref={on('void-tabs', {
+            'void-change': (ev) => {
+              if (ev.target === ev.currentTarget) props.onTab(ev.detail.value as ProfilesTab);
+            },
+          })}
         >
           <void-tabs-list>
-            <void-tabs-trigger attr:value="profiles">Agents</void-tabs-trigger>
-            <void-tabs-trigger attr:value="team-defaults">Team defaults</void-tabs-trigger>
+            <void-tabs-trigger value="profiles">Agents</void-tabs-trigger>
+            <void-tabs-trigger value="team-defaults">Team defaults</void-tabs-trigger>
             <Show when={store.state.catalogAdmin}>
-              <void-tabs-trigger attr:value="accounts">Provider accounts</void-tabs-trigger>
-              <void-tabs-trigger attr:value="presets">Model presets</void-tabs-trigger>
+              <void-tabs-trigger value="accounts">Provider accounts</void-tabs-trigger>
+              <void-tabs-trigger value="presets">Model presets</void-tabs-trigger>
             </Show>
           </void-tabs-list>
-          <void-tabs-content attr:value="profiles">
+          <void-tabs-content value="profiles">
             <AgentsView store={store} accountFilter={accountFilter()} onAccountFilter={setAccountFilter} />
           </void-tabs-content>
-          <void-tabs-content attr:value="team-defaults">
+          <void-tabs-content value="team-defaults">
             <TeamsView store={store} />
           </void-tabs-content>
           <Show when={store.state.catalogAdmin}>
-            <void-tabs-content attr:value="accounts">
+            <void-tabs-content value="accounts">
               <AccountsView
                 store={store}
                 onShowAgents={(account) => {
@@ -84,7 +90,7 @@ export function ProfilesPanel(props: {
                 }}
               />
             </void-tabs-content>
-            <void-tabs-content attr:value="presets">
+            <void-tabs-content value="presets">
               <PresetsView store={store} />
             </void-tabs-content>
           </Show>

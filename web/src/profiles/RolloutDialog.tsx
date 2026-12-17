@@ -1,5 +1,6 @@
-import { For, Show, createSignal } from 'solid-js';
+import { For, Show, createSignal, flush } from 'solid-js';
 import { toast } from '@voidable/ui';
+import { on } from '../events';
 import type { RolloutPreview } from '../api';
 import { useBusy } from '../busy';
 import type { AgentRow } from './model';
@@ -68,11 +69,13 @@ export function RolloutDialog(props: { store: ProfilesStore; rows: AgentRow[]; o
   /** Keeps an agent on its account as a fallback and previews again. */
   const keep = (id: string) => {
     setExclude([...exclude(), id]);
+    flush();
     void runPreview();
   };
 
   const include = (id: string) => {
     setExclude(exclude().filter((e) => e !== id));
+    flush();
     void runPreview();
   };
 
@@ -104,7 +107,7 @@ export function RolloutDialog(props: { store: ProfilesStore; rows: AgentRow[]; o
     !!preview() && !busy() && changes() > 0 && (!preview()!.requires_confirmation || confirmed());
 
   return (
-    <void-dialog open size="lg" on:void-close={(ev) => (busy() ? ev.preventDefault() : props.onClose(false))}>
+    <void-dialog open size="lg" ref={on('void-dialog', { 'void-close': (ev) => (busy() ? ev.preventDefault() : props.onClose(false)) })}>
       <void-dialog-title>Switch {plural(props.rows.length, 'agent')} to another account</void-dialog-title>
       <void-dialog-description>
         One agent at a time: each finishes its turn, restarts on the new account and must come back before the next one
@@ -153,7 +156,7 @@ export function RolloutDialog(props: { store: ProfilesStore; rows: AgentRow[]; o
                       size="sm"
                       aria-label={`Include ${nameOf(id)} again`}
                       disabled={busy()}
-                      on:void-click={() => include(id)}
+                      ref={on('void-button', { 'void-click': () => include(id) })}
                     >
                       Include again
                     </void-button>{' '}
@@ -166,17 +169,17 @@ export function RolloutDialog(props: { store: ProfilesStore; rows: AgentRow[]; o
         </void-stack>
       </void-dialog-body>
       <void-dialog-actions>
-        <void-button disabled={busy()} on:void-click={() => props.onClose(false)}>
+        <void-button disabled={busy()} ref={on('void-button', { 'void-click': () => props.onClose(false) })}>
           Cancel
         </void-button>
-        <void-button variant={preview() ? 'outline' : 'filled'} disabled={busy()} on:void-click={() => void runPreview()}>
+        <void-button variant={preview() ? 'outline' : 'filled'} disabled={busy()} ref={on('void-button', { 'void-click': () => void runPreview() })}>
           {preview() ? 'Preview again' : 'Preview'}
         </void-button>
         <void-button
           variant="filled"
           color={preview()?.requires_confirmation ? 'error' : 'default'}
           disabled={!canStart()}
-          on:void-click={() => void start()}
+          ref={on('void-button', { 'void-click': () => void start() })}
         >
           Start rollout
         </void-button>
@@ -212,7 +215,7 @@ function PreviewView(props: {
             <void-alert-actions>
               <For each={p().fallback_candidates}>
                 {(id) => (
-                  <void-button disabled={props.busy} on:void-click={() => props.onKeep(id)}>
+                  <void-button disabled={props.busy} ref={on('void-button', { 'void-click': () => props.onKeep(id) })}>
                     Keep {props.nameOf(id)} on its current account
                   </void-button>
                 )}
@@ -231,7 +234,7 @@ function PreviewView(props: {
           </void-alert-description>
         </void-alert>
       </Show>
-      <void-table attr:stack="40rem" aria-label="Rollout preview">
+      <void-table stack="40rem" aria-label="Rollout preview">
         <table>
           <thead>
             <tr>
@@ -262,7 +265,7 @@ function PreviewView(props: {
                     </div>
                   </td>
                   <td>
-                    <void-state attr:color={ROLLOUT_ACTION_VIEW[a.action].color}>{ROLLOUT_ACTION_VIEW[a.action].label}</void-state>
+                    <void-state color={ROLLOUT_ACTION_VIEW[a.action].color}>{ROLLOUT_ACTION_VIEW[a.action].label}</void-state>
                     <div data-void-type="caption">
                       <Show when={a.reason}>
                         <div>{a.reason}</div>
@@ -277,7 +280,7 @@ function PreviewView(props: {
         </table>
       </void-table>
       <Show when={p().requires_confirmation}>
-        <void-checkbox checked={props.confirmed} on:void-change={(ev) => props.onConfirm(ev.detail.checked)}>
+        <void-checkbox checked={props.confirmed} ref={on('void-checkbox', { 'void-change': (ev) => props.onConfirm(ev.detail.checked) })}>
           I understand that all agents may stop answering
         </void-checkbox>
       </Show>

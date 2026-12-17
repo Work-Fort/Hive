@@ -1,5 +1,6 @@
 import { For, Show, createSignal } from 'solid-js';
 import { toast } from '@voidable/ui';
+import { on } from '../events';
 import { EditorTarget, ProfileEditor } from './ProfileEditor';
 import { formatSetting } from './model';
 import { ConfirmDialog } from './shared';
@@ -35,7 +36,7 @@ export function TeamsView(props: { store: ProfilesStore }) {
           </void-empty>
         }
       >
-        <void-table attr:stack="" hoverable aria-label="Team defaults">
+        <void-table stack="" hoverable aria-label="Team defaults">
           <table>
             <thead>
               <tr>
@@ -78,7 +79,7 @@ export function TeamsView(props: { store: ProfilesStore }) {
                             size="sm"
                             aria-label={`Edit ${row.team.Name} default`}
                             disabled={!row.editable || !row.profile}
-                            on:void-click={() => setEditing({ type: 'team', row })}
+                            ref={on('void-button', { 'void-click': () => setEditing({ type: 'team', row }) })}
                           >
                             {spec() ? 'Edit' : 'Set default'}
                           </void-button>
@@ -87,7 +88,7 @@ export function TeamsView(props: { store: ProfilesStore }) {
                               variant="ghost"
                               size="sm"
                               aria-label={`Remove ${row.team.Name} default`}
-                              on:void-click={() => setRemoving(row)}
+                              ref={on('void-button', { 'void-click': () => setRemoving(row) })}
                             >
                               Remove
                             </void-button>

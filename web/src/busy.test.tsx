@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flush } from 'solid-js';
 import { createBusyTracker } from './busy';
 import { mount, unmount } from './index';
 
@@ -57,15 +58,18 @@ describe('mounted app', () => {
     // fetch stays stubbed: loads may still be in flight.
   });
 
-  /** Finds a button by its accessible name (happy-dom does not reflect ariaLabel) or text. */
+  /** Finds a button by its aria-label attribute (happy-dom does not reflect ariaLabel) or text. */
   const button = (name: string, root: ParentNode = el): Element => {
     const found = [...root.querySelectorAll('void-button')].find(
-      (b) => b.ariaLabel === name || b.textContent?.trim() === name,
+      (b) => b.getAttribute('aria-label') === name || b.textContent?.trim() === name,
     );
     if (!found) throw new Error(`no button ${name}`);
     return found;
   };
-  const click = (target: Element) => target.dispatchEvent(new CustomEvent('void-click', { bubbles: true }));
+  const click = (target: Element) => {
+    target.dispatchEvent(new CustomEvent('void-click', { bubbles: true }));
+    flush();
+  };
   const modals = () => [...el.querySelectorAll('void-drawer, void-dialog')];
 
   it.each([
@@ -86,6 +90,7 @@ describe('mounted app', () => {
     expect(modals()).toHaveLength(1);
     expect(busy(el)).toBe('true');
     modals()[0].dispatchEvent(new CustomEvent('void-close', { cancelable: true }));
+    flush();
     expect(modals()).toHaveLength(0);
     expect(busy(el)).toBeNull();
   });
@@ -94,6 +99,7 @@ describe('mounted app', () => {
     el.querySelector('void-table[aria-label="Agent profiles"]')!.dispatchEvent(
       new CustomEvent('void-change', { detail: { value: ['a1'] } }),
     );
+    flush();
     click(button('Switch account or model'));
     expect(busy(el)).toBe('true');
     click(button('Cancel', modals()[0]));

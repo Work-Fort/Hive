@@ -1,7 +1,8 @@
-import { For, Show, createResource, createSignal } from 'solid-js';
-import { createStore } from 'solid-js/store';
+import { For, Show, createSignal, createStore } from 'solid-js';
 import { toast } from '@voidable/ui';
+import { on } from '../events';
 import type { Credential, ProviderAccount, ProviderAccountInput } from '../api';
+import { createLoad, fieldSetter } from '../reactive';
 import { ACCOUNT_KINDS, Errors, credentialChoices, isACP, isEmpty, knownKind, usesSharedLogin, validateAccount, validateModelID } from './model';
 import { Choice, ConfirmDialog, ErrorAlert, FormDrawer, Text } from './shared';
 import { ProfilesStore, errorText } from './store';
@@ -27,7 +28,7 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
         <h2>Provider accounts</h2>
         <p>Hive stores the name of each credential, never the key itself.</p>
         <void-actions>
-          <void-button size="sm" variant="filled" on:void-click={() => setEditing({})}>
+          <void-button size="sm" variant="filled" ref={on('void-button', { 'void-click': () => setEditing({}) })}>
             Add account
           </void-button>
         </void-actions>
@@ -41,7 +42,7 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
           </void-empty>
         }
       >
-        <void-table attr:stack="" hoverable aria-label="Provider accounts">
+        <void-table stack="" hoverable aria-label="Provider accounts">
           <table>
             <thead>
               <tr>
@@ -75,7 +76,7 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
                           variant="ghost"
                           size="sm"
                           aria-label={`Show agents on ${a.name}`}
-                          on:void-click={() => props.onShowAgents(a.name)}
+                          ref={on('void-button', { 'void-click': () => props.onShowAgents(a.name) })}
                         >
                           {users(a.name)}
                         </void-button>
@@ -83,13 +84,13 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
                     </td>
                     <td>
                       <void-actions>
-                        <void-button variant="ghost" size="sm" aria-label={`Models on ${a.name}`} on:void-click={() => setModels(a)}>
+                        <void-button variant="ghost" size="sm" aria-label={`Models on ${a.name}`} ref={on('void-button', { 'void-click': () => setModels(a) })}>
                           Models
                         </void-button>
-                        <void-button variant="ghost" size="sm" aria-label={`Edit ${a.name}`} on:void-click={() => setEditing({ account: a })}>
+                        <void-button variant="ghost" size="sm" aria-label={`Edit ${a.name}`} ref={on('void-button', { 'void-click': () => setEditing({ account: a }) })}>
                           Edit
                         </void-button>
-                        <void-button variant="ghost" size="sm" aria-label={`Delete ${a.name}`} on:void-click={() => setRemoving(a)}>
+                        <void-button variant="ghost" size="sm" aria-label={`Delete ${a.name}`} ref={on('void-button', { 'void-click': () => setRemoving(a) })}>
                           Delete
                         </void-button>
                       </void-actions>
@@ -143,6 +144,7 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
     provider: override('provider'),
     description: account?.description ?? '',
   });
+  const setField = fieldSetter(setForm);
   const [submitted, setSubmitted] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [failure, setFailure] = createSignal('');
@@ -216,11 +218,16 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
         ]}
         onChange={(v) => {
           setCustomKind(v === CUSTOM_KIND);
-          setForm({ kind: v === CUSTOM_KIND ? '' : v, runtime: '', harness: '', provider: '' });
+          setForm((f) => {
+            f.kind = v === CUSTOM_KIND ? '' : v;
+            f.runtime = '';
+            f.harness = '';
+            f.provider = '';
+          });
         }}
       />
       <Show when={customKind()}>
-        <Text label="Custom kind" required value={form.kind} error={errors().kind} placeholder="github-copilot" onChange={(v) => setForm('kind', v)} />
+        <Text label="Custom kind" required value={form.kind} error={errors().kind} placeholder="github-copilot" onChange={(v) => setField('kind', v)} />
       </Show>
       <Show when={!hidesBaseURL()}>
         <Text
@@ -230,7 +237,7 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
           error={errors().base_url}
           helper={known()?.baseURLRequired ? 'Any http:// or https:// address.' : 'Leave empty for the provider default.'}
           placeholder="http://host:8000/v1"
-          onChange={(v) => setForm('base_url', v)}
+          onChange={(v) => setField('base_url', v)}
         />
       </Show>
       <CredentialPicker
@@ -239,14 +246,14 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
         required={!!known()?.credentialRequired}
         value={form.credential_ref}
         error={errors().credential_ref}
-        onChange={(v) => setForm('credential_ref', v)}
+        onChange={(v) => setField('credential_ref', v)}
       />
       <Show when={!known() || input().runtime || input().harness || input().provider}>
-        <Text label="Runtime" required={!known()} value={form.runtime} error={errors().runtime} placeholder="adjutant-openai" onChange={(v) => setForm('runtime', v)} />
-        <Text label="Harness" required={!known()} value={form.harness} error={errors().harness} placeholder="openai-loop" onChange={(v) => setForm('harness', v)} />
-        <Text label="Provider" required={!known()} value={form.provider} error={errors().provider} placeholder="openai-compatible" onChange={(v) => setForm('provider', v)} />
+        <Text label="Runtime" required={!known()} value={form.runtime} error={errors().runtime} placeholder="adjutant-openai" onChange={(v) => setField('runtime', v)} />
+        <Text label="Harness" required={!known()} value={form.harness} error={errors().harness} placeholder="openai-loop" onChange={(v) => setField('harness', v)} />
+        <Text label="Provider" required={!known()} value={form.provider} error={errors().provider} placeholder="openai-compatible" onChange={(v) => setField('provider', v)} />
       </Show>
-      <Text label="Description" value={form.description} onChange={(v) => setForm('description', v)} />
+      <Text label="Description" value={form.description} onChange={(v) => setField('description', v)} />
     </FormDrawer>
   );
 }
@@ -261,7 +268,7 @@ function CredentialPicker(props: {
   error?: string;
   onChange: (value: string) => void;
 }) {
-  const [catalog] = createResource(() =>
+  const catalog = createLoad(() =>
     props.store
       .client()
       .listCredentials()
@@ -271,10 +278,10 @@ function CredentialPicker(props: {
   // Stays set while typing, so a name that matches a known one keeps the input.
   const [typing, setTyping] = createSignal(false);
 
-  const known = () => catalog()?.credentials ?? [];
-  const pickable = () => catalog.loading || known().length > 0;
+  const known = () => catalog.value()?.credentials ?? [];
+  const pickable = () => catalog.loading() || known().length > 0;
   const custom = () =>
-    !pickable() || typing() || (!catalog.loading && props.value !== '' && !known().some((c) => c.ref === props.value));
+    !pickable() || typing() || (!catalog.loading() && props.value !== '' && !known().some((c) => c.ref === props.value));
   const choices = () => credentialChoices(known(), props.sharedLogin);
   const options = (list: Credential[]) => list.map((c) => ({ value: c.ref, label: c.ref }));
 
@@ -290,13 +297,13 @@ function CredentialPicker(props: {
           required={props.required}
           value={custom() ? CUSTOM_CREDENTIAL : props.value}
           error={custom() ? undefined : props.error}
-          helper={catalog.loading ? 'Loading credentials...' : `Names that Hive knows; the keys stay on the runtime.${optional()}`}
+          helper={catalog.loading() ? 'Loading credentials...' : `Names that Hive knows; the keys stay on the runtime.${optional()}`}
           groups={[
             {
               options: [
                 { value: '', label: props.required ? 'Choose a credential' : 'None' },
                 // Keeps the saved name selected until the list arrives.
-                ...(catalog.loading && props.value ? [{ value: props.value, label: props.value }] : []),
+                ...(catalog.loading() && props.value ? [{ value: props.value, label: props.value }] : []),
               ],
             },
             ...(props.sharedLogin ? [shares(), secrets()] : [secrets(), shares()]),
@@ -315,8 +322,8 @@ function CredentialPicker(props: {
           value={props.value}
           error={props.error}
           helper={
-            catalog()?.error
-              ? `Known credentials are unavailable: ${catalog()!.error}`
+            catalog.value()?.error
+              ? `Known credentials are unavailable: ${catalog.value()!.error}`
               : `The name of the secret or shared login on the runtime, not the key.${optional()}`
           }
           placeholder="claude-work"
@@ -332,13 +339,13 @@ function CredentialPicker(props: {
 
 function ModelsDrawer(props: { store: ProfilesStore; account: ProviderAccount; onClose: () => void }) {
   const { store, account } = props;
-  const [catalog, { mutate }] = createResource(() => store.client().listModels(account.name));
+  const catalog = createLoad(() => store.client().listModels(account.name));
   const [id, setID] = createSignal('');
   const [contextWindow, setContextWindow] = createSignal<number | null>(null);
   const [submitted, setSubmitted] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [failure, setFailure] = createSignal('');
-  const models = () => (catalog.error ? [] : (catalog()?.models ?? []));
+  const models = () => (catalog.error() ? [] : (catalog.value()?.models ?? []));
 
   const add = async () => {
     setSubmitted(true);
@@ -347,7 +354,7 @@ function ModelsDrawer(props: { store: ProfilesStore; account: ProviderAccount; o
     setBusy(true);
     try {
       const window = contextWindow();
-      mutate(
+      catalog.mutate(
         await store.client().addModels(account.name, [
           { id: id().trim(), ...(window ? { context_window: window } : {}) },
         ]),
@@ -372,13 +379,13 @@ function ModelsDrawer(props: { store: ProfilesStore; account: ProviderAccount; o
       onSubmit={() => void add()}
       onClose={props.onClose}
     >
-      <ErrorAlert title="Models could not be loaded" message={catalog.error ? errorText(catalog.error) : ''} />
+      <ErrorAlert title="Models could not be loaded" message={catalog.error() ? errorText(catalog.error()) : ''} />
       <ErrorAlert title="Not added" message={failure()} />
       <Show
         when={models().length > 0}
-        fallback={<p>{catalog.loading ? 'Loading models...' : 'No models discovered yet.'}</p>}
+        fallback={<p>{catalog.loading() ? 'Loading models...' : 'No models discovered yet.'}</p>}
       >
-        <void-table compact scrollable attr:max-height="20rem" aria-label={`Models on ${account.name}`}>
+        <void-table compact scrollable max-height="20rem" aria-label={`Models on ${account.name}`}>
           <table>
             <thead>
               <tr>
@@ -418,8 +425,10 @@ function ModelsDrawer(props: { store: ProfilesStore; account: ProviderAccount; o
           step={1000}
           precision={0}
           controls="right"
-          on:void-input={(ev) => setContextWindow(ev.detail.value)}
-          on:void-change={(ev) => setContextWindow(ev.detail.value)}
+          ref={on('void-number-input', {
+            'void-input': (ev) => setContextWindow(ev.detail.value),
+            'void-change': (ev) => setContextWindow(ev.detail.value),
+          })}
         />
       </void-field>
     </FormDrawer>

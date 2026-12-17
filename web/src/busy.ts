@@ -23,7 +23,8 @@ export function createBusyTracker(el: HTMLElement): AcquireBusy {
   };
 }
 
-export const BusyContext = createContext<AcquireBusy>();
+/** Optional: components rendered without a mount root (tests) are never busy. */
+export const BusyContext = createContext<AcquireBusy | null>(null);
 
 /** Keeps the mount root busy for as long as the calling component exists. */
 export function useBusy(): void {

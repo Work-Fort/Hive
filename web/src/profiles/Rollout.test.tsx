@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { flush } from 'solid-js';
 import type { Rollout, RolloutAgent, RolloutPreview, RolloutRequest } from '../api';
 import { mount, unmount } from '../index';
 
@@ -106,7 +107,10 @@ describe('account rollout', () => {
       (b) => b.textContent?.trim() === label || b.ariaLabel === label || b.getAttribute('aria-label') === label,
     );
   const button = (label: string, root?: ParentNode) => buttons(label, root)[0];
-  const click = (label: string, root?: ParentNode) => button(label, root)!.dispatchEvent(new CustomEvent('void-click'));
+  const click = (label: string, root?: ParentNode) => {
+    button(label, root)!.dispatchEvent(new CustomEvent('void-click'));
+    flush();
+  };
   const dialog = () => document.querySelector('void-dialog')!;
   const danger = () => dialog().querySelector('void-alert[data-rollout-danger]');
   const progress = () => el.querySelector('void-section[aria-label="Account rollout"]');
@@ -120,9 +124,11 @@ describe('account rollout', () => {
     el.querySelector('void-table[aria-label="Agent profiles"]')!.dispatchEvent(
       new CustomEvent('void-change', { detail: { value: ['a1', 'a2', 'a3'] } }),
     );
+    flush();
     click('Switch account one at a time');
     await vi.waitFor(() => expect(dialog()).toBeTruthy());
     dialog().querySelector('void-select')!.dispatchEvent(new CustomEvent('void-change', { detail: { value: 'new' } }));
+    flush();
     click('Preview', dialog());
     await vi.waitFor(() => expect(dialog().querySelector('void-table[aria-label="Rollout preview"]')).toBeTruthy());
   }
@@ -155,6 +161,7 @@ describe('account rollout', () => {
     const checkbox = dialog().querySelector('void-checkbox')!;
     expect(checkbox.textContent).toContain('I understand that all agents may stop answering');
     checkbox.dispatchEvent(new CustomEvent('void-change', { detail: { checked: true, value: 'on' } }));
+    flush();
     await vi.waitFor(() => expect(button('Start rollout', dialog())!.disabled).toBe(false));
     click('Start rollout', dialog());
     await vi.waitFor(() => expect(progress()).toBeTruthy());
@@ -237,6 +244,7 @@ describe('account rollout', () => {
     await open();
     const pick = [...el.querySelectorAll('void-select')].find((s) => s.querySelector('option')?.textContent === 'Select team')!;
     pick.dispatchEvent(new CustomEvent('void-change', { detail: { value: 't1' } }));
+    flush();
     await vi.waitFor(() => expect(el.querySelector('void-table-selection [data-count]')?.textContent).toBe('2'));
     click('Switch account one at a time');
     await vi.waitFor(() => expect(dialog()?.textContent).toContain('Switch 2 agents to another account'));

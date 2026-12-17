@@ -1,4 +1,4 @@
-import { createStore, reconcile } from 'solid-js/store';
+import { createStore, reconcile } from 'solid-js';
 import {
   APIError,
   Agent,
@@ -59,10 +59,20 @@ export function createProfilesStore(client: () => HiveClient) {
   });
   let generation = 0;
 
+  /** Changes the row of one agent in place. */
+  function updateAgent(id: string, change: (row: AgentRow) => void): void {
+    setState((s) => {
+      for (const row of s.agents) if (row.agent.ID === id) change(row);
+    });
+  }
+
   async function load(): Promise<void> {
     const gen = ++generation;
     const c = client();
-    setState({ loading: true, error: '' });
+    setState((s) => {
+      s.loading = true;
+      s.error = '';
+    });
     try {
       // Reading the catalog needs more than agent:read, so a caller without it
       // still gets a read-only agent list.
@@ -117,19 +127,36 @@ export function createProfilesStore(client: () => HiveClient) {
         }),
       ]);
       if (gen !== generation) return;
-      setState('accounts', reconcile(accounts, { key: 'name' }));
-      setState('presets', reconcile(presets, { key: 'name' }));
-      setState({ catalogAdmin, agents: sortRows(agentRows), teams: teamRows, loaded: true });
+      setState((s) => {
+        reconcile(accounts, 'name')(s.accounts);
+        reconcile(presets, 'name')(s.presets);
+        s.catalogAdmin = catalogAdmin;
+        s.agents = sortRows(agentRows);
+        s.teams = teamRows;
+        s.loaded = true;
+      });
     } catch (err) {
-      if (gen === generation) setState('error', errorText(err));
+      if (gen === generation) {
+        const error = errorText(err);
+        setState((s) => {
+          s.error = error;
+        });
+      }
     } finally {
-      if (gen === generation) setState('loading', false);
+      if (gen === generation) {
+        setState((s) => {
+          s.loading = false;
+        });
+      }
     }
   }
 
   /** Replaces one agent's profile after a save, without a full reload. */
   function applyAgentProfile(profile: AgentProfile): void {
-    setState('agents', (r) => r.agent.ID === profile.agent_id, (r) => ({ ...r, profile, error: undefined }));
+    updateAgent(profile.agent_id, (r) => {
+      r.profile = profile;
+      r.error = undefined;
+    });
     void refreshReplacements((r) => r.agent.ID === profile.agent_id);
   }
 
@@ -147,18 +174,19 @@ export function createProfilesStore(client: () => HiveClient) {
         switchable ? c.getAgent(id).catch(() => undefined) : undefined,
       ]);
       if (c !== client()) return;
-      setState('agents', (r) => r.agent.ID === id, (r) => ({
-        ...r,
-        ...(replacements && { replacements }),
+      updateAgent(id, (r) => {
+        if (replacements) r.replacements = replacements;
         // The user may have used the switch during the read.
-        ...(agent?.Switch && r.agent.Switch?.changed_at === changedAt && { agent: { ...r.agent, Switch: agent.Switch } }),
-      }));
+        if (agent?.Switch && r.agent.Switch?.changed_at === changedAt) r.agent = { ...r.agent, Switch: agent.Switch };
+      });
     });
   }
 
   async function switchAgent(id: string, enabled: boolean, now = false): Promise<void> {
     const agent = await client().switchAgent(id, enabled, now);
-    setState('agents', (r) => r.agent.ID === id, (r) => ({ ...r, agent: { ...r.agent, Switch: agent.Switch } }));
+    updateAgent(id, (r) => {
+      r.agent = { ...r.agent, Switch: agent.Switch };
+    });
   }
 
   async function replaceAgent(id: string): Promise<void> {
@@ -178,7 +206,11 @@ export function createProfilesStore(client: () => HiveClient) {
       if (Date.parse(next.updated_at) < Date.parse(current.updated_at)) return;
       next = { ...next, agents: next.agents ?? current.agents };
     }
-    setState('rollout', next && reconcile(next, { key: 'agent_id' }));
+    setState((s) => {
+      if (!next) s.rollout = undefined;
+      else if (s.rollout?.id === next.id) reconcile(next, 'agent_id')(s.rollout);
+      else s.rollout = next;
+    });
     if (ended) void load();
   }
 
@@ -202,16 +234,22 @@ export function createProfilesStore(client: () => HiveClient) {
       const next = await c.getRollout(following ? current.id : 'active');
       if (c !== client() || state.rollout?.id !== current?.id) return;
       if (isRollout(next)) setRollout(next);
-      else if (!current) setState('rollout', undefined);
+      else if (!current) clearRollout();
     } catch (err) {
       if (c === client() && err instanceof APIError && (err.status === 401 || err.status === 403)) {
         rolloutDenied = true;
-        setState('rollout', undefined);
+        clearRollout();
       }
     }
   }
 
-  const dismissRollout = () => setState('rollout', undefined);
+  function clearRollout(): void {
+    setState((s) => {
+      s.rollout = undefined;
+    });
+  }
+
+  const dismissRollout = clearRollout;
 
   const account = (name: string | undefined) => state.accounts.find((a) => a.name === name);
 

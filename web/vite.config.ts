@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite';
-import solid from 'vite-plugin-solid';
+import solid from '@solidjs/vite-plugin';
 import { federation } from '@module-federation/vite';
 
 export default defineConfig({
@@ -12,10 +12,8 @@ export default defineConfig({
       exposes: {
         './index': './src/index.tsx',
       },
+      // Solid stays unshared: each remote bundles its own runtime.
       shared: {
-        'solid-js': { singleton: true, requiredVersion: '^1.9.0' },
-        'solid-js/web': { singleton: true },
-        'solid-js/store': { singleton: true },
         '@voidable/ui': { singleton: true },
       },
     }),

@@ -1,5 +1,6 @@
 import { Show, createSignal } from 'solid-js';
 import { toast } from '@voidable/ui';
+import { on } from '../events';
 import { useBusy } from '../busy';
 import { AgentRow, isSwitching, switchBlocked, switchView } from './model';
 import { ErrorAlert } from './shared';
@@ -38,22 +39,26 @@ export function AgentSwitchCell(props: {
     // Long reasons wrap here instead of squeezing the other columns.
     <void-stack gap="tight" style={{ 'max-width': '16rem' }}>
       <void-switch
-        ref={(el) => (toggle = el)}
         size="sm"
         aria-label={`${agent().Name} enabled`}
         aria-describedby={noteID()}
         checked={sw().enabled}
         disabled={!!blocked() || sending()}
-        on:void-change={() => {
-          // It shows the stored state, so a cancelled prompt leaves it on.
-          toggle.checked = sw().enabled;
-          if (sw().enabled) props.onDisable();
-          else void send(true);
-        }}
+        ref={[
+          (el) => (toggle = el),
+          on('void-switch', {
+            'void-change': () => {
+              // It shows the stored state, so a cancelled prompt leaves it on.
+              toggle.checked = sw().enabled;
+              if (sw().enabled) props.onDisable();
+              else void send(true);
+            },
+          }),
+        ]}
       />
       <div id={noteID()} role="status">
         <Show when={view()}>
-          <void-state attr:color={view()!.color}>{view()!.label}</void-state>
+          <void-state color={view()!.color}>{view()!.label}</void-state>
         </Show>
         <div data-void-type="caption">
           <Show when={waitingFor()}>
@@ -80,7 +85,7 @@ export function AgentSwitchCell(props: {
             color="error"
             aria-label={`Stop ${agent().Name} now`}
             disabled={sending()}
-            on:void-click={() => void send(false, true)}
+            ref={on('void-button', { 'void-click': () => void send(false, true) })}
           >
             Stop now
           </void-button>
@@ -92,7 +97,7 @@ export function AgentSwitchCell(props: {
             size="sm"
             aria-label={`Start ${agent().Name} again`}
             disabled={sending()}
-            on:void-click={() => void send(true)}
+            ref={on('void-button', { 'void-click': () => void send(true) })}
           >
             Try again
           </void-button>
@@ -122,7 +127,7 @@ export function DisableDialog(props: { name: string; onDisable: (now: boolean) =
   };
 
   return (
-    <void-dialog open size="md" on:void-close={(ev) => (busy() ? ev.preventDefault() : props.onClose())}>
+    <void-dialog open size="md" ref={on('void-dialog', { 'void-close': (ev) => (busy() ? ev.preventDefault() : props.onClose()) })}>
       <void-dialog-title>Disable {props.name}?</void-dialog-title>
       <void-dialog-description>
         It goes offline until you enable it again. Its files, memory, profile and keys are kept.
@@ -134,13 +139,13 @@ export function DisableDialog(props: { name: string; onDisable: (now: boolean) =
         </void-stack>
       </void-dialog-body>
       <void-dialog-actions>
-        <void-button disabled={busy()} on:void-click={() => props.onClose()}>
+        <void-button disabled={busy()} ref={on('void-button', { 'void-click': () => props.onClose() })}>
           Cancel
         </void-button>
-        <void-button color="error" disabled={busy()} on:void-click={() => void disable(true)}>
+        <void-button color="error" disabled={busy()} ref={on('void-button', { 'void-click': () => void disable(true) })}>
           Stop immediately
         </void-button>
-        <void-button variant="filled" disabled={busy()} on:void-click={() => void disable(false)}>
+        <void-button variant="filled" disabled={busy()} ref={on('void-button', { 'void-click': () => void disable(false) })}>
           Wait for the current turn
         </void-button>
       </void-dialog-actions>
