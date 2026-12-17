@@ -3,6 +3,7 @@ module github.com/Work-Fort/Hive
 go 1.26
 
 require (
+	github.com/Work-Fort/Proto v0.3.0
 	github.com/charmbracelet/log v1.0.0
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/danielgtaylor/huma/v2 v2.37.2
@@ -15,6 +16,7 @@ require (
 	github.com/spf13/viper v1.21.0
 	github.com/tailscale/hujson v0.0.0-20261208193648-91791f591629
 	github.com/yuin/goldmark v1.7.16
+	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.46.1
 )

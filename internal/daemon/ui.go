@@ -4,45 +4,40 @@ package daemon
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"io/fs"
 	"net/http"
 	"path"
 	"strconv"
 	"strings"
+
+	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
+	"github.com/Work-Fort/Proto/wire"
+	"google.golang.org/protobuf/proto"
 )
 
 // StatusHeadlessUI is the non-standard 2xx HTTP code returned on GET /ui/health
 // when the daemon was compiled without embedded micro-UI assets (`!ui`).
 const StatusHeadlessUI = 267
 
-// HealthManifest is returned by GET /ui/health for Pylon and Scope discovery.
-type HealthManifest struct {
-	Name             string   `json:"name"`
-	Label            string   `json:"label"`
-	Route            string   `json:"route"`
-	Display          string   `json:"display"`
-	SetupMode        bool     `json:"setup_mode"`
-	AdminOnly        bool     `json:"admin_only"`
-	WSPaths          []string `json:"ws_paths"`
-	NotificationPath *string  `json:"notification_path"`
-	Version          string   `json:"version,omitempty"`
-	UIHash           string   `json:"ui_hash,omitempty"`
-}
-
-func defaultUIHealthManifest(version, uiHash string) HealthManifest {
-	return HealthManifest{
-		Name:             "hive",
-		Label:            "Hive",
-		Route:            "/hive",
-		Display:          "nav",
-		SetupMode:        false,
-		AdminOnly:        false,
-		WSPaths:          []string{},
-		NotificationPath: nil,
-		Version:          version,
-		UIHash:           uiHash,
+// uiHealthManifest builds the GET /ui/health discovery manifest for Pylon and
+// Scope as a workfort.common.v1.ServiceManifest. Version and UiHash are set
+// only when non-empty so they are omitted from the wire form otherwise.
+func uiHealthManifest(version, uiHash string) *commonv1.ServiceManifest {
+	m := &commonv1.ServiceManifest{
+		Name:      "hive",
+		Label:     "Hive",
+		Route:     "/hive",
+		Display:   "nav",
+		SetupMode: false,
+		AdminOnly: false,
 	}
+	if version != "" {
+		m.Version = proto.String(version)
+	}
+	if uiHash != "" {
+		m.UiHash = proto.String(uiHash)
+	}
+	return m
 }
 
 // computeUIHash computes a deterministic 16-hex SHA-256 digest over the files
@@ -86,12 +81,16 @@ func HandleUIHealth(uiEnabled bool, version, uiHash string) http.HandlerFunc {
 	if uiEnabled {
 		status = http.StatusOK
 	}
-	manifest := defaultUIHealthManifest(version, uiHash)
+	body, err := wire.Marshal(uiHealthManifest(version, uiHash))
+	if err != nil {
+		// The manifest has only plain string/bool fields; this cannot fail.
+		panic("daemon: marshal /ui/health manifest: " + err.Error())
+	}
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-cache")
 		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(manifest)
+		_, _ = w.Write(body)
 	}
 }
 
