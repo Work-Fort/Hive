@@ -116,3 +116,101 @@ func TestResolve_BasePrompts_DisabledAndCustomProfiles(t *testing.T) {
 		t.Fatalf("base prompt payload = %+v", resp.BasePrompts[1])
 	}
 }
+
+// seedProfileAgent creates a profile-managed ACP agent (runtime "acp", no
+// model) whose effective attributes come from a provider account profile.
+func seedProfileAgent(t *testing.T, ctx context.Context, store domain.Store, id, kind, model string) {
+	t.Helper()
+	team := seedTeam(t, ctx, store, id)
+	if err := store.CreateAgent(ctx, &domain.Agent{ID: id, Name: id, TeamID: team, Runtime: "acp"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateProviderAccount(ctx, &domain.ProviderAccount{Name: id + "-acct", Kind: kind, CredentialRef: "ref"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutAgentProfile(ctx, &domain.AgentProfile{AgentID: id, ProfileSpec: domain.ProfileSpec{Account: id + "-acct", Model: model}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedMatchPrompts(t *testing.T, ctx context.Context, store domain.Store) {
+	t.Helper()
+	for _, b := range []*domain.BasePrompt{
+		{ID: "bp_google", Name: "p-google", ProviderPattern: "google", Priority: 40, Enabled: true, Content: "g"},
+		{ID: "bp_neonmodel", Name: "p-neon-model", ModelPattern: "*neon*", Priority: 41, Enabled: true, Content: "n"},
+		{ID: "bp_claude_rt", Name: "p-claude-runtime", RuntimePattern: "claude-*", Priority: 42, Enabled: true, Content: "c"},
+		{ID: "bp_anthropic", Name: "p-anthropic", ProviderPattern: "anthropic", Priority: 43, Enabled: true, Content: "a"},
+		{ID: "bp_opus", Name: "p-opus", ModelPattern: "*opus*", Priority: 44, Enabled: true, Content: "o"},
+	} {
+		if err := store.CreateBasePrompt(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestResolve_BasePrompts_AgyACPProfile(t *testing.T) {
+	store, ps := testSetup(t, 10)
+	ctx := context.Background()
+	seedProfileAgent(t, ctx, store, "agy-lead", domain.AccountKindAgyACP, "gemini-4-neon")
+	seedMatchPrompts(t, ctx, store)
+	resp, err := ps.Resolve(ctx, "agy-lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Profile == nil || resp.Profile.Harness != "agy" || resp.Profile.Provider != "google" {
+		t.Fatalf("profile = %+v", resp.Profile)
+	}
+	want := []string{"global-bounded-execution", "team-lead-neon", "p-google", "p-neon-model"}
+	if got := basePromptNames(resp); !equalStrings(got, want) {
+		t.Fatalf("base prompts = %v, want %v", got, want)
+	}
+	if resp.Agent.Runtime != "acp" || resp.Agent.Model != "" || resp.Agent.Provider != "google" {
+		t.Fatalf("agent identity = %+v", resp.Agent)
+	}
+}
+
+func TestResolve_BasePrompts_ClaudeACPProfile(t *testing.T) {
+	store, ps := testSetup(t, 10)
+	ctx := context.Background()
+	seedProfileAgent(t, ctx, store, "claude-lead", domain.AccountKindClaudeACP, "claude-opus-4-6")
+	seedMatchPrompts(t, ctx, store)
+	resp, err := ps.Resolve(ctx, "claude-lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Profile == nil || resp.Profile.Harness != "claude-agent-acp" {
+		t.Fatalf("profile = %+v", resp.Profile)
+	}
+	want := []string{"global-bounded-execution", "p-claude-runtime", "p-anthropic", "p-opus"}
+	if got := basePromptNames(resp); !equalStrings(got, want) {
+		t.Fatalf("base prompts = %v, want %v", got, want)
+	}
+	if resp.Agent.Runtime != "acp" || resp.Agent.Model != "" || resp.Agent.Provider != "anthropic" {
+		t.Fatalf("agent identity = %+v", resp.Agent)
+	}
+}
+
+func TestResolve_BasePrompts_LegacyAgentWithoutProfile(t *testing.T) {
+	store, ps := testSetup(t, 10)
+	ctx := context.Background()
+	team := seedTeam(t, ctx, store, "t")
+	// Legacy ACP agent without a profile: runtime "acp" and no model match
+	// neither the neon guardrail nor provider/model patterns.
+	if err := store.CreateAgent(ctx, &domain.Agent{ID: "a1", Name: "a1", TeamID: team, Runtime: "acp"}); err != nil {
+		t.Fatal(err)
+	}
+	seedMatchPrompts(t, ctx, store)
+	resp, err := ps.Resolve(ctx, "a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Profile != nil {
+		t.Fatalf("profile = %+v", resp.Profile)
+	}
+	if got := basePromptNames(resp); !equalStrings(got, []string{"global-bounded-execution"}) {
+		t.Fatalf("base prompts = %v", got)
+	}
+	if resp.Agent.Provider != "" {
+		t.Fatalf("provider = %q", resp.Agent.Provider)
+	}
+}

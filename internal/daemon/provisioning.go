@@ -163,7 +163,16 @@ func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*do
 		return nil, err
 	}
 
-	provider := domain.InferProvider(agent.Model)
+	// Resolve the profile first: base prompts match the profile's effective
+	// provider, model and harness/runtime/account kind (falling back to the
+	// agent's legacy fields), since profile-managed agents carry a generic
+	// runtime and no model of their own.
+	profile, err := ps.profiles.Resolve(ctx, agent)
+	if err != nil {
+		return nil, fmt.Errorf("resolve profile: %w", err)
+	}
+	target := domain.ProfileBasePromptTarget(profile, agent.Runtime, agent.Model)
+	provider := target.Provider
 	allPrompts, err := ps.store.ListBasePrompts(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list base prompts: %w", err)
@@ -176,7 +185,7 @@ func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*do
 	for i, m := range memberships {
 		teamIDs[i] = m.TeamID
 	}
-	basePrompts := domain.ComposeBasePrompts(allPrompts, provider, agent.Runtime, agent.Model, teamIDs...)
+	basePrompts := domain.ComposeBasePromptsFor(allPrompts, target, teamIDs...)
 
 	var shutdownPrompt string
 	for _, b := range allPrompts {
@@ -192,11 +201,6 @@ func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*do
 		handoff = &domain.ProvisioningHandoff{Content: h.Content, UpdatedAt: h.UpdatedAt}
 	case !errors.Is(err, domain.ErrNotFound):
 		return nil, fmt.Errorf("get agent handoff: %w", err)
-	}
-
-	profile, err := ps.profiles.Resolve(ctx, agent)
-	if err != nil {
-		return nil, fmt.Errorf("resolve profile: %w", err)
 	}
 
 	return &domain.ProvisioningResponse{

@@ -297,6 +297,14 @@ enabled profiles come back in `base_prompts` ordered by `priority` (lowest
 first), then by name. Seeded profiles: `global-bounded-execution` (all agents)
 and `team-lead-neon` (runtime `agy|antigravity*`: WorkFort-only dispatch).
 
+For agents with a resolved `profile`, patterns match the profile's attributes,
+falling back to the legacy `agent` fields: `provider_pattern` matches
+`profile.provider` (else inferred from the model), `model_pattern` matches
+`profile.model` (else `agent.model`), and `runtime_pattern` matches if any of
+`profile.harness`, `profile.runtime`, `profile.account_kind` or
+`agent.runtime` matches. So an `agy-acp` Lead (`agent.runtime` `acp`, harness
+`agy`) gets `team-lead-neon`. Agents without a profile match as before.
+
 ```bash
 hive base-prompts list
 hive base-prompts get bp_team_lead_neon
