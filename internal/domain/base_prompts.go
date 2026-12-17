@@ -44,6 +44,72 @@ func (b *BasePrompt) Matches(provider, runtime, model string) bool {
 		MatchPromptPattern(b.ModelPattern, model)
 }
 
+// BasePromptTarget is the set of agent attributes base prompt patterns
+// are matched against. Runtimes lists every runtime-like candidate (for
+// a profile-managed agent: the profile's harness, runtime and account
+// kind plus the agent's legacy runtime); RuntimePattern matches when it
+// matches any non-empty candidate. An empty RuntimePattern matches even
+// when Runtimes is empty.
+type BasePromptTarget struct {
+	Provider string
+	Runtimes []string
+	Model    string
+}
+
+// MatchesTarget reports whether the profile is enabled and every pattern
+// matches the target.
+func (b *BasePrompt) MatchesTarget(t BasePromptTarget) bool {
+	return b.Enabled &&
+		MatchPromptPattern(b.ProviderPattern, t.Provider) &&
+		MatchAnyPromptPattern(b.RuntimePattern, t.Runtimes...) &&
+		MatchPromptPattern(b.ModelPattern, t.Model)
+}
+
+// MatchAnyPromptPattern reports whether pattern matches any non-empty
+// value. An empty pattern matches everything, including no values. When
+// every value is empty, the pattern is matched against "" (as
+// MatchPromptPattern would for a single empty value).
+func MatchAnyPromptPattern(pattern string, values ...string) bool {
+	if strings.TrimSpace(pattern) == "" {
+		return true
+	}
+	seen := false
+	for _, v := range values {
+		if strings.TrimSpace(v) == "" {
+			continue
+		}
+		seen = true
+		if MatchPromptPattern(pattern, v) {
+			return true
+		}
+	}
+	return !seen && MatchPromptPattern(pattern, "")
+}
+
+// ProfileBasePromptTarget builds the match target for an agent: the
+// resolved profile's provider, model and harness/runtime/account kind win,
+// falling back to the agent's legacy model and runtime (and a provider
+// inferred from the effective model). A nil profile yields exactly the
+// legacy target (inferred provider, agent runtime, agent model).
+func ProfileBasePromptTarget(profile *ResolvedProfile, agentRuntime, agentModel string) BasePromptTarget {
+	if profile == nil {
+		return BasePromptTarget{Provider: InferProvider(agentModel), Runtimes: []string{agentRuntime}, Model: agentModel}
+	}
+	model := agentModel
+	if profile.Model != "" {
+		model = profile.Model
+	}
+	provider := profile.Provider
+	if provider == "" {
+		provider = InferProvider(model)
+	}
+	return BasePromptTarget{
+		Provider: provider,
+		Runtimes: []string{profile.Harness, profile.Runtime, profile.AccountKind, agentRuntime},
+		Model:    model,
+	}
+}
+
 // MatchPromptPattern matches value against a `|`-separated list of
 // case-insensitive globs. An empty pattern matches everything. Malformed
 // globs never match.
@@ -119,9 +185,14 @@ func InferProvider(model string) string {
 // ordered by (Priority, Name, ID). The shutdown handoff prompt is
 // always excluded: it is delivered separately, not at boot.
 func SelectBasePrompts(all []*BasePrompt, provider, runtime, model string, teamIDs ...string) []*BasePrompt {
+	return SelectBasePromptsFor(all, BasePromptTarget{Provider: provider, Runtimes: []string{runtime}, Model: model}, teamIDs...)
+}
+
+// SelectBasePromptsFor is SelectBasePrompts for a multi-candidate target.
+func SelectBasePromptsFor(all []*BasePrompt, t BasePromptTarget, teamIDs ...string) []*BasePrompt {
 	out := make([]*BasePrompt, 0, len(all))
 	for _, b := range all {
-		if b != nil && b.ID != ShutdownHandoffPromptID && b.Matches(provider, runtime, model) &&
+		if b != nil && b.ID != ShutdownHandoffPromptID && b.MatchesTarget(t) &&
 			(b.TeamID == "" || slices.Contains(teamIDs, b.TeamID)) {
 			out = append(out, b)
 		}
@@ -154,7 +225,12 @@ type ProvisioningBasePrompt struct {
 // Runtimes sort prompts by priority, so team prompts are renumbered to come
 // after every system prompt while keeping their relative order.
 func ComposeBasePrompts(all []*BasePrompt, provider, runtime, model string, teamIDs ...string) []ProvisioningBasePrompt {
-	matched := SelectBasePrompts(all, provider, runtime, model, teamIDs...)
+	return ComposeBasePromptsFor(all, BasePromptTarget{Provider: provider, Runtimes: []string{runtime}, Model: model}, teamIDs...)
+}
+
+// ComposeBasePromptsFor is ComposeBasePrompts for a multi-candidate target.
+func ComposeBasePromptsFor(all []*BasePrompt, t BasePromptTarget, teamIDs ...string) []ProvisioningBasePrompt {
+	matched := SelectBasePromptsFor(all, t, teamIDs...)
 	out := make([]ProvisioningBasePrompt, len(matched))
 	last := 0
 	for i, b := range matched {

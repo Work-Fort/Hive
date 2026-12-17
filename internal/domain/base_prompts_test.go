@@ -132,3 +132,53 @@ func TestComposeBasePrompts_TeamAfterSystem(t *testing.T) {
 	check(all, p("s-low", -3), p("s-high", 900), p("t-neg", 901), p("t-tie", 902), p("t-late", 903))
 	check(all[:3], p("t-neg", 1), p("t-tie", 2), p("t-late", 3))
 }
+
+func TestMatchAnyPromptPattern(t *testing.T) {
+	cases := []struct {
+		pattern string
+		values  []string
+		want    bool
+	}{
+		{"", nil, true},
+		{"  ", []string{"", ""}, true},
+		{"", []string{"acp"}, true},
+		{"agy|antigravity*", []string{"agy", "adjutant-acp", "agy-acp", "acp"}, true},
+		{"agy|antigravity*", []string{"", "adjutant-acp", "", "Antigravity-CLI"}, true},
+		{"agy|antigravity*", []string{"claude-agent-acp", "adjutant-acp", "claude-acp", "acp"}, false},
+		{"claude-*", []string{"claude-agent-acp", "adjutant-acp"}, true},
+		{"acp", []string{"", "", "acp"}, true},
+		{"x", nil, false},
+		{"x", []string{"", " "}, false},
+		{"*", nil, true}, // all empty: matched against "" like a single value
+	}
+	for _, c := range cases {
+		if got := domain.MatchAnyPromptPattern(c.pattern, c.values...); got != c.want {
+			t.Errorf("MatchAnyPromptPattern(%q, %q) = %v, want %v", c.pattern, c.values, got, c.want)
+		}
+	}
+}
+
+func TestProfileBasePromptTarget(t *testing.T) {
+	legacy := domain.ProfileBasePromptTarget(nil, "agy", "gemini-3-pro")
+	if legacy.Provider != "google" || legacy.Model != "gemini-3-pro" || len(legacy.Runtimes) != 1 || legacy.Runtimes[0] != "agy" {
+		t.Fatalf("legacy target = %+v", legacy)
+	}
+	agy := domain.ProfileBasePromptTarget(&domain.ResolvedProfile{
+		AccountKind: "agy-acp", Runtime: "adjutant-acp", Harness: "agy", Provider: "google", Model: "gemini-4-neon",
+	}, "acp", "")
+	neon := &domain.BasePrompt{Enabled: true, RuntimePattern: "agy|antigravity*", ProviderPattern: "google", ModelPattern: "*neon*"}
+	if !neon.MatchesTarget(agy) {
+		t.Fatalf("neon prompt should match %+v", agy)
+	}
+	// Empty profile fields fall back to the agent's model and an inferred provider.
+	fb := domain.ProfileBasePromptTarget(&domain.ResolvedProfile{Harness: "custom"}, "acp", "claude-opus-5-5")
+	if fb.Provider != "anthropic" || fb.Model != "claude-opus-5-5" {
+		t.Fatalf("fallback target = %+v", fb)
+	}
+	if !(&domain.BasePrompt{Enabled: true, RuntimePattern: "acp"}).MatchesTarget(fb) {
+		t.Fatal("agent runtime should stay a runtime candidate")
+	}
+	if (&domain.BasePrompt{RuntimePattern: ""}).MatchesTarget(fb) {
+		t.Fatal("disabled prompt must not match")
+	}
+}
