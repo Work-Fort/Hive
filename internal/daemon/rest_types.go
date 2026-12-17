@@ -142,14 +142,15 @@ type DocumentListOutput struct {
 
 type documentResponse struct {
 	ID        string    `json:"ID" doc:"Document ID"`
-	Kind      string    `json:"Kind" doc:"Document kind: role, memory or team_memory"`
+	Kind      string    `json:"Kind" doc:"Document kind: role, memory, team_memory, org_memory or project_memory"`
 	Title     string    `json:"Title" doc:"Document title"`
 	Content   string    `json:"Content" doc:"Markdown content"`
 	RoleID    string    `json:"RoleID" doc:"Owning role ID (set when kind=role)"`
 	AgentID   string    `json:"AgentID" doc:"Owning agent ID (set when kind=memory)"`
 	TeamID    string    `json:"TeamID,omitempty" doc:"Owning team ID (set when kind=team_memory)"`
-	AuthorID  string    `json:"AuthorID,omitempty" doc:"Caller who created the document (team_memory only)"`
-	UpdatedBy string    `json:"UpdatedBy,omitempty" doc:"Caller who last changed the document (team_memory only)"`
+	ProjectID string    `json:"ProjectID,omitempty" doc:"Owning project ID (set when kind=project_memory)"`
+	AuthorID  string    `json:"AuthorID,omitempty" doc:"Caller who created the document (shared memory only)"`
+	UpdatedBy string    `json:"UpdatedBy,omitempty" doc:"Caller who last changed the document (shared memory only)"`
 	CreatedAt time.Time `json:"CreatedAt" doc:"Creation timestamp"`
 	UpdatedAt time.Time `json:"UpdatedAt" doc:"Last update timestamp"`
 }
@@ -202,6 +203,7 @@ type CreateAgentInput struct {
 
 		NexusVMID string `json:"nexus_vm_id,omitempty" doc:"Nexus VM the agent runs in; needs org-wide agent:manage"`
 		ToolSet   string `json:"tool_set,omitempty" doc:"Tool set whose images the agent runs on; needs org-wide agent:manage"`
+		Project   string `json:"project,omitempty" doc:"Name of the project the agent works on; needs agent:manage on the project's team"`
 	}
 }
 
@@ -219,6 +221,8 @@ type UpdateAgentInput struct {
 		NexusVMID *string `json:"nexus_vm_id,omitempty" doc:"Nexus VM the agent runs in; omit to leave unchanged, empty string to clear; changing it needs org-wide agent:manage" required:"false"`
 		// ToolSet is tri-state like LeadID.
 		ToolSet *string `json:"tool_set,omitempty" doc:"Tool set whose images the agent runs on, from its next replacement; omit to leave unchanged, empty string to clear; changing it needs org-wide agent:manage" required:"false"`
+		// Project is tri-state like LeadID.
+		Project *string `json:"project,omitempty" doc:"Name of the project the agent works on; omit to leave unchanged, empty string to clear; setting it needs agent:manage on the project's team" required:"false"`
 	}
 }
 
@@ -266,6 +270,7 @@ type agentResponse struct {
 	LeadID            string    `json:"LeadID,omitempty" doc:"Agent ID this agent reports to"`
 	NexusVMID         string    `json:"NexusVMID,omitempty" doc:"Nexus VM the agent runs in"`
 	ToolSet           string    `json:"ToolSet,omitempty" doc:"Tool set whose images the agent runs on"`
+	Project           string    `json:"Project,omitempty" doc:"Project the agent works on"`
 	AssignedRole      string    `json:"AssignedRole,omitempty" doc:"Role the agent is filling"`
 	CurrentProject    string    `json:"CurrentProject,omitempty" doc:"Project the agent is working on"`
 	CurrentWorkflowID string    `json:"CurrentWorkflowID,omitempty" doc:"Flow workflow holding the lease"`
@@ -295,6 +300,7 @@ type agentDetailResponse struct {
 	LeadID            string              `json:"LeadID,omitempty" doc:"Agent ID this agent reports to"`
 	NexusVMID         string              `json:"NexusVMID,omitempty" doc:"Nexus VM the agent runs in"`
 	ToolSet           string              `json:"ToolSet,omitempty" doc:"Tool set whose images the agent runs on"`
+	Project           string              `json:"Project,omitempty" doc:"Project the agent works on"`
 	AssignedRole      string              `json:"AssignedRole,omitempty" doc:"Role the agent is filling"`
 	CurrentProject    string              `json:"CurrentProject,omitempty" doc:"Project the agent is working on"`
 	CurrentWorkflowID string              `json:"CurrentWorkflowID,omitempty" doc:"Flow workflow holding the lease"`

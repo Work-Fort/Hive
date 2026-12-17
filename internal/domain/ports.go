@@ -104,7 +104,31 @@ type DocumentStore interface {
 	// UpdateTeamMemory is UpdateDocument for a document of teamID that also
 	// records who changed it. ErrNotFound when the team does not own it.
 	UpdateTeamMemory(ctx context.Context, teamID, id, title, content, updatedBy string) error
+	// ListOrgMemory returns the organization memory documents, most recently
+	// updated first, then by ID.
+	ListOrgMemory(ctx context.Context) ([]*Document, error)
+	// ListProjectMemory returns the project's memory documents, most recently
+	// updated first, then by ID.
+	ListProjectMemory(ctx context.Context, projectID string) ([]*Document, error)
+	// UpdateSharedMemory is UpdateDocument for a shared memory document of
+	// kind that also records who changed it. ErrNotFound when id is not a
+	// document of that kind.
+	UpdateSharedMemory(ctx context.Context, kind DocumentKind, id, title, content, updatedBy string) error
 	LookupDocumentByOwnerAndTitle(ctx context.Context, ownerID, title string) (*Document, error)
+}
+
+// ProjectStore persists projects.
+type ProjectStore interface {
+	// CreateProject stores p. ErrAlreadyExists when the name is taken,
+	// ErrNotFound when its team does not exist.
+	CreateProject(ctx context.Context, p *Project) error
+	GetProject(ctx context.Context, id string) (*Project, error)
+	LookupProjectByName(ctx context.Context, name string) (*Project, error)
+	// ListProjects lists projects by name, only those of teamID when set.
+	ListProjects(ctx context.Context, teamID string) ([]*Project, error)
+	// DeleteProject deletes the project and its memory. ErrHasDependencies
+	// while agents belong to it.
+	DeleteProject(ctx context.Context, id string) error
 }
 
 // TaskStore persists tasks scoped to teams.
@@ -310,6 +334,7 @@ type Store interface {
 	RoleStore
 	AgentStore
 	DocumentStore
+	ProjectStore
 	TaskStore
 	PermissionStore
 	APIKeyStore

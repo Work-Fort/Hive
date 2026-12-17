@@ -75,14 +75,16 @@ type Role struct {
 
 // Agent is a provisioned identity belonging to one team.
 type Agent struct {
-	ID                string    `json:"ID"`
-	Name              string    `json:"Name"`
-	TeamID            string    `json:"TeamID"`
-	Model             string    `json:"Model,omitempty"`
-	Runtime           string    `json:"Runtime,omitempty"`
-	LeadID            string    `json:"LeadID,omitempty"`
-	NexusVMID         string    `json:"NexusVMID,omitempty"`
-	ToolSet           string    `json:"ToolSet,omitempty"`
+	ID        string `json:"ID"`
+	Name      string `json:"Name"`
+	TeamID    string `json:"TeamID"`
+	Model     string `json:"Model,omitempty"`
+	Runtime   string `json:"Runtime,omitempty"`
+	LeadID    string `json:"LeadID,omitempty"`
+	NexusVMID string `json:"NexusVMID,omitempty"`
+	ToolSet   string `json:"ToolSet,omitempty"`
+	// Project names the project the agent works on; empty for none.
+	Project           string    `json:"Project,omitempty"`
 	AssignedRole      string    `json:"AssignedRole,omitempty"`
 	CurrentProject    string    `json:"CurrentProject,omitempty"`
 	CurrentWorkflowID string    `json:"CurrentWorkflowID,omitempty"`
@@ -122,17 +124,20 @@ type AgentWithRoles struct {
 	Roles []AgentRole `json:"roles"`
 }
 
-// Document holds markdown content attached to a role, an agent or a team.
+// Document holds markdown content attached to a role, an agent, a team, a
+// project or the organization.
 type Document struct {
 	ID      string `json:"ID"`
-	Kind    string `json:"Kind"` // "role", "memory" or "team_memory"
+	Kind    string `json:"Kind"` // "role", "memory", "team_memory", "org_memory" or "project_memory"
 	Title   string `json:"Title"`
 	Content string `json:"Content"`
 	RoleID  string `json:"RoleID"`           // set when Kind == "role"
 	AgentID string `json:"AgentID"`          // set when Kind == "memory"
 	TeamID  string `json:"TeamID,omitempty"` // set when Kind == "team_memory"
+	// ProjectID is set when Kind == "project_memory".
+	ProjectID string `json:"ProjectID,omitempty"`
 	// AuthorID and UpdatedBy are the callers who created and last changed a
-	// team memory document.
+	// shared (organization, team or project) memory document.
 	AuthorID  string    `json:"AuthorID,omitempty"`
 	UpdatedBy string    `json:"UpdatedBy,omitempty"`
 	CreatedAt time.Time `json:"CreatedAt"`
@@ -212,6 +217,8 @@ type AgentIdentity struct {
 	Runtime  string `json:"runtime,omitempty"`
 	Provider string `json:"provider,omitempty"`
 	LeadID   string `json:"lead_id,omitempty"`
+	// Project is the name of the agent's project, if any.
+	Project string `json:"project,omitempty"`
 }
 
 // ProvisioningBasePrompt is a matched base_prompts profile in a
@@ -264,10 +271,16 @@ type ProvisioningResponse struct {
 	CurrentAssignment *CurrentAssignment       `json:"current_assignment,omitempty"`
 	BasePrompts       []ProvisioningBasePrompt `json:"base_prompts"`
 	Roles             []ProvisioningRoleGroup  `json:"roles"`
+	// OrgMemory is the memory shared by every agent, most recently updated
+	// first. Render the levels in the order org, team, project, agent.
+	OrgMemory []Document `json:"org_memory,omitempty"`
 	// TeamMemory is the shared memory of the agent's primary team, most
 	// recently updated first.
 	TeamMemory []Document `json:"team_memory,omitempty"`
-	Memory     []Document `json:"memory"`
+	// ProjectMemory is the shared memory of the agent's project (and of the
+	// project of its current assignment), most recently updated first.
+	ProjectMemory []Document `json:"project_memory,omitempty"`
+	Memory        []Document `json:"memory"`
 	// Profile is the resolved worker profile; nil when none resolves (the
 	// runtime keeps its env-based configuration).
 	Profile *ResolvedProfile `json:"profile,omitempty"`

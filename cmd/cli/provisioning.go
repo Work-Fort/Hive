@@ -23,7 +23,7 @@ func newGetProvisioningCmd() *cobra.Command {
 		Short: "Fetch composed role docs, lease assignment, and memory for an agent",
 		Long: "Retrieves the authenticated caller's provisioning bundle (or a target agent's\n" +
 			"bundle via --agent if permitted), including inherited role documents, active\n" +
-			"workflow assignment, and team and personal memory documents.",
+			"workflow assignment, and organization, team, project and personal memory documents.",
 		Example: "  hive get-provisioning\n" +
 			"  hive get-provisioning --json\n" +
 			"  hive get-provisioning --agent agent-alpha-claude --json\n" +
@@ -69,6 +69,9 @@ func runProvisioning(cmd *cobra.Command, c *client.Client, agentID, project, wor
 func printProvisioningMarkdown(w io.Writer, p *client.ProvisioningResponse) {
 	fmt.Fprintf(w, "# Agent: %s (%s)\n", p.Agent.Name, p.Agent.ID)
 	fmt.Fprintf(w, "- Team: %s\n", p.Agent.TeamID)
+	if p.Agent.Project != "" {
+		fmt.Fprintf(w, "- Project: %s\n", p.Agent.Project)
+	}
 	if p.Agent.Model != "" {
 		fmt.Fprintf(w, "- Model: %s\n", p.Agent.Model)
 	}
@@ -119,15 +122,23 @@ func printProvisioningMarkdown(w io.Writer, p *client.ProvisioningResponse) {
 		fmt.Fprintf(w, "\n## Pending Handoff\n_Saved %s_\n\n%s\n", h.UpdatedAt.Format(time.RFC3339), strings.TrimSpace(h.Content))
 	}
 
-	if len(p.TeamMemory) > 0 {
-		fmt.Fprintf(w, "\n## Team Memory (%d)\n", len(p.TeamMemory))
-		for _, doc := range p.TeamMemory {
-			fmt.Fprintf(w, "\n### %s (`%s`)\n%s\n", doc.Title, doc.ID, strings.TrimSpace(doc.Content))
-		}
-	}
+	printMemorySection(w, "Organization Memory", p.OrgMemory)
+	printMemorySection(w, "Team Memory", p.TeamMemory)
+	printMemorySection(w, "Project Memory", p.ProjectMemory)
 
 	fmt.Fprintf(w, "\n## Agent Memory (%d)\n", len(p.Memory))
 	for _, doc := range p.Memory {
+		fmt.Fprintf(w, "\n### %s (`%s`)\n%s\n", doc.Title, doc.ID, strings.TrimSpace(doc.Content))
+	}
+}
+
+// printMemorySection prints a shared memory level; nothing when it is empty.
+func printMemorySection(w io.Writer, heading string, docs []client.Document) {
+	if len(docs) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\n## %s (%d)\n", heading, len(docs))
+	for _, doc := range docs {
 		fmt.Fprintf(w, "\n### %s (`%s`)\n%s\n", doc.Title, doc.ID, strings.TrimSpace(doc.Content))
 	}
 }

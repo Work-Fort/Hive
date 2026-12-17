@@ -443,3 +443,102 @@ func (a *AuthzService) isTeamMember(ctx context.Context, teamID string) (bool, e
 	}
 	return isMember(domain.MemberKindAgent, agent.ID)
 }
+
+// callerAgent returns the registered agent the REST caller authenticates as,
+// or nil when the caller is not one.
+func (a *AuthzService) callerAgent(ctx context.Context) (*domain.Agent, error) {
+	id, ok := hiveauth.IdentityFromContext(ctx)
+	if !ok {
+		return nil, nil
+	}
+	agent, err := a.store.GetAgent(ctx, id.CanonicalName())
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("resolve caller agent: %w", err)
+	}
+	return agent, nil
+}
+
+// AuthorizeOrgMemoryRead allows every registered agent (a scoped API key needs
+// memory:read) and holders of memory:read, agent:read or agent:manage across
+// all teams.
+func (a *AuthzService) AuthorizeOrgMemoryRead(ctx context.Context) error {
+	denied := a.AuthorizeRESTAny(ctx, "", "memory:read", "agent:read", "agent:manage")
+	if !errors.Is(denied, domain.ErrPermissionDenied) || !hasScopeOrUnscoped(callerScopes(ctx), "memory:read") {
+		return denied
+	}
+	agent, err := a.callerAgent(ctx)
+	if err != nil {
+		return err
+	}
+	if agent == nil {
+		return denied
+	}
+	return nil
+}
+
+// AuthorizeOrgMemoryWrite requires agent:manage across all teams.
+func (a *AuthzService) AuthorizeOrgMemoryWrite(ctx context.Context) error {
+	return a.AuthorizeREST(ctx, "agent:manage", "")
+}
+
+// isProjectAgent reports whether the REST caller is an agent of project p.
+func (a *AuthzService) isProjectAgent(ctx context.Context, p *domain.Project) (bool, error) {
+	agent, err := a.callerAgent(ctx)
+	if err != nil || agent == nil {
+		return false, err
+	}
+	return agent.Project == p.Name, nil
+}
+
+// AuthorizeProjectMemoryRead allows whoever may read the memory of the
+// project's team, and the project's own agents. Agents need memory:read in a
+// scoped API key.
+func (a *AuthzService) AuthorizeProjectMemoryRead(ctx context.Context, p *domain.Project) error {
+	denied := a.AuthorizeTeamMemoryRead(ctx, p.TeamID)
+	if !errors.Is(denied, domain.ErrPermissionDenied) || !hasScopeOrUnscoped(callerScopes(ctx), "memory:read") {
+		return denied
+	}
+	ok, err := a.isProjectAgent(ctx, p)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return denied
+	}
+	return nil
+}
+
+// AuthorizeProjectMemoryWrite allows the project's own agents (memory:write in
+// a scoped API key) and holders of agent:manage on the project's team.
+func (a *AuthzService) AuthorizeProjectMemoryWrite(ctx context.Context, p *domain.Project) error {
+	denied := a.AuthorizeREST(ctx, "agent:manage", p.TeamID)
+	if !errors.Is(denied, domain.ErrPermissionDenied) || !hasScopeOrUnscoped(callerScopes(ctx), "memory:write") {
+		return denied
+	}
+	ok, err := a.isProjectAgent(ctx, p)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return denied
+	}
+	return nil
+}
+
+// AuthorizeProjectRead allows reading a project's details to whoever may read
+// its memory and to agent:read or agent:manage holders on its team.
+func (a *AuthzService) AuthorizeProjectRead(ctx context.Context, p *domain.Project) error {
+	denied := a.AuthorizeRESTAny(ctx, p.TeamID, "agent:read", "agent:manage")
+	if !errors.Is(denied, domain.ErrPermissionDenied) {
+		return denied
+	}
+	if err := a.AuthorizeProjectMemoryRead(ctx, p); err == nil {
+		return nil
+	} else if !errors.Is(err, domain.ErrPermissionDenied) {
+		return err
+	}
+	return denied
+}

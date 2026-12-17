@@ -18,7 +18,7 @@ hive mcp-bridge [--url URL | --host 127.0.0.1 --port 17000] [--client-cert CERT 
 hive skills list|show <name>
 hive get-provisioning [--agent ID] [--json]
 hive health [--json]
-hive teams|roles|docs|memory|handoff|tasks|agents|tool-sets|pool <subcommand> [...]
+hive teams|roles|docs|memory|handoff|tasks|agents|tool-sets|project|pool <subcommand> [...]
 hive admin key create|list|revoke [--db DSN | --url URL ...]
 hive policy check <policy-file> [tests-file]
 hive export <dir> [--db DSN | --url URL ...]
@@ -125,19 +125,45 @@ documents (
   role_id NULLABLE REFERENCES roles,
   agent_id NULLABLE REFERENCES agents,
   team_id NULLABLE REFERENCES teams,
+  project_id NULLABLE REFERENCES projects,
   author_id, updated_by,
   created_at, updated_at
 )
 ```
 
 - `kind`: `role` (attached to a role via `role_id`), `memory` (attached to an
-  agent via `agent_id`) or `team_memory` (shared by a team via `team_id`,
-  migration 016)
+  agent via `agent_id`), `team_memory` (shared by a team via `team_id`,
+  migration 016), `org_memory` (shared by every agent, no owner) or
+  `project_memory` (shared by a project's agents via `project_id`); the last two
+  came with migration 024
 - `content` is markdown text
-- CHECK constraints: exactly one of `role_id`, `agent_id` or `team_id` is set, and
-  `team_id` only for `team_memory`
+- CHECK constraints: exactly one of `role_id`, `agent_id`, `team_id` or
+  `project_id` is set (none for `org_memory`), `team_id` only for `team_memory`
+  and `project_id` only for `project_memory`
 - `author_id` and `updated_by` hold the canonical names of the callers who created
-  and last changed a `team_memory` document; they are empty for other kinds
+  and last changed a shared (`org_memory`, `team_memory` or `project_memory`)
+  document; they are empty for other kinds
+
+### Projects
+
+```sql
+projects (
+  id PRIMARY KEY,
+  name UNIQUE,              -- e.g. "sharkfin"; lowercase, never changes
+  team_id REFERENCES teams,
+  created_at, updated_at
+)
+agents.project NULLABLE REFERENCES projects(name)
+```
+
+A project is an application or service that some agents of a team work on. An
+agent belongs to at most one (a lead and its `*-dev` worker identity share it);
+agents that work across projects have none. A project cannot be deleted while
+agents belong to it; deleting it deletes its memory. Deleting a team deletes its
+projects, and is refused while agents (of any team) belong to them. Hive never
+assigns projects from agent names: `hive project suggest` only previews the
+`<project>-<role>` prefixes for an operator to confirm. The name `me` is
+reserved: the CLI and MCP tools use it for the caller's own project.
 
 ### Base Prompts
 
@@ -235,14 +261,22 @@ role documents and memory into a hierarchical response.
 3. Collect documents per role, grouped hierarchically
 4. Add the base prompts that match the agent: system-level ones first, then those
    of every team the agent is a member of, each group by `(priority, name)`
-5. Add the memory of the agent's primary team (`team_memory`, most recently updated
-   first) and the agent's own memory documents (`memory`)
+5. Add the memory levels, broadest first: the organization memory (`org_memory`),
+   the memory of the agent's primary team (`team_memory`), the memory of the
+   agent's project (`project_memory`) and the agent's own memory documents
+   (`memory`). While the agent is claimed, `project_memory` also carries the
+   memory of the project named by `current_assignment.project` when that is
+   another known project, both projects' documents sorted together. Shared
+   levels are most recently updated first
 6. Return structured response
 
 Runtimes sort `base_prompts` by `priority`, so the `priority` returned for a team
 prompt is not the stored one: team prompts are numbered from one above the highest
 system priority (at least 1), in order. `team_memory` is absent when empty and
-carries every document in full; like `memory`, it has no size cap in Hive.
+carries every document in full; like `memory`, it has no size cap in Hive. The same
+holds for `org_memory` and `project_memory`. `agent.project` names the agent's
+project. Runtimes render the levels in the order org, team, project, agent; ones
+that do not know the new fields keep working with `team_memory` and `memory`.
 
 ### Depth Limit
 
@@ -284,8 +318,14 @@ Enforced in two places:
       ]
     }
   ],
+  "org_memory": [
+    {"ID": "doc_...", "Kind": "org_memory", "Title": "House Rules", "Content": "...", "AuthorID": "kaz", "UpdatedBy": "kaz"}
+  ],
   "team_memory": [
     {"ID": "doc_...", "Kind": "team_memory", "Title": "Conventions", "Content": "...", "TeamID": "tm_...", "AuthorID": "eng-lead", "UpdatedBy": "eng-lead"}
+  ],
+  "project_memory": [
+    {"ID": "doc_...", "Kind": "project_memory", "Title": "Releases", "Content": "...", "ProjectID": "prj_...", "AuthorID": "sharkfin-lead", "UpdatedBy": "sharkfin-lead"}
   ],
   "memory": [
     {"title": "Learned Patterns", "content": "..."},
@@ -647,7 +687,7 @@ delete, writes an `audit` log entry with `actor`, `action`, `team_id`, `principa
 - `DELETE /v1/documents/:id` — delete document
 - `GET /v1/agents/:id/memory` — list agent's memory docs
 - `POST /v1/agents/:id/memory` — add memory doc to agent
-- `GET /v1/memory/:id` — get an agent or team memory document
+- `GET /v1/memory/:id` — get an agent, team, project or organization memory document
 - `GET /v1/teams/:id/memory` — list team memory, most recently updated first
 - `POST /v1/teams/:id/memory` — add team memory doc; `AuthorID` and `UpdatedBy` come from the caller
 - `PUT /v1/teams/:id/memory/:doc_id` — update team memory doc; sets `UpdatedBy`
@@ -656,6 +696,23 @@ delete, writes an `audit` log entry with `actor`, `action`, `team_id`, `principa
 Effective members of the team, and holders of `team:read` or `team:manage` on it, can read team memory.
 A scoped API key also needs `memory:read` to read as a member. Changes need `team:memory:write` or
 `team:manage` on the team and are audit logged. `/v1/documents/:id` follows the same rules for team memory.
+
+- `GET /v1/org/memory` — list organization memory, most recently updated first
+- `POST /v1/org/memory` — add an organization memory doc
+- `PUT /v1/org/memory/:doc_id`, `DELETE /v1/org/memory/:doc_id` — change or delete one
+
+Every registered agent can read organization memory (a scoped API key needs `memory:read`), as can holders
+of `memory:read`, `agent:read` or `agent:manage` across all teams. Changes need `agent:manage` across all teams.
+
+- `GET /v1/projects` (`?team_id=`), `POST /v1/projects` (`{name, team_id}`) — list readable projects, create one
+- `GET /v1/projects/:id`, `DELETE /v1/projects/:id` — `:id` is the project ID or name
+- `GET|POST /v1/projects/:id/memory`, `PUT|DELETE /v1/projects/:id/memory/:doc_id` — project memory
+
+Creating and deleting a project needs `agent:manage` on its team, as does setting an agent's `project` (on
+top of the rules for updating the agent; an agent cannot change its own project). Whoever may read the
+team's memory, and the project's own agents, can read the project and its memory. The project's agents
+(a scoped API key needs `memory:write`) and holders of `agent:manage` on its team can change its memory.
+Every change is audit logged; `/v1/documents/:id` follows the same rules.
 
 ### Base Prompts
 
@@ -762,16 +819,26 @@ Agent identity comes from the verified OIDC JWT (`preferred_username`, then `sub
 | Tool | Description | Permission |
 |---|---|---|
 | `get_provisioning` | Get composed role docs + memory (hierarchical) | `role:read` + `memory:read` |
-| `list_memory` | List own memory docs | `memory:read` |
-| `get_memory` | Get a specific memory doc | `memory:read` |
-| `create_memory` | Create a new memory doc | `memory:write` |
-| `update_memory` | Update a memory doc | `memory:write` |
-| `delete_memory` | Delete a memory doc | `memory:write` |
+| `list_memory` | List memory docs at a `level` (default: own) | `memory:read` |
+| `get_memory` | Get a specific memory doc, at any level | `memory:read` |
+| `create_memory` | Create a memory doc at a `level` (default: own) | `memory:write` |
+| `update_memory` | Update a memory doc, at any level | `memory:write` |
+| `delete_memory` | Delete a memory doc, at any level | `memory:write` |
 | `list_tasks` | List team tasks | `task:read` |
 | `get_task` | Get a specific task | `task:read` |
 | `create_task` | Create a task | `task:write` |
 | `update_task` | Update task status/details | `task:write` |
 | `delete_task` | Delete a task | `task:write` |
+
+`list_memory` and `create_memory` take `level` (`org`, `team`, `project` or
+`agent`, the default) and, for `team` and `project`, `team` or `project` (ID or
+name; default or `me`: the agent's own). On top of the tool's permission, shared
+memory is subject to exactly the REST rules of its level (`authorizeDocument`):
+everyone registered reads organization memory and only `agent:manage` across
+all teams changes it; team memory follows the team memory rules; a project's
+memory is read by its team and its agents and changed by its agents and
+`agent:manage` holders on its team. Agent memory is only ever the caller's own.
+Documents the caller may not read are reported as not found.
 
 Cross-team management tools (for agents with `team:manage` or `role:write`
 scoped to other teams) are deferred to a future design iteration. v1 focuses

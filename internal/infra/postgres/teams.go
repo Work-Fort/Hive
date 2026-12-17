@@ -230,6 +230,14 @@ func (s *Store) DeleteTeam(ctx context.Context, id string) error {
 				return fmt.Errorf("%w: team has %d %s", domain.ErrHasDependencies, count, table)
 			}
 		}
+		var projectAgents int
+		if err := tx.QueryRowContext(ctx, policySQL(
+			"SELECT COUNT(*) FROM agents WHERE project IN (SELECT name FROM projects WHERE team_id = ?)"), id).Scan(&projectAgents); err != nil {
+			return fmt.Errorf("count project agents for team: %w", err)
+		}
+		if projectAgents > 0 {
+			return fmt.Errorf("%w: %d agents belong to projects of the team", domain.ErrHasDependencies, projectAgents)
+		}
 		// The row stays as a tombstone, so nothing cascades by itself.
 		for _, q := range []string{
 			"DELETE FROM team_members WHERE team_id = ?",
@@ -237,6 +245,8 @@ func (s *Store) DeleteTeam(ctx context.Context, id string) error {
 			"DELETE FROM agent_permissions WHERE scope_team_id = ?",
 			"DELETE FROM base_prompts WHERE team_id = ?",
 			"DELETE FROM documents WHERE team_id = ?",
+			// Project memory goes with its project.
+			"DELETE FROM projects WHERE team_id = ?",
 		} {
 			if _, err := tx.ExecContext(ctx, policySQL(q), id); err != nil {
 				return fmt.Errorf("clear team data: %w", err)

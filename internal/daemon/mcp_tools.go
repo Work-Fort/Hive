@@ -64,8 +64,13 @@ func makeGetProvisioning(deps MCPDeps) server.ToolHandlerFunc {
 
 type memoryDocResponse struct {
 	ID        string    `json:"id"`
+	Kind      string    `json:"kind,omitempty"`
 	Title     string    `json:"title"`
 	Content   string    `json:"content,omitempty"`
+	TeamID    string    `json:"team_id,omitempty"`
+	ProjectID string    `json:"project_id,omitempty"`
+	AuthorID  string    `json:"author_id,omitempty"`
+	UpdatedBy string    `json:"updated_by,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -73,25 +78,176 @@ type memoryDocResponse struct {
 func toMemoryDocResponse(d *domain.Document) memoryDocResponse {
 	return memoryDocResponse{
 		ID:        d.ID,
+		Kind:      string(d.Kind),
 		Title:     d.Title,
 		Content:   d.Content,
+		TeamID:    d.TeamID,
+		ProjectID: d.ProjectID,
+		AuthorID:  d.AuthorID,
+		UpdatedBy: d.UpdatedBy,
 		CreatedAt: d.CreatedAt,
 		UpdatedAt: d.UpdatedAt,
 	}
 }
 
+// Memory levels taken by the level argument of the memory tools.
+const (
+	memoryLevelAgent   = "agent"
+	memoryLevelTeam    = "team"
+	memoryLevelProject = "project"
+	memoryLevelOrg     = "org"
+)
+
+// memoryTarget is the memory level a memory tool call addresses.
+type memoryTarget struct {
+	kind    domain.DocumentKind
+	teamID  string          // team memory
+	project *domain.Project // project memory
+}
+
+// errResult turns an error into an MCP tool error result.
+func errResult(prefix string, err error) *mcp.CallToolResult {
+	return mcp.NewToolResultError(fmt.Sprintf("%s: %v", prefix, err))
+}
+
+// resolveMemoryTarget reads the level, team and project arguments. The team
+// and project default to (or are named "me" for) the agent's own. An unknown
+// team or project is reported only to callers who may read all teams or
+// agents, as over REST; others are denied.
+func resolveMemoryTarget(ctx context.Context, deps MCPDeps, agent *domain.Agent, request mcp.CallToolRequest) (memoryTarget, error) {
+	switch level := request.GetString("level", memoryLevelAgent); level {
+	case memoryLevelAgent, "":
+		return memoryTarget{kind: domain.DocumentKindMemory}, nil
+	case memoryLevelOrg:
+		return memoryTarget{kind: domain.DocumentKindOrgMemory}, nil
+	case memoryLevelTeam:
+		ref := request.GetString("team", "")
+		if ref == "" || ref == selfRef {
+			if agent.TeamID == "" {
+				return memoryTarget{}, errors.New("you are on no team: pass team")
+			}
+			return memoryTarget{kind: domain.DocumentKindTeamMemory, teamID: agent.TeamID}, nil
+		}
+		team, err := deps.Store.GetTeam(ctx, ref)
+		if errors.Is(err, domain.ErrNotFound) {
+			team, err = deps.Store.LookupTeamByName(ctx, ref)
+		}
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) && deps.Authz.PolicyActive() {
+				if authErr := deps.Authz.AuthorizeRESTAny(ctx, "", "team:read", "team:manage"); authErr != nil {
+					return memoryTarget{}, authErr
+				}
+			}
+			return memoryTarget{}, err
+		}
+		return memoryTarget{kind: domain.DocumentKindTeamMemory, teamID: team.ID}, nil
+	case memoryLevelProject:
+		ref := request.GetString("project", "")
+		if ref == "" || ref == selfRef {
+			if agent.Project == "" {
+				return memoryTarget{}, errors.New("you have no project: pass project")
+			}
+			ref = agent.Project
+		}
+		p, err := authorizedProject(ctx, deps.Store, deps.Authz, ref, func(context.Context, *domain.Project) error { return nil })
+		if err != nil {
+			return memoryTarget{}, err
+		}
+		return memoryTarget{kind: domain.DocumentKindProjectMemory, project: p}, nil
+	default:
+		return memoryTarget{}, fmt.Errorf("invalid level %q: must be one of: org, team, project, agent", level)
+	}
+}
+
+// selfRef names the agent's own team or project.
+const selfRef = "me"
+
+// authorizeTarget applies the REST checks of t's level. Agent memory is the
+// calling agent's own and needs only the tool's permission.
+func authorizeTarget(ctx context.Context, authz *AuthzService, t memoryTarget, write bool) error {
+	switch t.kind {
+	case domain.DocumentKindOrgMemory:
+		if write {
+			return authz.AuthorizeOrgMemoryWrite(ctx)
+		}
+		return authz.AuthorizeOrgMemoryRead(ctx)
+	case domain.DocumentKindTeamMemory:
+		if write {
+			return authz.AuthorizeTeamMemoryWrite(ctx, t.teamID)
+		}
+		return authz.AuthorizeTeamMemoryRead(ctx, t.teamID)
+	case domain.DocumentKindProjectMemory:
+		if write {
+			return authz.AuthorizeProjectMemoryWrite(ctx, t.project)
+		}
+		return authz.AuthorizeProjectMemoryRead(ctx, t.project)
+	}
+	return nil
+}
+
+// memoryDoc fetches memory document id for the agent: its own agent memory,
+// or shared memory at any level that the REST rules (authorizeDocument) let
+// it read or, with write, change. Others are not found.
+func memoryDoc(ctx context.Context, deps MCPDeps, agent *domain.Agent, id string, write bool) (*domain.Document, *mcp.CallToolResult) {
+	notFound := mcp.NewToolResultError(fmt.Sprintf("memory document %q not found", id))
+	doc, err := deps.Store.GetDocument(ctx, id)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil, notFound
+		}
+		return nil, errResult("get memory failed", err)
+	}
+	switch doc.Kind {
+	case domain.DocumentKindMemory:
+		if doc.AgentID != agent.ID {
+			return nil, notFound
+		}
+	case domain.DocumentKindTeamMemory, domain.DocumentKindOrgMemory, domain.DocumentKindProjectMemory:
+		if err := authorizeDocument(ctx, deps.Store, deps.Authz, doc, write); err != nil {
+			if !errors.Is(err, domain.ErrPermissionDenied) {
+				return nil, errResult("authorize memory failed", err)
+			}
+			// Documents the agent may not even read are not found.
+			if !write || authorizeDocument(ctx, deps.Store, deps.Authz, doc, false) != nil {
+				return nil, notFound
+			}
+			return nil, mcp.NewToolResultError(err.Error())
+		}
+	default:
+		return nil, notFound
+	}
+	return doc, nil
+}
+
 func makeListMemory(deps MCPDeps) server.ToolHandlerFunc {
 	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		ctx, agent, errResult := requireAgent(ctx, deps.Store)
-		if errResult != nil {
-			return errResult, nil
+		ctx, agent, errRes := requireAgent(ctx, deps.Store)
+		if errRes != nil {
+			return errRes, nil
 		}
 		if err := deps.Authz.CheckPermission(ctx, agent.ID, "memory:read", ""); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		docs, err := deps.Store.ListAgentMemory(ctx, agent.ID)
+		target, err := resolveMemoryTarget(ctx, deps, agent, request)
 		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("list memory failed: %v", err)), nil
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		if err := authorizeTarget(ctx, deps.Authz, target, false); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		var docs []*domain.Document
+		switch target.kind {
+		case domain.DocumentKindOrgMemory:
+			docs, err = deps.Store.ListOrgMemory(ctx)
+		case domain.DocumentKindTeamMemory:
+			docs, err = deps.Store.ListTeamMemory(ctx, target.teamID)
+		case domain.DocumentKindProjectMemory:
+			docs, err = deps.Store.ListProjectMemory(ctx, target.project.ID)
+		default:
+			docs, err = deps.Store.ListAgentMemory(ctx, agent.ID)
+		}
+		if err != nil {
+			return errResult("list memory failed", err), nil
 		}
 		type listItem struct {
 			ID    string `json:"id"`
@@ -107,9 +263,9 @@ func makeListMemory(deps MCPDeps) server.ToolHandlerFunc {
 
 func makeGetMemory(deps MCPDeps) server.ToolHandlerFunc {
 	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		ctx, agent, errResult := requireAgent(ctx, deps.Store)
-		if errResult != nil {
-			return errResult, nil
+		ctx, agent, errRes := requireAgent(ctx, deps.Store)
+		if errRes != nil {
+			return errRes, nil
 		}
 		if err := deps.Authz.CheckPermission(ctx, agent.ID, "memory:read", ""); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
@@ -118,15 +274,9 @@ func makeGetMemory(deps MCPDeps) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError("missing required parameter: id"), nil
 		}
-		doc, err := deps.Store.GetDocument(ctx, id)
-		if err != nil {
-			if errors.Is(err, domain.ErrNotFound) {
-				return mcp.NewToolResultError(fmt.Sprintf("memory document %q not found", id)), nil
-			}
-			return mcp.NewToolResultError(fmt.Sprintf("get memory failed: %v", err)), nil
-		}
-		if doc.Kind != domain.DocumentKindMemory || doc.AgentID != agent.ID {
-			return mcp.NewToolResultError(fmt.Sprintf("memory document %q not found", id)), nil
+		doc, errRes := memoryDoc(ctx, deps, agent, id, false)
+		if errRes != nil {
+			return errRes, nil
 		}
 		return jsonResult(toMemoryDocResponse(doc))
 	}
@@ -134,9 +284,9 @@ func makeGetMemory(deps MCPDeps) server.ToolHandlerFunc {
 
 func makeCreateMemory(deps MCPDeps) server.ToolHandlerFunc {
 	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		ctx, agent, errResult := requireAgent(ctx, deps.Store)
-		if errResult != nil {
-			return errResult, nil
+		ctx, agent, errRes := requireAgent(ctx, deps.Store)
+		if errRes != nil {
+			return errRes, nil
 		}
 		if err := deps.Authz.CheckPermission(ctx, agent.ID, "memory:write", ""); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
@@ -152,25 +302,45 @@ func makeCreateMemory(deps MCPDeps) server.ToolHandlerFunc {
 		if err := validate.Markdown(content); err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("invalid content: %v", err)), nil
 		}
-		doc := &domain.Document{
-			ID:      NewID("doc"),
-			Kind:    domain.DocumentKindMemory,
-			Title:   title,
-			Content: content,
-			AgentID: agent.ID,
+		target, err := resolveMemoryTarget(ctx, deps, agent, request)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		if err := authorizeTarget(ctx, deps.Authz, target, true); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		doc := &domain.Document{ID: NewID("doc"), Kind: target.kind, Title: title, Content: content}
+		auditTeamID := ""
+		switch target.kind {
+		case domain.DocumentKindMemory:
+			doc.AgentID = agent.ID
+		case domain.DocumentKindTeamMemory:
+			doc.TeamID, auditTeamID = target.teamID, target.teamID
+		case domain.DocumentKindProjectMemory:
+			doc.ProjectID, auditTeamID = target.project.ID, target.project.TeamID
+		}
+		if target.kind != domain.DocumentKindMemory {
+			doc.AuthorID, doc.UpdatedBy = mcpCallerName(ctx, agent), mcpCallerName(ctx, agent)
 		}
 		if err := deps.Store.CreateDocument(ctx, doc); err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("create memory failed: %v", err)), nil
+			return errResult("create memory failed", err), nil
 		}
-		return jsonResult(toMemoryDocResponse(doc))
+		if target.kind != domain.DocumentKindMemory {
+			auditTeam(ctx, "mcp."+string(doc.Kind)+".create", auditTeamID, "", "document_id", doc.ID, "project_id", doc.ProjectID)
+		}
+		created, err := deps.Store.GetDocument(ctx, doc.ID)
+		if err != nil {
+			return errResult("re-fetch memory failed", err), nil
+		}
+		return jsonResult(toMemoryDocResponse(created))
 	}
 }
 
 func makeUpdateMemory(deps MCPDeps) server.ToolHandlerFunc {
 	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		ctx, agent, errResult := requireAgent(ctx, deps.Store)
-		if errResult != nil {
-			return errResult, nil
+		ctx, agent, errRes := requireAgent(ctx, deps.Store)
+		if errRes != nil {
+			return errRes, nil
 		}
 		if err := deps.Authz.CheckPermission(ctx, agent.ID, "memory:write", ""); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
@@ -179,27 +349,32 @@ func makeUpdateMemory(deps MCPDeps) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError("missing required parameter: id"), nil
 		}
-		existing, err := deps.Store.GetDocument(ctx, id)
-		if err != nil {
-			if errors.Is(err, domain.ErrNotFound) {
-				return mcp.NewToolResultError(fmt.Sprintf("memory document %q not found", id)), nil
-			}
-			return mcp.NewToolResultError(fmt.Sprintf("get memory failed: %v", err)), nil
-		}
-		if existing.Kind != domain.DocumentKindMemory || existing.AgentID != agent.ID {
-			return mcp.NewToolResultError(fmt.Sprintf("memory document %q not found", id)), nil
+		existing, errRes := memoryDoc(ctx, deps, agent, id, true)
+		if errRes != nil {
+			return errRes, nil
 		}
 		title := request.GetString("title", existing.Title)
 		content := request.GetString("content", existing.Content)
 		if err := validate.Markdown(content); err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("invalid content: %v", err)), nil
 		}
-		if err := deps.Store.UpdateDocument(ctx, id, title, content); err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("update memory failed: %v", err)), nil
+		switch existing.Kind {
+		case domain.DocumentKindMemory:
+			err = deps.Store.UpdateDocument(ctx, id, title, content)
+		case domain.DocumentKindTeamMemory:
+			err = deps.Store.UpdateTeamMemory(ctx, existing.TeamID, id, title, content, mcpCallerName(ctx, agent))
+		default:
+			err = deps.Store.UpdateSharedMemory(ctx, existing.Kind, id, title, content, mcpCallerName(ctx, agent))
+		}
+		if err != nil {
+			return errResult("update memory failed", err), nil
+		}
+		if existing.Kind != domain.DocumentKindMemory {
+			auditTeam(ctx, "mcp."+string(existing.Kind)+".update", documentTeamOf(ctx, deps.Store, existing), "", "document_id", id, "project_id", existing.ProjectID)
 		}
 		updated, err := deps.Store.GetDocument(ctx, id)
 		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("re-fetch memory failed: %v", err)), nil
+			return errResult("re-fetch memory failed", err), nil
 		}
 		return jsonResult(toMemoryDocResponse(updated))
 	}
@@ -207,9 +382,9 @@ func makeUpdateMemory(deps MCPDeps) server.ToolHandlerFunc {
 
 func makeDeleteMemory(deps MCPDeps) server.ToolHandlerFunc {
 	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		ctx, agent, errResult := requireAgent(ctx, deps.Store)
-		if errResult != nil {
-			return errResult, nil
+		ctx, agent, errRes := requireAgent(ctx, deps.Store)
+		if errRes != nil {
+			return errRes, nil
 		}
 		if err := deps.Authz.CheckPermission(ctx, agent.ID, "memory:write", ""); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
@@ -218,21 +393,36 @@ func makeDeleteMemory(deps MCPDeps) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError("missing required parameter: id"), nil
 		}
-		existing, err := deps.Store.GetDocument(ctx, id)
-		if err != nil {
-			if errors.Is(err, domain.ErrNotFound) {
-				return mcp.NewToolResultError(fmt.Sprintf("memory document %q not found", id)), nil
-			}
-			return mcp.NewToolResultError(fmt.Sprintf("get memory failed: %v", err)), nil
-		}
-		if existing.Kind != domain.DocumentKindMemory || existing.AgentID != agent.ID {
-			return mcp.NewToolResultError(fmt.Sprintf("memory document %q not found", id)), nil
+		existing, errRes := memoryDoc(ctx, deps, agent, id, true)
+		if errRes != nil {
+			return errRes, nil
 		}
 		if err := deps.Store.DeleteDocument(ctx, id); err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("delete memory failed: %v", err)), nil
+			return errResult("delete memory failed", err), nil
+		}
+		if existing.Kind != domain.DocumentKindMemory {
+			auditTeam(ctx, "mcp."+string(existing.Kind)+".delete", documentTeamOf(ctx, deps.Store, existing), "", "document_id", id, "project_id", existing.ProjectID)
 		}
 		return mcp.NewToolResultText("deleted"), nil
 	}
+}
+
+// mcpCallerName names the caller as REST does (its authenticated identity),
+// falling back to the agent's ID.
+func mcpCallerName(ctx context.Context, agent *domain.Agent) string {
+	if name := callerName(ctx); name != "" {
+		return name
+	}
+	return agent.ID
+}
+
+// documentTeamOf returns the team of a team or project memory document for
+// audit logs, or "" for organization memory.
+func documentTeamOf(ctx context.Context, store domain.Store, doc *domain.Document) string {
+	if doc.TeamID != "" {
+		return doc.TeamID
+	}
+	return documentTeam(ctx, store, doc)
 }
 
 // --- Task tools ---

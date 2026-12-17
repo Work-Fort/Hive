@@ -2,6 +2,8 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -17,19 +19,26 @@ func newMemoryCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "memory",
 		Aliases: []string{"mem"},
-		Short:   "Read and manage agent and team memory documents",
-		Long: "Memory documents belong to one agent or, with --team, are shared by a team.\n" +
-			"--team without a value (or --team me) means your own team. Members can read team\n" +
-			"memory; changing it needs team:memory:write or team:manage on the team.",
+		Short:   "Read and manage organization, team, project and agent memory documents",
+		Long: "Memory comes at four levels, broadest first: --org (every agent), --team (a team),\n" +
+			"--project (a project's agents) and, by default, one agent.\n" +
+			"--team without a value (or --team me) means your own team; --project me means your\n" +
+			"own project. Members can read team memory; changing it needs team:memory:write or\n" +
+			"team:manage on the team. Every agent can read organization memory; changing it needs\n" +
+			"agent:manage across all teams. A project's agents and its team can read its memory;\n" +
+			"its agents and agent:manage holders on its team can change it.",
 		Example: "  hive memory list\n" +
 			"  hive memory create --title Notes --content \"Session learnings\"\n" +
 			"  cat notes.md | hive memory create --title Notes --content-file -\n" +
 			"  hive memory list --team\n" +
-			"  hive memory create --team tm_abc123 --title Conventions --content-file ./conventions.md",
+			"  hive memory create --team tm_abc123 --title Conventions --content-file ./conventions.md\n" +
+			"  hive memory list --org\n" +
+			"  hive memory create --project sharkfin --title Releases --content-file ./releases.md",
 	}
 	bindClientFlags(cmd, &opts, &jsonOut)
 
-	var listAgentID, listTeam string
+	var listAgentID, listTeam, listProject string
+	var listOrg bool
 	listCmd := &cobra.Command{
 		Use:   "list",
 		Short: "List agent or team memory documents",
@@ -44,7 +53,21 @@ func newMemoryCmd() *cobra.Command {
 				return err
 			}
 			var docs []client.Document
-			if team != "" {
+			if listOrg {
+				docs, err = c.ListOrgMemory(cmd.Context())
+				if err != nil {
+					return err
+				}
+			} else if listProject != "" {
+				project, err := resolveProject(cmd.Context(), c, listProject)
+				if err != nil {
+					return err
+				}
+				docs, err = c.ListProjectMemory(cmd.Context(), project)
+				if err != nil {
+					return err
+				}
+			} else if team != "" {
 				teamID, err := resolveTeam(cmd.Context(), c, team)
 				if err != nil {
 					return err
@@ -78,11 +101,11 @@ func newMemoryCmd() *cobra.Command {
 	}
 	listCmd.Flags().StringVar(&listAgentID, "agent", "", "Target agent ID (defaults to caller)")
 	bindOptionalTeamFlag(listCmd, &listTeam)
-	listCmd.MarkFlagsMutuallyExclusive("agent", "team")
+	bindLevelFlags(listCmd, &listOrg, &listProject)
 
 	getCmd := &cobra.Command{
 		Use:   "get <doc-id>",
-		Short: "Get an agent or team memory document by ID",
+		Short: "Get a memory document of any level by ID",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newClient(cmd, &opts)
@@ -101,7 +124,8 @@ func newMemoryCmd() *cobra.Command {
 		},
 	}
 
-	var createAgentID, createTeam, createTitle, createContent, createFile string
+	var createAgentID, createTeam, createProject, createTitle, createContent, createFile string
+	var createOrg bool
 	createCmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create an agent or team memory document",
@@ -124,7 +148,21 @@ func newMemoryCmd() *cobra.Command {
 				return err
 			}
 			var d *client.Document
-			if team != "" {
+			if createOrg {
+				d, err = c.CreateOrgMemory(cmd.Context(), createTitle, content)
+				if err != nil {
+					return err
+				}
+			} else if createProject != "" {
+				project, err := resolveProject(cmd.Context(), c, createProject)
+				if err != nil {
+					return err
+				}
+				d, err = c.CreateProjectMemory(cmd.Context(), project, createTitle, content)
+				if err != nil {
+					return err
+				}
+			} else if team != "" {
 				teamID, err := resolveTeam(cmd.Context(), c, team)
 				if err != nil {
 					return err
@@ -156,12 +194,13 @@ func newMemoryCmd() *cobra.Command {
 	}
 	createCmd.Flags().StringVar(&createAgentID, "agent", "", "Target agent ID (defaults to caller)")
 	bindOptionalTeamFlag(createCmd, &createTeam)
-	createCmd.MarkFlagsMutuallyExclusive("agent", "team")
+	bindLevelFlags(createCmd, &createOrg, &createProject)
 	createCmd.Flags().StringVar(&createTitle, "title", "", "Memory document title (required)")
 	createCmd.Flags().StringVar(&createContent, "content", "", "Markdown content")
 	createCmd.Flags().StringVar(&createFile, "content-file", "", "Read Markdown content from file path (or - for stdin)")
 
-	var updateTeam, updateTitle, updateContent, updateFile string
+	var updateTeam, updateProject, updateTitle, updateContent, updateFile string
+	var updateOrg bool
 	updateCmd := &cobra.Command{
 		Use:   "update <doc-id>",
 		Short: "Update a memory document",
@@ -197,7 +236,21 @@ func newMemoryCmd() *cobra.Command {
 				}
 			}
 			var d *client.Document
-			if team != "" {
+			if updateOrg {
+				d, err = c.UpdateOrgMemory(cmd.Context(), args[0], title, content)
+				if err != nil {
+					return err
+				}
+			} else if updateProject != "" {
+				project, err := resolveProject(cmd.Context(), c, updateProject)
+				if err != nil {
+					return err
+				}
+				d, err = c.UpdateProjectMemory(cmd.Context(), project, args[0], title, content)
+				if err != nil {
+					return err
+				}
+			} else if team != "" {
 				teamID, err := resolveTeam(cmd.Context(), c, team)
 				if err != nil {
 					return err
@@ -217,11 +270,13 @@ func newMemoryCmd() *cobra.Command {
 		},
 	}
 	bindOptionalTeamFlag(updateCmd, &updateTeam)
+	bindLevelFlags(updateCmd, &updateOrg, &updateProject)
 	updateCmd.Flags().StringVar(&updateTitle, "title", "", "New title")
 	updateCmd.Flags().StringVar(&updateContent, "content", "", "New Markdown content")
 	updateCmd.Flags().StringVar(&updateFile, "content-file", "", "Read new content from file path (or - for stdin)")
 
-	var deleteTeam string
+	var deleteTeam, deleteProject string
+	var deleteOrg bool
 	deleteCmd := &cobra.Command{
 		Use:   "delete <doc-id>",
 		Short: "Delete a memory document",
@@ -235,7 +290,19 @@ func newMemoryCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if team != "" {
+			if deleteOrg {
+				if err := c.DeleteOrgMemory(cmd.Context(), args[0]); err != nil {
+					return err
+				}
+			} else if deleteProject != "" {
+				project, err := resolveProject(cmd.Context(), c, deleteProject)
+				if err != nil {
+					return err
+				}
+				if err := c.DeleteProjectMemory(cmd.Context(), project, args[0]); err != nil {
+					return err
+				}
+			} else if team != "" {
 				teamID, err := resolveTeam(cmd.Context(), c, team)
 				if err != nil {
 					return err
@@ -255,7 +322,38 @@ func newMemoryCmd() *cobra.Command {
 	}
 
 	bindOptionalTeamFlag(deleteCmd, &deleteTeam)
+	bindLevelFlags(deleteCmd, &deleteOrg, &deleteProject)
 
 	cmd.AddCommand(listCmd, getCmd, createCmd, updateCmd, deleteCmd)
 	return cmd
+}
+
+// selfProject is the --project value that stands for the caller's own project.
+const selfProject = "me"
+
+// bindLevelFlags adds --org and --project, which exclude each other, --team and
+// (where present) --agent.
+func bindLevelFlags(cmd *cobra.Command, org *bool, project *string) {
+	cmd.Flags().BoolVar(org, "org", false, "Use the organization memory, shared by every agent")
+	cmd.Flags().StringVar(project, "project", "", "Use the shared memory of this project (name or ID; \"me\" = your own project)")
+	others := []string{"org", "project", "team"}
+	if cmd.Flags().Lookup("agent") != nil {
+		others = append(others, "agent")
+	}
+	cmd.MarkFlagsMutuallyExclusive(others...)
+}
+
+// resolveProject turns a --project value into a project name or ID.
+func resolveProject(ctx context.Context, c *client.Client, ref string) (string, error) {
+	if ref != selfProject {
+		return ref, nil
+	}
+	me, err := resolveSelfAgent(ctx, c)
+	if err != nil {
+		return "", err
+	}
+	if me.Project == "" {
+		return "", errors.New("you belong to no project")
+	}
+	return me.Project, nil
 }

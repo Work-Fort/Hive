@@ -33,7 +33,7 @@ func mapDomainErr(err error) error {
 		return huma.NewError(http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrDepthExceeded):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
-	case errors.Is(err, domain.ErrInvalidProfile), errors.Is(err, domain.ErrInvalidTeam), errors.Is(err, domain.ErrInvalidAgent), errors.Is(err, domain.ErrInvalidToolSet):
+	case errors.Is(err, domain.ErrInvalidProfile), errors.Is(err, domain.ErrInvalidTeam), errors.Is(err, domain.ErrInvalidAgent), errors.Is(err, domain.ErrInvalidToolSet), errors.Is(err, domain.ErrInvalidProject):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, domain.ErrCycleDetected):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
@@ -62,7 +62,7 @@ func roleToResponse(r *domain.Role) roleResponse {
 func docToResponse(d *domain.Document) documentResponse {
 	return documentResponse{
 		ID: d.ID, Kind: string(d.Kind), Title: d.Title, Content: d.Content,
-		RoleID: d.RoleID, AgentID: d.AgentID, TeamID: d.TeamID, AuthorID: d.AuthorID, UpdatedBy: d.UpdatedBy,
+		RoleID: d.RoleID, AgentID: d.AgentID, TeamID: d.TeamID, ProjectID: d.ProjectID, AuthorID: d.AuthorID, UpdatedBy: d.UpdatedBy,
 		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
 	}
 }
@@ -70,7 +70,7 @@ func docToResponse(d *domain.Document) documentResponse {
 func agentToResponse(a *domain.Agent) agentResponse {
 	return agentResponse{
 		ID: a.ID, Name: a.Name, TeamID: a.TeamID,
-		Model: a.Model, Runtime: a.Runtime, LeadID: a.LeadID, NexusVMID: a.NexusVMID, ToolSet: a.ToolSet,
+		Model: a.Model, Runtime: a.Runtime, LeadID: a.LeadID, NexusVMID: a.NexusVMID, ToolSet: a.ToolSet, Project: a.Project,
 		AssignedRole: a.AssignedRole, CurrentProject: a.CurrentProject,
 		CurrentWorkflowID: a.CurrentWorkflowID, LeaseExpiresAt: a.LeaseExpiresAt,
 		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
@@ -113,6 +113,22 @@ func permEntityToResponse(p *domain.Permission) permissionEntityResponse {
 }
 
 func authorizeDocument(ctx context.Context, store domain.Store, authz *AuthzService, doc *domain.Document, write bool) error {
+	switch doc.Kind {
+	case domain.DocumentKindOrgMemory:
+		if write {
+			return authz.AuthorizeOrgMemoryWrite(ctx)
+		}
+		return authz.AuthorizeOrgMemoryRead(ctx)
+	case domain.DocumentKindProjectMemory:
+		p, err := store.GetProject(ctx, doc.ProjectID)
+		if err != nil {
+			return err
+		}
+		if write {
+			return authz.AuthorizeProjectMemoryWrite(ctx, p)
+		}
+		return authz.AuthorizeProjectMemoryRead(ctx, p)
+	}
 	if doc.Kind == domain.DocumentKindTeamMemory {
 		if write {
 			return authz.AuthorizeTeamMemoryWrite(ctx, doc.TeamID)
@@ -137,6 +153,18 @@ func authorizeDocument(ctx context.Context, store domain.Store, authz *AuthzServ
 		capName = "memory:write"
 	}
 	return authz.AuthorizeREST(ctx, capName, agent.TeamID)
+}
+
+// documentTeam returns the team of a project memory document for audit logs,
+// or "" for other documents.
+func documentTeam(ctx context.Context, store domain.Store, doc *domain.Document) string {
+	if doc.ProjectID == "" {
+		return ""
+	}
+	if p, err := store.GetProject(ctx, doc.ProjectID); err == nil {
+		return p.TeamID
+	}
+	return ""
 }
 
 // --- role routes ---
@@ -334,7 +362,7 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		OperationID: "get-memory",
 		Method:      http.MethodGet,
 		Path:        "/v1/memory/{id}",
-		Summary:     "Get an agent or team memory document",
+		Summary:     "Get an agent, team, project or organization memory document",
 		Tags:        []string{"Documents"},
 	}, func(ctx context.Context, input *IDPathInput) (*DocumentOutput, error) {
 		doc, err := authorized(ctx, input.ID, false)
@@ -361,6 +389,9 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		if doc.Kind == domain.DocumentKindTeamMemory {
 			return updateTeamMemory(ctx, store, doc.TeamID, input.ID, input.Body.Title, input.Body.Content)
 		}
+		if doc.Kind.IsSharedMemory() {
+			return updateSharedMemory(ctx, store, doc, documentTeam(ctx, store, doc), input.Body.Title, input.Body.Content)
+		}
 		if err := store.UpdateDocument(ctx, input.ID, input.Body.Title, input.Body.Content); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -385,6 +416,9 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		}
 		if doc.Kind == domain.DocumentKindTeamMemory {
 			return nil, deleteTeamMemory(ctx, store, doc.TeamID, input.ID)
+		}
+		if doc.Kind.IsSharedMemory() {
+			return nil, deleteSharedMemory(ctx, store, doc, documentTeam(ctx, store, doc))
 		}
 		return nil, mapDomainErr(store.DeleteDocument(ctx, input.ID))
 	})
@@ -475,6 +509,25 @@ func authorizeToolSet(ctx context.Context, authz *AuthzService, old, name string
 		return nil
 	}
 	return authz.AuthorizeREST(ctx, "agent:manage", "")
+}
+
+// authorizeProject checks a change of an agent's project. The project decides
+// whose memory the agent reads and may change, so it needs agent:manage on the
+// project's team.
+func authorizeProject(ctx context.Context, store domain.Store, authz *AuthzService, old, name string) error {
+	if name == old || name == "" {
+		return nil
+	}
+	p, err := store.LookupProjectByName(ctx, name)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			if authErr := authz.AuthorizeREST(ctx, "agent:manage", ""); authErr != nil {
+				return authErr
+			}
+		}
+		return err
+	}
+	return authz.AuthorizeREST(ctx, "agent:manage", p.TeamID)
 }
 
 func registerAgentRoutes(api huma.API, store domain.Store, provisioning *ProvisioningService, authz *AuthzService) {
@@ -639,8 +692,11 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 			Model: input.Body.Model, Runtime: input.Body.Runtime,
 			LeadID: input.Body.LeadID,
 		}
-		agent.NexusVMID, agent.ToolSet = input.Body.NexusVMID, input.Body.ToolSet
+		agent.NexusVMID, agent.ToolSet, agent.Project = input.Body.NexusVMID, input.Body.ToolSet, input.Body.Project
 		if err := authorizeNexusVMID(ctx, authz, "", agent.NexusVMID); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if err := authorizeProject(ctx, store, authz, "", agent.Project); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		if err := authorizeToolSet(ctx, authz, "", agent.ToolSet); err != nil {
@@ -652,6 +708,9 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		auditTeam(ctx, "agent.create", agent.TeamID, agent.ID, "agent_id", agent.ID)
 		if agent.ToolSet != "" {
 			auditTeam(ctx, "agent.tool_set", agent.TeamID, agent.ID, "agent_id", agent.ID, "tool_set", agent.ToolSet, "from_tool_set", "")
+		}
+		if agent.Project != "" {
+			auditTeam(ctx, "agent.project", agent.TeamID, agent.ID, "agent_id", agent.ID, "project", agent.Project, "from_project", "")
 		}
 		created, err := store.GetAgent(ctx, agent.ID)
 		if err != nil {
@@ -688,7 +747,7 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		}
 		return &AgentDetailOutput{Body: agentDetailResponse{
 			ID: agent.ID, Name: agent.Name, TeamID: agent.TeamID,
-			Model: agent.Model, Runtime: agent.Runtime, LeadID: agent.LeadID, NexusVMID: agent.NexusVMID, ToolSet: agent.ToolSet,
+			Model: agent.Model, Runtime: agent.Runtime, LeadID: agent.LeadID, NexusVMID: agent.NexusVMID, ToolSet: agent.ToolSet, Project: agent.Project,
 			AssignedRole: agent.AssignedRole, CurrentProject: agent.CurrentProject,
 			CurrentWorkflowID: agent.CurrentWorkflowID, LeaseExpiresAt: agent.LeaseExpiresAt,
 			CreatedAt: agent.CreatedAt, UpdatedAt: agent.UpdatedAt,
@@ -752,11 +811,18 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if input.Body.ToolSet != nil {
 			agent.ToolSet = *input.Body.ToolSet
 		}
+		if input.Body.Project != nil {
+			agent.Project = *input.Body.Project
+		}
 		if agent.NexusVMID != existing.NexusVMID || agent.ToolSet != existing.ToolSet || agent.Runtime != existing.Runtime ||
-			agent.Model != existing.Model || agent.TeamID != existing.TeamID || agent.LeadID != existing.LeadID {
-			if err := refuseSelf(ctx, store, existing, "change the nexus_vm_id, tool_set, runtime, model, team_id or lead_id of"); err != nil {
+			agent.Model != existing.Model || agent.TeamID != existing.TeamID || agent.LeadID != existing.LeadID ||
+			agent.Project != existing.Project {
+			if err := refuseSelf(ctx, store, existing, "change the nexus_vm_id, tool_set, runtime, model, team_id, lead_id or project of"); err != nil {
 				return nil, mapDomainErr(err)
 			}
+		}
+		if err := authorizeProject(ctx, store, authz, existing.Project, agent.Project); err != nil {
+			return nil, mapDomainErr(err)
 		}
 		if err := authorizeToolSet(ctx, authz, existing.ToolSet, agent.ToolSet); err != nil {
 			return nil, mapDomainErr(err)
@@ -782,6 +848,9 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		}
 		if agent.ToolSet != existing.ToolSet {
 			auditTeam(ctx, "agent.tool_set", agent.TeamID, agent.ID, "agent_id", agent.ID, "tool_set", agent.ToolSet, "from_tool_set", existing.ToolSet)
+		}
+		if agent.Project != existing.Project {
+			auditTeam(ctx, "agent.project", agent.TeamID, agent.ID, "agent_id", agent.ID, "project", agent.Project, "from_project", existing.Project)
 		}
 		updated, err := store.GetAgent(ctx, input.ID)
 		if err != nil {

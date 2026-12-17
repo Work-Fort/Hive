@@ -108,30 +108,37 @@ func registerTools(s *server.MCPServer, deps MCPDeps) {
 	)
 
 	// --- Memory tools ---
+	levelArgs := []mcp.ToolOption{
+		mcp.WithString("level",
+			mcp.Description("Memory level: org (the organization), team, project or agent (your own, the default)"),
+			mcp.Enum(memoryLevelOrg, memoryLevelTeam, memoryLevelProject, memoryLevelAgent)),
+		mcp.WithString("team", mcp.Description("Team ID or name for level team (default: your own team)")),
+		mcp.WithString("project", mcp.Description("Project ID or name for level project (default: your own project)")),
+	}
 	s.AddTool(
-		mcp.NewTool("list_memory",
-			mcp.WithDescription("List your memory documents."),
-		),
+		mcp.NewTool("list_memory", append([]mcp.ToolOption{
+			mcp.WithDescription("List memory documents at a level: your own (default), or the shared memory of the organization, a team or a project."),
+		}, levelArgs...)...),
 		makeListMemory(deps),
 	)
 	s.AddTool(
 		mcp.NewTool("get_memory",
-			mcp.WithDescription("Get a specific memory document by ID."),
+			mcp.WithDescription("Get a memory document by ID, at any level you may read."),
 			mcp.WithString("id", mcp.Required(), mcp.Description("Document ID")),
 		),
 		makeGetMemory(deps),
 	)
 	s.AddTool(
-		mcp.NewTool("create_memory",
-			mcp.WithDescription("Create a new memory document."),
+		mcp.NewTool("create_memory", append([]mcp.ToolOption{
+			mcp.WithDescription("Create a memory document at a level: your own (default), or shared with the organization, a team or a project, where you may write it."),
 			mcp.WithString("title", mcp.Required(), mcp.Description("Document title")),
 			mcp.WithString("content", mcp.Required(), mcp.Description("Markdown content")),
-		),
+		}, levelArgs...)...),
 		makeCreateMemory(deps),
 	)
 	s.AddTool(
 		mcp.NewTool("update_memory",
-			mcp.WithDescription("Update an existing memory document."),
+			mcp.WithDescription("Update a memory document, at any level you may write."),
 			mcp.WithString("id", mcp.Required(), mcp.Description("Document ID")),
 			mcp.WithString("title", mcp.Description("New title (omit to keep current)")),
 			mcp.WithString("content", mcp.Description("New content (omit to keep current)")),
@@ -140,7 +147,7 @@ func registerTools(s *server.MCPServer, deps MCPDeps) {
 	)
 	s.AddTool(
 		mcp.NewTool("delete_memory",
-			mcp.WithDescription("Delete a memory document."),
+			mcp.WithDescription("Delete a memory document, at any level you may write."),
 			mcp.WithString("id", mcp.Required(), mcp.Description("Document ID")),
 		),
 		makeDeleteMemory(deps),

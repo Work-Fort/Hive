@@ -63,6 +63,26 @@ hive memory list --team <team-id>
 hive memory create --team <team-id> --title "Conventions" --content-file ./conventions.md
 ```
 
+### Organization and project memory
+
+Memory has four levels, broadest first: organization, team, project and agent;
+provisioning returns them in that order. Every agent reads organization memory;
+changing it needs `agent:manage` across all teams. A project (such as `sharkfin`)
+belongs to a team; its agents, set with `--project`, share its memory with the
+team. Its agents and `agent:manage` holders on its team can change that memory.
+Agents that work across projects (for example `workfort-lead`) get no project.
+
+```bash
+hive memory create --org --title "House Rules" --content-file ./rules.md
+hive project create sharkfin --team <team-id>
+hive agents update sharkfin-lead --project sharkfin
+hive project suggest          # preview <project>-<role> names; changes nothing
+hive memory list --project sharkfin
+```
+
+`hive export` does not carry projects, agents' projects or organization and
+project memory yet.
+
 ## 2. Agents and Role Composition
 
 ```bash
