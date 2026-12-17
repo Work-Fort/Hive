@@ -1,5 +1,6 @@
 import { For, Show, createSignal } from 'solid-js';
 import { toast } from '@voidable/ui';
+import { on } from '../events';
 import type { Rollout, RolloutAgent } from '../api';
 import { ROLLOUT_STATE_VIEW, ROLLOUT_STATUS_VIEW, isActive, rolloutSummary } from './rollout';
 import { ConfirmDialog } from './shared';
@@ -66,7 +67,7 @@ export function RolloutProgress(props: { store: ProfilesStore }) {
           </Show>
           <void-actions justify="start">
             <Show when={rollout().state === 'running'}>
-              <void-button size="sm" disabled={sending()} on:void-click={() => void send('The rollout was not paused', (c, id) => c.pauseRollout(id))}>
+              <void-button size="sm" disabled={sending()} ref={on('void-button', { 'void-click': () => void send('The rollout was not paused', (c, id) => c.pauseRollout(id)) })}>
                 Pause
               </void-button>
             </Show>
@@ -75,7 +76,7 @@ export function RolloutProgress(props: { store: ProfilesStore }) {
                 size="sm"
                 variant="filled"
                 disabled={sending()}
-                on:void-click={() => void send('The rollout was not resumed', (c, id) => c.resumeRollout(id))}
+                ref={on('void-button', { 'void-click': () => void send('The rollout was not resumed', (c, id) => c.resumeRollout(id)) })}
               >
                 Resume
               </void-button>
@@ -85,19 +86,19 @@ export function RolloutProgress(props: { store: ProfilesStore }) {
                 size="sm"
                 color="error"
                 disabled={sending() || rollout().state === 'cancelling'}
-                on:void-click={() => setCancelling(true)}
+                ref={on('void-button', { 'void-click': () => setCancelling(true) })}
               >
                 Cancel rollout
               </void-button>
             </Show>
             <Show when={!active()}>
-              <void-button size="sm" on:void-click={() => store.dismissRollout()}>
+              <void-button size="sm" ref={on('void-button', { 'void-click': () => store.dismissRollout() })}>
                 Dismiss
               </void-button>
             </Show>
           </void-actions>
           <Show when={(rollout().agents ?? []).length > 0}>
-            <void-table attr:stack="40rem" aria-label="Rollout agents">
+            <void-table stack="40rem" aria-label="Rollout agents">
               <table>
                 <thead>
                   <tr>
@@ -124,7 +125,7 @@ export function RolloutProgress(props: { store: ProfilesStore }) {
                           </div>
                         </td>
                         <td>
-                          <void-state attr:color={ROLLOUT_STATUS_VIEW[a.status]?.color ?? 'default'}>
+                          <void-state color={ROLLOUT_STATUS_VIEW[a.status]?.color ?? 'default'}>
                             {ROLLOUT_STATUS_VIEW[a.status]?.label ?? a.status}
                           </void-state>
                           <Show when={a.reason}>
@@ -137,7 +138,7 @@ export function RolloutProgress(props: { store: ProfilesStore }) {
                               size="sm"
                               aria-label={`Skip ${a.agent_name} and continue`}
                               disabled={sending() || rollout().state === 'cancelling'}
-                              on:void-click={() => void skipAndContinue(a)}
+                              ref={on('void-button', { 'void-click': () => void skipAndContinue(a) })}
                             >
                               Skip and continue
                             </void-button>

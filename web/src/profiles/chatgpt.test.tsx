@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { flush } from 'solid-js';
 import { mount, unmount } from '../index';
 
 const stored = { temperature: 0.5, max_output_tokens: 5, reasoning_effort: 'low' };
@@ -41,12 +42,18 @@ describe('ChatGPT accounts', () => {
   });
 
   const button = (name: string) =>
-    [...el.querySelectorAll('void-button')].find((b) => b.ariaLabel === name || b.textContent?.trim() === name);
-  const click = (name: string) => button(name)!.dispatchEvent(new CustomEvent('void-click', { bubbles: true }));
+    [...el.querySelectorAll('void-button')].find((b) => b.getAttribute('aria-label') === name || b.textContent?.trim() === name);
+  const click = (name: string) => {
+    button(name)!.dispatchEvent(new CustomEvent('void-click', { bubbles: true }));
+    flush();
+  };
   const fields = () => [...el.querySelectorAll<HTMLElement & { label: string }>('void-drawer void-field')].filter((f) => f.label);
   const labels = () => fields().map((f) => f.label);
   const control = (label: string, tag: string) => fields().find((f) => f.label === label)!.querySelector(tag)!;
-  const emit = (target: Element, event: string, detail: object) => target.dispatchEvent(new CustomEvent(event, { detail }));
+  const emit = (target: Element, event: string, detail: object) => {
+    target.dispatchEvent(new CustomEvent(event, { detail }));
+    flush();
+  };
   const save = async () => {
     click('Save');
     await vi.waitFor(() => expect(saved).toHaveLength(1));

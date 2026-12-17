@@ -1,5 +1,5 @@
 import '@voidable/ui';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { App, HiveAppProps } from './App';
 import { BUSY_ATTRIBUTE, BusyContext, createBusyTracker } from './busy';
 
@@ -32,9 +32,9 @@ export function mount(el: HTMLElement, props: HiveAppProps): void {
   const acquireBusy = createBusyTracker(el);
   const dispose = render(
     () => (
-      <BusyContext.Provider value={acquireBusy}>
+      <BusyContext value={acquireBusy}>
         <App {...props} />
-      </BusyContext.Provider>
+      </BusyContext>
     ),
     el,
   );

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { flush } from 'solid-js';
 import { mount, unmount } from '../index';
 
 const effective = (account: string, provider: string) => ({
@@ -42,8 +43,10 @@ describe('agent filters', () => {
   /** Found by first option: the upgraded element does not keep its aria-label attribute. */
   const select = (first: string) =>
     [...el.querySelectorAll('void-select')].find((s) => s.querySelector('option')?.textContent === first);
-  const choose = (label: string, value: string) =>
+  const choose = (label: string, value: string) => {
     select(label)!.dispatchEvent(new CustomEvent('void-change', { detail: { value } }));
+    flush();
+  };
   const clear = () => [...el.querySelectorAll('void-button')].find((b) => b.textContent?.trim() === 'Clear filters');
 
   it('filters by provider and credential, and clears in one click', async () => {
@@ -61,6 +64,7 @@ describe('agent filters', () => {
     expect(status()).toBe('Showing 0 of 2 agents');
 
     clear()!.dispatchEvent(new CustomEvent('void-click'));
+    flush();
     expect(names()).toEqual(['One', 'Two']);
     expect(clear()).toBeUndefined();
   });
@@ -109,7 +113,10 @@ describe('agent replacement', () => {
 
     const buttons = (label: string) =>
       [...document.querySelectorAll('void-button')].filter((b) => b.textContent?.trim() === label);
-    const click = (label: string) => buttons(label)[0].dispatchEvent(new CustomEvent('void-click'));
+    const click = (label: string) => {
+      buttons(label)[0].dispatchEvent(new CustomEvent('void-click'));
+      flush();
+    };
     const reads = () => calls.filter((c) => c === 'GET /v1/agents/a1/replacements?limit=1').length;
     // Only the agent with a VM can be replaced.
     await vi.waitFor(() => expect(buttons('Replace')).toHaveLength(1));
@@ -183,7 +190,10 @@ describe('agent switch', () => {
     [...document.querySelectorAll('void-button')].find((b) => b.textContent?.trim() === label) as
       | (HTMLElement & { disabled: boolean })
       | undefined;
-  const click = (label: string) => button(label)!.dispatchEvent(new CustomEvent('void-click'));
+  const click = (label: string) => {
+    button(label)!.dispatchEvent(new CustomEvent('void-click'));
+    flush();
+  };
   const shows = (text: string) => vi.waitFor(() => expect(row('a1').textContent).toContain(text));
   const poll = () => vi.advanceTimersByTime(10_000);
 

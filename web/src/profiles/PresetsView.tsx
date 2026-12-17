@@ -1,5 +1,6 @@
-import { For, Show, createSignal } from 'solid-js';
-import { createStore } from 'solid-js/store';
+import { For, Show, createSignal, createStore } from 'solid-js';
+import { on } from '../events';
+import { fieldSetter } from '../reactive';
 import { toast } from '@voidable/ui';
 import type { ModelPreset, ModelPresetInput } from '../api';
 import { Errors, formToSettings, isEmpty, settingsToForm, validatePreset } from './model';
@@ -24,7 +25,7 @@ export function PresetsView(props: { store: ProfilesStore }) {
         <h2>Model presets</h2>
         <p>Curated settings for matching models. The lowest priority number wins.</p>
         <void-actions>
-          <void-button size="sm" variant="filled" on:void-click={() => setEditing({})}>
+          <void-button size="sm" variant="filled" ref={on('void-button', { 'void-click': () => setEditing({}) })}>
             Add preset
           </void-button>
         </void-actions>
@@ -38,7 +39,7 @@ export function PresetsView(props: { store: ProfilesStore }) {
           </void-empty>
         }
       >
-        <void-table attr:stack="" hoverable aria-label="Model presets">
+        <void-table stack="" hoverable aria-label="Model presets">
           <table>
             <thead>
               <tr>
@@ -68,10 +69,10 @@ export function PresetsView(props: { store: ProfilesStore }) {
                     </td>
                     <td>
                       <void-actions>
-                        <void-button variant="ghost" size="sm" aria-label={`Edit ${p.name}`} on:void-click={() => setEditing({ preset: p })}>
+                        <void-button variant="ghost" size="sm" aria-label={`Edit ${p.name}`} ref={on('void-button', { 'void-click': () => setEditing({ preset: p }) })}>
                           Edit
                         </void-button>
-                        <void-button variant="ghost" size="sm" aria-label={`Delete ${p.name}`} on:void-click={() => setRemoving(p)}>
+                        <void-button variant="ghost" size="sm" aria-label={`Delete ${p.name}`} ref={on('void-button', { 'void-click': () => setRemoving(p) })}>
                           Delete
                         </void-button>
                       </void-actions>
@@ -110,6 +111,7 @@ function PresetEditor(props: { store: ProfilesStore; preset?: ModelPreset; onClo
     priority: (preset?.priority ?? 100) as number | null,
     description: preset?.description ?? '',
   });
+  const setField = fieldSetter(setForm);
   const [settings, setSettings] = createStore(settingsToForm(preset?.settings));
   const [submitted, setSubmitted] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
@@ -160,7 +162,7 @@ function PresetEditor(props: { store: ProfilesStore; preset?: ModelPreset; onClo
         error={errors().provider_pattern}
         helper="Empty matches any provider."
         placeholder="openai-compatible"
-        onChange={(v) => setForm('provider_pattern', v)}
+        onChange={(v) => setField('provider_pattern', v)}
       />
       <Text
         label="Model pattern"
@@ -168,19 +170,21 @@ function PresetEditor(props: { store: ProfilesStore; preset?: ModelPreset; onClo
         error={errors().model_pattern}
         helper="Use * for any text. An exact model ID is also offered in the model picker."
         placeholder="*kimi*"
-        onChange={(v) => setForm('model_pattern', v)}
+        onChange={(v) => setField('model_pattern', v)}
       />
       <void-field label="Priority" helper="Lower numbers are matched first.">
         <void-number-input
           value={form.priority}
           precision={0}
           controls="right"
-          on:void-input={(ev) => setForm('priority', ev.detail.value)}
-          on:void-change={(ev) => setForm('priority', ev.detail.value)}
+          ref={on('void-number-input', {
+            'void-input': (ev) => setField('priority', ev.detail.value),
+            'void-change': (ev) => setField('priority', ev.detail.value),
+          })}
         />
       </void-field>
       <SettingsFields form={settings} set={setSettings} errors={errors()} />
-      <Text label="Description" value={form.description} onChange={(v) => setForm('description', v)} />
+      <Text label="Description" value={form.description} onChange={(v) => setField('description', v)} />
     </FormDrawer>
   );
 }

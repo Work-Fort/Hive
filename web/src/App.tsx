@@ -1,4 +1,5 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js';
+import { on } from './events';
 import {
   APIError,
   Agent,
@@ -66,12 +67,16 @@ function taskStatusColor(status: string): 'default' | 'notice' | 'success' {
 export function App(props: HiveAppProps) {
   const client = createMemo(() => new HiveClient(props.apiBase || ''));
 
-  const [section, setSection] = createSignal<HiveSection>(sectionFromRoute(props.route));
+  // Follow the route the host passes; navigation inside the app overrides it
+  // until the route changes again.
+  const [section, setSection] = createSignal<HiveSection>((prev) =>
+    props.route ? sectionFromRoute(props.route) : (prev ?? 'teams'),
+  );
   const [profilesTab, setProfilesTab] = createSignal<ProfilesTab>(
-    profilesTabFromRoute(props.route) ?? 'profiles',
+    (prev) => profilesTabFromRoute(props.route) ?? prev ?? 'profiles',
   );
   // The panel reads every agent's profile, so it loads on first visit only.
-  const [profilesOpened, setProfilesOpened] = createSignal(false);
+  const profilesOpened = createMemo<boolean>((opened) => !!opened || section() === 'profiles');
   const [refreshCount, setRefreshCount] = createSignal(0);
   const [loading, setLoading] = createSignal(false);
   const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
@@ -95,21 +100,15 @@ export function App(props: HiveAppProps) {
     if (tab) setProfilesTab(tab);
   };
 
-  createEffect(() => {
-    if (props.route) navigate(props.route);
-  });
-
-  createEffect(() => {
-    if (section() === 'profiles') setProfilesOpened(true);
-  });
-
   const onDeepLink = (ev: Event) => {
     const ce = ev as CustomEvent<DeepLinkDetail>;
     const target = ce.detail?.path ?? ce.detail?.serviceRoute ?? ce.detail?.rawRoute;
     if (target) navigate(target);
   };
-  window.addEventListener('workfort:deep-link', onDeepLink);
-  onCleanup(() => window.removeEventListener('workfort:deep-link', onDeepLink));
+  onSettled(() => {
+    window.addEventListener('workfort:deep-link', onDeepLink);
+    return () => window.removeEventListener('workfort:deep-link', onDeepLink);
+  });
 
   const formatErr = (err: unknown): string => {
     if (err instanceof APIError) {
@@ -204,10 +203,10 @@ export function App(props: HiveAppProps) {
     }
   };
 
-  createEffect(() => {
-    void props.apiBase;
-    void refreshAll();
-  });
+  createEffect(
+    () => client(),
+    () => void refreshAll(),
+  );
 
   return (
     <section style={{ padding: '1rem', display: 'grid', gap: '1rem' }}>
@@ -243,12 +242,14 @@ export function App(props: HiveAppProps) {
 
       <void-tabs
         value={section()}
-        on:void-change={(ev: CustomEvent<{ value: string }>) => {
-          // Controls inside the panels bubble their own void-change.
-          if (ev.target !== ev.currentTarget) return;
-          const v = ev.detail?.value as HiveSection | undefined;
-          if (v) setSection(v);
-        }}
+        ref={on('void-tabs', {
+          'void-change': (ev) => {
+            // Controls inside the panels bubble their own void-change.
+            if (ev.target !== ev.currentTarget) return;
+            const v = ev.detail?.value as HiveSection | undefined;
+            if (v) setSection(v);
+          },
+        })}
       >
         <void-tabs-list>
           <void-tabs-trigger value="teams">Teams ({teams().length})</void-tabs-trigger>
