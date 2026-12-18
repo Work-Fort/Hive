@@ -35,6 +35,8 @@ type AuthzService struct {
 	policy          policy.Provider
 	bootstrapAdmins map[string]struct{}
 	localWorkers    *domain.LocalMode
+	// reservedHumans are names only humans may use (e.g. the local user).
+	reservedHumans []string
 }
 
 // AuthzOptions configures NewAuthzServiceWithOptions.
@@ -46,6 +48,9 @@ type AuthzOptions struct {
 	// LocalWorkers enables API keys for local workers that are not registered
 	// as agents yet. Set in local mode only.
 	LocalWorkers *domain.LocalMode
+	// ReservedHumans are human names (OIDC subs or usernames) that agents
+	// and API keys may never take, such as the local-mode user.
+	ReservedHumans []string
 }
 
 // NewAuthzService creates an AuthzService in legacy mode (no policy provider).
@@ -66,6 +71,7 @@ func NewAuthzServiceWithOptions(store domain.Store, opts AuthzOptions) *AuthzSer
 		policy:          normalizeProvider(opts.Provider),
 		bootstrapAdmins: BootstrapAdminSet(opts.BootstrapAdmins),
 		localWorkers:    opts.LocalWorkers,
+		reservedHumans:  opts.ReservedHumans,
 	}
 }
 
@@ -182,7 +188,7 @@ func (a *AuthzService) CheckPermission(ctx context.Context, agentID, permName, s
 		return fmt.Errorf("%w: api key scope excludes %s", domain.ErrPermissionDenied, permName)
 	}
 	if a.policy != nil {
-		subj, user, groups, callerTeamName, err := a.resolveCaller(ctx, agentID)
+		subj, user, groups, method, callerTeamName, err := a.resolveCaller(ctx, agentID)
 		if err != nil {
 			return err
 		}
@@ -200,7 +206,7 @@ func (a *AuthzService) CheckPermission(ctx context.Context, agentID, permName, s
 				return err
 			}
 		}
-		if !pol.Can(subj, user, groups, permName, targetTeamName, callerTeamName) {
+		if !pol.CanWithAuthMethod(subj, user, groups, method, permName, targetTeamName, callerTeamName) {
 			return fmt.Errorf("%w: principal %s lacks %s", domain.ErrPermissionDenied, user, permName)
 		}
 		return nil
@@ -293,7 +299,7 @@ func (a *AuthzService) AuthorizeRESTAny(ctx context.Context, targetTeamID string
 	if pol == nil {
 		return fmt.Errorf("%w: no active policy loaded", domain.ErrPermissionDenied)
 	}
-	subj, user, groups, callerTeamName, err := a.resolveCaller(ctx, id.CanonicalName())
+	subj, user, groups, method, callerTeamName, err := a.resolveCaller(ctx, id.CanonicalName())
 	if err != nil {
 		return err
 	}
@@ -302,7 +308,7 @@ func (a *AuthzService) AuthorizeRESTAny(ctx context.Context, targetTeamID string
 		return err
 	}
 	for _, capName := range capabilities {
-		if hasScopeOrUnscoped(id.Scopes, capName) && pol.Can(subj, user, groups, capName, targetTeamName, callerTeamName) {
+		if hasScopeOrUnscoped(id.Scopes, capName) && pol.CanWithAuthMethod(subj, user, groups, method, capName, targetTeamName, callerTeamName) {
 			return nil
 		}
 	}
@@ -330,24 +336,33 @@ func (a *AuthzService) AuthorizeRESTReadRole(ctx context.Context) error {
 	if pol == nil {
 		return fmt.Errorf("%w: no active policy loaded", domain.ErrPermissionDenied)
 	}
-	subj, user, groups, callerTeamName, err := a.resolveCaller(ctx, id.CanonicalName())
+	subj, user, groups, method, callerTeamName, err := a.resolveCaller(ctx, id.CanonicalName())
 	if err != nil {
 		return err
 	}
-	if !pol.Can(subj, user, groups, "role:read", callerTeamName, callerTeamName) {
+	if !pol.CanWithAuthMethod(subj, user, groups, method, "role:read", callerTeamName, callerTeamName) {
 		return fmt.Errorf("%w: principal %s lacks role:read", domain.ErrPermissionDenied, user)
 	}
 	return nil
 }
 
-func (a *AuthzService) resolveCaller(ctx context.Context, fallbackAgentID string) (subject, username string, groups []string, callerTeamName string, err error) {
-	if id, ok := hiveauth.IdentityFromContext(ctx); ok {
+// resolveCaller returns the caller's policy identity and, when the caller is
+// a registered agent on a team, that team's name. OIDC callers are humans:
+// they are never resolved as agents, so an agent row with a human's name
+// cannot lend that human its team.
+func (a *AuthzService) resolveCaller(ctx context.Context, fallbackAgentID string) (subject, username string, groups []string, authMethod, callerTeamName string, err error) {
+	id, haveID := hiveauth.IdentityFromContext(ctx)
+	if haveID {
 		subject = id.Subject
 		username = id.CanonicalName()
 		groups = id.Groups
+		authMethod = id.AuthMethod
 	} else {
 		subject = fallbackAgentID
 		username = fallbackAgentID
+	}
+	if haveID && id.AuthMethod == "oidc" {
+		return subject, username, groups, authMethod, "", nil
 	}
 
 	lookupID := username
@@ -355,7 +370,7 @@ func (a *AuthzService) resolveCaller(ctx context.Context, fallbackAgentID string
 		lookupID = fallbackAgentID
 	}
 	if lookupID == "" {
-		return subject, username, groups, "", nil
+		return subject, username, groups, authMethod, "", nil
 	}
 
 	agent, err := a.store.GetAgent(ctx, lookupID)
@@ -365,20 +380,20 @@ func (a *AuthzService) resolveCaller(ctx context.Context, fallbackAgentID string
 		}
 		if err != nil {
 			if errors.Is(err, domain.ErrNotFound) {
-				return subject, username, groups, "", nil
+				return subject, username, groups, authMethod, "", nil
 			}
-			return "", "", nil, "", fmt.Errorf("resolve caller agent %q: %w", lookupID, err)
+			return "", "", nil, "", "", fmt.Errorf("resolve caller agent %q: %w", lookupID, err)
 		}
 	}
 
 	if agent.TeamID == "" {
-		return subject, username, groups, "", nil
+		return subject, username, groups, authMethod, "", nil
 	}
 	callerTeamName, err = a.resolveTeamName(ctx, agent.TeamID)
 	if err != nil {
-		return "", "", nil, "", err
+		return "", "", nil, "", "", err
 	}
-	return subject, username, groups, callerTeamName, nil
+	return subject, username, groups, authMethod, callerTeamName, nil
 }
 
 func (a *AuthzService) resolveTeamName(ctx context.Context, teamID string) (string, error) {
@@ -428,11 +443,13 @@ func (a *AuthzService) isTeamMember(ctx context.Context, teamID string) (bool, e
 		teams, err := a.store.ListTeamMemberships(ctx, kind, principal)
 		return slices.ContainsFunc(teams, func(m domain.TeamMember) bool { return m.TeamID == teamID }), err
 	}
-	// User principals are OIDC subs; other methods' subjects are not.
-	if id.AuthMethod == "oidc" && id.Subject != "" {
-		if member, err := isMember(domain.MemberKindUser, id.Subject); member || err != nil {
-			return member, err
+	// User principals are OIDC subs; other methods' subjects are not. OIDC
+	// callers are humans and never count as an agent of the same name.
+	if id.AuthMethod == "oidc" {
+		if id.Subject == "" {
+			return false, nil
 		}
+		return isMember(domain.MemberKindUser, id.Subject)
 	}
 	agent, err := a.store.GetAgent(ctx, id.CanonicalName())
 	if errors.Is(err, domain.ErrNotFound) {
@@ -445,10 +462,10 @@ func (a *AuthzService) isTeamMember(ctx context.Context, teamID string) (bool, e
 }
 
 // callerAgent returns the registered agent the REST caller authenticates as,
-// or nil when the caller is not one.
+// or nil when the caller is not one. OIDC callers are humans, never agents.
 func (a *AuthzService) callerAgent(ctx context.Context) (*domain.Agent, error) {
 	id, ok := hiveauth.IdentityFromContext(ctx)
-	if !ok {
+	if !ok || id.AuthMethod == "oidc" {
 		return nil, nil
 	}
 	agent, err := a.store.GetAgent(ctx, id.CanonicalName())

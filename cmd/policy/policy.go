@@ -184,6 +184,7 @@ func newEvalCmd(opts *cliclient.Options, dbFlag *string) *cobra.Command {
 	f.StringVar(&in.Username, "user", "", "Caller username / principal")
 	f.StringVar(&in.Subject, "subject", "", "Caller subject (defaults to --user)")
 	f.StringSliceVar(&in.Groups, "group", nil, "Token (OIDC) group (repeatable)")
+	f.StringVar(&in.AuthMethod, "auth-method", "", "Caller auth method: oidc, mtls, or api_key (typed user:/agent: principals need it)")
 	f.StringVar(&in.Capability, "cap", "", "Capability to check")
 	f.StringVar(&in.Team, "team", "", "Target team name (empty = global)")
 	f.StringVar(&in.CallerTeam, "caller-team", "", "Caller's own team name")

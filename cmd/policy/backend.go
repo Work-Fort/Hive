@@ -164,7 +164,7 @@ func (b dbBackend) Evaluate(ctx context.Context, in client.PolicyEvaluateInput) 
 	if subject == "" {
 		subject = in.Username
 	}
-	idx := internalpolicy.FromSnapshot(snap).MatchRule(subject, in.Username, in.Groups, in.Capability, in.Team, in.CallerTeam)
+	idx := internalpolicy.FromSnapshot(snap).MatchRuleWithAuthMethod(subject, in.Username, in.Groups, in.AuthMethod, in.Capability, in.Team, in.CallerTeam)
 	if idx < 0 {
 		return &client.PolicyDecision{Allowed: false, Reason: "no matching rule (default deny; bootstrap admins are not visible offline)"}, nil
 	}
@@ -196,7 +196,7 @@ func (b dbBackend) Import(ctx context.Context, in client.PolicyImportInput) (*cl
 		res.Mismatches = append(res.Mismatches, client.PolicyParityMismatch{
 			Case: client.PolicyParityCase{
 				Name: m.Case.Name, Subject: m.Case.Subject, Username: m.Case.Username, Groups: m.Case.Groups,
-				Capability: m.Case.Capability, Team: m.Case.Team, CallerTeam: m.Case.CallerTeam,
+				AuthMethod: m.Case.AuthMethod, Capability: m.Case.Capability, Team: m.Case.Team, CallerTeam: m.Case.CallerTeam,
 			},
 			Want: m.Want, Got: m.Got,
 		})

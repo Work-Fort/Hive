@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0
+package sqlite
+
+// NOTE: shared verbatim (modulo package clause) with
+// internal/infra/postgres/oidc_principals_test.go.
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/pressly/goose/v3"
+
+	"github.com/Work-Fort/Hive/internal/domain"
+)
+
+func TestOIDCPrincipals_UpsertAndList(t *testing.T) {
+	s := openPolicyTestStore(t)
+	ctx := context.Background()
+
+	got, err := s.ListOIDCPrincipals(ctx)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("empty list = %v, %v", got, err)
+	}
+	if err := s.UpsertOIDCPrincipal(ctx, &domain.OIDCPrincipal{}); err == nil {
+		t.Fatal("empty subject accepted")
+	}
+
+	t0 := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	if err := s.UpsertOIDCPrincipal(ctx, &domain.OIDCPrincipal{
+		Subject: "sub-b", Username: "bob", Groups: []string{"ops", " admin", "ops", ""}, LastSeenAt: t0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertOIDCPrincipal(ctx, &domain.OIDCPrincipal{Subject: "sub-a", LastSeenAt: t0}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.ListOIDCPrincipals(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Subject != "sub-a" || got[1].Subject != "sub-b" {
+		t.Fatalf("list = %+v", got)
+	}
+	if got[0].Groups == nil || len(got[0].Groups) != 0 {
+		t.Fatalf("groups of sub-a = %#v, want empty", got[0].Groups)
+	}
+	if got[1].Username != "bob" || !slices.Equal(got[1].Groups, []string{"admin", "ops"}) || !got[1].LastSeenAt.Equal(t0) {
+		t.Fatalf("sub-b = %+v", got[1])
+	}
+
+	t1 := t0.Add(time.Hour)
+	if err := s.UpsertOIDCPrincipal(ctx, &domain.OIDCPrincipal{
+		Subject: "sub-b", Username: "robert", Groups: []string{"dev"}, LastSeenAt: t1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.ListOIDCPrincipals(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[1].Username != "robert" || !slices.Equal(got[1].Groups, []string{"dev"}) || !got[1].LastSeenAt.Equal(t1) {
+		t.Fatalf("after update = %+v", got)
+	}
+}
+
+func TestOIDCPrincipalsMigration(t *testing.T) {
+	s := openPolicyTestStore(t)
+	ctx := context.Background()
+	goose.SetBaseFS(embedMigrations)
+	if err := goose.SetDialect(gooseDialect); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.DownTo(s.db, "migrations", 27); err != nil {
+		t.Fatalf("down to 27: %v", err)
+	}
+	if _, err := s.ListOIDCPrincipals(ctx); err == nil {
+		t.Fatal("oidc_principals still present after down migration")
+	}
+	if err := goose.Up(s.db, "migrations"); err != nil {
+		t.Fatalf("up: %v", err)
+	}
+	if err := s.UpsertOIDCPrincipal(ctx, &domain.OIDCPrincipal{Subject: "sub-x", Username: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ListOIDCPrincipals(ctx)
+	if err != nil || len(got) != 1 || got[0].LastSeenAt.IsZero() {
+		t.Fatalf("after up = %+v, %v", got, err)
+	}
+}

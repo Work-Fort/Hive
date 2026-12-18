@@ -152,3 +152,41 @@ func TestMiddleware_StrictPrefixDispatch(t *testing.T) {
 		}
 	})
 }
+
+func TestMiddleware_OnOIDCAuthenticated(t *testing.T) {
+	var seen []Identity
+	mw := NewMiddleware(MiddlewareOptions{
+		JWTValidator:    stubValidator{},
+		ReservedSubject: "local-human",
+		OnOIDCAuthenticated: func(_ context.Context, id Identity) {
+			seen = append(seen, id)
+		},
+	})
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	for _, header := range []string{"Bearer good-jwt", "Bearer bad-jwt", ""} {
+		req := httptest.NewRequest(http.MethodGet, "/v1/teams", nil)
+		if header != "" {
+			req.Header.Set("Authorization", header)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	if len(seen) != 1 || seen[0].Subject != "sub-1" || seen[0].Username != "alice" || seen[0].AuthMethod != "oidc" {
+		t.Fatalf("observed = %+v, want only the valid token's identity", seen)
+	}
+
+	// A token impersonating the reserved name is rejected and not observed.
+	seen = nil
+	mw = NewMiddleware(MiddlewareOptions{
+		JWTValidator:        stubValidator{},
+		ReservedSubject:     "alice",
+		OnOIDCAuthenticated: func(_ context.Context, id Identity) { seen = append(seen, id) },
+	})
+	h = mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	req := httptest.NewRequest(http.MethodGet, "/v1/teams", nil)
+	req.Header.Set("Authorization", "Bearer good-jwt")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusUnauthorized || len(seen) != 0 {
+		t.Fatalf("impersonation: status %d, observed %+v", rr.Code, seen)
+	}
+}

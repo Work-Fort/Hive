@@ -362,6 +362,7 @@ type Store interface {
 	SwitchStore
 	LocalModeStore
 	RolloutStore
+	OIDCPrincipalStore
 	// Ping verifies that the underlying storage is reachable.
 	Ping(ctx context.Context) error
 	io.Closer

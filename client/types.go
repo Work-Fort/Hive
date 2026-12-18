@@ -325,12 +325,15 @@ type Policy struct {
 
 // PolicyEvaluateInput is the body for POST /v1/policy/evaluate.
 type PolicyEvaluateInput struct {
-	Subject    string   `json:"subject,omitempty"`
-	Username   string   `json:"username"`
-	Groups     []string `json:"groups,omitempty"`
-	Capability string   `json:"capability"`
-	Team       string   `json:"team,omitempty"`
-	CallerTeam string   `json:"caller_team,omitempty"`
+	Subject  string   `json:"subject,omitempty"`
+	Username string   `json:"username"`
+	Groups   []string `json:"groups,omitempty"`
+	// AuthMethod ("oidc", "mtls", "api_key") lets typed principals
+	// ("user:x", "agent:x") match; empty matches bare principals only.
+	AuthMethod string `json:"auth_method,omitempty"`
+	Capability string `json:"capability"`
+	Team       string `json:"team,omitempty"`
+	CallerTeam string `json:"caller_team,omitempty"`
 }
 
 // PolicyDecision is returned by POST /v1/policy/evaluate.
@@ -375,6 +378,7 @@ type PolicyParityCase struct {
 	Subject    string   `json:"subject,omitempty"`
 	Username   string   `json:"username,omitempty"`
 	Groups     []string `json:"groups,omitempty"`
+	AuthMethod string   `json:"auth_method,omitempty"`
 	Capability string   `json:"capability"`
 	Team       string   `json:"team"`
 	CallerTeam string   `json:"caller_team,omitempty"`
