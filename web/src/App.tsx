@@ -12,7 +12,7 @@ import {
 } from './api';
 import { ProfilesPanel, ProfilesTab, profilesTabFromRoute } from './profiles/ProfilesPanel';
 import { BasePromptsPanel } from './prompts/BasePromptsPanel';
-import { MemoryList } from './memory/MemoryList';
+import { MemoryFocus, MemoryLevel, MemoryList } from './memory/MemoryList';
 import { MemoryPanel } from './memory/MemoryPanel';
 import { AgentProjectDialog, ProjectsCard } from './projects/ProjectsCard';
 
@@ -45,6 +45,27 @@ export function sectionFromRoute(route?: string): HiveSection {
   return 'teams';
 }
 
+const DOC_ID = /^doc_[0-9a-f]{16}$/;
+
+/**
+ * The document a deep link points at: `/hive/documents/<id>` (canonical) or
+ * `/hive/memory/<id>`, optionally under `/forts/<fort>`.
+ */
+export function documentIDFromRoute(route?: string): string | undefined {
+  if (!route) return undefined;
+  const path = route.split(/[?#]/)[0].replace(/^\/?forts\/[^/]+/, '');
+  const m = /^\/?(?:hive\/)?(?:documents|memory)\/([^/]+)\/?$/.exec(path);
+  return m && DOC_ID.test(m[1]) ? m[1] : undefined;
+}
+
+/** Where memory documents of each kind are shown. */
+const MEMORY_LEVELS: Record<string, { level: MemoryLevel; owner: (d: Document) => string }> = {
+  org_memory: { level: 'org', owner: () => '' },
+  team_memory: { level: 'team', owner: (d) => d.TeamID ?? '' },
+  project_memory: { level: 'project', owner: (d) => d.ProjectID ?? '' },
+  memory: { level: 'agent', owner: (d) => d.AgentID },
+};
+
 function healthColor(status?: string): 'success' | 'warning' | 'error' | 'default' {
   switch (status) {
     case 'healthy':
@@ -56,6 +77,17 @@ function healthColor(status?: string): 'success' | 'warning' | 'error' | 'defaul
     default:
       return 'default';
   }
+}
+
+function linkErrorFor(id: string, err: unknown): { title: string; message: string } {
+  if (err instanceof APIError && err.status === 404) {
+    return { title: 'Document not found', message: `Document ${id} does not exist or was deleted.` };
+  }
+  if (err instanceof APIError && err.status === 403) {
+    return { title: 'Permission denied', message: `You may not read document ${id}.` };
+  }
+  const detail = err instanceof Error ? err.message : 'Request failed';
+  return { title: 'Document could not be opened', message: `${id}: ${detail}` };
 }
 
 function taskStatusColor(status: string): 'default' | 'notice' | 'success' {
@@ -95,17 +127,67 @@ export function App(props: HiveAppProps) {
 
   const [selectedRoleID, setSelectedRoleID] = createSignal<string>('');
   const [roleDocs, setRoleDocs] = createSignal<Document[]>([]);
+  // The deep-linked role document, highlighted in the role's list.
+  const [highlightDocID, setHighlightDocID] = createSignal<string>('');
+  // The deep-linked memory document, opened in the memory panel.
+  const [memoryFocus, setMemoryFocus] = createSignal<MemoryFocus>();
+  const [linkError, setLinkError] = createSignal<{ title: string; message: string } | null>(null);
 
   const [selectedAgentID, setSelectedAgentID] = createSignal<string>('');
 
   const [selectedTeamID, setSelectedTeamID] = createSignal<string>('');
   const [tasks, setTasks] = createSignal<Task[]>([]);
 
+  // Only the newest deep link may apply its document: older answers are stale.
+  let linkSeq = 0;
+  const openDocument = async (id: string) => {
+    const seq = ++linkSeq;
+    setLinkError(null);
+    try {
+      const doc = await client().getDocument(id);
+      if (seq !== linkSeq) return;
+      showDocument(doc);
+    } catch (err) {
+      if (seq !== linkSeq) return;
+      setLinkError(linkErrorFor(id, err));
+    }
+  };
+
+  const showDocument = (doc: Document) => {
+    if (doc.Kind === 'role') {
+      setSection('roles');
+      setHighlightDocID(doc.ID);
+      void loadRoleDocs(doc.RoleID);
+      return;
+    }
+    const where = MEMORY_LEVELS[doc.Kind];
+    if (!where) {
+      setLinkError({ title: 'Document could not be opened', message: `Unknown document kind ${doc.Kind}.` });
+      return;
+    }
+    setSection('memory');
+    setMemoryFocus({ level: where.level, ownerID: where.owner(doc), docID: doc.ID });
+  };
+
   const navigate = (route: string) => {
+    const docID = documentIDFromRoute(route);
+    if (docID) {
+      void openDocument(docID);
+      return;
+    }
+    linkSeq++;
+    setLinkError(null);
     setSection(sectionFromRoute(route));
     const tab = profilesTabFromRoute(route);
     if (tab) setProfilesTab(tab);
   };
+
+  createEffect(
+    () => documentIDFromRoute(props.route),
+    (docID) => {
+      if (docID) void openDocument(docID);
+    },
+  );
 
   const onDeepLink = (ev: Event) => {
     const ce = ev as CustomEvent<DeepLinkDetail>;
@@ -125,16 +207,21 @@ export function App(props: HiveAppProps) {
     return err instanceof Error ? err.message : 'Request failed';
   };
 
+  // Only the newest role's documents are shown, so a slow answer for a role
+  // chosen earlier (such as by refreshAll) cannot replace a deep-linked one.
+  let roleDocsSeq = 0;
   const loadRoleDocs = async (roleID: string) => {
+    const seq = ++roleDocsSeq;
     setSelectedRoleID(roleID);
     if (!roleID) {
       setRoleDocs([]);
       return;
     }
     try {
-      setRoleDocs(await client().listRoleDocuments(roleID));
+      const docs = await client().listRoleDocuments(roleID);
+      if (seq === roleDocsSeq) setRoleDocs(docs);
     } catch (err) {
-      setErrorMsg(formatErr(err));
+      if (seq === roleDocsSeq) setErrorMsg(formatErr(err));
     }
   };
 
@@ -222,6 +309,29 @@ export function App(props: HiveAppProps) {
         </void-button>
       </header>
 
+      <Show when={linkError()} keyed>
+        {(e) => (
+          <void-alert
+            color="error"
+            aria-label="Document link"
+            ref={on('void-alert', {
+              'void-close': (ev) => {
+                ev.preventDefault();
+                setLinkError(null);
+              },
+            })}
+          >
+            <void-alert-title>{e.title}</void-alert-title>
+            <void-alert-description>{e.message}</void-alert-description>
+            <void-alert-close>
+              <button type="button" aria-label="Dismiss">
+                &times;
+              </button>
+            </void-alert-close>
+          </void-alert>
+        )}
+      </Show>
+
       {/* These panels load, and report errors, on their own. */}
       <Show when={!['profiles', 'prompts', 'memory'].includes(section()) && errorMsg()}>
         <void-alert color="warning">
@@ -291,7 +401,10 @@ export function App(props: HiveAppProps) {
                       {(role) => (
                         <void-button
                           variant={selectedRoleID() === role.ID ? 'filled' : 'ghost'}
-                          onClick={() => void loadRoleDocs(role.ID)}
+                          onClick={() => {
+                            setHighlightDocID('');
+                            void loadRoleDocs(role.ID);
+                          }}
                         >
                           {role.Name}{role.ParentID ? ` (parent: ${role.ParentID})` : ''}
                         </void-button>
@@ -312,7 +425,24 @@ export function App(props: HiveAppProps) {
                   <div style={{ display: 'grid', gap: '0.75rem' }}>
                     <For each={roleDocs()}>
                       {(doc) => (
-                        <article style={{ padding: '0.5rem', 'border-bottom': '1px solid var(--void-border, #333)' }}>
+                        <article
+                          data-doc-id={doc.ID}
+                          aria-current={highlightDocID() === doc.ID ? 'true' : undefined}
+                          ref={(el: HTMLElement) => {
+                            if (highlightDocID() === doc.ID) queueMicrotask(() => el.scrollIntoView?.({ block: 'nearest' }));
+                          }}
+                          style={{
+                            padding: '0.5rem',
+                            'border-bottom': '1px solid var(--void-border, #333)',
+                            ...(highlightDocID() === doc.ID
+                              ? {
+                                  background: 'var(--void-color-highlight-subtle)',
+                                  outline: '2px solid var(--void-color-highlight)',
+                                  'border-radius': '0.25rem',
+                                }
+                              : {}),
+                          }}
+                        >
                           <strong>{doc.Title}</strong>
                           <pre style={{ 'white-space': 'pre-wrap', margin: '0.5rem 0 0' }}>{doc.Content}</pre>
                         </article>
@@ -457,7 +587,7 @@ export function App(props: HiveAppProps) {
 
         <void-tabs-content value="memory">
           <Show when={memoryOpened()}>
-            <MemoryPanel client={client()} teams={teams()} agents={agents()} refresh={refreshCount()} />
+            <MemoryPanel client={client()} teams={teams()} agents={agents()} refresh={refreshCount()} focus={memoryFocus()} />
           </Show>
         </void-tabs-content>
 

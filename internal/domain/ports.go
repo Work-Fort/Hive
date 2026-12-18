@@ -93,6 +93,9 @@ type AgentStore interface {
 type DocumentStore interface {
 	CreateDocument(ctx context.Context, d *Document) error
 	GetDocument(ctx context.Context, id string) (*Document, error)
+	// GetDocumentsMetaByIDs returns the existing documents among ids in one
+	// query, without their Content. Unknown ids are skipped.
+	GetDocumentsMetaByIDs(ctx context.Context, ids []string) ([]*Document, error)
 	UpdateDocument(ctx context.Context, id, title, content string) error
 	DeleteDocument(ctx context.Context, id string) error
 
