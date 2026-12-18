@@ -1,4 +1,4 @@
-import { StoreSetter, createSignal, onSettled } from 'solid-js';
+import { StoreSetter, createEffect, createSignal, onCleanup, onSettled, untrack } from 'solid-js';
 
 /**
  * Sets one top-level field of a store, the 1.x `setStore(key, value)` form
@@ -47,4 +47,49 @@ export function createLoad<T>(read: () => Promise<T>): Load<T> {
     };
   });
   return { value, error, loading, mutate: (v) => setValue(() => v) };
+}
+
+export interface Reload<T> {
+  value: () => T;
+  /** The error of the last read, empty when it succeeded. */
+  error: () => unknown;
+  loading: () => boolean;
+  /** Reads again; answers to older reads are dropped. */
+  reload: () => Promise<void>;
+  /** Replaces the value, such as with the answer to a write. */
+  mutate: (update: (value: T) => T) => void;
+}
+
+/**
+ * Reads whenever `deps` changes and on `reload()`. Errors stay in the
+ * returned `error`, so one failing read never breaks its neighbours.
+ */
+export function createReload<T>(deps: () => unknown, read: () => Promise<T>, initial: T): Reload<T> {
+  const [value, setValue] = createSignal<T>(initial as Exclude<T, Function>);
+  const [error, setError] = createSignal<unknown>();
+  const [loading, setLoading] = createSignal(false);
+  let generation = 0;
+  let alive = true;
+  const reload = async () => {
+    const gen = ++generation;
+    setLoading(true);
+    try {
+      // deps already tracks what the read depends on; reading the same
+      // props again here must not count as an untracked reactive read.
+      const v = await untrack(read);
+      if (alive && gen === generation) {
+        setValue(() => v);
+        setError(undefined);
+      }
+    } catch (err) {
+      if (alive && gen === generation) setError(() => err);
+    } finally {
+      if (alive && gen === generation) setLoading(false);
+    }
+  };
+  createEffect(deps, () => void reload());
+  onCleanup(() => {
+    alive = false;
+  });
+  return { value, error, loading, reload, mutate: (update) => setValue((v) => update(v as T)) };
 }
