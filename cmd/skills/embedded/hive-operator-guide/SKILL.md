@@ -194,8 +194,14 @@ hive agents replacements hive-dev                   # progress, failure reasons 
   An agent keeps its image unless its runtime changes; then it gets the same variant of the new runtime. Tags are
   ignored when Hive looks up the current image. The new image must already be on the VM's node.
 - Agents without a profile use the runtime of their agent record. Keep Adjutant's names there (`acp`, `claude`,
-  `claude-agent-acp`, `agy`, `antigravity`, `openai`), because Adjutant does not start on `adjutant-acp`. Hive looks
-  them up as `adjutant-acp` or `adjutant-openai`, unless `--runtime-images` or `--runtime-env` lists the name itself.
+  `claude-agent-acp`, `agy`, `antigravity`, `openai`, `native`), because Adjutant does not start on `adjutant-acp`.
+  Hive looks them up as `adjutant-acp`, `adjutant-openai` or `adjutant-native`, unless `--runtime-images` or
+  `--runtime-env` lists the name itself.
+- `adjutant-native` (`native`) is Adjutant's newer name for `adjutant-openai` (`openai`); the two are aliases both
+  ways. When `--runtime-images` or `--runtime-env` lists only one of them, agents of the other use it. Once both
+  are listed, each agent uses its own exactly, so an `adjutant-native` agent moves from an `adjutant-openai` image
+  to the `adjutant-native` one. Tool-set images reported for one also serve agents of the other until an image for
+  their own runtime is reported, which then wins.
 - "is not listed in --runtime-images" or "no image is configured for variant": add the image and restart Hive. The
   agent was left running.
 - "nexus has no VM with this ID" or "belongs to another agent": correct the mapping with `--nexus-vm-id`. Hive
@@ -340,6 +346,8 @@ falling back to the legacy `agent` fields: `provider_pattern` matches
 `profile.harness`, `profile.runtime`, `profile.account_kind` or
 `agent.runtime` matches. So an `agy-acp` Lead (`agent.runtime` `acp`, harness
 `agy`) gets `team-lead-neon`. Agents without a profile match as before.
+Runtime patterns also match the alias of each candidate: `adjutant-openai` and
+`adjutant-native` match each other's patterns, as do `openai` and `native`.
 
 ```bash
 hive base-prompts list

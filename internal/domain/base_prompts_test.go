@@ -182,3 +182,78 @@ func TestProfileBasePromptTarget(t *testing.T) {
 		t.Fatal("disabled prompt must not match")
 	}
 }
+
+func TestBasePromptRuntimeAliases(t *testing.T) {
+	cases := []struct {
+		pattern, runtime string
+		want             bool
+	}{
+		{"adjutant-openai", "adjutant-openai", true},
+		{"adjutant-openai", "adjutant-native", true},
+		{"adjutant-native", "adjutant-openai", true},
+		{"adjutant-native", "Adjutant-Native", true},
+		{"openai", "native", true},
+		{"native", "openai", true},
+		{"openai|acp", "NATIVE", true},
+		// Pairs only: the short and the long names stay apart.
+		{"openai", "adjutant-native", false},
+		{"adjutant-openai", "native", false},
+		// Unrelated runtimes are not affected.
+		{"adjutant-acp", "adjutant-native", false},
+		{"acp", "native", false},
+		{"adjutant-native", "adjutant-acp", false},
+		{"native", "acp", false},
+		{"", "", true},
+		{"native", "", false},
+	}
+	for _, c := range cases {
+		b := &domain.BasePrompt{Enabled: true, RuntimePattern: c.pattern}
+		if got := b.Matches("", c.runtime, ""); got != c.want {
+			t.Errorf("Matches(runtime %q) with pattern %q = %v, want %v", c.runtime, c.pattern, got, c.want)
+		}
+		target := domain.BasePromptTarget{Runtimes: []string{"", c.runtime}}
+		if got := b.MatchesTarget(target); got != c.want {
+			t.Errorf("MatchesTarget(runtimes %q) with pattern %q = %v, want %v", target.Runtimes, c.pattern, got, c.want)
+		}
+	}
+
+	// An adjutant-native profile matches prompts written for adjutant-openai.
+	prof := &domain.ResolvedProfile{Harness: "adjutant", Runtime: "adjutant-native", AccountKind: "adjutant-native"}
+	b := &domain.BasePrompt{Enabled: true, RuntimePattern: "adjutant-openai"}
+	if !b.MatchesTarget(domain.ProfileBasePromptTarget(prof, "native", "")) {
+		t.Error("adjutant-native profile does not match an adjutant-openai prompt")
+	}
+	prof.Runtime, prof.AccountKind = "adjutant-openai", "adjutant-openai"
+	b.RuntimePattern = "native"
+	if !b.MatchesTarget(domain.ProfileBasePromptTarget(prof, "openai", "")) {
+		t.Error("an agent with runtime openai does not match a native prompt")
+	}
+}
+
+func TestRuntimeAliases(t *testing.T) {
+	for a, want := range map[string]string{"adjutant-openai": "adjutant-native", "Adjutant-Native": "adjutant-openai", "openai": "native", "NATIVE": "openai"} {
+		if got, ok := domain.PairedRuntime(a); !ok || got != want {
+			t.Errorf("PairedRuntime(%q) = %q, %v; want %q", a, got, ok, want)
+		}
+	}
+	for _, a := range []string{"", "adjutant-acp", "acp", "claude"} {
+		if got, ok := domain.PairedRuntime(a); ok {
+			t.Errorf("PairedRuntime(%q) = %q", a, got)
+		}
+	}
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{"adjutant-openai", "adjutant-native", true},
+		{"openai", "adjutant-native", true},
+		{"native", "adjutant-openai", true},
+		{"ACP", "acp", true},
+		{"adjutant-acp", "adjutant-native", false},
+		{"acp", "openai", false},
+	} {
+		if got := domain.RuntimesEquivalent(c.a, c.b); got != c.want {
+			t.Errorf("RuntimesEquivalent(%q, %q) = %v", c.a, c.b, got)
+		}
+	}
+}

@@ -102,3 +102,93 @@ func TestServiceRuntime(t *testing.T) {
 		}
 	}
 }
+
+func TestImagesTarget_NativeAlias(t *testing.T) {
+	const (
+		openaiBase = "reg:5000/openai:v1"
+		nativeBase = "reg:5000/native:v1"
+		acpBase    = "reg:5000/acp:v1"
+	)
+	onlyOpenAI := Images{"adjutant-acp": {"base": acpBase}, "adjutant-openai": {"base": openaiBase}}
+	onlyNative := Images{"adjutant-acp": {"base": acpBase}, "adjutant-native": {"base": nativeBase}}
+	both := Images{"adjutant-acp": {"base": acpBase}, "adjutant-openai": {"base": openaiBase}, "adjutant-native": {"base": nativeBase}}
+	short := Images{"adjutant-acp": {"base": acpBase}, "openai": {"base": openaiBase}}
+	for _, tc := range []struct {
+		name             string
+		images           Images
+		runtime, current string
+		want             string
+	}{
+		// Only one of the pair is configured: the other one stands in for it.
+		{"native on openai, only openai", onlyOpenAI, "adjutant-native", openaiBase, ""},
+		{"native from acp, only openai", onlyOpenAI, "Adjutant-Native", acpBase, openaiBase},
+		{"openai on native, only native", onlyNative, "adjutant-openai", nativeBase, ""},
+		{"openai from acp, only native", onlyNative, "adjutant-openai", acpBase, nativeBase},
+		{"native from acp, only short openai", short, "native", acpBase, openaiBase},
+		// Both are configured: the exact match wins, so agents move between them.
+		{"native from openai, both", both, "adjutant-native", openaiBase, nativeBase},
+		{"openai from native, both", both, "adjutant-openai", nativeBase, openaiBase},
+		{"native stays, both", both, "adjutant-native", nativeBase, ""},
+		{"openai stays, both", both, "adjutant-openai", openaiBase, ""},
+	} {
+		got, err := tc.images.target(tc.runtime, tc.current)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: target(%q, %s) = %q, %v; want %q", tc.name, tc.runtime, tc.current, got, err, tc.want)
+		}
+	}
+}
+
+func TestServiceRuntime_NativeAlias(t *testing.T) {
+	agent := func(rt string) *domain.Agent { return &domain.Agent{Runtime: rt} }
+	prof := func(rt string) *domain.ResolvedProfile { return &domain.ResolvedProfile{Runtime: rt} }
+	for _, tc := range []struct {
+		name   string
+		images Images
+		env    map[string]map[string]string
+		agent  *domain.Agent
+		prof   *domain.ResolvedProfile
+		want   string
+	}{
+		{"native profile, only openai images", Images{"adjutant-openai": {"b": "o:1"}}, nil, agent(""), prof("adjutant-native"), "adjutant-openai"},
+		{"openai profile, only native env", nil, map[string]map[string]string{"Adjutant-Native": {"K": "v"}}, agent(""), prof("adjutant-openai"), "adjutant-native"},
+		{"native profile, both", Images{"adjutant-openai": {"b": "o:1"}, "adjutant-native": {"b": "n:1"}}, nil, agent(""), prof("adjutant-native"), "adjutant-native"},
+		{"openai profile, both", Images{"adjutant-openai": {"b": "o:1"}, "adjutant-native": {"b": "n:1"}}, nil, agent(""), prof("adjutant-openai"), "adjutant-openai"},
+		{"native record, only openai", Images{"adjutant-openai": {"b": "o:1"}}, nil, agent("native"), nil, "adjutant-openai"},
+		{"native record, native configured", Images{"adjutant-native": {"b": "n:1"}}, nil, agent("Native"), nil, "adjutant-native"},
+		{"openai record, only native", Images{"adjutant-native": {"b": "n:1"}}, nil, agent("openai"), nil, "adjutant-native"},
+		{"openai record, short native", Images{"native": {"b": "n:1"}}, nil, agent("openai"), nil, "adjutant-openai"},
+		{"adjutant-native record, only openai", Images{"adjutant-openai": {"b": "o:1"}}, nil, agent("adjutant-native"), nil, "adjutant-openai"},
+		{"neither configured", Images{"adjutant-acp": {"b": "a:1"}}, nil, agent(""), prof("adjutant-native"), "adjutant-native"},
+		{"acp unaffected", Images{"adjutant-openai": {"b": "o:1"}}, nil, agent(""), prof("adjutant-acp"), "adjutant-acp"},
+	} {
+		s := New(Config{Images: tc.images, Env: tc.env})
+		if got := s.runtime(tc.agent, tc.prof); got != tc.want {
+			t.Errorf("%s: runtime = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestEnvFor_NativeAlias(t *testing.T) {
+	openai := map[string]string{"K": "openai"}
+	native := map[string]string{"K": "native"}
+	for _, tc := range []struct {
+		name    string
+		env     map[string]map[string]string
+		runtime string
+		want    map[string]string
+	}{
+		{"exact", map[string]map[string]string{"adjutant-openai": openai}, "adjutant-openai", openai},
+		{"case-insensitive", map[string]map[string]string{"Adjutant-OpenAI": openai}, "adjutant-openai", openai},
+		{"native falls back to openai", map[string]map[string]string{"adjutant-openai": openai}, "adjutant-native", openai},
+		{"openai falls back to native", map[string]map[string]string{"adjutant-native": native}, "Adjutant-OpenAI", native},
+		{"short pair", map[string]map[string]string{"openai": openai}, "native", openai},
+		{"exact wins: native", map[string]map[string]string{"adjutant-openai": openai, "adjutant-native": native}, "adjutant-native", native},
+		{"exact wins: openai", map[string]map[string]string{"adjutant-openai": openai, "adjutant-native": native}, "adjutant-openai", openai},
+		{"no alias for acp", map[string]map[string]string{"adjutant-openai": openai}, "adjutant-acp", nil},
+	} {
+		s := New(Config{Env: tc.env})
+		if got := s.envFor(tc.runtime); got["K"] != tc.want["K"] || len(got) != len(tc.want) {
+			t.Errorf("%s: envFor(%q) = %v, want %v", tc.name, tc.runtime, got, tc.want)
+		}
+	}
+}

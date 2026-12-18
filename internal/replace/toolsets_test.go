@@ -493,3 +493,120 @@ func TestToolSet_ReporterNotReplaced(t *testing.T) {
 		}
 	})
 }
+
+const (
+	mediaNative  = "localhost/adjutant-native-tools:media-1"
+	mediaOpenAI2 = "localhost/adjutant-openai-tools:media-2"
+)
+
+// reportAs reports image for runtime and returns "queued", or why agent dev
+// was skipped.
+func (e *env) reportAs(runtime, image string) string {
+	e.t.Helper()
+	i := report(image)
+	i.Runtime = runtime
+	queued, skipped, err := e.svc.ReportImage(context.Background(), i, "")
+	if err != nil || len(queued)+len(skipped) != 1 {
+		e.t.Fatalf("report %s: queued %v, skipped %v, %v", image, queued, skipped, err)
+	}
+	if len(queued) == 1 {
+		return "queued"
+	}
+	return skipped[0].Reason
+}
+
+// An adjutant-native agent takes an image of its tool set reported for
+// adjutant-openai until one for adjutant-native is reported, which wins.
+func TestToolSet_NativeAlias(t *testing.T) {
+	toolSetTest(t, func(t *testing.T, e *env) {
+		images, err := NewImages(map[string]map[string]string{
+			"adjutant-acp":    {"base": acpImage},
+			"adjutant-openai": {"base": openaiImage},
+			"adjutant-native": {"base": nativeImage},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.svc.Images = images
+		e.vms.images = append(e.vms.images, nativeImage, mediaNative)
+		e.prof.Runtime = "adjutant-native"
+
+		if got := e.reportAs("adjutant-openai", mediaOpenAI); got != "queued" {
+			t.Fatalf("alias report = %q", got)
+		}
+		e.finished(domain.ReplacementApplied, "")
+		e.config(mediaOpenAI, newSecret, true) // the environment of the alias
+
+		// A Replace keeps the alias image rather than failing or looping.
+		e.vms.calls = nil
+		e.request(domain.ReplacementSourceManual)
+		e.finished(domain.ReplacementApplied, "")
+		e.calls("drain", "stop", "start")
+
+		// An exact report wins.
+		if got := e.reportAs("adjutant-native", mediaNative); got != "queued" {
+			t.Fatalf("exact report = %q", got)
+		}
+		e.finished(domain.ReplacementApplied, "")
+		e.config(mediaNative, newSecret, true)
+
+		// An alias report does not replace an exact one.
+		e.vms.images = append(e.vms.images, mediaOpenAI2)
+		if got := e.reportAs("openai", mediaOpenAI2); !strings.Contains(got, "is reported for it") {
+			t.Errorf("alias report after the exact one = %q", got)
+		}
+		e.vms.calls = nil
+		e.request(domain.ReplacementSourceManual)
+		e.finished(domain.ReplacementApplied, "")
+		e.calls("drain", "stop", "start")
+		e.config(mediaNative, newSecret, true)
+
+		// Unrelated runtimes still do not match.
+		if got := e.reportAs("adjutant-acp", mediaV1); !strings.Contains(got, `its runtime is "adjutant-native"`) {
+			t.Errorf("acp report = %q", got)
+		}
+	})
+}
+
+// The reverse: an adjutant-openai agent takes an adjutant-native report.
+func TestToolSet_OpenAIOnNativeReport(t *testing.T) {
+	toolSetTest(t, func(t *testing.T, e *env) {
+		e.vms.images = append(e.vms.images, mediaNative)
+		e.prof.Runtime = "adjutant-openai"
+		if got := e.reportAs("native", mediaNative); got != "queued" {
+			t.Fatalf("alias report = %q", got)
+		}
+		e.finished(domain.ReplacementApplied, "")
+		e.config(mediaNative, newSecret, true)
+	})
+}
+
+func TestSwitchTarget_NativeAlias(t *testing.T) {
+	toolSetTest(t, func(t *testing.T, e *env) {
+		ctx := context.Background()
+		e.vms.images = append(e.vms.images, mediaNative)
+		if err := e.store.AddToolSetImage(ctx, &domain.ToolSetImage{ToolSet: "media", SetRevision: 1, Runtime: "adjutant-openai", NodeID: "node-1", Image: mediaOpenAI, ReportedBy: "b"}); err != nil {
+			t.Fatal(err)
+		}
+		e.agent.ToolSet = "media"
+		vm := e.vms.vm
+		vm.Image = mediaOpenAI
+		w := &switchWork{Agent: e.agent, vm: &vm}
+		if got, err := e.svc.switchTarget(ctx, w, "adjutant-native"); got != "" || err != nil {
+			t.Errorf("switchTarget on an alias image = %q, %v", got, err)
+		}
+		// followUp's choice: the exact report wins once there is one.
+		if got, _ := e.svc.currentImage(ctx, "media", "adjutant-native", "node-1"); got != mediaOpenAI {
+			t.Errorf("currentImage without an exact report = %q", got)
+		}
+		if err := e.store.AddToolSetImage(ctx, &domain.ToolSetImage{ToolSet: "media", SetRevision: 1, Runtime: "adjutant-native", NodeID: "node-1", Image: mediaNative, ReportedBy: "b"}); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := e.svc.currentImage(ctx, "media", "adjutant-native", "node-1"); got != mediaNative {
+			t.Errorf("currentImage with an exact report = %q", got)
+		}
+		if got, _ := e.svc.currentImage(ctx, "media", "adjutant-openai", "node-1"); got != mediaOpenAI {
+			t.Errorf("currentImage for adjutant-openai = %q", got)
+		}
+	})
+}

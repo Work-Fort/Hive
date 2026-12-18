@@ -1160,3 +1160,58 @@ func TestReplace_ProfileRestoreFails(t *testing.T) {
 		}
 	})
 }
+
+const nativeImage = "localhost/adjutant-native:v1"
+
+// An adjutant-native agent gets the adjutant-openai image and environment while
+// only those are configured.
+func TestReplace_NativeFallsBackToOpenAI(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.prof.Runtime = "adjutant-native"
+		e.request(domain.ReplacementSourceProfile)
+		if r := e.finished(domain.ReplacementApplied, ""); r.TargetRuntime != "adjutant-openai" {
+			t.Errorf("target runtime = %q", r.TargetRuntime)
+		}
+		e.calls("drain", "stop", "image "+openaiImage, "env", "start")
+		e.config(openaiImage, newSecret, true)
+	})
+}
+
+// Once both are configured, the exact runtime wins and the agent moves from
+// the adjutant-openai image to the adjutant-native one, keeping the
+// adjutant-openai environment while only that is configured.
+func TestReplace_NativeExactWins(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		images, err := NewImages(map[string]map[string]string{
+			"adjutant-acp":    {"base": acpImage, "allot": acpAllotImage},
+			"adjutant-openai": {"base": openaiImage, "allot": openaiAllotImage},
+			"adjutant-native": {"base": nativeImage},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.svc.Images = images
+		e.vms.images = append(e.vms.images, nativeImage)
+		e.vms.vm.Image = openaiImage
+		e.prof.Runtime = "adjutant-native"
+		e.request(domain.ReplacementSourceProfile)
+		if r := e.finished(domain.ReplacementApplied, ""); r.TargetRuntime != "adjutant-native" {
+			t.Errorf("target runtime = %q", r.TargetRuntime)
+		}
+		e.calls("drain", "stop", "image "+nativeImage, "env", "start")
+		e.config(nativeImage, newSecret, true)
+
+		// The exact environment wins too.
+		e.svc.Env = map[string]map[string]string{
+			"adjutant-openai": {"TOKEN": newSecret, "ADDED": "added-value"},
+			"adjutant-native": {"TOKEN": oldSecret},
+		}
+		e.vms.calls = nil
+		e.request(domain.ReplacementSourceProfile)
+		e.finished(domain.ReplacementApplied, "")
+		e.calls("drain", "stop", "env", "start")
+		e.config(nativeImage, oldSecret, true)
+	})
+}

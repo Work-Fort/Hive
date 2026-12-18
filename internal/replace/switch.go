@@ -485,7 +485,7 @@ func (s *Service) switchUpdate(ctx context.Context, w *switchWork) (time.Duratio
 	}
 	set := map[string]string{}
 	for k := range s.changedEnv(runtime, w.vm.Env) {
-		set[k] = s.Env[runtime][k]
+		set[k] = s.envFor(runtime)[k]
 	}
 	if len(set) > 0 {
 		if err := s.VMs.PatchEnv(ctx, w.vm.ID, set, nil); err != nil {
