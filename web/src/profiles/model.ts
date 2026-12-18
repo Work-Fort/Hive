@@ -40,6 +40,7 @@ export interface AccountKind {
 export const ACCOUNT_KINDS: AccountKind[] = [
   { kind: 'claude-acp', label: 'Claude (ACP subscription)', runtime: 'adjutant-acp', harness: 'claude-agent-acp', provider: 'anthropic', credentialRequired: true, baseURLRequired: false },
   { kind: 'agy-acp', label: 'Antigravity (ACP subscription)', runtime: 'adjutant-acp', harness: 'agy', provider: 'google', credentialRequired: false, baseURLRequired: false },
+  { kind: 'github-copilot', label: 'GitHub Copilot (ACP)', runtime: 'adjutant-acp', harness: 'copilot', provider: 'github-copilot', credentialRequired: false, baseURLRequired: false },
   { kind: 'anthropic-api', label: 'Anthropic API', runtime: 'adjutant-openai', harness: 'anthropic-loop', provider: 'anthropic', credentialRequired: true, baseURLRequired: false },
   { kind: 'google-api', label: 'Google API', runtime: 'adjutant-openai', harness: 'openai-loop', provider: 'google', credentialRequired: true, baseURLRequired: false },
   { kind: 'openai-compatible', label: 'OpenAI-compatible endpoint', runtime: 'adjutant-openai', harness: 'openai-loop', provider: 'openai-compatible', credentialRequired: false, baseURLRequired: true },
@@ -59,7 +60,7 @@ export type AccountRef = { kind: string; runtime?: string };
 /** ACP accounts drive a vendor CLI, which owns sampling and endpoint settings. */
 export function isACP(account: AccountRef | undefined): boolean {
   if (!account) return false;
-  return account.kind.endsWith('-acp') || account.runtime === 'adjutant-acp';
+  return account.kind.endsWith('-acp') || account.runtime === 'adjutant-acp' || knownKind(account.kind)?.runtime === 'adjutant-acp';
 }
 
 /** Whether the account signs in with a shared login rather than a secret. */

@@ -413,3 +413,34 @@ func TestChatGPTAccount_REST(t *testing.T) {
 		t.Errorf("provisioned profile = %v, want %v", got, want)
 	}
 }
+
+func TestGitHubCopilotAccount_REST(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	const root, accounts = "root-tok", "/v1/catalog/accounts"
+	if err := e.store.CreateAgent(context.Background(), &domain.Agent{ID: "hive-dev", Name: "hive-dev", TeamID: e.teamA.ID}); err != nil {
+		t.Fatal(err)
+	}
+	e.tokens["dev-tok"] = hiveauth.Identity{Subject: "hive-dev", Username: "hive-dev", AuthMethod: "mtls"}
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/rules", root,
+		map[string]any{"team": "self", "principals": []string{"hive-dev"}, "capabilities": []string{"role:read", "memory:read"}})
+
+	// The credential is optional: none, a PAT secret, or a shared login.
+	e.expect(http.StatusCreated, http.MethodPost, accounts, root, map[string]any{"name": "copilot", "kind": "github-copilot"})
+	e.expect(http.StatusCreated, http.MethodPost, accounts, root,
+		map[string]any{"name": "copilot-pat", "kind": "github-copilot", "credential_ref": "copilot-token"})
+
+	for _, tc := range []struct{ account, credential string }{{"copilot", ""}, {"copilot-pat", "copilot-token"}} {
+		e.expect(http.StatusOK, http.MethodPut, "/v1/agents/hive-dev/profile", root,
+			map[string]any{"account": tc.account, "model": "gpt-5"})
+		got := decodeJSON[struct {
+			Profile map[string]any `json:"profile"`
+		}](t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/me/provisioning", "dev-tok", nil)).Profile
+		if got["account"] != tc.account || got["account_kind"] != "github-copilot" || got["runtime"] != "adjutant-acp" ||
+			got["harness"] != "copilot" || got["provider"] != "github-copilot" || got["model"] != "gpt-5" {
+			t.Errorf("%s: provisioned profile = %v", tc.account, got)
+		}
+		if cred, _ := got["credential_ref"].(string); cred != tc.credential {
+			t.Errorf("%s: credential_ref = %q, want %q", tc.account, cred, tc.credential)
+		}
+	}
+}

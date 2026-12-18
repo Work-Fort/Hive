@@ -27,7 +27,7 @@ const (
 
 type providerAccountResponse struct {
 	Name          string    `json:"name" doc:"Unique account handle"`
-	Kind          string    `json:"kind" doc:"Account kind (claude-acp, agy-acp, anthropic-api, google-api, openai-compatible, openai-chatgpt, or a custom kind)"`
+	Kind          string    `json:"kind" doc:"Account kind (claude-acp, agy-acp, github-copilot, anthropic-api, google-api, openai-compatible, openai-chatgpt, or a custom kind)"`
 	BaseURL       string    `json:"base_url,omitempty" doc:"Provider base URL (admins only)"`
 	CredentialRef string    `json:"credential_ref,omitempty" doc:"Bare credential name resolved by the runtime (admins only)"`
 	Runtime       string    `json:"runtime" doc:"Effective runtime"`
@@ -55,7 +55,7 @@ type CreateProviderAccountInput struct {
 		Name          string `json:"name" doc:"Unique account handle (^[a-z0-9][a-z0-9._-]*$)" minLength:"1" maxLength:"64"`
 		Kind          string `json:"kind" doc:"Account kind" minLength:"1" maxLength:"64"`
 		BaseURL       string `json:"base_url,omitempty" doc:"http(s) base URL; required for openai-compatible, refused for openai-chatgpt"`
-		CredentialRef string `json:"credential_ref,omitempty" doc:"Bare credential name (never a raw key); optional for agy-acp and openai-compatible"`
+		CredentialRef string `json:"credential_ref,omitempty" doc:"Bare credential name (never a raw key); optional for agy-acp, github-copilot and openai-compatible"`
 		Runtime       string `json:"runtime,omitempty" doc:"Runtime override (required for custom kinds, refused for openai-chatgpt)"`
 		Harness       string `json:"harness,omitempty" doc:"Harness override (required for custom kinds, refused for openai-chatgpt)"`
 		Provider      string `json:"provider,omitempty" doc:"Provider override (required for custom kinds, refused for openai-chatgpt)"`
