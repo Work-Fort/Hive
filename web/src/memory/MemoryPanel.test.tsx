@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { flush } from 'solid-js';
 import { mount, unmount } from '../index';
-import { busy, button, choose, click, closeModal, fakeHive, modals, type } from '../testing';
+import { busy, button, choose, click, closeModal, domain, fakeHive, menu, modals, segment, type } from '../testing';
 import { sortDocuments } from './MemoryList';
 import type { Document } from '../api';
 
@@ -50,12 +49,15 @@ describe('memory panel', () => {
     el.remove();
   });
 
-  const panel = () => el.querySelector('void-tabs-content[value="memory"]')!;
+  const panel = () => domain(el, 'memory');
   const table = () => panel().querySelector('void-table[aria-label="Memory documents"]');
   const titles = () => [...(table()?.querySelectorAll('tbody strong') ?? [])].map((n) => n.textContent);
-  const level = (value: string) => {
-    panel().querySelector('void-tabs')!.dispatchEvent(new CustomEvent('void-change', { detail: { value } }));
-    flush();
+  const level = (value: string) => segment(panel(), 'Memory level', value);
+  /** A row action: View is a button, the others are in the row's menu. */
+  const act = (name: string) => {
+    const m = /^(Edit|Delete) (.*)$/.exec(name);
+    if (m) menu(panel(), `More actions for ${m[2]}`, m[1].toLowerCase());
+    else click(button(name, panel()));
   };
 
   it('shows attribution and the full content', () => {
@@ -64,12 +66,15 @@ describe('memory panel', () => {
     expect(first).toContain('hive-lead');
     expect(first).toContain('flow-bot');
     click(button('View Fresh note', panel()));
-    expect(panel().querySelector('void-card[aria-label="Document content"]')?.textContent).toContain('body of Fresh note');
+    const view = panel().querySelector('void-drawer[aria-label="Document content"]')!;
+    // Rendered Markdown, never raw: the heading is an element.
+    expect(view.querySelector('void-prose h1')?.textContent).toBe('Fresh note');
+    expect(view.querySelector('void-prose')?.textContent).toContain('body of Fresh note');
   });
 
   it.each(['Add document', 'Edit Fresh note', 'Delete Fresh note'])('is busy while "%s" is open', (name) => {
     expect(busy(el)).toBeNull();
-    click(button(name, panel()));
+    act(name);
     expect(modals(el)).toHaveLength(1);
     expect(busy(el)).toBe('true');
     closeModal(modals(el)[0]);
@@ -84,12 +89,12 @@ describe('memory panel', () => {
     click(button('Add document', modals(el)[0]));
     await vi.waitFor(() => expect(modals(el)).toHaveLength(0));
 
-    click(button(`Edit ${title}`, panel()));
+    act(`Edit ${title}`);
     type(modals(el)[0], 'Content', 'changed');
     click(button('Save', modals(el)[0]));
     await vi.waitFor(() => expect(modals(el)).toHaveLength(0));
 
-    click(button(`Delete ${title}`, panel()));
+    act(`Delete ${title}`);
     click(button('Delete document', modals(el)[0]));
     await vi.waitFor(() => expect(modals(el)).toHaveLength(0));
     expect(busy(el)).toBeNull();

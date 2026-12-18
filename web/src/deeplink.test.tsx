@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flush } from 'solid-js';
 import { mount, unmount } from './index';
 import { documentIDFromRoute } from './App';
-import { fakeHive } from './testing';
+import { domain, fakeHive } from './testing';
 import type { Document } from './api';
 
 const ID = {
@@ -84,12 +84,12 @@ describe('document deep links', () => {
     vi.unstubAllGlobals();
   });
 
-  const tab = (v: string) => el.querySelector(`void-tabs-content[value="${v}"]`)!;
-  const activeSection = () => el.querySelector('void-tabs')!.getAttribute('value') ?? (el.querySelector('void-tabs') as HTMLElement & { value?: string }).value;
-  const shownDoc = () => tab('memory').querySelector('void-card[aria-label="Document content"]')?.textContent ?? '';
+  const tab = (v: string) => domain(el, v);
+  const activeSection = () => el.querySelector('void-page[data-domain]:not([hidden])')?.getAttribute('data-domain');
+  const shownDoc = () => tab('memory').querySelector('[aria-label="Document content"]')?.textContent ?? '';
   const memoryLevel = () => {
-    const t = tab('memory').querySelector('void-tabs') as (HTMLElement & { value?: string }) | null;
-    return t?.getAttribute('value') ?? t?.value;
+    const c = tab('memory').querySelector('void-segmented-control[aria-label="Memory level"]') as (HTMLElement & { value?: string }) | null;
+    return c?.value ?? c?.getAttribute('value');
   };
   const alert = () => el.querySelector('void-alert[aria-label="Document link"]');
   const deepLink = (detail: Record<string, string>) => {
@@ -114,14 +114,15 @@ describe('document deep links', () => {
 
   it.each(memoryCases)('opens %s from a workfort:deep-link event', async (_kind, id, level, body) => {
     setup('/hive');
-    await vi.waitFor(() => expect(hive.calls.some((c) => c.url === '/v1/roles/r1/documents')).toBe(true));
+    await vi.waitFor(() => expect(hive.calls.some((c) => c.url === '/v1/roles')).toBe(true));
     deepLink({ path: `/hive/memory/${id}` });
     await vi.waitFor(() => expect(shownDoc()).toContain(body));
     expect(activeSection()).toBe('memory');
     expect(memoryLevel()).toBe(level);
   });
 
-  const highlighted = () => tab('roles').querySelector('article[aria-current="true"]');
+  /** The deep-linked document, marked in its role's drawer. */
+  const highlighted = () => tab('roles').querySelector('void-drawer tr[data-doc-id][aria-current="true"]');
 
   it('opens a role document from the initial route and highlights it', async () => {
     setup(`/hive/documents/${ID.role}`);
@@ -136,13 +137,13 @@ describe('document deep links', () => {
 
   it('opens a role document from a deep-link event via serviceRoute', async () => {
     setup('/hive');
-    await vi.waitFor(() => expect(tab('roles').textContent).toContain('Dev guide'));
+    await vi.waitFor(() => expect(hive.calls.some((c) => c.url === '/v1/roles')).toBe(true));
     deepLink({ serviceRoute: `/hive/documents/${ID.role}` });
     await vi.waitFor(() => expect(highlighted()?.getAttribute('data-doc-id')).toBe(ID.role));
     expect(activeSection()).toBe('roles');
   });
 
-  it('keeps the deep-linked role when refreshAll loads another role slowly', async () => {
+  it('keeps the deep-linked role when another role loads slowly', async () => {
     let releaseR1!: () => void;
     let releaseDoc!: () => void;
     const r1Gate = new Promise<void>((r) => (releaseR1 = r));
@@ -157,10 +158,10 @@ describe('document deep links', () => {
         return docs[ID.role];
       },
     });
-    // refreshAll picks the first role before the deep link answers.
-    await vi.waitFor(() => expect(hive.calls.some((c) => c.url === '/v1/roles/r1/documents')).toBe(true));
     releaseDoc();
     await vi.waitFor(() => expect(highlighted()?.getAttribute('data-doc-id')).toBe(ID.role));
+    // The role list reads another role's documents, slowly, after the drawer opened.
+    expect(hive.calls.some((c) => c.url === '/v1/roles/r1/documents')).toBe(true);
     releaseR1();
     await new Promise((r) => setTimeout(r, 20));
     flush();

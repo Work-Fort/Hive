@@ -17,6 +17,7 @@ describe('model field', () => {
   let saved: { url: string; body: ProfileSpec }[];
   /** Holds back the model list of an account until it is called. */
   let release: Record<string, () => void>;
+  let saveLabel = 'Save';
 
   async function open(
     edit: string,
@@ -50,14 +51,17 @@ describe('model field', () => {
     });
     el = document.createElement('div');
     document.body.append(el);
-    mount(el, { apiBase: '', route: '/hive/profiles' });
-    await vi.waitFor(() => expect(button(edit)).toBeTruthy());
-    if (edit === 'Switch account or model') {
+    // The agent's profile is edited in its inspector, saved from its footer.
+    saveLabel = edit === 'Edit One' ? 'Save changes' : 'Save';
+    mount(el, { apiBase: '', route: edit.startsWith('Edit Team') ? '/hive/teams' : '/hive/profiles' });
+    if (edit === 'Edit selected') {
+      await vi.waitFor(() => expect(button('Edit One')).toBeTruthy());
       el.querySelector('void-table[aria-label="Agent profiles"]')!.dispatchEvent(
         new CustomEvent('void-change', { detail: { value: ['a1', 'a2'] } }),
       );
       flush();
     }
+    await vi.waitFor(() => expect(button(edit)).toBeTruthy());
     click(edit);
     await vi.waitFor(() => expect(input()).toBeTruthy());
   }
@@ -70,7 +74,7 @@ describe('model field', () => {
   const button = (name: string) =>
     [...el.querySelectorAll('void-button')].find((b) => b.getAttribute('aria-label') === name || b.textContent?.trim() === name);
   const click = (name: string) => {
-    button(name)!.dispatchEvent(new CustomEvent('void-click', { bubbles: true }));
+    button(name === 'Save' ? saveLabel : name)!.dispatchEvent(new CustomEvent('void-click', { bubbles: true }));
     flush();
   };
   const combobox = () => el.querySelector<Combobox>('void-drawer void-combobox')!;
@@ -98,7 +102,8 @@ describe('model field', () => {
     flush();
   };
   const switchTo = (account: string) => {
-    el.querySelector('void-drawer void-select')!.dispatchEvent(new CustomEvent('void-change', { detail: { value: account } }));
+    const f = [...el.querySelectorAll('void-drawer void-field')].find((x) => ['Account', 'Provider account'].includes(x.getAttribute('label') ?? ''));
+    f!.querySelector('void-select')!.dispatchEvent(new CustomEvent('void-change', { detail: { value: account } }));
     flush();
   };
   const shown = async () => {
@@ -205,10 +210,12 @@ describe('model field', () => {
     await loaded();
     type('my/model');
     await combobox().updateComplete;
+    expect(el.getAttribute('data-wf-busy')).toBe('true');
     key('Escape');
     expect(await shown()).toBe('shared');
-    expect(el.getAttribute('data-wf-busy')).toBe('true');
-    expect((await save()).model).toBe('shared');
+    // The inspector stays open; with nothing left unsaved the host may reload.
+    expect(el.querySelector('void-drawer')).not.toBeNull();
+    expect(el.getAttribute('data-wf-busy')).toBeNull();
   });
 
   it.each([
@@ -301,7 +308,7 @@ describe('model field', () => {
   });
 
   it('switches many agents to a typed model', async () => {
-    await open('Switch account or model');
+    await open('Edit selected');
     switchTo('two');
     await loaded();
     type('my/model');

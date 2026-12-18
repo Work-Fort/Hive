@@ -7,6 +7,7 @@ import { Errors, formToSettings, isEmpty, settingsToForm, validatePreset } from 
 import { ConfirmDialog, ErrorAlert, FormDrawer, SettingsFields, Text } from './shared';
 import { SettingsSummary } from './TeamsView';
 import { ProfilesStore, errorText } from './store';
+import { RowMenu } from '../ui';
 
 export function PresetsView(props: { store: ProfilesStore }) {
   const { store } = props;
@@ -20,7 +21,7 @@ export function PresetsView(props: { store: ProfilesStore }) {
   };
 
   return (
-    <void-section>
+    <void-section aria-label="Model presets">
       <void-section-head>
         <h2>Model presets</h2>
         <p>Curated settings for matching models. The lowest priority number wins.</p>
@@ -33,20 +34,20 @@ export function PresetsView(props: { store: ProfilesStore }) {
       <Show
         when={store.state.presets.length > 0}
         fallback={
-          <void-empty bordered size="sm">
+          <void-empty size="sm">
             <h3>No presets</h3>
             <p>Models run with their provider's default settings.</p>
           </void-empty>
         }
       >
-        <void-table stack="" hoverable aria-label="Model presets">
+        <void-table stack="48rem" hoverable aria-label="Model presets">
           <table>
             <thead>
               <tr>
                 <th data-stack="title">Preset</th>
                 <th>Provider</th>
                 <th>Model</th>
-                <th data-numeric>Priority</th>
+                <th data-align="end">Priority</th>
                 <th>Settings</th>
                 <th data-stack="actions">Actions</th>
               </tr>
@@ -63,7 +64,7 @@ export function PresetsView(props: { store: ProfilesStore }) {
                     <td>
                       <span data-void-type="code">{p.model_pattern || 'Any'}</span>
                     </td>
-                    <td data-numeric>{p.priority}</td>
+                    <td data-align="end">{p.priority}</td>
                     <td>
                       <SettingsSummary settings={p.settings} />
                     </td>
@@ -72,9 +73,11 @@ export function PresetsView(props: { store: ProfilesStore }) {
                         <void-button variant="ghost" size="sm" aria-label={`Edit ${p.name}`} ref={on('void-button', { 'void-click': () => setEditing({ preset: p }) })}>
                           Edit
                         </void-button>
-                        <void-button variant="ghost" size="sm" aria-label={`Delete ${p.name}`} ref={on('void-button', { 'void-click': () => setRemoving(p) })}>
-                          Delete
-                        </void-button>
+                        <RowMenu
+                          label={`More actions for ${p.name}`}
+                          items={[{ value: 'delete', label: 'Delete', destructive: true }]}
+                          onSelect={() => setRemoving(p)}
+                        />
                       </void-actions>
                     </td>
                   </tr>

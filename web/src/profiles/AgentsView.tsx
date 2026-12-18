@@ -1,25 +1,38 @@
-import { For, Show, createMemo, createSignal, flush } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, untrack } from 'solid-js';
 import { toast } from '@voidable/ui';
 import { on } from '../events';
+import type { Agent, Team } from '../api';
+import { AgentProjectDialog } from '../projects/ProjectsCard';
+import { MenuItem, RowMenu, plural } from '../ui';
 import {
-  AgentCategory,
   AgentFilters,
   AgentRow,
-  CATEGORY_LABEL,
+  LIFECYCLES,
+  Lifecycle,
   NO_FILTERS,
+  PAGE_SIZES,
+  Persistence,
   ProfileState,
-  REPLACEMENT_VIEW,
-  fieldSource,
+  SWITCH_FILTERS,
+  SwitchFilter,
+  agentState,
   filterChoices,
   filterRows,
   hasFilters,
+  isLeased,
+  isOnDemand,
+  isPersistent,
   isReplacing,
   isSwitching,
+  paginate,
+  popoverFilterCount,
   profileState,
+  roleOf,
   rowCredential,
   rowProvider,
 } from './model';
-import { AgentSwitchCell, DisableDialog } from './AgentSwitch';
+import { DisableDialog } from './AgentSwitch';
+import { AgentInspector, InspectorTab } from './AgentInspector';
 import { EditorTarget, ProfileEditor } from './ProfileEditor';
 import { RolloutDialog } from './RolloutDialog';
 import { RolloutProgress } from './RolloutProgress';
@@ -27,85 +40,135 @@ import { isActive } from './rollout';
 import { ConfirmDialog } from './shared';
 import type { ProfilesStore } from './store';
 
-const STATE_VIEW: Record<ProfileState, { label: string; color: 'default' | 'info' | 'notice' | 'error' }> = {
-  own: { label: 'Own profile', color: 'info' },
-  partial: { label: 'Partly overridden', color: 'notice' },
-  inherited: { label: 'Team default', color: 'default' },
-  unresolved: { label: 'Does not resolve', color: 'error' },
-  none: { label: 'Not configured', color: 'default' },
+const SOURCE_LABEL: Record<ProfileState, string> = {
+  own: 'Own profile',
+  partial: 'Partly overridden',
+  inherited: 'Team default',
+  unresolved: 'Does not resolve',
+  none: 'Not configured',
 };
 
+const PERSISTENCE_LABEL: Record<Exclude<Persistence, ''>, string> = {
+  persistent: 'Persistent VM',
+  ondemand: 'On-demand',
+};
+
+export const DEFAULT_PAGE_SIZE = 50;
+
+/** The default Agents view: the whole fleet, filtered, paged and inspectable. */
 export function AgentsView(props: {
   store: ProfilesStore;
   /** Account name to show, or empty for all. */
   accountFilter: string;
   onAccountFilter: (account: string) => void;
+  /** Team ID to show, or empty for all. */
+  teamFilter: string;
+  onTeamFilter: (teamID: string) => void;
+  /** Teams the caller can read, for the Team filter and project dialog. */
+  teams: Team[];
+  /** Reloads inspector reads whenever this changes. */
+  refresh: number;
 }) {
   const { store } = props;
   const [search, setSearch] = createSignal('');
-  const [category, setCategory] = createSignal<AgentCategory | 'all'>('all');
+  const [lifecycle, setLifecycle] = createSignal<Lifecycle>('all');
   const [provider, setProvider] = createSignal('');
   const [credential, setCredential] = createSignal('');
+  const [switchState, setSwitchState] = createSignal<SwitchFilter>('');
+  const [source, setSource] = createSignal<'' | ProfileState>('');
+  const [persistence, setPersistence] = createSignal<Persistence>('');
+  const [advanced, setAdvanced] = createSignal(false);
+  const [page, setPage] = createSignal(1);
+  const [pageSize, setPageSize] = createSignal(DEFAULT_PAGE_SIZE);
   const [selected, setSelected] = createSignal<string[]>([]);
+  const [inspecting, setInspecting] = createSignal('');
+  const [inspectorTab, setInspectorTab] = createSignal<InspectorTab>('profile');
   const [editing, setEditing] = createSignal<EditorTarget>();
   const [resetting, setResetting] = createSignal<AgentRow>();
   const [disabling, setDisabling] = createSignal<AgentRow>();
   const [replacing, setReplacing] = createSignal<AgentRow>();
+  const [projectFor, setProjectFor] = createSignal<Agent>();
   const [rollingOut, setRollingOut] = createSignal<AgentRow[]>();
-  const [teamPick, setTeamPick] = createSignal('');
   let table: HTMLElementTagNameMap['void-table'] | undefined;
 
-  const choices = createMemo(() => filterChoices(store.state.agents, store.state.accounts));
-  const showSwitch = () => store.state.agents.some((r) => r.agent.Switch);
+  const rows = () => store.state.agents;
+  const choices = createMemo(() => filterChoices(rows(), store.state.accounts));
   const showCredentials = () => choices().credentials.length > 0;
+  const teamOptions = createMemo(() => {
+    const known = new Map(props.teams.map((t) => [t.ID, t.Name]));
+    for (const r of rows()) if (!known.has(r.agent.TeamID)) known.set(r.agent.TeamID, r.teamName);
+    return [...known].filter(([id]) => id).map(([ID, Name]) => ({ ID, Name })).sort((a, b) => a.Name.localeCompare(b.Name));
+  });
   // A reload can drop the chosen value; a filter that is no longer offered must not apply.
   const offered = (value: string, list: string[]) => (list.includes(value) ? value : '');
   const filters = createMemo(
     (): AgentFilters => ({
       search: search(),
-      category: category(),
+      category: lifecycle(),
+      team: props.teamFilter,
       account: props.accountFilter,
       provider: offered(provider(), choices().providers),
       credential: offered(credential(), choices().credentials),
+      switchState: switchState(),
+      source: source(),
+      persistence: persistence(),
     }),
   );
   const clearFilters = () => {
     setSearch(NO_FILTERS.search);
-    setCategory(NO_FILTERS.category);
+    setLifecycle(NO_FILTERS.category);
+    props.onTeamFilter(NO_FILTERS.team);
     setProvider(NO_FILTERS.provider);
     setCredential(NO_FILTERS.credential);
+    setSwitchState(NO_FILTERS.switchState);
+    setSource(NO_FILTERS.source);
+    setPersistence(NO_FILTERS.persistence);
     props.onAccountFilter(NO_FILTERS.account);
   };
-  const visible = createMemo(() => filterRows(store.state.agents, store.state.accounts, filters()));
-  const targets = () => visible().filter((r) => r.editable && selected().includes(r.agent.ID));
-  const rolloutActive = () => !!store.state.rollout && isActive(store.state.rollout.state);
-  /** Teams with agents the caller may switch. */
-  const selectableTeams = createMemo(() =>
-    store.state.teams
-      .map((t) => t.team)
-      .filter((t) => store.state.agents.some((r) => r.editable && r.agent.TeamID === t.ID)),
+  const visible = createMemo(() => filterRows(rows(), store.state.accounts, filters()));
+  // Any change of the filters starts again at the first page.
+  createEffect(
+    () => JSON.stringify(filters()),
+    () => {
+      setPage(1);
+    },
+  );
+  const shown = createMemo(() => paginate(visible(), page(), pageSize()));
+  const pageIDs = () => shown().items.map((r) => r.agent.ID);
+
+  // Read the replacement status of the persistent agents in view only.
+  createEffect(
+    () => [...pageIDs(), inspecting()].join(' '),
+    (ids) => untrack(() => void store.hydrateReplacements(ids.split(' ').filter(Boolean))),
   );
 
-  const select = (ids: string[]) => {
-    if (table) table.value = ids;
-    setSelected(ids);
-  };
+  const anyEditable = () => rows().some((r) => r.editable);
+  const targets = () => rows().filter((r) => r.editable && selected().includes(r.agent.ID));
+  const rolloutActive = () => !!store.state.rollout && isActive(store.state.rollout.state);
 
-  /** Selects every agent of a team that the caller may switch, with no filter hiding one. */
-  const selectTeam = (teamID: string) => {
-    setTeamPick(teamID);
-    if (!teamID) return;
-    clearFilters();
-    // The table is shown again only after the filters cleared.
-    flush();
-    select(store.state.agents.filter((r) => r.editable && r.agent.TeamID === teamID).map((r) => r.agent.ID));
+  // The table only knows the rows of this page; the rest of the selection is kept here.
+  createEffect(
+    () => {
+      const ids = new Set(pageIDs());
+      return selected().filter((id) => ids.has(id));
+    },
+    (onPage) => {
+      if (table) table.value = onPage;
+    },
+  );
+  const select = (ids: string[]) => setSelected([...new Set(ids)]);
+  const selectAllMatching = () => select(visible().filter((r) => r.editable).map((r) => r.agent.ID));
+
+  const inspected = () => rows().find((r) => r.agent.ID === inspecting());
+  const inspect = (id: string, tab: InspectorTab = 'profile') => {
+    setInspectorTab(tab);
+    setInspecting(id);
   };
 
   const closeRollout = (started: boolean) => {
     if (started) select([]);
     setRollingOut(undefined);
   };
-
   const closeEditor = (saved: boolean) => {
     if (saved && editing()?.type === 'bulk') select([]);
     setEditing(undefined);
@@ -122,115 +185,203 @@ export function AgentsView(props: {
 
   const replace = async (row: AgentRow) => {
     await store.replaceAgent(row.agent.ID);
-    toast({
-      color: 'success',
-      title: `${row.agent.Name} will be replaced`,
-      description: 'It finishes its current turn first.',
-    });
+    toast({ color: 'success', title: `${row.agent.Name} will be replaced`, description: 'It finishes its current turn first.' });
   };
 
+  const enable = async (row: AgentRow) => {
+    try {
+      await store.switchAgent(row.agent.ID, true);
+    } catch (err) {
+      toast({ color: 'error', title: `${row.agent.Name} was not changed`, description: String((err as Error).message ?? err) });
+    }
+  };
+
+  const menuFor = (row: AgentRow): MenuItem[] => {
+    if (!row.editable) return [];
+    const items: MenuItem[] = [{ value: 'project', label: row.agent.Project ? 'Change project' : 'Set project' }];
+    if (row.replacements?.available) {
+      items.push({
+        value: 'replace',
+        label: 'Replace',
+        disabled: isReplacing(row) || isSwitching(row) || row.agent.Switch?.enabled === false,
+      });
+    }
+    if (row.profile?.profile) items.push({ value: 'reset', label: 'Reset to default' });
+    if (row.agent.Switch && row.replacements?.available) {
+      items.push(
+        row.agent.Switch.enabled
+          ? { value: 'disable', label: 'Disable', destructive: true, separated: true, disabled: isSwitching(row) }
+          : { value: 'enable', label: 'Enable', separated: true, disabled: isSwitching(row) },
+      );
+    }
+    return items;
+  };
+  const onMenu = (row: AgentRow, value: string) => {
+    if (value === 'project') setProjectFor(row.agent);
+    else if (value === 'replace') setReplacing(row);
+    else if (value === 'reset') setResetting(row);
+    else if (value === 'disable') setDisabling(row);
+    else if (value === 'enable') void enable(row);
+  };
+
+  /** Removable chips for the filters in force. */
+  const chips = createMemo(() => {
+    const f = filters();
+    const list: { key: string; label: string; clear: () => void }[] = [];
+    if (f.search.trim()) list.push({ key: 'search', label: `Search: ${f.search.trim()}`, clear: () => setSearch('') });
+    if (f.category !== 'all') {
+      list.push({ key: 'lifecycle', label: LIFECYCLES.find((l) => l.value === f.category)!.label, clear: () => setLifecycle('all') });
+    }
+    if (f.team) list.push({ key: 'team', label: `Team: ${teamOptions().find((t) => t.ID === f.team)?.Name ?? f.team}`, clear: () => props.onTeamFilter('') });
+    if (f.account) list.push({ key: 'account', label: `Account: ${f.account}`, clear: () => props.onAccountFilter('') });
+    if (f.provider) list.push({ key: 'provider', label: `Provider: ${f.provider}`, clear: () => setProvider('') });
+    if (f.credential) list.push({ key: 'credential', label: `Credential: ${f.credential}`, clear: () => setCredential('') });
+    if (f.switchState) {
+      list.push({ key: 'switch', label: SWITCH_FILTERS.find((s) => s.value === f.switchState)!.label, clear: () => setSwitchState('') });
+    }
+    if (f.source) list.push({ key: 'source', label: `Source: ${SOURCE_LABEL[f.source]}`, clear: () => setSource('') });
+    if (f.persistence) list.push({ key: 'persistence', label: PERSISTENCE_LABEL[f.persistence], clear: () => setPersistence('') });
+    return list;
+  });
+
   return (
-    <void-section>
-      <void-section-head>
-        <h2>Agents</h2>
-        <p>What each agent runs on. Select several to move them to another account at once.</p>
-      </void-section-head>
+    <>
+      <void-page-head>
+        <span data-void-type="label">Fleet</span>
+        <h1>Agents</h1>
+        <p>Persistent leads and on-demand workers in one roster. Select any row to open the inspector.</p>
+      </void-page-head>
+
+      <FleetFigures store={store} />
       <RolloutProgress store={store} />
-      <void-toolbar>
-        <void-input
-          type="search"
-          placeholder="Search agents"
-          aria-label="Search agents"
-          value={search()}
-          ref={on('void-input', { 'void-input': (ev) => setSearch(ev.detail.value) })}
-        />
-        <void-segmented-control
-          aria-label="Agent type"
-          value={category()}
-          ref={on('void-segmented-control', { 'void-change': (ev) => setCategory(ev.detail.value as AgentCategory | 'all') })}
-        >
-          <void-segmented-control-item value="all">All</void-segmented-control-item>
-          <void-segmented-control-item value="lead">Leads</void-segmented-control-item>
-          <void-segmented-control-item value="project">Project defaults</void-segmented-control-item>
-          <void-segmented-control-item value="other">Others</void-segmented-control-item>
-        </void-segmented-control>
-        <void-select
-          aria-label="Account"
-          value={props.accountFilter}
-          ref={on('void-select', { 'void-change': (ev) => props.onAccountFilter(ev.detail.value) })}
-        >
-          <select>
-            <option value="">All accounts</option>
-            <For each={store.state.accounts}>{(a) => <option value={a.name}>{a.name}</option>}</For>
-          </select>
-        </void-select>
-        <void-select
-          aria-label="Provider"
-          value={filters().provider}
-          ref={on('void-select', { 'void-change': (ev) => setProvider(ev.detail.value) })}
-        >
-          <select>
-            <option value="">All providers</option>
-            <For each={choices().providers}>{(p) => <option value={p}>{p}</option>}</For>
-          </select>
-        </void-select>
-        <Show when={showCredentials()}>
+
+      <void-section aria-label="Agent roster">
+        <void-toolbar aria-label="Agent filters">
+          <void-input
+            type="search"
+            placeholder="Search agents, models, IDs…"
+            aria-label="Search agents"
+            value={search()}
+            ref={on('void-input', { 'void-input': (ev) => setSearch(ev.detail.value) })}
+          />
+          <void-select aria-label="Team" value={props.teamFilter} ref={on('void-select', { 'void-change': (ev) => props.onTeamFilter(ev.detail.value) })}>
+            <select>
+              <option value="">All teams</option>
+              <For each={teamOptions()}>{(t) => <option value={t.ID}>{t.Name}</option>}</For>
+            </select>
+          </void-select>
           <void-select
-            aria-label="Credential"
-            value={filters().credential}
-            ref={on('void-select', { 'void-change': (ev) => setCredential(ev.detail.value) })}
+            aria-label="Account"
+            value={props.accountFilter}
+            ref={on('void-select', { 'void-change': (ev) => props.onAccountFilter(ev.detail.value) })}
           >
             <select>
-              <option value="">All credentials</option>
-              <For each={choices().credentials}>{(c) => <option value={c}>{c}</option>}</For>
+              <option value="">All accounts</option>
+              <For each={store.state.accounts}>{(a) => <option value={a.name}>{a.name}</option>}</For>
             </select>
           </void-select>
+          <void-segmented-control
+            aria-label="Lifecycle"
+            size="sm"
+            value={lifecycle()}
+            ref={on('void-segmented-control', { 'void-change': (ev) => setLifecycle(ev.detail.value as Lifecycle) })}
+          >
+            <For each={LIFECYCLES}>{(l) => <void-segmented-control-item value={l.value}>{l.label}</void-segmented-control-item>}</For>
+          </void-segmented-control>
+          <void-popover align="end">
+            <void-popover-trigger>
+              <void-button variant="outline" size="sm" aria-label="Filters">
+                Filters
+                <Show when={popoverFilterCount(filters()) > 0}>
+                  {' '}
+                  <void-badge size="sm" color="info">
+                    {popoverFilterCount(filters())}
+                  </void-badge>
+                </Show>
+              </void-button>
+            </void-popover-trigger>
+            <void-popover-content aria-label="More filters">
+              <void-stack gap="inside">
+                <FilterSelect label="Provider" value={filters().provider} any="All providers" options={choices().providers.map((p) => ({ value: p, label: p }))} onChange={setProvider} />
+                <Show when={showCredentials()}>
+                  <FilterSelect
+                    label="Credential"
+                    value={filters().credential}
+                    any="All credentials"
+                    options={choices().credentials.map((c) => ({ value: c, label: c }))}
+                    onChange={setCredential}
+                  />
+                </Show>
+                <FilterSelect
+                  label="Switch / State"
+                  value={switchState()}
+                  any={SWITCH_FILTERS[0].label}
+                  options={SWITCH_FILTERS.slice(1)}
+                  onChange={(v) => setSwitchState(v as SwitchFilter)}
+                />
+                <FilterSelect
+                  label="Profile source"
+                  value={source()}
+                  any="Any source"
+                  options={(Object.keys(SOURCE_LABEL) as ProfileState[]).map((k) => ({ value: k, label: SOURCE_LABEL[k] }))}
+                  onChange={(v) => setSource(v as '' | ProfileState)}
+                />
+                <void-field label="Persistence">
+                  <void-segmented-control
+                    size="sm"
+                    aria-label="Persistence"
+                    value={persistence() || 'all'}
+                    ref={on('void-segmented-control', {
+                      'void-change': (ev) => setPersistence((ev.detail.value === 'all' ? '' : ev.detail.value) as Persistence),
+                    })}
+                  >
+                    <void-segmented-control-item value="all">All</void-segmented-control-item>
+                    <void-segmented-control-item value="persistent">Persistent VM</void-segmented-control-item>
+                    <void-segmented-control-item value="ondemand">On-demand</void-segmented-control-item>
+                  </void-segmented-control>
+                </void-field>
+              </void-stack>
+            </void-popover-content>
+          </void-popover>
+        </void-toolbar>
+
+        <Show when={chips().length > 0}>
+          <void-toolbar aria-label="Active filters">
+            <For each={chips()}>
+              {(chip) => (
+                <void-tag size="sm" removable ref={on('void-tag', { 'void-remove': () => chip.clear() })}>
+                  {chip.label}
+                </void-tag>
+              )}
+            </For>
+            <void-button variant="ghost" size="sm" ref={on('void-button', { 'void-click': clearFilters })}>
+              Clear all
+            </void-button>
+          </void-toolbar>
         </Show>
-        <Show when={selectableTeams().length > 0}>
-          <void-select aria-label="Select the agents of a team" value={teamPick()} ref={on('void-select', { 'void-change': (ev) => selectTeam(ev.detail.value) })}>
-            <select>
-              <option value="">Select team</option>
-              <For each={selectableTeams()}>{(t) => <option value={t.ID}>{t.Name}</option>}</For>
-            </select>
-          </void-select>
-        </Show>
-        <Show when={hasFilters(filters())}>
-          <void-button variant="ghost" size="sm" ref={on('void-button', { 'void-click': clearFilters })}>
-            Clear filters
+
+        <void-toolbar aria-label="Results">
+          <p role="status" data-void-type="caption">
+            <Show when={shown().total > 0} fallback="No agents match">
+              Showing {shown().first}–{shown().last} of {plural(shown().total, 'agent')}
+            </Show>
+            {shown().total !== rows().length ? ` (filtered from ${rows().length.toLocaleString('en-US')})` : ''}
+          </p>
+          <void-spacer />
+          <void-button
+            variant={advanced() ? 'outline' : 'ghost'}
+            size="sm"
+            aria-pressed={advanced() ? 'true' : 'false'}
+            ref={on('void-button', { 'void-click': () => setAdvanced((v) => !v) })}
+          >
+            Advanced columns
           </void-button>
-        </Show>
-      </void-toolbar>
-      <p role="status" data-void-type="caption">
-        Showing {visible().length} of {store.state.agents.length} agents
-      </p>
-      <Show
-        when={visible().length > 0}
-        fallback={
-          <void-empty bordered size="sm">
-            <h3>No agents match</h3>
-            <p>Change the search or filters.</p>
-          </void-empty>
-        }
-      >
-        <void-table
-          selectable=""
-          stack="60rem"
-          hoverable
-          aria-label="Agent profiles"
-          ref={[
-            (el) => (table = el),
-            on('void-table', {
-              'void-change': (ev) => {
-                if (ev.target !== ev.currentTarget) return;
-                setSelected(ev.detail.value);
-                setTeamPick('');
-              },
-            }),
-          ]}
-        >
-          <void-table-selection hidden>
+        </void-toolbar>
+
+        <Show when={selected().length > 0}>
+          <void-toolbar aria-label="Selected agents">
             <span>
-              <span data-count>{targets().length}</span> selected
+              <strong>{selected().length.toLocaleString('en-US')}</strong> selected
             </span>
             <void-button
               size="sm"
@@ -238,7 +389,7 @@ export function AgentsView(props: {
               disabled={targets().length === 0}
               ref={on('void-button', { 'void-click': () => setEditing({ type: 'bulk', rows: targets() }) })}
             >
-              Switch account or model
+              Edit selected
             </void-button>
             <void-button
               size="sm"
@@ -246,55 +397,150 @@ export function AgentsView(props: {
               title={rolloutActive() ? 'Another rollout is active. Wait for it, or cancel it first.' : ''}
               ref={on('void-button', { 'void-click': () => setRollingOut(targets()) })}
             >
-              Switch account one at a time
+              Move / Rollout
             </void-button>
-          </void-table-selection>
-          <table>
-            <thead>
-              <tr>
-                <th data-stack="select">
-                  <void-checkbox />
-                </th>
-                <th data-stack="title">Agent</th>
-                <Show when={showSwitch()}>
-                  <th>Enabled</th>
-                </Show>
-                <th>Account</th>
-                <Show when={showCredentials()}>
-                  <th>Credential name</th>
-                </Show>
-                <th>Model</th>
-                <th>Runtime</th>
-                <th>Source</th>
-                <th>Revision</th>
-                <th data-stack="actions">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              <For each={visible()}>
-                {(row) => (
-                  <Row
-                    store={store}
-                    row={row}
-                    showSwitch={showSwitch()}
-                    showCredential={showCredentials()}
-                    credential={rowCredential(row, store.state.accounts)}
-                    onEdit={() => setEditing({ type: 'agent', row })}
-                    onReset={() => setResetting(row)}
-                    onReplace={() => setReplacing(row)}
-                    onDisable={() => setDisabling(row)}
-                  />
-                )}
-              </For>
-            </tbody>
-          </table>
-        </void-table>
+            <Show when={visible().filter((r) => r.editable).length > selected().length}>
+              <void-button size="sm" variant="ghost" ref={on('void-button', { 'void-click': selectAllMatching })}>
+                Select all {plural(visible().filter((r) => r.editable).length, 'matching', 'matching')}
+              </void-button>
+            </Show>
+            <void-button size="sm" variant="ghost" ref={on('void-button', { 'void-click': () => select([]) })}>
+              Clear
+            </void-button>
+          </void-toolbar>
+        </Show>
+
+        <Show
+          when={shown().items.length > 0}
+          fallback={
+            <void-empty size="sm">
+              <h3>{store.state.loading && !store.state.loaded ? 'Loading agents…' : 'No agents match'}</h3>
+              <p>{hasFilters(filters()) ? 'Change the search or filters.' : 'Agents appear here once they are registered.'}</p>
+            </void-empty>
+          }
+        >
+          <void-table
+            selectable={anyEditable() ? '' : undefined}
+            stack="48rem"
+            hoverable
+            aria-label="Agent profiles"
+            ref={[
+              (el) => (table = el),
+              on('void-table', {
+                'void-change': (ev) => {
+                  if (ev.target !== ev.currentTarget) return;
+                  const ids = new Set(untrack(pageIDs));
+                  select([...untrack(selected).filter((id) => !ids.has(id)), ...ev.detail.value]);
+                },
+              }),
+            ]}
+          >
+            <table>
+              <thead>
+                <tr>
+                  <Show when={anyEditable()}>
+                    <th data-stack="select">
+                      <void-checkbox aria-label="Select all agents on this page" />
+                    </th>
+                  </Show>
+                  <th data-stack="title">Agent</th>
+                  <th>State</th>
+                  <th>Team / Project</th>
+                  <th>Role</th>
+                  <th>Model / Account</th>
+                  <Show when={advanced()}>
+                    <th>Runtime</th>
+                    <th>Credential</th>
+                    <th>Source</th>
+                    <th data-align="end">Revision</th>
+                    <th>VM / Lease</th>
+                  </Show>
+                  <th data-stack="actions">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <For each={shown().items}>
+                  {(row) => (
+                    <AgentTableRow
+                      row={row}
+                      selectable={anyEditable()}
+                      advanced={advanced()}
+                      active={inspecting() === row.agent.ID}
+                      credential={rowCredential(row, store.state.accounts)}
+                      menu={menuFor(row)}
+                      onInspect={(tab) => inspect(row.agent.ID, tab)}
+                      onMenu={(v) => onMenu(row, v)}
+                    />
+                  )}
+                </For>
+              </tbody>
+            </table>
+          </void-table>
+        </Show>
+
+        <Show when={shown().total > 0}>
+          <void-toolbar aria-label="Pages">
+            <span data-void-type="caption">Rows per page</span>
+            <void-select
+              size="sm"
+              aria-label="Rows per page"
+              value={String(pageSize())}
+              ref={on('void-select', {
+                'void-change': (ev) => {
+                  setPageSize(Number(ev.detail.value) || DEFAULT_PAGE_SIZE);
+                  setPage(1);
+                },
+              })}
+            >
+              <select>
+                <For each={PAGE_SIZES}>{(n) => <option value={String(n)}>{n}</option>}</For>
+              </select>
+            </void-select>
+            <void-spacer />
+            <Show when={shown().pages > 1}>
+              <void-pagination
+                size="sm"
+                total={shown().pages}
+                value={shown().page}
+                aria-label="Agent pages"
+                ref={on('void-pagination', { 'void-change': (ev) => setPage(ev.detail.value) })}
+              />
+            </Show>
+          </void-toolbar>
+        </Show>
+      </void-section>
+
+      <Show when={inspected()} keyed>
+        {(row) => (
+          <AgentInspector
+            store={store}
+            row={row}
+            tab={inspectorTab()}
+            onTab={setInspectorTab}
+            refresh={props.refresh}
+            onReset={() => setResetting(row)}
+            onReplace={() => setReplacing(row)}
+            onDisable={() => setDisabling(row)}
+            onClose={() => setInspecting('')}
+          />
+        )}
       </Show>
       <Show when={editing()} keyed>
         {(target) => <ProfileEditor store={store} target={target} onClose={closeEditor} />}
       </Show>
       <Show when={rollingOut()} keyed>
-        {(rows) => <RolloutDialog store={store} rows={rows} onClose={closeRollout} />}
+        {(list) => <RolloutDialog store={store} rows={list} onClose={closeRollout} />}
+      </Show>
+      <Show when={projectFor()} keyed>
+        {(ag) => (
+          <AgentProjectDialog
+            client={store.client()}
+            agent={ag}
+            teams={props.teams}
+            onSaved={(updated) => store.patchAgent(updated)}
+            onClose={() => setProjectFor(undefined)}
+          />
+        )}
       </Show>
       <Show when={resetting()} keyed>
         {(row) => (
@@ -333,141 +579,206 @@ export function AgentsView(props: {
           />
         )}
       </Show>
-    </void-section>
+    </>
   );
 }
 
-function Row(props: {
-  store: ProfilesStore;
+function FilterSelect(props: {
+  label: string;
+  value: string;
+  any: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <void-field label={props.label}>
+      <void-select size="sm" value={props.value} ref={on('void-select', { 'void-change': (ev) => props.onChange(ev.detail.value) })}>
+        <select>
+          <option value="">{props.any}</option>
+          <For each={props.options}>{(o) => <option value={o.value}>{o.label}</option>}</For>
+        </select>
+      </void-select>
+    </void-field>
+  );
+}
+
+/** Interactive parts of a row that must not open the inspector. */
+const CONTROLS = 'void-checkbox, void-button, void-dropdown-menu, void-switch, a, button, input, select';
+
+function AgentTableRow(props: {
   row: AgentRow;
-  showSwitch: boolean;
-  showCredential: boolean;
+  selectable: boolean;
+  advanced: boolean;
+  active: boolean;
   credential: string | undefined;
-  onEdit: () => void;
-  onReset: () => void;
-  onReplace: () => void;
-  onDisable: () => void;
+  menu: MenuItem[];
+  onInspect: (tab?: InspectorTab) => void;
+  onMenu: (value: string) => void;
 }) {
   const agent = () => props.row.agent;
   const eff = () => props.row.profile?.effective;
-  const state = () => STATE_VIEW[profileState(props.row.profile)];
-  // Only a mixed profile needs its inherited fields pointed out.
-  const fromTeam = (field: 'account' | 'model') =>
-    profileState(props.row.profile) === 'partial' && fieldSource(props.row.profile, field) === 'team';
+  const state = () => agentState(props.row);
+  const overriding = () => ['own', 'partial'].includes(profileState(props.row.profile));
+  const lifecycleText = () => {
+    if (isLeased(props.row)) return `leased · ${agent().CurrentWorkflowID}`;
+    if (isOnDemand(props.row)) return 'on-demand';
+    return isPersistent(props.row) ? 'persistent' : 'registered';
+  };
 
   return (
-    <tr data-value={agent().ID}>
-      <td>
-        <void-checkbox aria-label={`Select ${agent().Name}`} disabled={!props.row.editable} />
-      </td>
-      <td>
-        <strong>{agent().Name}</strong>{' '}
-        <Show when={props.row.category !== 'other'}>
-          <void-badge size="sm" variant="outline">{CATEGORY_LABEL[props.row.category]}</void-badge>
-        </Show>
-        <div data-void-type="caption">
-          {props.row.teamName}
-          {agent().Project ? ` · project ${agent().Project}` : ''}
-        </div>
-      </td>
-      <Show when={props.showSwitch}>
+    <tr
+      data-value={agent().ID}
+      data-inspectable=""
+      tabindex="0"
+      aria-current={props.active ? 'true' : undefined}
+      onClick={(ev) => {
+        if ((ev.target as Element).closest(CONTROLS)) return;
+        props.onInspect();
+      }}
+      onKeyDown={(ev) => {
+        if (ev.key === 'Enter' && ev.target === ev.currentTarget) props.onInspect();
+      }}
+    >
+      <Show when={props.selectable}>
         <td>
-          <Show when={agent().Switch} fallback="-">
-            <AgentSwitchCell store={props.store} row={props.row} onDisable={props.onDisable} />
-          </Show>
+          <void-checkbox aria-label={`Select ${agent().Name}`} disabled={!props.row.editable} />
         </td>
       </Show>
       <td>
-        {eff()?.account ?? '-'}
+        <strong>{agent().Name}</strong>
         <div data-void-type="caption">
-          {[eff()?.account_kind, rowProvider(props.row)].filter(Boolean).join(' · ')}
-          {fromTeam('account') ? ' (team default)' : ''}
-        </div>
-      </td>
-      <Show when={props.showCredential}>
-        <td>{props.credential ?? '-'}</td>
-      </Show>
-      <td>
-        <span data-void-type="code">{eff()?.model ?? agent().Model ?? '-'}</span>
-        <div data-void-type="caption">
-          <Show when={eff()} fallback={agent().Model ? 'From the agent record' : ''}>
-            {eff()!.preset ? `Preset ${eff()!.preset}` : 'No preset'}
-            {fromTeam('model') ? ' (team default)' : ''}
+          <Show when={agent().ID !== agent().Name}>
+            <span data-void-type="code">{agent().ID}</span> ·{' '}
           </Show>
+          {lifecycleText()}
         </div>
       </td>
       <td>
-        {eff()?.runtime ?? agent().Runtime ?? '-'}
-        <div data-void-type="caption">{eff()?.harness}</div>
-      </td>
-      <td>
-        <Show when={!props.row.error} fallback={<void-state color="error">{props.row.error}</void-state>}>
-          <void-state color={state().color}>{state().label}</void-state>
+        <void-state color={state().color}>{state().label}</void-state>
+        <Show when={agent().AssignedRole && isLeased(props.row)}>
+          <div data-void-type="caption">{agent().AssignedRole}</div>
         </Show>
       </td>
       <td>
-        <Show when={eff()} fallback="-">
-          {eff()!.profile_revision}
-          <div data-void-type="caption">
-            {eff()!.restart_requested_revision > 0
-              ? `Restart requested at ${eff()!.restart_requested_revision}`
-              : 'No restart requested'}
-          </div>
+        {props.row.teamName}
+        <Show when={agent().Project}>
+          <span data-void-type="caption"> / {agent().Project}</span>
         </Show>
-        <ReplacementStatus row={props.row} />
       </td>
+      <td>
+        <span data-void-type="caption">{roleOf(props.row)}</span>
+      </td>
+      <td>
+        <span data-void-type="code">{eff()?.model ?? agent().Model ?? '—'}</span>
+        <Show when={overriding()}>
+          {' '}
+          <void-badge size="sm" variant="outline" color="notice">
+            override
+          </void-badge>
+        </Show>
+        <div data-void-type="caption">{eff()?.account ?? (props.row.error ? 'Profile unreadable' : 'No account')}</div>
+      </td>
+      <Show when={props.advanced}>
+        <td>
+          {eff()?.runtime ?? agent().Runtime ?? '—'}
+          <div data-void-type="caption">{eff()?.harness}</div>
+        </td>
+        <td>
+          <span data-void-type="code">{props.credential ?? '—'}</span>
+          <div data-void-type="caption">{rowProvider(props.row)}</div>
+        </td>
+        <td>{props.row.error ? 'Unreadable' : SOURCE_LABEL[profileState(props.row.profile)]}</td>
+        <td data-align="end">
+          {eff()?.profile_revision ?? '—'}
+          <Show when={(eff()?.restart_requested_revision ?? 0) > 0}>
+            <div data-void-type="caption">restart at {eff()!.restart_requested_revision}</div>
+          </Show>
+        </td>
+        <td>
+          <span data-void-type="code">{agent().NexusVMID ?? '—'}</span>
+          <Show when={agent().LeaseExpiresAt && isLeased(props.row)}>
+            <div data-void-type="caption">until {new Date(agent().LeaseExpiresAt!).toLocaleTimeString()}</div>
+          </Show>
+        </td>
+      </Show>
       <td>
         <void-actions>
           <void-button
             variant="ghost"
             size="sm"
-            aria-label={`Edit ${agent().Name}`}
-            disabled={!props.row.editable || !props.row.profile}
-            ref={on('void-button', { 'void-click': () => props.onEdit() })}
+            aria-label={`${props.row.editable && props.row.profile ? 'Edit' : 'Inspect'} ${agent().Name}`}
+            ref={on('void-button', { 'void-click': () => props.onInspect('profile') })}
           >
-            Edit
+            {props.row.editable && props.row.profile ? 'Edit' : 'Inspect'}
           </void-button>
-          <Show when={props.row.editable && props.row.profile?.profile}>
-            <void-button variant="ghost" size="sm" aria-label={`Reset ${agent().Name}`} ref={on('void-button', { 'void-click': () => props.onReset() })}>
-              Reset
-            </void-button>
-          </Show>
-          <Show when={props.row.editable && props.row.replacements?.available}>
-            <void-button
-              variant="ghost"
-              size="sm"
-              aria-label={`Replace ${agent().Name}`}
-              disabled={isReplacing(props.row) || isSwitching(props.row) || agent().Switch?.enabled === false}
-              ref={on('void-button', { 'void-click': () => props.onReplace() })}
-            >
-              Replace
-            </void-button>
-          </Show>
+          <RowMenu label={`More actions for ${agent().Name}`} items={props.menu} onSelect={props.onMenu} />
         </void-actions>
       </td>
     </tr>
   );
 }
 
-/** Progress of the agent's latest replacement, with the reason when it failed. */
-function ReplacementStatus(props: { row: AgentRow }) {
-  const latest = () => props.row.replacements?.replacements[0];
-  const view = () => REPLACEMENT_VIEW[latest()!.state];
-  const lock = () => props.row.replacements?.lock;
+/** The wide fleet stat bar above the table. */
+function FleetFigures(props: { store: ProfilesStore }) {
+  const rows = () => props.store.state.agents;
+  const stats = createMemo(() => {
+    const list = rows();
+    const leads = list.filter((r) => r.category === 'lead').length;
+    const onDemand = list.filter(isOnDemand).length;
+    const persistent = list.filter(isPersistent).length;
+    const leased = list.filter(isLeased).length;
+    const overrides = list.filter((r) => ['own', 'partial'].includes(profileState(r.profile))).length;
+    const inherited = list.filter((r) => profileState(r.profile) === 'inherited').length;
+    const unresolved = list.filter((r) => r.error || profileState(r.profile) === 'unresolved').length;
+    const accountsInUse = new Set(list.map((r) => r.profile?.effective?.account).filter(Boolean)).size;
+    return { total: list.length, leads, onDemand, persistent, leased, overrides, inherited, unresolved, accountsInUse };
+  });
+  const utilization = () => (stats().total ? Math.round((stats().leased / stats().total) * 100) : 0);
+  const rollout = () => props.store.state.rollout;
+  const accounts = () => props.store.state.accounts.length || stats().accountsInUse;
+
   return (
-    <Show when={latest()}>
-      <div role="status">
-        <void-state color={view().color}>{view().label}</void-state>
-        <div data-void-type="caption">
-          <Show when={latest()!.state === 'pending' && lock()}>
-            Waiting for {lock()!.holder}, which holds the agent until {new Date(lock()!.expires_at).toLocaleTimeString()}
+    <void-figures columns="4" aria-label="Fleet summary">
+      <void-figure>
+        <span data-void-type="label">Fleet</span>
+        <span data-void-type="value">
+          {stats().total.toLocaleString('en-US')} <span data-void-type="unit">agents</span>
+        </span>
+        <span data-void-type="caption">
+          {plural(stats().leads, 'lead')} · {stats().onDemand.toLocaleString('en-US')} on-demand · {stats().persistent.toLocaleString('en-US')} persistent
+        </span>
+      </void-figure>
+      <void-figure>
+        <span data-void-type="label">Worker capacity</span>
+        <span data-void-type="value">
+          {utilization()} <span data-void-type="unit">%</span>
+        </span>
+        <void-progress size="sm" value={utilization()} aria-label="Agents holding a lease" />
+        <span data-void-type="caption">
+          {stats().leased.toLocaleString('en-US')} leased · {(stats().total - stats().leased).toLocaleString('en-US')} available
+        </span>
+      </void-figure>
+      <void-figure>
+        <span data-void-type="label">Provider accounts</span>
+        <span data-void-type="value">
+          {accounts()} <span data-void-type="unit">{accounts() === 1 ? 'account' : 'accounts'}</span>
+        </span>
+        <span data-void-type="caption">
+          <Show when={rollout() && isActive(rollout()!.state)} fallback={`${stats().accountsInUse} in use`}>
+            Rollout {rollout()!.state} to {rollout()!.account}
           </Show>
-          <Show when={!isReplacing(props.row)}>{new Date(latest()!.updated_at).toLocaleString()}</Show>
-          <Show when={latest()!.error}>
-            <div>{latest()!.error}</div>
-          </Show>
-        </div>
-      </div>
-    </Show>
+        </span>
+      </void-figure>
+      <void-figure>
+        <span data-void-type="label">Profile overrides</span>
+        <span data-void-type="value">
+          {stats().overrides.toLocaleString('en-US')} <span data-void-type="unit">agents</span>
+        </span>
+        <span data-void-type="caption">
+          {stats().inherited.toLocaleString('en-US')} follow team defaults
+          {stats().unresolved ? ` · ${stats().unresolved} unresolved` : ''}
+        </span>
+      </void-figure>
+    </void-figures>
   );
 }

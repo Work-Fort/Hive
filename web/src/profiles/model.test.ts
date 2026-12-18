@@ -8,7 +8,13 @@ import {
   INHERIT_OPTION,
   NO_MODEL,
   bulkInput,
+  agentState,
   categorize,
+  isOnDemand,
+  isPersistent,
+  paginate,
+  popoverFilterCount,
+  roleOf,
   compactionTrigger,
   credentialChoices,
   filterChoices,
@@ -394,5 +400,56 @@ describe('provider accounts', () => {
     expect(validateBaseURL('https://u:p@host')).toBeTruthy();
     expect(validateBaseURL('ftp://host')).toBeTruthy();
     expect(validateBaseURL('host:8000')).toBeTruthy();
+  });
+});
+
+describe('fleet lifecycle, filters and pages', () => {
+  const base = (id: string, extra: Partial<Agent> = {}): AgentRow => {
+    const a = { ...agent(id), TeamID: 't1', ...extra };
+    return { agent: a, teamName: 'Core', category: categorize(a, new Set()), editable: true };
+  };
+  const rows: AgentRow[] = [
+    base('hive-lead', { NexusVMID: 'vm1' }),
+    base('hive-dev', { NexusVMID: 'vm2' }),
+    base('worker-1', { CurrentWorkflowID: 'wf_1', AssignedRole: 'reviewer' }),
+    base('worker-2', { TeamID: 't2' }),
+    base('pinned', { NexusVMID: 'vm3', Switch: { enabled: false, step: 'off' } }),
+  ];
+  const ids = (f: Partial<AgentFilters>) => filterRows(rows, [], { ...NO_FILTERS, ...f }).map((r) => r.agent.ID);
+
+  it('tells persistent agents from on-demand workers', () => {
+    expect(rows.filter(isOnDemand).map((r) => r.agent.ID)).toEqual(['worker-1', 'worker-2']);
+    expect(rows.filter(isPersistent).map((r) => r.agent.ID)).toEqual(['hive-lead', 'hive-dev', 'pinned']);
+  });
+
+  it('filters by lifecycle, team, persistence, switch state and search', () => {
+    expect(ids({ category: 'active' })).toEqual(['worker-1']);
+    expect(ids({ category: 'lead' })).toEqual(['hive-lead']);
+    expect(ids({ category: 'project' })).toEqual(['hive-dev']);
+    expect(ids({ category: 'ondemand' })).toEqual(['worker-1', 'worker-2']);
+    expect(ids({ team: 't2' })).toEqual(['worker-2']);
+    expect(ids({ persistence: 'persistent' })).toEqual(['hive-lead', 'hive-dev', 'pinned']);
+    expect(ids({ persistence: 'ondemand', team: 't1' })).toEqual(['worker-1']);
+    expect(ids({ switchState: 'off' })).toEqual(['pinned']);
+    expect(ids({ search: 'reviewer' })).toEqual(['worker-1']);
+    expect(ids({ source: 'none' })).toHaveLength(rows.length);
+    expect(popoverFilterCount({ ...NO_FILTERS, provider: 'x', persistence: 'ondemand', team: 't1' })).toBe(2);
+    expect(hasFilters({ ...NO_FILTERS, team: 't1' })).toBe(true);
+  });
+
+  it('says what each agent is doing, most pressing first', () => {
+    expect(rows.map((r) => agentState(r).label)).toEqual(['Online', 'Online', 'Leased', 'Idle', 'Disabled']);
+    expect(agentState({ ...rows[0], error: 'denied' }).label).toBe('Profile unreadable');
+    expect(roleOf(rows[2])).toBe('reviewer');
+    expect(roleOf(rows[3])).toBe('Worker');
+    expect(roleOf(rows[0])).toBe('Lead');
+  });
+
+  it('pages a long list and clamps the page', () => {
+    const items = Array.from({ length: 120 }, (_, i) => i);
+    expect(paginate(items, 1, 50)).toMatchObject({ page: 1, pages: 3, first: 1, last: 50, total: 120 });
+    expect(paginate(items, 3, 50)).toMatchObject({ page: 3, first: 101, last: 120 });
+    expect(paginate(items, 9, 50).page).toBe(3);
+    expect(paginate([], 4, 25)).toMatchObject({ items: [], page: 1, pages: 1, first: 0, last: 0, total: 0 });
   });
 });

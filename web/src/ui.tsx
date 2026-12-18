@@ -1,0 +1,116 @@
+import { For, Show, createEffect, createSignal, untrack } from 'solid-js';
+import { on } from './events';
+import { renderMarkdown } from './markdown';
+
+/**
+ * Rules the theme has no attribute for, written only with its tokens so that
+ * Hive follows the host's skin and colour scheme. Nothing here overrides a
+ * root token.
+ */
+export const HIVE_CSS = `
+[data-hive-app] void-table tbody tr[aria-current="true"] { background: var(--void-item-surface-selected); }
+[data-hive-app] void-table tbody tr[aria-current="true"] > :first-child { box-shadow: inset var(--void-item-border-width-selected) 0 0 var(--void-item-border-selected); }
+[data-hive-app] void-table tbody tr[data-inspectable] { cursor: pointer; }
+`;
+
+/** Markdown rendered safely (escaped first) inside <void-prose>. */
+export function Markdown(props: { source: string; compact?: boolean }) {
+  let el: HTMLElement | undefined;
+  createEffect(
+    () => renderMarkdown(props.source),
+    (html) => {
+      if (el) el.innerHTML = html;
+    },
+  );
+  return (
+    <void-prose
+      width="full"
+      compact={!!props.compact}
+      ref={(e: HTMLElement) => {
+        el = e;
+        e.innerHTML = untrack(() => renderMarkdown(props.source));
+      }}
+    />
+  );
+}
+
+/** Raw Markdown in a copyable code block. */
+export function SourceCode(props: { source: string; title?: string }) {
+  return (
+    <void-code wrap>
+      <Show when={props.title}>
+        <void-code-title>{props.title}</void-code-title>
+      </Show>
+      <void-code-copy>
+        <button type="button" />
+      </void-code-copy>
+      <pre>
+        <code>{props.source}</code>
+      </pre>
+    </void-code>
+  );
+}
+
+/** A document's Markdown, rendered or as source. */
+export function DocumentBody(props: { source: string; label: string }) {
+  const [mode, setMode] = createSignal<'rendered' | 'source'>('rendered');
+  return (
+    <void-stack gap="inside">
+      <void-segmented-control
+        size="sm"
+        aria-label={`Show ${props.label} as`}
+        value={mode()}
+        ref={on('void-segmented-control', { 'void-change': (ev) => setMode(ev.detail.value as 'rendered' | 'source') })}
+      >
+        <void-segmented-control-item value="rendered">Rendered</void-segmented-control-item>
+        <void-segmented-control-item value="source">Source</void-segmented-control-item>
+      </void-segmented-control>
+      <Show when={mode() === 'rendered'} fallback={<SourceCode source={props.source} title="Markdown" />}>
+        <Show when={props.source.trim()} fallback={<p data-void-type="caption">Empty document.</p>}>
+          <Markdown source={props.source} />
+        </Show>
+      </Show>
+    </void-stack>
+  );
+}
+
+export interface MenuItem {
+  value: string;
+  label: string;
+  disabled?: boolean;
+  destructive?: boolean;
+  /** Drawn after a separator. */
+  separated?: boolean;
+}
+
+/** Secondary row actions behind one button. */
+export function RowMenu(props: { label: string; items: MenuItem[]; onSelect: (value: string) => void }) {
+  return (
+    <Show when={props.items.length > 0}>
+      <void-dropdown-menu align="end" ref={on('void-dropdown-menu', { 'void-select': (ev) => props.onSelect(ev.detail.value) })}>
+        <void-dropdown-menu-trigger>
+          <void-button variant="ghost" size="sm" aria-label={props.label}>
+            ⋯
+          </void-button>
+        </void-dropdown-menu-trigger>
+        <void-dropdown-menu-content>
+          <For each={props.items}>
+            {(item) => (
+              <>
+                <Show when={item.separated}>
+                  <void-dropdown-menu-separator />
+                </Show>
+                <void-dropdown-menu-item value={item.value} disabled={!!item.disabled} destructive={!!item.destructive}>
+                  {item.label}
+                </void-dropdown-menu-item>
+              </>
+            )}
+          </For>
+        </void-dropdown-menu-content>
+      </void-dropdown-menu>
+    </Show>
+  );
+}
+
+/** "1 agent", "3 agents". */
+export const plural = (n: number, noun: string, many = `${noun}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? noun : many}`;

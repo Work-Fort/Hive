@@ -33,8 +33,25 @@ export type EditorTarget =
 
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
-/** Edits the profile of one agent, one team, or the account and model of many agents. */
-export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarget; onClose: (saved: boolean) => void }) {
+/** What the inspector drawer needs to drive an inline editor from its own footer. */
+export interface InlineEditor {
+  save: () => Promise<boolean>;
+  busy: () => boolean;
+  dirty: () => boolean;
+}
+
+/**
+ * Edits the profile of one agent, one team, or the account and model of many
+ * agents: in a drawer of its own, or inline (inside the agent inspector, whose
+ * footer saves it through `bind`).
+ */
+export function ProfileEditor(props: {
+  store: ProfilesStore;
+  target: EditorTarget;
+  onClose: (saved: boolean) => void;
+  inline?: boolean;
+  bind?: (editor: InlineEditor) => void;
+}) {
   const { store } = props;
   const target = props.target;
   const bulk = target.type === 'bulk';
@@ -44,6 +61,7 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
     target.type === 'agent' ? target.row.profile?.team_default : undefined;
   const own: ProfileSpec | undefined = target.type === 'bulk' ? undefined : target.row.profile?.profile;
 
+  const initial = specToForm(own, team);
   const [form, setForm] = createStore<ProfileForm>(specToForm(own, team));
   const [pending, setPending] = createSignal(target.type === 'bulk' ? target.rows : []);
   const [keepSettings, setKeepSettings] = createSignal(true);
@@ -71,7 +89,7 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
       void store
         .client()
         .listModels(name)
-        .then((r) => ({ name, models: r.models, error: '' }))
+        .then((r) => ({ name, models: r?.models ?? [], error: '' }))
         .catch((err: unknown) => ({ name, models: [] as DiscoveredModel[], error: errorText(err) }))
         .then((c) => {
           if (!current) return;
@@ -154,14 +172,14 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
   const result = createMemo(() => formToInput({ ...form, model: model() }, { team, account: account(), applyImmediately: apply() }));
   const errors = (): Errors => (submitted() ? result().errors : {});
 
-  const save = async () => {
+  const save = async (): Promise<boolean> => {
     setSubmitted(true);
     setFailure('');
-    if (!isEmpty(result().errors)) return;
+    if (!isEmpty(result().errors)) return false;
     setBusy(true);
     try {
       if (target.type === 'bulk') {
-        if (!(await saveBulk())) return;
+        if (!(await saveBulk())) return false;
       } else if (target.type === 'agent') {
         const saved = await store.client().putAgentProfile(target.row.agent.ID, result().input);
         store.applyAgentProfile(saved);
@@ -180,12 +198,18 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
         void store.load();
       }
       props.onClose(true);
+      return true;
     } catch (err) {
       setFailure(errorText(err));
+      return false;
     } finally {
       setBusy(false);
     }
   };
+
+  const dirty = () =>
+    draft() !== undefined || apply() || JSON.stringify({ ...form, settings: { ...form.settings } }) !== JSON.stringify(initial);
+  props.bind?.({ save, busy, dirty });
 
   /** Saves each agent on its own; failed ones stay selected for another try. */
   const saveBulk = async (): Promise<boolean> => {
@@ -240,6 +264,111 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
       : 'Values set here override the team default.';
   };
 
+  const accountField = () => (
+    <Choice
+      label={props.inline ? 'Provider account' : 'Account'}
+      required
+      value={form.account}
+      error={errors().account}
+      helper={account() ? `${account()!.kind}, runs on ${account()!.runtime} with ${account()!.harness}.` : undefined}
+      groups={[
+        { options: [{ value: '', label: team?.account ? `Team default (${team.account})` : 'Choose an account' }] },
+        {
+          label: 'Provider accounts',
+          options: store.state.accounts.map((a) => ({ value: a.name, label: `${a.name} (${a.kind})` })),
+        },
+      ]}
+      onChange={(v) =>
+        setForm((f) => {
+          f.account = v;
+        })
+      }
+    />
+  );
+  const presetField = () => (
+    <Choice
+      label={props.inline ? 'Model preset' : 'Preset'}
+      value={form.preset}
+      helper="Curated settings for the model."
+      groups={[
+        {
+          options: [
+            {
+              value: '',
+              label: team?.preset ? `Team default (${team.preset})` : `Auto: ${autoPreset()?.name ?? 'no match'}`,
+            },
+            ...store.state.presets.map((p) => ({ value: p.name, label: p.name })),
+          ],
+        },
+      ]}
+      onChange={(v) =>
+        setForm((f) => {
+          f.preset = v;
+        })
+      }
+    />
+  );
+  const modelField = () => (
+    <ModelPicker
+      model={form.model}
+      groups={optionGroups()}
+      error={errors().model}
+      inheritedModel={team?.model}
+      loading={catalogLoading()}
+      catalogError={catalog()?.error}
+      onDraft={setDraft}
+      onCommit={commitModel}
+    />
+  );
+  const settingsFields = () => (
+    <>
+      <SettingsFields
+        form={form.settings}
+        set={(change) =>
+          setForm((f) => {
+            change(f.settings);
+          })
+        }
+        errors={errors()}
+        account={account()}
+        inherited={inherited()}
+      />
+      <Show when={!isACP(account()) && account()?.base_url}>
+        <p data-void-type="caption">Endpoint: {account()!.base_url}</p>
+      </Show>
+    </>
+  );
+
+  if (props.inline) {
+    return (
+      <form
+        novalidate
+        aria-label={`Profile of ${title()}`}
+        onSubmit={(ev) => {
+          ev.preventDefault();
+          if (!busy()) void save();
+        }}
+      >
+        <void-stack gap="stack">
+          <ErrorAlert title="Not saved" message={failure()} />
+          <void-split>
+            {presetField()}
+            {accountField()}
+          </void-split>
+          {modelField()}
+          <void-collapsible>
+            <void-collapsible-trigger>Setting overrides</void-collapsible-trigger>
+            <void-collapsible-content>
+              <void-stack gap="stack">{settingsFields()}</void-stack>
+            </void-collapsible-content>
+          </void-collapsible>
+          <ApplyImmediately checked={apply()} onChange={setApply} />
+        </void-stack>
+        <button type="submit" hidden />
+      </form>
+    );
+  }
+
   return (
     <FormDrawer
       title={title()}
@@ -251,58 +380,9 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
       footer={<ApplyImmediately checked={apply()} onChange={setApply} />}
     >
       <ErrorAlert title={bulk ? 'Some agents were not switched' : 'Not saved'} message={failure()} />
-      <Choice
-        label="Account"
-        required
-        value={form.account}
-        error={errors().account}
-        helper={account() ? `${account()!.kind}, runs on ${account()!.runtime} with ${account()!.harness}.` : undefined}
-        groups={[
-          { options: [{ value: '', label: team?.account ? `Team default (${team.account})` : 'Choose an account' }] },
-          {
-            label: 'Provider accounts',
-            options: store.state.accounts.map((a) => ({ value: a.name, label: `${a.name} (${a.kind})` })),
-          },
-        ]}
-        onChange={(v) =>
-          setForm((f) => {
-            f.account = v;
-          })
-        }
-      />
-      <ModelPicker
-        model={form.model}
-        groups={optionGroups()}
-        error={errors().model}
-        inheritedModel={team?.model}
-        loading={catalogLoading()}
-        catalogError={catalog()?.error}
-        onDraft={setDraft}
-        onCommit={commitModel}
-      />
-      <Choice
-        label="Preset"
-        value={form.preset}
-        helper="Curated settings for the model."
-        groups={[
-          {
-            options: [
-              {
-                value: '',
-                label: team?.preset
-                  ? `Team default (${team.preset})`
-                  : `Match automatically (${autoPreset()?.name ?? 'no match'})`,
-              },
-              ...store.state.presets.map((p) => ({ value: p.name, label: p.name })),
-            ],
-          },
-        ]}
-        onChange={(v) =>
-          setForm((f) => {
-            f.preset = v;
-          })
-        }
-      />
+      {accountField()}
+      {modelField()}
+      {presetField()}
       <Show
         when={!bulk}
         fallback={
@@ -313,20 +393,7 @@ export function ProfileEditor(props: { store: ProfilesStore; target: EditorTarge
           </void-field>
         }
       >
-        <SettingsFields
-          form={form.settings}
-          set={(change) =>
-            setForm((f) => {
-              change(f.settings);
-            })
-          }
-          errors={errors()}
-          account={account()}
-          inherited={inherited()}
-        />
-        <Show when={!isACP(account()) && account()?.base_url}>
-          <p data-void-type="caption">Endpoint: {account()!.base_url}</p>
-        </Show>
+        {settingsFields()}
       </Show>
     </FormDrawer>
   );
@@ -366,7 +433,7 @@ function ModelPicker(props: {
       }
     >
       <void-combobox
-        allow-custom=""
+        allow-custom
         value={value()}
         placeholder={placeholder()}
         ref={on('void-combobox', {

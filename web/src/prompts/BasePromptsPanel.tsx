@@ -5,6 +5,7 @@ import { APIError, type BasePrompt, type CreateBasePromptInput, type HiveClient,
 import { createReload, fieldSetter } from '../reactive';
 import { Choice, ConfirmDialog, ErrorAlert, FormDrawer, Text, TextArea } from '../profiles/shared';
 import { errorText } from '../profiles/store';
+import { DocumentBody, RowMenu } from '../ui';
 
 /** Delivered to every agent, so it cannot belong to a team. */
 export const SHUTDOWN_HANDOFF_PROMPT_ID = 'bp_shutdown_handoff';
@@ -29,8 +30,15 @@ export function filterPrompts(prompts: BasePrompt[], scope: PromptScopeFilter, s
   });
 }
 
-function preview(content: string, max = 120): string {
-  const flat = content.replace(/\s+/g, ' ').trim();
+/** The prompt as one line of plain text, without Markdown syntax. */
+export function preview(content: string, max = 120): string {
+  const flat = content
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
+    .replace(/(\*\*|__|\*|_|`)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
@@ -94,7 +102,7 @@ export function BasePromptsPanel(props: { client: HiveClient; teams: Team[]; ref
   };
 
   return (
-    <void-section>
+    <void-section aria-label="Base prompts">
       <void-section-head>
         <h2>Base prompts</h2>
         <p>
@@ -142,7 +150,7 @@ export function BasePromptsPanel(props: { client: HiveClient; teams: Team[]; ref
               <tr>
                 <th data-stack="title">Name</th>
                 <th>Matches</th>
-                <th data-numeric>Priority</th>
+                <th data-align="end">Priority</th>
                 <th>Enabled</th>
                 <th>Content</th>
                 <th data-stack="actions">Actions</th>
@@ -154,20 +162,14 @@ export function BasePromptsPanel(props: { client: HiveClient; teams: Team[]; ref
                   <tr>
                     <td>
                       <strong>{p.name}</strong>
-                      <div>
-                        <void-badge size="sm" variant="outline" color={p.team_id ? 'info' : 'default'}>
-                          {teamName(p.team_id)}
-                        </void-badge>
-                      </div>
+                      <div data-void-type="caption">{teamName(p.team_id)}</div>
                     </td>
                     <td>
-                      <div style={{ display: 'flex', gap: '0.25rem', 'flex-wrap': 'wrap' }}>
-                        <PatternBadge label="provider" pattern={p.provider_pattern} />
-                        <PatternBadge label="runtime" pattern={p.runtime_pattern} />
-                        <PatternBadge label="model" pattern={p.model_pattern} />
-                      </div>
+                      <Show when={matchers(p)} fallback={<span data-void-type="caption">Every agent</span>}>
+                        <span data-void-type="code">{matchers(p)}</span>
+                      </Show>
                     </td>
-                    <td data-numeric>{p.priority}</td>
+                    <td data-align="end">{p.priority}</td>
                     <td>
                       <void-switch
                         size="sm"
@@ -188,14 +190,16 @@ export function BasePromptsPanel(props: { client: HiveClient; teams: Team[]; ref
                           aria-label={`View ${p.name}`}
                           ref={on('void-button', { 'void-click': () => setViewing((v) => (v === p.id ? '' : p.id)) })}
                         >
-                          {viewing() === p.id ? 'Hide' : 'View'}
+                          View
                         </void-button>
-                        <void-button variant="ghost" size="sm" aria-label={`Edit ${p.name}`} ref={on('void-button', { 'void-click': () => setEditing({ prompt: p }) })}>
-                          Edit
-                        </void-button>
-                        <void-button variant="ghost" size="sm" aria-label={`Delete ${p.name}`} ref={on('void-button', { 'void-click': () => setRemoving(p) })}>
-                          Delete
-                        </void-button>
+                        <RowMenu
+                          label={`More actions for ${p.name}`}
+                          items={[
+                            { value: 'edit', label: 'Edit' },
+                            { value: 'delete', label: 'Delete', destructive: true, separated: true },
+                          ]}
+                          onSelect={(v) => (v === 'edit' ? setEditing({ prompt: p }) : setRemoving(p))}
+                        />
                       </void-actions>
                     </td>
                   </tr>
@@ -207,17 +211,24 @@ export function BasePromptsPanel(props: { client: HiveClient; teams: Team[]; ref
       </Show>
       <Show when={viewed()} keyed>
         {(p) => (
-          <void-card variant="bordered" aria-label="Base prompt content">
-            <void-card-header>
-              <void-card-title>{p.name}</void-card-title>
-              <void-card-description>
-                {p.id} · {teamName(p.team_id)} · priority {p.priority}
-              </void-card-description>
-            </void-card-header>
-            <void-card-body>
-              <pre style={{ 'white-space': 'pre-wrap', margin: '0' }}>{p.content}</pre>
-            </void-card-body>
-          </void-card>
+          <void-drawer open size="lg" aria-label="Base prompt content" ref={on('void-drawer', { 'void-close': () => setViewing('') })}>
+            <void-drawer-title>{p.name}</void-drawer-title>
+            <void-drawer-description>
+              <span data-void-type="code">{p.id}</span> · {teamName(p.team_id)} · priority {p.priority} · {p.enabled ? 'enabled' : 'disabled'}
+              {matchers(p) ? ` · ${matchers(p)}` : ''}
+            </void-drawer-description>
+            <void-drawer-body>
+              <DocumentBody source={p.content} label={p.name} />
+            </void-drawer-body>
+            <void-drawer-actions>
+              <void-button variant="ghost" ref={on('void-button', { 'void-click': () => setRemoving(p) })}>
+                Delete
+              </void-button>
+              <void-button variant="filled" ref={on('void-button', { 'void-click': () => setEditing({ prompt: p }) })}>
+                Edit
+              </void-button>
+            </void-drawer-actions>
+          </void-drawer>
         )}
       </Show>
       <Show when={editing()} keyed>
@@ -250,12 +261,16 @@ export function BasePromptsPanel(props: { client: HiveClient; teams: Team[]; ref
   );
 }
 
-function PatternBadge(props: { label: string; pattern: string }) {
-  return (
-    <void-badge size="sm" variant="outline" title={`${props.label} pattern`}>
-      {props.label}: {props.pattern || '*'}
-    </void-badge>
-  );
+/** The patterns a prompt matches on, leaving out those that match everything. */
+export function matchers(p: Pick<BasePrompt, 'provider_pattern' | 'runtime_pattern' | 'model_pattern'>): string {
+  return [
+    ['provider', p.provider_pattern],
+    ['runtime', p.runtime_pattern],
+    ['model', p.model_pattern],
+  ]
+    .filter(([, v]) => v && v.trim() !== '' && v.trim() !== '*')
+    .map(([k, v]) => `${k}=${v.trim()}`)
+    .join('  ');
 }
 
 type PromptForm = Required<Omit<CreateBasePromptInput, 'priority'>> & { priority: number | null };

@@ -39,9 +39,14 @@ describe('ChatGPT sign-in', () => {
     el = document.createElement('div');
     document.body.append(el);
     mount(el!, { apiBase: '', route: '/hive/accounts' });
-    await vi.waitFor(() => expect(button('Sign in to gpt')).toBeTruthy());
-    expect(button('Sign in to api')).toBeFalsy();
-    click('Sign in to gpt');
+    // Sign in is a row action of the accounts it applies to only.
+    const item = (account: string) =>
+      button(`More actions for ${account}`)?.closest('void-dropdown-menu')?.querySelector('void-dropdown-menu-item[value="signin"]');
+    await vi.waitFor(() => expect(item('gpt')).toBeTruthy());
+    expect(button('More actions for api')).toBeTruthy();
+    expect(item('api')).toBeFalsy();
+    item('gpt')!.dispatchEvent(new CustomEvent('void-select', { bubbles: true, detail: { value: 'signin' } }));
+    flush();
     await vi.waitFor(() => expect(el!.querySelector('[data-signin-state]')).toBeTruthy());
   }
 
