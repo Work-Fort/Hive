@@ -358,6 +358,23 @@ Enforced in two places:
   Custom kinds supply `runtime`, `harness` and `provider`. `base_url` is any http(s) URL (no allowlist,
   no embedded credentials); required for `openai-compatible`.
   `openai-chatgpt` requires `credential_ref` and refuses `base_url`, `runtime`, `harness` and `provider` (422).
+- **Sign-in** (`/v1/catalog/accounts/{account}/sign-in`, kind `openai-chatgpt` only): the keeper (Adjutant)
+  creates the request and key pair and stores and renews the sign-in; the WorkFort desktop app signs the user
+  in and encrypts the result to the request's `age` key; Hive passes the encrypted data on and never sees a
+  token. The optional account field `keeper` (set with global `agent:manage`) names the one principal whose
+  canonical name may make the keeper calls; no policy grant is needed and it gives no other access, and a
+  scoped API key needs `account:keep`. Changing `keeper` or the kind deletes the sign-in.
+  Keeper: `PUT /request` (open or replace; `account_id` = account name, `public_key` `age1...`, expiry at
+  most 48 h; replacing drops an uncollected delivery), `GET /sealed` (`{request_id, sealed}` or 204; reading
+  does not delete), `PUT /state` (`sign_in_required`, `connected` or `failed` with `connected`, `reason` and
+  optional `request_id`, which closes that request if it is the open one and deletes its encrypted data).
+  App (global `agent:manage`): `GET` (`{state, connected, reason, updated_at, request}`) and `POST /sealed`
+  (standard base64 of a binary `age` file, at most 64 KiB, only checked as base64; 202; 409 when the request
+  is not open, expired or already has a delivery). The state is `waiting_for_receiver` while a delivery
+  waits; an uncollected delivery is deleted after 10 minutes (on read and by the sweeper) and the request can
+  be used again. `connected` is the keeper's own report and stays true while a new attempt runs or fails.
+  One row per account (`account_sign_ins`), removed with the account; the encrypted data is never logged,
+  exported, or returned to anyone but the keeper.
 - **Curated presets** (`/v1/catalog/presets`) match `(provider, model)` globs (`*` also spans `/`);
   the lowest-priority match applies unless a profile names a preset explicitly.
 - **Discovered models** (`PUT /v1/catalog/accounts/{account}/models`) are additive only, capped at
@@ -426,6 +443,12 @@ Enforced in two places:
   column are left out when the server redacts every `credential_ref`.
   The account form offers names from `GET /v1/catalog/credentials` (shared logins first for ACP kinds and
   `openai-chatgpt`, secrets first for API kinds) and takes any other name as free text, which is all it shows when that list is empty or 404.
+  Accounts of kind `openai-chatgpt` have a "Sign in" drawer: it shows the state and reason, reads the state every
+  3 seconds, and its "Continue with ChatGPT" button calls `window.__WORKFORT_PROVIDER_SIGNIN__.start({provider:
+  "openai-chatgpt", account})` when the desktop app's bridge lists `openai-chatgpt` (otherwise it says the desktop app
+  is needed). The button is disabled while no request is open (the keeper is not running) and while a delivery waits:
+  `delivered` is not `connected`, so the drawer keeps reading until the keeper reports; `cancelled` and `failed`
+  allow another try.
   `settings.compact_threshold` (above 0, up to 1; API accounts only) is left out when blank, so the runtime's
   `ADJUTANT_COMPACT_THRESHOLD` (normally 0.75) applies.
 - `GET /v1/agents/by-identity/{handle}/card` (`agent:read`) returns the public card with the resolved

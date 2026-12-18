@@ -38,6 +38,7 @@ type providerAccountResponse struct {
 	Routable      bool      `json:"routable" doc:"Whether the account is a candidate in dynamic routing (pinned profiles work either way)"`
 	AllotProvider string    `json:"allot_provider" doc:"Effective Allot provider slug (explicit, or derived from the kind)"`
 	AllotAccount  string    `json:"allot_account" doc:"Effective Allot fleet account slug (explicit, or the account name)"`
+	Keeper        string    `json:"keeper,omitempty" doc:"Principal that may act as the sign-in keeper (openai-chatgpt only; admins only)"`
 	CreatedAt     time.Time `json:"created_at" doc:"Creation timestamp"`
 	UpdatedAt     time.Time `json:"updated_at" doc:"Last update timestamp"`
 }
@@ -68,6 +69,7 @@ type CreateProviderAccountInput struct {
 		Routable      *bool  `json:"routable,omitempty" doc:"Candidate in dynamic routing (default true)"`
 		AllotProvider string `json:"allot_provider,omitempty" doc:"Allot provider slug (default derived from the kind: claude-acp -> claude, agy-acp -> agy, otherwise the kind)"`
 		AllotAccount  string `json:"allot_account,omitempty" doc:"Allot fleet account slug (default: the account name)"`
+		Keeper        string `json:"keeper,omitempty" doc:"Canonical name of the one principal that may act as the sign-in keeper (openai-chatgpt only)" maxLength:"256"`
 	}
 }
 
@@ -85,6 +87,7 @@ type UpdateProviderAccountInput struct {
 		Routable      *bool   `json:"routable,omitempty" doc:"Candidate in dynamic routing"`
 		AllotProvider *string `json:"allot_provider,omitempty" doc:"Allot provider slug (empty restores the kind default)"`
 		AllotAccount  *string `json:"allot_account,omitempty" doc:"Allot fleet account slug (empty restores the account name)"`
+		Keeper        *string `json:"keeper,omitempty" doc:"Sign-in keeper principal (openai-chatgpt only; empty clears). Changing the keeper or the kind deletes the sign-in" maxLength:"256"`
 	}
 }
 
@@ -383,7 +386,7 @@ func accountToResponse(a *domain.ProviderAccount, reveal bool) providerAccountRe
 		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
 	}
 	if reveal {
-		r.BaseURL, r.CredentialRef = a.BaseURL, a.CredentialRef
+		r.BaseURL, r.CredentialRef, r.Keeper = a.BaseURL, a.CredentialRef, a.Keeper
 	}
 	return r
 }
@@ -597,7 +600,7 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 			Name: in.Name, Kind: in.Kind, BaseURL: in.BaseURL, CredentialRef: in.CredentialRef,
 			Runtime: in.Runtime, Harness: in.Harness, Provider: in.Provider, Description: in.Description,
 			Tier: in.Tier, Routable: in.Routable == nil || *in.Routable,
-			AllotProvider: in.AllotProvider, AllotAccount: in.AllotAccount,
+			AllotProvider: in.AllotProvider, AllotAccount: in.AllotAccount, Keeper: in.Keeper,
 		}
 		if err := domain.ValidateProviderAccount(a); err != nil {
 			return nil, mapDomainErr(err)
@@ -634,7 +637,7 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		Method:      http.MethodPatch,
 		Path:        "/v1/catalog/accounts/{account}",
 		Summary:     "Update a provider account (admin)",
-		Description: "Partial update; omitted fields are unchanged. The name is immutable.",
+		Description: "Partial update; omitted fields are unchanged. The name is immutable. Changing the kind or the keeper deletes the account's sign-in.",
 		Tags:        tags,
 	}, func(ctx context.Context, input *UpdateProviderAccountInput) (*ProviderAccountOutput, error) {
 		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
@@ -649,7 +652,7 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 			&a.Kind: in.Kind, &a.BaseURL: in.BaseURL, &a.CredentialRef: in.CredentialRef,
 			&a.Runtime: in.Runtime, &a.Harness: in.Harness, &a.Provider: in.Provider,
 			&a.Description: in.Description, &a.Tier: in.Tier,
-			&a.AllotProvider: in.AllotProvider, &a.AllotAccount: in.AllotAccount,
+			&a.AllotProvider: in.AllotProvider, &a.AllotAccount: in.AllotAccount, &a.Keeper: in.Keeper,
 		} {
 			if src != nil {
 				*dst = *src
@@ -676,7 +679,7 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		Method:        http.MethodDelete,
 		Path:          "/v1/catalog/accounts/{account}",
 		Summary:       "Delete a provider account (admin)",
-		Description:   "Fails with 409 while any agent or team profile references the account. Discovered models are removed with it.",
+		Description:   "Fails with 409 while any agent or team profile references the account. Discovered models and the sign-in are removed with it.",
 		DefaultStatus: http.StatusNoContent,
 		Tags:          tags,
 	}, func(ctx context.Context, input *AccountPathInput) (*struct{}, error) {

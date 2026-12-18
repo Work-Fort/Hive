@@ -673,6 +673,9 @@ export function validateAccount(name: string, input: ProviderAccountInput): Erro
   for (const field of ['runtime', 'harness', 'provider'] as const) {
     if (input[field] || !known) errors[field] = validateSlug(input[field]);
   }
+  if (input.keeper && !/^[\x21-\x7e]{1,256}$/.test(input.keeper)) {
+    errors.keeper = 'Use the identity name: up to 256 characters without spaces.';
+  }
   return compact(errors);
 }
 

@@ -78,6 +78,7 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 	registerAPIKeyRoutes(api, cfg.Store, authz)
 	registerPolicyRoutes(api, cfg.Store, authz)
 	registerCatalogRoutes(api, cfg.Store, authz)
+	registerSignInRoutes(api, cfg.Store, authz)
 	profiles := NewProfileService(cfg.Store)
 	if cfg.Provisioning != nil {
 		profiles = cfg.Provisioning.Profiles()

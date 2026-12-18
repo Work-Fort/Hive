@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: Apache-2.0
+package client
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+// Sign-in states of an account.
+const (
+	SignInStateSignInRequired     = "sign_in_required"
+	SignInStateConnected          = "connected"
+	SignInStateFailed             = "failed"
+	SignInStateWaitingForReceiver = "waiting_for_receiver"
+)
+
+// SignInRequest is the keeper's sign-in request. None of it is secret.
+type SignInRequest struct {
+	Version   int       `json:"version"`
+	RequestID string    `json:"request_id"`
+	AccountID string    `json:"account_id"`
+	PublicKey string    `json:"public_key"`
+	HostID    string    `json:"host_id"`
+	ExpiresAt time.Time `json:"expires_at"`
+	ClientID  string    `json:"client_id,omitempty"`
+	Subject   string    `json:"subject,omitempty"`
+	// CreatedAt is set by Hive (ignored on PUT).
+	CreatedAt time.Time `json:"created_at,omitzero"`
+}
+
+// AccountSignIn is the sign-in state of an account. Request is nil when no
+// request is open.
+type AccountSignIn struct {
+	State     string         `json:"state"`
+	Connected bool           `json:"connected"`
+	Reason    string         `json:"reason"`
+	UpdatedAt *time.Time     `json:"updated_at"`
+	Request   *SignInRequest `json:"request"`
+}
+
+// SignInReport is the keeper's state report.
+type SignInReport struct {
+	State     string `json:"state"`
+	Connected bool   `json:"connected"`
+	Reason    string `json:"reason,omitempty"`
+	RequestID string `json:"request_id,omitempty"`
+}
+
+// SealedSignIn is an encrypted sign-in result: standard base64 of a binary
+// age file.
+type SealedSignIn struct {
+	RequestID string `json:"request_id"`
+	Sealed    string `json:"sealed"`
+}
+
+func signInPath(account string) string {
+	return "/v1/catalog/accounts/" + url.PathEscape(account) + "/sign-in"
+}
+
+// GetAccountSignIn returns the sign-in state of an account (agent:manage).
+func (c *Client) GetAccountSignIn(ctx context.Context, account string) (*AccountSignIn, error) {
+	var out AccountSignIn
+	return &out, c.do(ctx, http.MethodGet, signInPath(account), nil, &out)
+}
+
+// PutAccountSignInRequest opens or replaces the sign-in request (keeper).
+func (c *Client) PutAccountSignInRequest(ctx context.Context, account string, req SignInRequest) (*AccountSignIn, error) {
+	body := req
+	body.CreatedAt = time.Time{}
+	var out AccountSignIn
+	return &out, c.do(ctx, http.MethodPut, signInPath(account)+"/request", body, &out)
+}
+
+// GetAccountSignInSealed collects the encrypted result (keeper). It returns
+// nil when nothing is waiting.
+func (c *Client) GetAccountSignInSealed(ctx context.Context, account string) (*SealedSignIn, error) {
+	var out SealedSignIn
+	if err := c.do(ctx, http.MethodGet, signInPath(account)+"/sealed", nil, &out); err != nil {
+		return nil, err
+	}
+	if out.RequestID == "" {
+		return nil, nil
+	}
+	return &out, nil
+}
+
+// PutAccountSignInState reports the sign-in state (keeper).
+func (c *Client) PutAccountSignInState(ctx context.Context, account string, report SignInReport) (*AccountSignIn, error) {
+	var out AccountSignIn
+	return &out, c.do(ctx, http.MethodPut, signInPath(account)+"/state", report, &out)
+}
+
+// PostAccountSignInSealed delivers the encrypted result for the open request
+// (agent:manage).
+func (c *Client) PostAccountSignInSealed(ctx context.Context, account string, sealed SealedSignIn) (*AccountSignIn, error) {
+	var out AccountSignIn
+	return &out, c.do(ctx, http.MethodPost, signInPath(account)+"/sealed", sealed, &out)
+}

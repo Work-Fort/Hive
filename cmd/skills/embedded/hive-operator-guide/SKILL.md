@@ -129,6 +129,11 @@ runtime, harness or provider overrides. Its profiles take `context_window`, `com
 `reasoning_effort` and `compact_reasoning_effort`, and refuse `temperature`, `top_p`,
 `max_output_tokens`, `echo_reasoning_content` and `extra_body`.
 
+Its sign-in is kept by one principal named in `--keeper` (for example the Adjutant keeper); users
+sign in with "Continue with ChatGPT" on the account in Hive's page, inside the WorkFort desktop app.
+Changing the keeper or the kind signs the account out. A scoped API key for the keeper needs
+`account:keep`.
+
 `github-copilot` runs the GitHub Copilot CLI over ACP (`adjutant-acp`/`copilot`/`github-copilot`).
 `--credential-ref` is optional: name a secret holding a PAT (`/run/secrets/<ref>`), name a shared
 device-flow login (`/run/workfort-auth/<ref>`, used as `COPILOT_HOME`), or leave it empty.
@@ -138,7 +143,7 @@ hive catalog accounts create claude-work --kind claude-acp --credential-ref clau
 hive catalog accounts create copilot --kind github-copilot --credential-ref copilot-token   # PAT secret
 hive catalog accounts create copilot-shared --kind github-copilot --credential-ref copilot-login  # shared login
 hive catalog accounts create local --kind openai-compatible --base-url http://127.0.0.1:8000/v1
-hive catalog accounts create chatgpt --kind openai-chatgpt --credential-ref chatgpt
+hive catalog accounts create chatgpt --kind openai-chatgpt --credential-ref chatgpt --keeper adjutant-keeper
 hive catalog presets create kimi --provider openai-compatible --model '*kimi*' --settings '{"echo_reasoning_content":true}'
 hive catalog models add local moonshot/kimi-k3
 hive profile set hive-dev --account claude-work --model claude-opus-5-5 --settings '{"context_window":200000}' --apply-now

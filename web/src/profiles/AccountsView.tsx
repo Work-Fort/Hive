@@ -6,12 +6,14 @@ import { createLoad, fieldSetter } from '../reactive';
 import { ACCOUNT_KINDS, Errors, credentialChoices, isACP, isEmpty, knownKind, usesSharedLogin, validateAccount, validateModelID } from './model';
 import { Choice, ConfirmDialog, ErrorAlert, FormDrawer, Text } from './shared';
 import { ProfilesStore, errorText } from './store';
+import { SIGN_IN_PROVIDER, SignInDrawer } from './SignIn';
 
 export function AccountsView(props: { store: ProfilesStore; onShowAgents: (account: string) => void }) {
   const { store } = props;
   const [editing, setEditing] = createSignal<{ account?: ProviderAccount }>();
   const [removing, setRemoving] = createSignal<ProviderAccount>();
   const [models, setModels] = createSignal<ProviderAccount>();
+  const [signingIn, setSigningIn] = createSignal<ProviderAccount>();
 
   const users = (name: string) =>
     store.state.agents.filter((r) => r.profile?.effective?.account === name).length;
@@ -84,6 +86,11 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
                     </td>
                     <td>
                       <void-actions>
+                        <Show when={a.kind === SIGN_IN_PROVIDER}>
+                          <void-button variant="ghost" size="sm" aria-label={`Sign in to ${a.name}`} ref={on('void-button', { 'void-click': () => setSigningIn(a) })}>
+                            Sign in
+                          </void-button>
+                        </Show>
                         <void-button variant="ghost" size="sm" aria-label={`Models on ${a.name}`} ref={on('void-button', { 'void-click': () => setModels(a) })}>
                           Models
                         </void-button>
@@ -107,6 +114,9 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
       </Show>
       <Show when={models()} keyed>
         {(a) => <ModelsDrawer store={store} account={a} onClose={() => setModels(undefined)} />}
+      </Show>
+      <Show when={signingIn()} keyed>
+        {(a) => <SignInDrawer store={store} account={a} onClose={() => setSigningIn(undefined)} />}
       </Show>
       <Show when={removing()} keyed>
         {(a) => (
@@ -143,6 +153,7 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
     harness: override('harness'),
     provider: override('provider'),
     description: account?.description ?? '',
+    keeper: account?.keeper ?? '',
   });
   const setField = fieldSetter(setForm);
   const [submitted, setSubmitted] = createSignal(false);
@@ -152,12 +163,18 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
   const known = () => knownKind(form.kind);
   const fixed = () => !!known()?.fixed;
   const hidesBaseURL = () => isACP(form) || fixed();
-  const input = (): ProviderAccountInput => ({
-    ...form,
-    ...(fixed() ? { runtime: '', harness: '', provider: '' } : {}),
-    base_url: hidesBaseURL() ? '' : form.base_url.trim(),
-    credential_ref: form.credential_ref.trim(),
-  });
+  const signsIn = () => form.kind === SIGN_IN_PROVIDER;
+  const input = (): ProviderAccountInput => {
+    const { keeper, ...rest } = form;
+    return {
+      ...rest,
+      ...(fixed() ? { runtime: '', harness: '', provider: '' } : {}),
+      base_url: hidesBaseURL() ? '' : form.base_url.trim(),
+      credential_ref: form.credential_ref.trim(),
+      // Only sign-in accounts have a keeper; another kind clears it.
+      ...(signsIn() ? { keeper: (keeper ?? '').trim() } : account?.keeper ? { keeper: '' } : {}),
+    };
+  };
   const errors = (): Errors => (submitted() ? validateAccount(name(), input()) : {});
 
   const save = async () => {
@@ -252,6 +269,16 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
         <Text label="Runtime" required={!known()} value={form.runtime} error={errors().runtime} placeholder="adjutant-openai" onChange={(v) => setField('runtime', v)} />
         <Text label="Harness" required={!known()} value={form.harness} error={errors().harness} placeholder="openai-loop" onChange={(v) => setField('harness', v)} />
         <Text label="Provider" required={!known()} value={form.provider} error={errors().provider} placeholder="openai-compatible" onChange={(v) => setField('provider', v)} />
+      </Show>
+      <Show when={signsIn()}>
+        <Text
+          label="Keeper"
+          value={form.keeper ?? ''}
+          error={errors().keeper}
+          helper="The one Hive identity that may keep this account's sign-in, such as the Adjutant keeper. Changing it signs the account out."
+          placeholder="adjutant-keeper"
+          onChange={(v) => setField('keeper', v)}
+        />
       </Show>
       <Text label="Description" value={form.description} onChange={(v) => setField('description', v)} />
     </FormDrawer>
