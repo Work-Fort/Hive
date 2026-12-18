@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: Apache-2.0
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	hiveauth "github.com/Work-Fort/Hive/internal/auth"
+	"github.com/Work-Fort/Hive/internal/domain"
+)
+
+// Sign-in of subscription accounts. The keeper (the principal named by the
+// account's keeper field) opens a request and collects the encrypted result;
+// the WorkFort app (global agent:manage) reads the state and delivers the
+// result. Hive passes the encrypted data on and never sees a token. The
+// encrypted data is never logged and never returned to anyone but the keeper.
+
+// signInNow is the sign-in clock (replaced in tests).
+var signInNow = func() time.Time { return time.Now().UTC() }
+
+// keepCapability is required in a scoped API key for keeper calls.
+const keepCapability = "account:keep"
+
+// --- types ---
+
+type signInRequestBody struct {
+	Version   int       `json:"version" doc:"Request format version" minimum:"1" maximum:"1000"`
+	RequestID string    `json:"request_id" doc:"Request ID chosen by the keeper" minLength:"1" maxLength:"128"`
+	AccountID string    `json:"account_id" doc:"Must equal the account name" minLength:"1" maxLength:"64"`
+	PublicKey string    `json:"public_key" doc:"age recipient (age1...) the result is encrypted to" minLength:"1" maxLength:"4100"`
+	HostID    string    `json:"host_id" doc:"Keeper host ID" minLength:"1" maxLength:"256"`
+	ExpiresAt time.Time `json:"expires_at" doc:"Expiry, at most 48 hours from now"`
+	ClientID  string    `json:"client_id,omitempty" doc:"Optional OAuth client ID" maxLength:"256"`
+	Subject   string    `json:"subject,omitempty" doc:"Optional expected subject" maxLength:"256"`
+}
+
+type signInRequestResponse struct {
+	signInRequestBody
+	CreatedAt time.Time `json:"created_at" doc:"When the request was opened"`
+}
+
+type signInResponse struct {
+	State     string                 `json:"state" doc:"sign_in_required, connected, failed or waiting_for_receiver" enum:"sign_in_required,connected,failed,waiting_for_receiver"`
+	Connected bool                   `json:"connected" doc:"Whether the keeper has a working sign-in"`
+	Reason    string                 `json:"reason" doc:"Reason reported by the keeper"`
+	UpdatedAt *time.Time             `json:"updated_at" doc:"Last change; null before the first" nullable:"true"`
+	Request   *signInRequestResponse `json:"request" doc:"The open request; null when none is open"`
+}
+
+type SignInOutput struct {
+	Body signInResponse
+}
+
+type PutSignInRequestInput struct {
+	Account string `path:"account" doc:"Provider account name"`
+	Body    signInRequestBody
+}
+
+type PutSignInStateInput struct {
+	Account string `path:"account" doc:"Provider account name"`
+	Body    struct {
+		State     string `json:"state" doc:"Reported state" enum:"sign_in_required,connected,failed"`
+		Connected bool   `json:"connected" doc:"Whether the keeper has a working sign-in"`
+		Reason    string `json:"reason,omitempty" doc:"Reason shown to the user" maxLength:"1024"`
+		RequestID string `json:"request_id,omitempty" doc:"Closes this request (and deletes its delivery) when it is the open one" maxLength:"128"`
+	}
+}
+
+type signInSealedBody struct {
+	RequestID string `json:"request_id" doc:"The open request" minLength:"1" maxLength:"128"`
+	Sealed    string `json:"sealed" doc:"Standard base64 of a binary age file (at most 64 KiB decoded)" minLength:"1" maxLength:"87384"`
+}
+
+type PostSignInSealedInput struct {
+	Account string `path:"account" doc:"Provider account name"`
+	Body    signInSealedBody
+}
+
+type GetSignInSealedOutput struct {
+	Status int
+	Body   *signInSealedBody
+}
+
+// --- converters ---
+
+func signInToResponse(si *domain.AccountSignIn, now time.Time) signInResponse {
+	r := signInResponse{State: si.DisplayState(now), Connected: si.Connected, Reason: si.Reason}
+	if !si.UpdatedAt.IsZero() {
+		t := si.UpdatedAt
+		r.UpdatedAt = &t
+	}
+	if req := si.OpenRequestAt(now); req != nil {
+		r.Request = &signInRequestResponse{
+			signInRequestBody: signInRequestBody{
+				Version: req.Version, RequestID: req.RequestID, AccountID: req.AccountID, PublicKey: req.PublicKey,
+				HostID: req.HostID, ExpiresAt: req.ExpiresAt, ClientID: req.ClientID, Subject: req.Subject,
+			},
+			CreatedAt: req.CreatedAt,
+		}
+	}
+	return r
+}
+
+// --- authz ---
+
+// authorizeKeeper allows only the keeper of the account: the caller's
+// canonical name must equal the account's keeper. No policy grant is needed
+// and none suffices; a scoped API key needs account:keep. An unknown account
+// is refused like a foreign one.
+func authorizeKeeper(ctx context.Context, store domain.Store, account string) error {
+	id, ok := hiveauth.IdentityFromContext(ctx)
+	if !ok {
+		return fmt.Errorf("%w: missing authenticated identity", domain.ErrPermissionDenied)
+	}
+	if !hasScopeOrUnscoped(id.Scopes, keepCapability) {
+		return fmt.Errorf("%w: api key scope excludes %s", domain.ErrPermissionDenied, keepCapability)
+	}
+	acct, err := store.GetProviderAccount(ctx, account)
+	if errors.Is(err, domain.ErrNotFound) {
+		return fmt.Errorf("%w: not the keeper of account %q", domain.ErrPermissionDenied, account)
+	}
+	if err != nil {
+		return err
+	}
+	if acct.Kind != domain.AccountKindOpenAIChatGPT || acct.Keeper == "" || acct.Keeper != id.CanonicalName() {
+		return fmt.Errorf("%w: not the keeper of account %q", domain.ErrPermissionDenied, account)
+	}
+	return nil
+}
+
+// authorizeSignInApp allows global agent:manage on an account of the sign-in
+// kind.
+func authorizeSignInApp(ctx context.Context, store domain.Store, authz *AuthzService, account string) error {
+	if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
+		return err
+	}
+	acct, err := store.GetProviderAccount(ctx, account)
+	if err != nil {
+		return err
+	}
+	if acct.Kind != domain.AccountKindOpenAIChatGPT {
+		return fmt.Errorf("%w: account %q of kind %q has no sign-in", domain.ErrInvalidSignIn, account, acct.Kind)
+	}
+	return nil
+}
+
+// loadSignIn returns the account's sign-in, deleting an expired delivery.
+func loadSignIn(ctx context.Context, store domain.Store, account string, now time.Time) (*domain.AccountSignIn, error) {
+	si, err := store.GetAccountSignIn(ctx, account)
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.NewAccountSignIn(account), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if si.Delivery == nil || si.DisplayState(now) == domain.SignInStateWaitingForReceiver {
+		return si, nil
+	}
+	return store.UpdateAccountSignIn(ctx, account, func(s *domain.AccountSignIn) error {
+		s.ExpireDelivery(now)
+		return nil
+	})
+}
+
+// --- routes ---
+
+func registerSignInRoutes(api huma.API, store domain.Store, authz *AuthzService) {
+	tags := []string{"Catalog"}
+	base := "/v1/catalog/accounts/{account}/sign-in"
+
+	huma.Register(api, huma.Operation{
+		OperationID: "get-account-sign-in",
+		Method:      http.MethodGet,
+		Path:        base,
+		Summary:     "Get the sign-in state of an account",
+		Description: "State, connected, reason and the open request (null when none is open). " +
+			"waiting_for_receiver means a delivery waits for the keeper: it is not connected. Requires global agent:manage.",
+		Tags: tags,
+	}, func(ctx context.Context, input *AccountPathInput) (*SignInOutput, error) {
+		if err := authorizeSignInApp(ctx, store, authz, input.Account); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		now := signInNow()
+		si, err := loadSignIn(ctx, store, input.Account, now)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		return &SignInOutput{Body: signInToResponse(si, now)}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "put-account-sign-in-request",
+		Method:      http.MethodPut,
+		Path:        base + "/request",
+		Summary:     "Open or replace the sign-in request (keeper)",
+		Description: "Only the account's keeper. Replacing the request drops an uncollected delivery. " +
+			"account_id must equal the account name; expires_at is at most 48 hours away.",
+		Tags: tags,
+	}, func(ctx context.Context, input *PutSignInRequestInput) (*SignInOutput, error) {
+		if err := authorizeKeeper(ctx, store, input.Account); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		now := signInNow()
+		b := input.Body
+		si, err := store.UpdateAccountSignIn(ctx, input.Account, func(s *domain.AccountSignIn) error {
+			return s.OpenRequest(domain.SignInRequest{
+				Version: b.Version, RequestID: b.RequestID, AccountID: b.AccountID, PublicKey: b.PublicKey,
+				HostID: b.HostID, ExpiresAt: b.ExpiresAt, ClientID: b.ClientID, Subject: b.Subject,
+			}, now)
+		})
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		return &SignInOutput{Body: signInToResponse(si, now)}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "get-account-sign-in-sealed",
+		Method:      http.MethodGet,
+		Path:        base + "/sealed",
+		Summary:     "Collect the encrypted sign-in result (keeper)",
+		Description: "Only the account's keeper. Returns 204 when nothing is waiting. Reading does not delete: " +
+			"report the state with the request_id to close the request.",
+		Tags: tags,
+		Responses: map[string]*huma.Response{
+			"204": {Description: "Nothing is waiting"},
+		},
+	}, func(ctx context.Context, input *AccountPathInput) (*GetSignInSealedOutput, error) {
+		if err := authorizeKeeper(ctx, store, input.Account); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		si, err := loadSignIn(ctx, store, input.Account, signInNow())
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if si.Delivery == nil {
+			return &GetSignInSealedOutput{Status: http.StatusNoContent}, nil
+		}
+		return &GetSignInSealedOutput{Status: http.StatusOK,
+			Body: &signInSealedBody{RequestID: si.Delivery.RequestID, Sealed: si.Delivery.Sealed}}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "put-account-sign-in-state",
+		Method:      http.MethodPut,
+		Path:        base + "/state",
+		Summary:     "Report the sign-in state (keeper)",
+		Description: "Only the account's keeper. With the open request's request_id, closes the request and deletes " +
+			"its encrypted data; a report for an older request leaves a newer one alone. connected stays as reported: " +
+			"it is true while the keeper has a working sign-in, also when a new attempt fails.",
+		Tags: tags,
+	}, func(ctx context.Context, input *PutSignInStateInput) (*SignInOutput, error) {
+		if err := authorizeKeeper(ctx, store, input.Account); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		now := signInNow()
+		b := input.Body
+		si, err := store.UpdateAccountSignIn(ctx, input.Account, func(s *domain.AccountSignIn) error {
+			return s.Report(domain.SignInReport{State: b.State, Connected: b.Connected, Reason: b.Reason, RequestID: b.RequestID}, now)
+		})
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		return &SignInOutput{Body: signInToResponse(si, now)}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID:   "post-account-sign-in-sealed",
+		Method:        http.MethodPost,
+		Path:          base + "/sealed",
+		Summary:       "Deliver the encrypted sign-in result (app)",
+		DefaultStatus: http.StatusAccepted,
+		Description: "Requires global agent:manage. sealed is standard base64 of a binary age file encrypted to the " +
+			"request's public key, at most 64 KiB; Hive checks the base64 only. 409 when request_id is not the open " +
+			"request, has expired, or already has a delivery waiting. An uncollected delivery is deleted after 10 minutes.",
+		Tags: tags,
+	}, func(ctx context.Context, input *PostSignInSealedInput) (*SignInOutput, error) {
+		if err := authorizeSignInApp(ctx, store, authz, input.Account); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		now := signInNow()
+		si, err := store.UpdateAccountSignIn(ctx, input.Account, func(s *domain.AccountSignIn) error {
+			return s.Deliver(input.Body.RequestID, input.Body.Sealed, now)
+		})
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		return &SignInOutput{Body: signInToResponse(si, now)}, nil
+	})
+}

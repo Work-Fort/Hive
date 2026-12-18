@@ -43,10 +43,12 @@ type ProviderAccount struct {
 	// Routable reports whether the account is a dynamic routing candidate.
 	Routable bool `json:"routable"`
 	// AllotProvider and AllotAccount are the effective Allot identity.
-	AllotProvider string    `json:"allot_provider"`
-	AllotAccount  string    `json:"allot_account"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	AllotProvider string `json:"allot_provider"`
+	AllotAccount  string `json:"allot_account"`
+	// Keeper is the sign-in keeper principal (admins only).
+	Keeper    string    `json:"keeper,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Account tiers.
@@ -72,6 +74,8 @@ type CreateProviderAccountRequest struct {
 	Routable      *bool  `json:"routable,omitempty"`
 	AllotProvider string `json:"allot_provider,omitempty"`
 	AllotAccount  string `json:"allot_account,omitempty"`
+	// Keeper is the sign-in keeper principal (openai-chatgpt only).
+	Keeper string `json:"keeper,omitempty"`
 }
 
 // UpdateProviderAccountRequest is the PATCH body; nil fields are unchanged.
@@ -87,6 +91,7 @@ type UpdateProviderAccountRequest struct {
 	Routable      *bool   `json:"routable,omitempty"`
 	AllotProvider *string `json:"allot_provider,omitempty"`
 	AllotAccount  *string `json:"allot_account,omitempty"`
+	Keeper        *string `json:"keeper,omitempty"`
 }
 
 // ModelPreset is a curated settings bundle matched by provider/model globs.

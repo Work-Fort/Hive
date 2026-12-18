@@ -29,12 +29,12 @@ func nullIfEmpty(s string) any {
 // --- provider accounts ---
 
 const providerAccountCols = "name, kind, base_url, credential_ref, runtime, harness, provider, description, " +
-	"tier, routable, allot_provider, allot_account, created_at, updated_at"
+	"tier, routable, allot_provider, allot_account, keeper, created_at, updated_at"
 
 func scanProviderAccount(row rowScanner) (*domain.ProviderAccount, error) {
 	var a domain.ProviderAccount
 	if err := row.Scan(&a.Name, &a.Kind, &a.BaseURL, &a.CredentialRef, &a.Runtime, &a.Harness, &a.Provider,
-		&a.Description, &a.Tier, &a.Routable, &a.AllotProvider, &a.AllotAccount,
+		&a.Description, &a.Tier, &a.Routable, &a.AllotProvider, &a.AllotAccount, &a.Keeper,
 		profileTime{&a.CreatedAt}, profileTime{&a.UpdatedAt}); err != nil {
 		return nil, err
 	}
@@ -45,9 +45,9 @@ func (s *Store) CreateProviderAccount(ctx context.Context, a *domain.ProviderAcc
 	now := time.Now().UTC()
 	a.CreatedAt, a.UpdatedAt = now, now
 	_, err := s.db.ExecContext(ctx, profileQ(
-		"INSERT INTO provider_accounts ("+providerAccountCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+		"INSERT INTO provider_accounts ("+providerAccountCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
 		a.Name, a.Kind, a.BaseURL, a.CredentialRef, a.Runtime, a.Harness, a.Provider, a.Description,
-		domain.NormalizeAccountTier(a.Tier), a.Routable, a.AllotProvider, a.AllotAccount,
+		domain.NormalizeAccountTier(a.Tier), a.Routable, a.AllotProvider, a.AllotAccount, a.Keeper,
 		profileTS(now), profileTS(now))
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -89,18 +89,38 @@ func (s *Store) ListProviderAccounts(ctx context.Context) ([]*domain.ProviderAcc
 
 func (s *Store) UpdateProviderAccount(ctx context.Context, a *domain.ProviderAccount) error {
 	a.UpdatedAt = time.Now().UTC()
-	res, err := s.db.ExecContext(ctx, profileQ(
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
+
+	var oldKind, oldKeeper string
+	err = tx.QueryRowContext(ctx, profileQ("SELECT kind, keeper FROM provider_accounts WHERE name = ?"+profileForUpdate), a.Name).
+		Scan(&oldKind, &oldKeeper)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: provider account %q", domain.ErrNotFound, a.Name)
+	}
+	if err != nil {
+		return fmt.Errorf("get provider account: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, profileQ(
 		`UPDATE provider_accounts SET kind = ?, base_url = ?, credential_ref = ?, runtime = ?, harness = ?,
 		 provider = ?, description = ?, tier = ?, routable = ?, allot_provider = ?, allot_account = ?,
-		 updated_at = ? WHERE name = ?`),
+		 keeper = ?, updated_at = ? WHERE name = ?`),
 		a.Kind, a.BaseURL, a.CredentialRef, a.Runtime, a.Harness, a.Provider, a.Description,
 		domain.NormalizeAccountTier(a.Tier), a.Routable, a.AllotProvider, a.AllotAccount,
-		profileTS(a.UpdatedAt), a.Name)
-	if err != nil {
+		a.Keeper, profileTS(a.UpdatedAt), a.Name); err != nil {
 		return fmt.Errorf("update provider account: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("%w: provider account %q", domain.ErrNotFound, a.Name)
+	// A new kind or keeper invalidates the sign-in.
+	if oldKind != a.Kind || oldKeeper != a.Keeper {
+		if _, err := tx.ExecContext(ctx, profileQ("DELETE FROM account_sign_ins WHERE account = ?"), a.Name); err != nil {
+			return fmt.Errorf("delete account sign-in: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
 }

@@ -33,6 +33,10 @@ var KnownCapabilities = map[string]struct{}{
 	// profile:resolve lets dispatchers (Flow) read an agent's routing
 	// candidates, including credential refs, without managing agents.
 	"profile:resolve": {},
+	// account:keep lets a scoped API key act as the sign-in keeper of the
+	// accounts whose keeper is the key's principal. Keeper calls need no
+	// policy grant; only scoped keys need this capability.
+	"account:keep": {},
 	// team:read covers teams, their members and /v1/directory/teams.
 	// team:manage implies it on every endpoint.
 	"team:read":   {},

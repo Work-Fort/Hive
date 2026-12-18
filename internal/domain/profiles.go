@@ -105,8 +105,11 @@ type ProviderAccount struct {
 	AllotProvider string
 	// AllotAccount overrides the Allot fleet account slug (default: Name).
 	AllotAccount string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// Keeper is the canonical name of the one principal that may act as the
+	// sign-in keeper of the account (kind openai-chatgpt only; "" = none).
+	Keeper    string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Effective returns the runtime, harness and provider for the account.
@@ -624,6 +627,14 @@ func ValidateProviderAccount(a *ProviderAccount) error {
 	}
 	if len(a.Description) > 1024 {
 		return invalid("description must be at most 1024 characters")
+	}
+	if a.Keeper != "" {
+		if a.Kind != AccountKindOpenAIChatGPT {
+			return invalid("keeper is only supported for kind %q", AccountKindOpenAIChatGPT)
+		}
+		if err := ValidatePrincipalName("keeper", a.Keeper); err != nil {
+			return err
+		}
 	}
 	a.Tier = NormalizeAccountTier(a.Tier)
 	if a.Tier != AccountTierSubscription && a.Tier != AccountTierOverflow {

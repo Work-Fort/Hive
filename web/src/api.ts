@@ -171,6 +171,8 @@ export interface ProviderAccount {
   harness: string;
   provider: string;
   description?: string;
+  /** Sign-in keeper principal (openai-chatgpt). Returned to agent:manage holders only. */
+  keeper?: string;
   created_at: string;
   updated_at: string;
 }
@@ -183,6 +185,34 @@ export interface ProviderAccountInput {
   harness: string;
   provider: string;
   description: string;
+  /** Sign-in keeper principal (openai-chatgpt only; empty clears). */
+  keeper?: string;
+}
+
+/** Sign-in state of an account; waiting_for_receiver is not connected yet. */
+export type SignInState = 'sign_in_required' | 'connected' | 'failed' | 'waiting_for_receiver';
+
+/** The keeper's open sign-in request. None of it is secret. */
+export interface SignInRequest {
+  version: number;
+  request_id: string;
+  account_id: string;
+  public_key: string;
+  host_id: string;
+  expires_at: string;
+  client_id?: string;
+  subject?: string;
+  created_at: string;
+}
+
+export interface AccountSignIn {
+  state: SignInState;
+  /** Whether the keeper has a working sign-in; stays true while signing in again. */
+  connected: boolean;
+  reason: string;
+  updated_at: string | null;
+  /** null when no request is open, such as when the keeper is not running. */
+  request: SignInRequest | null;
 }
 
 /** A credential name that a runtime can resolve. */
@@ -658,6 +688,10 @@ export class HiveClient {
 
   deleteAccount(name: string): Promise<void> {
     return this.request<void>('DELETE', accountPath(name));
+  }
+
+  getSignIn(account: string): Promise<AccountSignIn> {
+    return this.get<AccountSignIn>(`${accountPath(account)}/sign-in`);
   }
 
   /** Credential names known to Hive; empty when the server has no such endpoint. */

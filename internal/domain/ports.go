@@ -205,10 +205,22 @@ type ProfileStore interface {
 	GetProviderAccount(ctx context.Context, name string) (*ProviderAccount, error)
 	ListProviderAccounts(ctx context.Context) ([]*ProviderAccount, error)
 	// UpdateProviderAccount replaces every mutable field of account a.Name.
+	// Changing the kind or the keeper deletes the account's sign-in.
 	UpdateProviderAccount(ctx context.Context, a *ProviderAccount) error
 	// DeleteProviderAccount returns ErrHasDependencies when a profile
-	// references the account.
+	// references the account. The account's sign-in is removed with it.
 	DeleteProviderAccount(ctx context.Context, name string) error
+
+	// GetAccountSignIn returns ErrNotFound when the account has no sign-in.
+	GetAccountSignIn(ctx context.Context, account string) (*AccountSignIn, error)
+	// UpdateAccountSignIn locks the account, loads its sign-in (a new one
+	// from NewAccountSignIn when none is stored), applies fn and saves the
+	// result. It returns ErrNotFound when the account does not exist; an
+	// error from fn aborts without saving.
+	UpdateAccountSignIn(ctx context.Context, account string, fn func(*AccountSignIn) error) (*AccountSignIn, error)
+	// ListSignInDeliveryAccounts returns the accounts whose sign-in holds a
+	// delivery (expired or not).
+	ListSignInDeliveryAccounts(ctx context.Context) ([]string, error)
 
 	CreateModelPreset(ctx context.Context, p *ModelPreset) error
 	GetModelPreset(ctx context.Context, name string) (*ModelPreset, error)

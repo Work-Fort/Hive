@@ -3,6 +3,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/charmbracelet/log"
@@ -10,7 +11,8 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
-// SweeperService periodically clears expired agent leases.
+// SweeperService periodically clears expired agent leases and uncollected
+// sign-in deliveries.
 type SweeperService struct {
 	store domain.Store
 }
@@ -40,7 +42,39 @@ func (s *SweeperService) SweepOnce(ctx context.Context) (int, error) {
 	return len(released), nil
 }
 
-// Start runs SweepOnce on `interval` until ctx is cancelled. Errors from
+// SweepSignInDeliveries deletes sign-in deliveries the keeper did not
+// collect within domain.SignInDeliveryTTL and returns how many it deleted.
+// The encrypted data is never logged.
+func (s *SweeperService) SweepSignInDeliveries(ctx context.Context) (int, error) {
+	accounts, err := s.store.ListSignInDeliveryAccounts(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, account := range accounts {
+		expired := false
+		_, err := s.store.UpdateAccountSignIn(ctx, account, func(si *domain.AccountSignIn) error {
+			if !si.ExpireDelivery(time.Now().UTC()) {
+				return errNothingToSweep
+			}
+			expired = true
+			return nil
+		})
+		if err != nil && !errors.Is(err, errNothingToSweep) && !errors.Is(err, domain.ErrNotFound) {
+			return n, err
+		}
+		if expired {
+			n++
+			log.Info("sweeper: deleted uncollected sign-in delivery", "account", account)
+		}
+	}
+	return n, nil
+}
+
+// errNothingToSweep aborts a sign-in update that has nothing to change.
+var errNothingToSweep = errors.New("nothing to sweep")
+
+// Start runs SweepOnce and SweepSignInDeliveries on `interval` until ctx is cancelled. Errors from
 // individual sweeps are logged but do not stop the loop — the sweeper
 // must survive transient DB issues.
 func (s *SweeperService) Start(ctx context.Context, interval time.Duration) {
@@ -50,6 +84,9 @@ func (s *SweeperService) Start(ctx context.Context, interval time.Duration) {
 	// Run once immediately so a freshly-started daemon cleans stragglers.
 	if _, err := s.SweepOnce(ctx); err != nil {
 		log.Warn("sweeper: initial sweep failed", "err", err)
+	}
+	if _, err := s.SweepSignInDeliveries(ctx); err != nil {
+		log.Warn("sweeper: initial sign-in sweep failed", "err", err)
 	}
 	t := time.NewTicker(interval)
 	defer t.Stop()
@@ -61,6 +98,9 @@ func (s *SweeperService) Start(ctx context.Context, interval time.Duration) {
 		case <-t.C:
 			if _, err := s.SweepOnce(ctx); err != nil {
 				log.Warn("sweeper: sweep failed", "err", err)
+			}
+			if _, err := s.SweepSignInDeliveries(ctx); err != nil {
+				log.Warn("sweeper: sign-in sweep failed", "err", err)
 			}
 		}
 	}
