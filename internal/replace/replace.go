@@ -82,6 +82,12 @@ type Store interface {
 	ListAgents(ctx context.Context, teamID string) ([]*domain.Agent, error)
 }
 
+// RestoreProfileFunc puts back an agent's own profile (nil: none) and lets its
+// profile revision follow the resolved content (see
+// daemon.ProfileService.RestoreAgentProfile). Restoring the same profile again
+// must not change the revision.
+type RestoreProfileFunc func(ctx context.Context, agent *domain.Agent, spec *domain.ProfileSpec) error
+
 // ResolveFunc returns the agent's effective profile, or nil without one.
 type ResolveFunc func(ctx context.Context, agent *domain.Agent) (*domain.ResolvedProfile, error)
 
@@ -114,6 +120,9 @@ type Config struct {
 	Store   Store
 	VMs     VMs
 	Resolve ResolveFunc
+	// RestoreProfile gives a rolled back agent its previous own profile. Nil:
+	// a rollback only restores the VM.
+	RestoreProfile RestoreProfileFunc
 	// Images lists the images of each runtime. Empty: never change an image.
 	Images Images
 	// Env maps a runtime to the VM environment variables it needs.
@@ -155,6 +164,18 @@ func (s *Service) OnRollBack(hook func(ctx context.Context, r *domain.AgentRepla
 
 // Request queues a replacement of agent. A pending one is reused.
 func (s *Service) Request(ctx context.Context, agent *domain.Agent, actor, source string) (*domain.AgentReplacement, error) {
+	return s.request(ctx, agent, actor, source, nil, false)
+}
+
+// RequestWithPrevProfile is Request for a change of the agent's own profile:
+// prev is the agent's own profile before the change (nil: it had none). When
+// the replacement rolls back, the agent gets prev back before its VM starts
+// again. A pending replacement that recorded a previous profile keeps its own.
+func (s *Service) RequestWithPrevProfile(ctx context.Context, agent *domain.Agent, actor, source string, prev *domain.ProfileSpec) (*domain.AgentReplacement, error) {
+	return s.request(ctx, agent, actor, source, prev, true)
+}
+
+func (s *Service) request(ctx context.Context, agent *domain.Agent, actor, source string, prev *domain.ProfileSpec, prevSaved bool) (*domain.AgentReplacement, error) {
 	if s == nil {
 		return nil, ErrDisabled
 	}
@@ -168,19 +189,28 @@ func (s *Service) Request(ctx context.Context, agent *domain.Agent, actor, sourc
 	if err != nil {
 		return nil, err
 	}
-	return s.queue(ctx, agent, prof, actor, source, "")
+	return s.queue(ctx, &domain.AgentReplacement{
+		AgentID: agent.ID, NexusVMID: agent.NexusVMID, TargetRevision: targetRevision(prof),
+		Actor: actor, Source: source, PrevProfile: prev, PrevProfileSaved: prevSaved,
+	})
 }
 
-// queue stores a replacement. image is set for the source tool_set only.
-func (s *Service) queue(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile, actor, source, image string) (*domain.AgentReplacement, error) {
-	r, err := s.Store.CreateAgentReplacement(ctx, &domain.AgentReplacement{
-		ID: s.NewID(), AgentID: agent.ID, NexusVMID: agent.NexusVMID,
-		TargetRevision: targetRevision(prof), TargetImage: image, Actor: actor, Source: source,
+// queueToolSet queues a tool_set replacement to image.
+func (s *Service) queueToolSet(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile, actor, image string) (*domain.AgentReplacement, error) {
+	return s.queue(ctx, &domain.AgentReplacement{
+		AgentID: agent.ID, NexusVMID: agent.NexusVMID, TargetRevision: targetRevision(prof),
+		TargetImage: image, Actor: actor, Source: domain.ReplacementSourceToolSet,
 	})
+}
+
+// queue stores a replacement. TargetImage is set for the source tool_set only.
+func (s *Service) queue(ctx context.Context, want *domain.AgentReplacement) (*domain.AgentReplacement, error) {
+	want.ID = s.NewID()
+	r, err := s.Store.CreateAgentReplacement(ctx, want)
 	if err != nil {
 		return nil, err
 	}
-	audit("agent.replacement.request", r, "requested_by", actor)
+	audit("agent.replacement.request", r, "requested_by", want.Actor)
 	wake(s.kick)
 	return r, nil
 }
@@ -701,6 +731,7 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 	}
 	held := false
 	stops := 0 // accepted stops of the running VM
+	profileDone := false
 	for failures := 0; ; {
 		if err := s.awaitLock(ctx, r); err != nil {
 			return err
@@ -717,6 +748,13 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 				continue
 			}
 		case vm.State != nexus.StateRunning:
+			// The agent must find its previous profile when it starts again.
+			if !profileDone {
+				if err := s.restoreProfile(ctx, r); err != nil {
+					return err
+				}
+				profileDone = true
+			}
 			err = s.restore(ctx, r)
 			giveUp := err != nil && failures >= maxRollbackErrors
 			if err == nil || giveUp {
@@ -744,6 +782,11 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 		case vm.Draining: // wait for the stop to finish
 		case vm.Image == r.PrevImage && envMatches(vm.Env, r.PrevEnv):
 			// Nothing was changed, or a rollback finished before Hive restarted.
+			if !profileDone {
+				if err := s.restoreProfile(ctx, r); err != nil {
+					return err
+				}
+			}
 			return s.finish(ctx, r, domain.ReplacementFailed, r.Error+" The agent runs its previous image and environment.")
 		default:
 			idle, qerr := s.quiesce(ctx, r)
@@ -778,6 +821,61 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 			return err
 		}
 	}
+}
+
+// restoreProfile gives the agent back the own profile it had before the change
+// that queued r. It only acts while the agent's profile revision is still the
+// one r was to apply: a higher one means that the profile was restored already
+// (by a rollback that Hive resumed after a restart, or by an account rollout)
+// or that someone changed it again meanwhile, and a newer change must not be
+// undone. So it bumps the revision at most once.
+//
+// A restore that keeps failing is given up on, with an alert and a note in
+// r.Error: the agent is better off running than stopped. It returns an error
+// only when ctx ended.
+func (s *Service) restoreProfile(ctx context.Context, r *domain.AgentReplacement) error {
+	if !r.PrevProfileSaved || s.RestoreProfile == nil {
+		return nil
+	}
+	var err error
+	for n := 1; n <= maxAttempts; n++ {
+		if err = s.tryRestoreProfile(ctx, r); err == nil || ctx.Err() != nil {
+			return ctx.Err()
+		}
+		log.Warn("replacement: restore the previous profile", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
+		if n < maxAttempts {
+			if err := sleep(ctx, s.Timing.Retry); err != nil {
+				return err
+			}
+		}
+	}
+	log.Error("ALERT replacement: the previous profile could not be restored", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
+	r.Error = strings.TrimSpace(r.Error + " Its previous profile could not be restored, so an operator must fix the agent's profile: " + err.Error())
+	return nil
+}
+
+func (s *Service) tryRestoreProfile(ctx context.Context, r *domain.AgentReplacement) error {
+	agent, err := s.Store.GetAgent(ctx, r.AgentID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	cur, err := s.Resolve(ctx, agent)
+	if err != nil {
+		return err
+	}
+	if rev := targetRevision(cur); rev != r.TargetRevision {
+		log.Info("replacement: profile not restored, its revision changed since the replacement started",
+			"replacement_id", r.ID, "agent_id", r.AgentID, "profile_revision", rev, "target_revision", r.TargetRevision)
+		return nil
+	}
+	if err := s.RestoreProfile(ctx, agent, r.PrevProfile); err != nil {
+		return err
+	}
+	audit("agent.replacement.profile_restored", r)
+	return nil
 }
 
 // restore sets the previous image and environment. The image is always set:

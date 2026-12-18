@@ -439,7 +439,7 @@ all agents, which a unique index enforces, and stores every step in `agent_repla
 | `updating` | `PUT /image` and `PATCH /env`, only for what differs. Checks right before that the node still has the image, because Nexus deletes the old container first; if not, it rolls back |
 | `starting` | Starts the VM |
 | `verifying` | Waits up to 10 minutes for `ready == true` and `profile_revision >= target_revision` |
-| `rolling_back` | Drains the agent first if it may be in a turn. Restores the previous image and environment, starts the VM, and keeps trying while Nexus is unreachable |
+| `rolling_back` | Drains the agent first if it may be in a turn. Restores the previous own profile (see below), image and environment, starts the VM, and keeps trying while Nexus is unreachable |
 | `applied`, `failed` | Final. `error` says why it failed |
 
 Hive saves each step before it acts and every step can be repeated, so a restarted Hive continues where it
@@ -459,6 +459,15 @@ stopped. A failure before the stop leaves the agent running as it was.
   this way stays stopped until it is started explicitly, whatever its restart policy. After a plain stop, a VM with
   restart policy `always` starts again when Nexus or its host restarts, which could be in the middle of a
   replacement. A VM that exited or crashed by itself gets the same stop, so that Nexus does not restart it meanwhile.
+- **Profile rollback** (migration 025): a change of the agent's own profile with `apply_immediately` (save or delete,
+  and an account rollout's switch) records the own profile from before it in `prev_profile` (keyless JSON, `NULL` when
+  the agent had none) with `prev_profile_saved`. A pending replacement that a later change reuses keeps the profile it
+  recorded first. A rollback puts that profile back (`ProfileService.RestoreAgentProfile`) before the VM starts again,
+  also when the VM already runs its previous image and environment. It does so only while the agent's profile revision
+  is still `target_revision`: a higher one means that it was restored already (a resumed rollback, or an account
+  rollout's hook) or that someone saved a newer profile, which is not undone. So the revision moves once. An agent
+  that stays at work on the new image keeps the new profile too. If restoring fails three times, the VM is still
+  started and `error` asks an operator to fix the profile.
 - **Secrets**: `prev_env` holds the previous values of the changed keys only. It never appears in logs, responses or
   `error`, and a CHECK constraint keeps it out of finished rows.
 - **Images**: one runtime runs on several images with different tools, so `--runtime-images` maps a runtime to

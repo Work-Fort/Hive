@@ -3,6 +3,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/nexus"
 	"github.com/Work-Fort/Hive/internal/replace"
+	"github.com/Work-Fort/Hive/internal/rollout"
 )
 
 type replaceEnv struct {
@@ -217,5 +219,215 @@ func TestREST_NexusVMID(t *testing.T) {
 	e.expect(http.StatusOK, http.MethodPut, path, "root-tok", body(""))
 	if got := get(); got != "" {
 		t.Errorf("nexus_vm_id = %q after clearing", got)
+	}
+}
+
+// bootFailVM is a Nexus VM whose agent drains at once and fails to start with
+// whatever profile it gets, like a credential folder that is not mounted.
+type bootFailVM struct {
+	vm      nexus.VM
+	drain   string
+	rev     int64
+	bootErr string
+	calls   []string
+}
+
+func (f *bootFailVM) GetVM(_ context.Context, id string) (*nexus.VM, error) {
+	if id != f.vm.ID {
+		return nil, nexus.ErrVMNotFound
+	}
+	vm := f.vm
+	return &vm, nil
+}
+
+func (f *bootFailVM) Drain(context.Context, string) error {
+	f.calls = append(f.calls, "drain")
+	f.drain = "drained"
+	return nil
+}
+
+func (f *bootFailVM) CancelDrain(context.Context, string) error {
+	f.drain = "running"
+	return nil
+}
+
+func (f *bootFailVM) DrainStatus(context.Context, string) (*nexus.DrainStatus, error) {
+	ready, rev := f.bootErr == "", f.rev
+	return &nexus.DrainStatus{State: f.drain, Ready: &ready, ProfileRevision: &rev, Error: f.bootErr}, nil
+}
+
+func (f *bootFailVM) Stop(context.Context, string, int) error {
+	f.calls = append(f.calls, "stop")
+	f.vm.State, f.vm.ExitReason = "stopped", "stopped"
+	return nil
+}
+
+func (f *bootFailVM) Start(context.Context, string) error {
+	f.calls = append(f.calls, "start")
+	f.vm.State, f.vm.ExitReason, f.drain = nexus.StateRunning, "", "running"
+	f.bootErr = `credential_ref "gemini": folder is not mounted`
+	return nil
+}
+
+func (f *bootFailVM) SetImage(_ context.Context, _, image string) error {
+	f.calls = append(f.calls, "image "+image)
+	f.vm.Image = image
+	return nil
+}
+
+func (f *bootFailVM) PatchEnv(context.Context, string, map[string]string, []string) error {
+	f.calls = append(f.calls, "env")
+	return nil
+}
+
+func (f *bootFailVM) HasImage(context.Context, string, string) (bool, error) { return true, nil }
+
+// newBootFailEnv has agent-alpha on a VM that cannot boot, the accounts openai
+// and agy-gemini, and a replacement service that restores profiles.
+func newBootFailEnv(t *testing.T) (*dbPolicyEnv, *replace.Service, *ProvisioningService) {
+	t.Helper()
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	ctx := context.Background()
+	e.agentA.NexusVMID = "vm1"
+	if err := e.store.UpdateAgent(ctx, e.agentA); err != nil {
+		t.Fatal(err)
+	}
+	health := NewHealthService()
+	prov := NewProvisioningService(e.store, health, 10)
+	vms := &bootFailVM{vm: nexus.VM{ID: "vm1", NodeID: "node-1", State: nexus.StateRunning, Image: "localhost/adjutant-openai:v1",
+		Env: map[string]string{replace.AgentNameEnv: e.agentA.ID}}, drain: "running"}
+	timing := replace.Timing{Interval: time.Hour, DrainPoll: time.Millisecond, DrainTimeout: time.Second,
+		VerifyPoll: time.Millisecond, VerifyTimeout: time.Second, Retry: time.Millisecond, LockTTL: time.Minute}
+	svc := replace.New(replace.Config{
+		Store: e.store, VMs: vms, Resolve: prov.Profiles().Resolve, RestoreProfile: prov.Profiles().RestoreAgentProfile,
+		Timing: timing, NewID: func() string { return NewID("rp") },
+	})
+	prov.Profiles().OnRestart(ReplaceOnRestart(e.store, svc))
+	e.srv = NewServer(ServerConfig{
+		OIDCValidator: e.tokens, Policy: e.prov, BootstrapAdmins: []string{"root-admin"},
+		Health: health, Store: e.store, Provisioning: prov, Replacements: svc,
+	})
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/catalog/accounts", "root-tok",
+		map[string]any{"name": "openai", "kind": "claude-acp", "credential_ref": "work"})
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/catalog/accounts", "root-tok",
+		map[string]any{"name": "agy-gemini", "kind": "agy-acp", "credential_ref": "gemini"})
+	return e, svc, prov
+}
+
+// A profile saved with apply_immediately whose agent then fails to boot is
+// rolled back together with the VM: the agent gets its previous own profile
+// (or none) back, and its revision moves on once.
+func TestREST_FailedReplacementRestoresProfile(t *testing.T) {
+	for name, hadOwn := range map[string]bool{"own profile": true, "no own profile": false} {
+		t.Run(name, func(t *testing.T) {
+			e, svc, _ := newBootFailEnv(t)
+			ctx := context.Background()
+			own := "/v1/agents/" + e.agentA.ID + "/profile"
+			if hadOwn {
+				e.expect(http.StatusOK, http.MethodPut, own, "root-tok", map[string]any{"account": "openai", "model": "m1"})
+			}
+			before, err := e.store.GetProfileRevision(ctx, e.agentA.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc.VMs.(*bootFailVM).rev = before.ProfileRevision
+
+			e.expect(http.StatusOK, http.MethodPut, own, "root-tok",
+				map[string]any{"account": "agy-gemini", "model": "gemini-pro", "apply_immediately": true})
+			open, err := e.store.ListOpenReplacements(ctx)
+			if err != nil || len(open) != 1 {
+				t.Fatalf("open = %v, %v", open, err)
+			}
+			if !open[0].PrevProfileSaved || (open[0].PrevProfile != nil) != hadOwn ||
+				(hadOwn && (open[0].PrevProfile.Account != "openai" || open[0].PrevProfile.Model != "m1")) {
+				t.Fatalf("previous profile = %v saved=%t", open[0].PrevProfile, open[0].PrevProfileSaved)
+			}
+			raw := string(e.expect(http.StatusOK, http.MethodGet, "/v1/agents/"+e.agentA.ID+"/replacements", "root-tok", nil))
+			if strings.Contains(raw, "prev_profile") || strings.Contains(raw, "PrevProfile") {
+				t.Errorf("list exposes the previous profile: %s", raw)
+			}
+
+			svc.RunPending(ctx)
+			list, err := e.store.ListAgentReplacements(ctx, e.agentA.ID, 1)
+			if err != nil || len(list) != 1 {
+				t.Fatalf("replacements = %v, %v", list, err)
+			}
+			if r := list[0]; r.State != domain.ReplacementFailed || !strings.Contains(r.Error, "not mounted") {
+				t.Fatalf("replacement = %s %q", r.State, r.Error)
+			}
+			ap, err := e.store.GetAgentProfile(ctx, e.agentA.ID)
+			switch {
+			case hadOwn && (err != nil || ap.Account != "openai" || ap.Model != "m1"):
+				t.Errorf("profile after rollback = %+v, %v", ap, err)
+			case !hadOwn && !errors.Is(err, domain.ErrNotFound):
+				t.Errorf("profile after rollback = %+v, %v, want none", ap, err)
+			}
+			after, err := e.store.GetProfileRevision(ctx, e.agentA.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// One bump for the save, one for the restore.
+			if after.ProfileRevision != before.ProfileRevision+2 {
+				t.Errorf("revision %d -> %d, want +2", before.ProfileRevision, after.ProfileRevision)
+			}
+			// Running it again changes nothing.
+			svc.RunPending(ctx)
+			if again, _ := e.store.GetProfileRevision(ctx, e.agentA.ID); again.ProfileRevision != after.ProfileRevision {
+				t.Errorf("revision moved again to %d", again.ProfileRevision)
+			}
+		})
+	}
+}
+
+// An account rollout's replacement that fails to boot: the rollout's hook and
+// the replacement restore the same profile, and the rollout restores it once
+// more when it marks the agent failed. The revision moves once.
+func TestRolloutRollbackRestoresProfileOnce(t *testing.T) {
+	e, svc, prov := newBootFailEnv(t)
+	ctx := context.Background()
+	rollouts := NewRollouts(e.store, prov.Profiles(), svc)
+	svc.OnRollBack(rollouts.RolledBack)
+	if _, err := e.store.AddDiscoveredModels(ctx, "agy-gemini", []domain.DiscoveredModel{{ModelID: "gemini-pro"}}, 100); err != nil {
+		t.Fatal(err)
+	}
+	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/"+e.agentA.ID+"/profile", "root-tok", map[string]any{"account": "openai", "model": "m1"})
+	before, err := e.store.GetProfileRevision(ctx, e.agentA.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.VMs.(*bootFailVM).rev = before.ProfileRevision
+	if _, _, err := rollouts.Create(ctx, rollout.Request{AgentIDs: []string{e.agentA.ID}, Account: "agy-gemini", Model: "gemini-pro", Confirm: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rollouts.Step(ctx); err != nil {
+		t.Fatal(err)
+	}
+	open, err := e.store.ListOpenReplacements(ctx)
+	if err != nil || len(open) != 1 || !open[0].PrevProfileSaved || open[0].PrevProfile == nil || open[0].PrevProfile.Account != "openai" {
+		t.Fatalf("open = %+v, %v", open, err)
+	}
+
+	svc.RunPending(ctx)
+	for busy := true; busy; {
+		if busy, err = rollouts.Step(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := rollouts.Get(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Agents[0].Status != domain.RolloutAgentFailed || !strings.Contains(r.Agents[0].Reason, "not mounted") {
+		t.Errorf("rollout agent = %s %q", r.Agents[0].Status, r.Agents[0].Reason)
+	}
+	if ap, err := e.store.GetAgentProfile(ctx, e.agentA.ID); err != nil || ap.Account != "openai" || ap.Model != "m1" {
+		t.Errorf("profile = %+v, %v", ap, err)
+	}
+	after, err := e.store.GetProfileRevision(ctx, e.agentA.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ProfileRevision != before.ProfileRevision+2 {
+		t.Errorf("revision %d -> %d, want +2 (switch and one restore)", before.ProfileRevision, after.ProfileRevision)
 	}
 }

@@ -71,6 +71,12 @@ type AgentReplacement struct {
 	// leave the store and the replacement worker, and the store clears them in
 	// every terminal state.
 	PrevEnv map[string]*string `json:"-"`
+	// PrevProfile is the agent's own profile from before the profile change
+	// that queued the replacement (nil: it had none). It is only meaningful
+	// when PrevProfileSaved is set; a rollback then restores it together with
+	// the VM image and environment. It holds no keys.
+	PrevProfile      *ProfileSpec `json:"-"`
+	PrevProfileSaved bool         `json:"-"`
 	// TargetImage is empty when the image does not change. While a tool_set
 	// replacement is pending, it is the image it was queued for.
 	TargetImage string
