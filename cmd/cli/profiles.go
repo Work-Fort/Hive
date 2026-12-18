@@ -44,6 +44,11 @@ func printSpec(w io.Writer, label string, s *client.ProfileSpec) {
 	settings, _ := json.Marshal(s.Settings)
 	fmt.Fprintf(w, "%s: account=%s model=%s preset=%s settings=%s updated_by=%s\n",
 		label, s.Account, s.Model, s.Preset, settings, s.UpdatedBy)
+	if r := s.RoutingPolicy; r.CanonicalModel != "" || r.Strategy != "" || r.AvoidColdStart != nil ||
+		len(r.AllowedAccounts) > 0 || len(r.DeniedAccounts) > 0 || r.AllowOverflow != nil {
+		routing, _ := json.Marshal(r)
+		fmt.Fprintf(w, "%s routing: %s\n", label, routing)
+	}
 }
 
 // newCatalogCmd manages provider accounts, curated presets and discovered models.
@@ -82,13 +87,15 @@ func newCatalogCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), all)
 			}
 			for _, a := range all {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\tkind=%s\truntime=%s harness=%s provider=%s\tcredential_ref=%s base_url=%s\n",
-					a.Name, a.Kind, a.Runtime, a.Harness, a.Provider, a.CredentialRef, a.BaseURL)
+				fmt.Fprintf(cmd.OutOrStdout(), "%s\tkind=%s\truntime=%s harness=%s provider=%s\tcredential_ref=%s base_url=%s\ttier=%s routable=%t allot=%s/%s\n",
+					a.Name, a.Kind, a.Runtime, a.Harness, a.Provider, a.CredentialRef, a.BaseURL,
+					a.Tier, a.Routable, a.AllotProvider, a.AllotAccount)
 			}
 			return nil
 		},
 	})
 	var acctReq client.CreateProviderAccountRequest
+	var acctRoutable bool
 	createAcct := &cobra.Command{
 		Use: "create <name>", Short: "Create a provider account (agent:manage)", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -97,6 +104,9 @@ func newCatalogCmd() *cobra.Command {
 				return err
 			}
 			acctReq.Name = args[0]
+			if cmd.Flags().Changed("routable") {
+				acctReq.Routable = &acctRoutable
+			}
 			a, err := c.CreateProviderAccount(cmd.Context(), acctReq)
 			if err != nil {
 				return err
@@ -111,9 +121,16 @@ func newCatalogCmd() *cobra.Command {
 	createAcct.Flags().StringVar(&acctReq.Harness, "harness", "", "Harness override (custom kinds)")
 	createAcct.Flags().StringVar(&acctReq.Provider, "provider", "", "Provider override (custom kinds)")
 	createAcct.Flags().StringVar(&acctReq.Description, "description", "", "Description")
+	createAcct.Flags().StringVar(&acctReq.Tier, "tier", "", "Routing tier: subscription (default) or overflow (alias: api)")
+	createAcct.Flags().BoolVar(&acctRoutable, "routable", true, "Candidate in dynamic multi-account routing")
+	createAcct.Flags().StringVar(&acctReq.AllotProvider, "allot-provider", "", "Allot provider slug (default derived from the kind)")
+	createAcct.Flags().StringVar(&acctReq.AllotAccount, "allot-account", "", "Allot fleet account slug (default: the account name)")
 	_ = createAcct.MarkFlagRequired("kind")
 
-	var upd struct{ kind, baseURL, credRef, description string }
+	var upd struct {
+		kind, baseURL, credRef, description, tier, allotProvider, allotAccount string
+		routable                                                               bool
+	}
 	updateAcct := &cobra.Command{
 		Use: "update <name>", Short: "Update a provider account (agent:manage)", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -134,6 +151,18 @@ func newCatalogCmd() *cobra.Command {
 			if cmd.Flags().Changed("description") {
 				req.Description = &upd.description
 			}
+			if cmd.Flags().Changed("tier") {
+				req.Tier = &upd.tier
+			}
+			if cmd.Flags().Changed("routable") {
+				req.Routable = &upd.routable
+			}
+			if cmd.Flags().Changed("allot-provider") {
+				req.AllotProvider = &upd.allotProvider
+			}
+			if cmd.Flags().Changed("allot-account") {
+				req.AllotAccount = &upd.allotAccount
+			}
 			a, err := c.UpdateProviderAccount(cmd.Context(), args[0], req)
 			if err != nil {
 				return err
@@ -145,6 +174,10 @@ func newCatalogCmd() *cobra.Command {
 	updateAcct.Flags().StringVar(&upd.baseURL, "base-url", "", "http(s) base URL (empty clears)")
 	updateAcct.Flags().StringVar(&upd.credRef, "credential-ref", "", "Bare credential name (empty clears)")
 	updateAcct.Flags().StringVar(&upd.description, "description", "", "Description")
+	updateAcct.Flags().StringVar(&upd.tier, "tier", "", "Routing tier: subscription or overflow (alias: api)")
+	updateAcct.Flags().BoolVar(&upd.routable, "routable", true, "Candidate in dynamic multi-account routing (--routable=false excludes it)")
+	updateAcct.Flags().StringVar(&upd.allotProvider, "allot-provider", "", "Allot provider slug (empty restores the kind default)")
+	updateAcct.Flags().StringVar(&upd.allotAccount, "allot-account", "", "Allot fleet account slug (empty restores the account name)")
 	accounts.AddCommand(createAcct, updateAcct, &cobra.Command{
 		Use: "delete <name>", Short: "Delete a provider account (agent:manage)", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -226,7 +259,8 @@ func newCatalogCmd() *cobra.Command {
 		}
 		for _, d := range m.Models {
 			settings, _ := json.Marshal(d.Settings)
-			fmt.Fprintf(w, "%s\tpreset=%s\t%s\tfeatures=%s\n", d.ID, d.Preset, settings, strings.Join(d.Features, ","))
+			fmt.Fprintf(w, "%s\tcanonical=%s group=%s\tpreset=%s\t%s\tfeatures=%s\n",
+				d.ID, d.CanonicalModel, d.AllotGroup, d.Preset, settings, strings.Join(d.Features, ","))
 		}
 		return nil
 	}
@@ -260,6 +294,8 @@ func newCatalogCmd() *cobra.Command {
 	addModels.Flags().Int64Var(&modelIn.ContextWindow, "context-window", 0, "Context window in tokens")
 	addModels.Flags().StringVar(&modelSettings, "default-settings", "", "Default settings JSON object")
 	addModels.Flags().StringSliceVar(&modelIn.Features, "features", nil, "Capability slugs (comma-separated)")
+	addModels.Flags().StringVar(&modelIn.CanonicalModel, "canonical-model", "", "Canonical (logical) model ID these native IDs serve (kept when omitted)")
+	addModels.Flags().StringVar(&modelIn.AllotGroup, "allot-group", "", "Allot quota group, e.g. 3p or gemini (kept when omitted)")
 	models.AddCommand(addModels, &cobra.Command{
 		Use: "list <account>", Short: "List discovered models", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -365,7 +401,9 @@ func newProfileCmd() *cobra.Command {
 			"  hive profile set hive-dev --account claude-work --model claude-opus-5-5 --settings '{\"temperature\":0.7}' --apply-now\n" +
 			"  hive profile clear hive-dev\n" +
 			"  hive profile team-set <team-id> --account claude-work --model claude-sonnet-5-5\n" +
-			"  hive profile card hive-dev",
+			"  hive profile card hive-dev\n" +
+			"  hive profile set flow-dev --account claude-work --model claude-opus-5-5 --canonical-model claude-opus-5-5 --allowed-accounts claude-work,claude-home\n" +
+			"  hive profiles resolve-candidates flow-dev --model claude-opus-5-5",
 	}
 	bindClientFlags(cmd, &opts, &jsonOut)
 
@@ -382,12 +420,28 @@ func newProfileCmd() *cobra.Command {
 
 	var req client.SetProfileRequest
 	var settings string
+	var avoidColdStart, allowOverflow bool
 	bindSet := func(c *cobra.Command) {
 		c.Flags().StringVar(&req.Account, "account", "", "Provider account name")
 		c.Flags().StringVar(&req.Model, "model", "", "Model ID (free text)")
 		c.Flags().StringVar(&req.Preset, "preset", "", "Explicit preset (default: auto-match)")
 		c.Flags().StringVar(&settings, "settings", "", "Settings JSON object (context_window, temperature, top_p, echo_reasoning_content, reasoning_effort, extra_body, ...)")
 		c.Flags().BoolVar(&req.ApplyImmediately, "apply-now", false, "Request an immediate runtime restart")
+		c.Flags().StringVar(&req.CanonicalModel, "canonical-model", "", "Canonical model for dynamic multi-account routing")
+		c.Flags().StringVar(&req.Strategy, "strategy", "", "Allot strategy: drain_soonest_reset (default), sequential or balance")
+		c.Flags().BoolVar(&avoidColdStart, "avoid-cold-start", false, "Passed to Allot (unset: Allot's default)")
+		c.Flags().StringSliceVar(&req.AllowedAccounts, "allowed-accounts", nil, "Ordered allowlist of routable accounts (comma-separated)")
+		c.Flags().StringSliceVar(&req.DeniedAccounts, "denied-accounts", nil, "Accounts never routed to (comma-separated)")
+		c.Flags().BoolVar(&allowOverflow, "allow-overflow", false, "Admit overflow-tier accounts as candidates")
+	}
+	// applyRoutingFlags sets the optional booleans only when given.
+	applyRoutingFlags := func(cmd *cobra.Command) {
+		if cmd.Flags().Changed("avoid-cold-start") {
+			req.AvoidColdStart = &avoidColdStart
+		}
+		if cmd.Flags().Changed("allow-overflow") {
+			req.AllowOverflow = &allowOverflow
+		}
 	}
 	var applyNow bool
 
@@ -415,6 +469,7 @@ func newProfileCmd() *cobra.Command {
 			if req.Settings, err = parseSettingsFlag(settings); err != nil {
 				return err
 			}
+			applyRoutingFlags(cmd)
 			p, err := c.SetAgentProfile(cmd.Context(), args[0], req)
 			if err != nil {
 				return err
@@ -467,6 +522,7 @@ func newProfileCmd() *cobra.Command {
 			if req.Settings, err = parseSettingsFlag(settings); err != nil {
 				return err
 			}
+			applyRoutingFlags(cmd)
 			p, err := c.SetTeamProfile(cmd.Context(), args[0], req)
 			if err != nil {
 				return err
@@ -489,6 +545,43 @@ func newProfileCmd() *cobra.Command {
 			return writeJSON(cmd.OutOrStdout(), card)
 		},
 	}
-	cmd.AddCommand(getCmd, setCmd, clearCmd, teamGet, teamSet, cardCmd)
+	var resolveModel string
+	resolveCmd := &cobra.Command{
+		Use:   "resolve-candidates <agent-id-or-name>",
+		Short: "List the routing candidates of an agent (profile:resolve or agent:manage)",
+		Long: "Lists the account/model candidates the agent's work may be dispatched to, filtered by\n" +
+			"the routing policy and ordered subscription before overflow, then by allowed_accounts,\n" +
+			"then by account name. Without a canonical model the pinned profile is the only candidate.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			res, err := c.ResolveCandidates(cmd.Context(), client.ResolveCandidatesRequest{Agent: args[0], Model: resolveModel})
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), res)
+			}
+			w := cmd.OutOrStdout()
+			avoid := "default"
+			if res.AvoidColdStart != nil {
+				avoid = fmt.Sprint(*res.AvoidColdStart)
+			}
+			fmt.Fprintf(w, "agent: %s canonical_model=%s strategy=%s avoid_cold_start=%s\n",
+				res.AgentID, res.CanonicalModel, res.Strategy, avoid)
+			for _, cand := range res.Candidates {
+				fmt.Fprintf(w, "%s\ttier=%s\tallot=%s/%s group=%s\tkind=%s runtime=%s harness=%s model=%s\tcredential=%s:%s\n",
+					cand.ID, cand.Tier, cand.Allot.Provider, cand.Allot.Account, cand.Allot.Group,
+					cand.Profile.AccountKind, cand.Profile.Runtime, cand.Profile.Harness, cand.Profile.Model,
+					cand.CredentialSource, cand.Profile.CredentialRef)
+			}
+			return nil
+		},
+	}
+	resolveCmd.Flags().StringVar(&resolveModel, "model", "", "Canonical model override (default: the profile's canonical_model)")
+	cmd.AddCommand(getCmd, setCmd, clearCmd, teamGet, teamSet, cardCmd, resolveCmd)
 	return cmd
 }

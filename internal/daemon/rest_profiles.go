@@ -34,6 +34,10 @@ type providerAccountResponse struct {
 	Harness       string    `json:"harness" doc:"Effective harness"`
 	Provider      string    `json:"provider" doc:"Effective provider"`
 	Description   string    `json:"description,omitempty" doc:"Free-form description"`
+	Tier          string    `json:"tier" doc:"Routing tier: subscription or overflow" enum:"subscription,overflow"`
+	Routable      bool      `json:"routable" doc:"Whether the account is a candidate in dynamic routing (pinned profiles work either way)"`
+	AllotProvider string    `json:"allot_provider" doc:"Effective Allot provider slug (explicit, or derived from the kind)"`
+	AllotAccount  string    `json:"allot_account" doc:"Effective Allot fleet account slug (explicit, or the account name)"`
 	CreatedAt     time.Time `json:"created_at" doc:"Creation timestamp"`
 	UpdatedAt     time.Time `json:"updated_at" doc:"Last update timestamp"`
 }
@@ -60,6 +64,10 @@ type CreateProviderAccountInput struct {
 		Harness       string `json:"harness,omitempty" doc:"Harness override (required for custom kinds, refused for openai-chatgpt)"`
 		Provider      string `json:"provider,omitempty" doc:"Provider override (required for custom kinds, refused for openai-chatgpt)"`
 		Description   string `json:"description,omitempty" doc:"Free-form description"`
+		Tier          string `json:"tier,omitempty" doc:"Routing tier: subscription (default) or overflow (alias: api)"`
+		Routable      *bool  `json:"routable,omitempty" doc:"Candidate in dynamic routing (default true)"`
+		AllotProvider string `json:"allot_provider,omitempty" doc:"Allot provider slug (default derived from the kind: claude-acp -> claude, agy-acp -> agy, otherwise the kind)"`
+		AllotAccount  string `json:"allot_account,omitempty" doc:"Allot fleet account slug (default: the account name)"`
 	}
 }
 
@@ -73,6 +81,10 @@ type UpdateProviderAccountInput struct {
 		Harness       *string `json:"harness,omitempty" doc:"Harness override"`
 		Provider      *string `json:"provider,omitempty" doc:"Provider override"`
 		Description   *string `json:"description,omitempty" doc:"Free-form description"`
+		Tier          *string `json:"tier,omitempty" doc:"Routing tier: subscription or overflow (alias: api)"`
+		Routable      *bool   `json:"routable,omitempty" doc:"Candidate in dynamic routing"`
+		AllotProvider *string `json:"allot_provider,omitempty" doc:"Allot provider slug (empty restores the kind default)"`
+		AllotAccount  *string `json:"allot_account,omitempty" doc:"Allot fleet account slug (empty restores the account name)"`
 	}
 }
 
@@ -127,6 +139,8 @@ type discoveredModelResponse struct {
 	ContextWindow   int64          `json:"context_window,omitempty" doc:"Reported context window"`
 	DefaultSettings map[string]any `json:"default_settings,omitempty" doc:"Reported default settings (lowest settings layer)"`
 	Features        []string       `json:"features,omitempty" doc:"Reported capabilities"`
+	CanonicalModel  string         `json:"canonical_model" doc:"Effective canonical (logical) model ID: the mapped ID, or the native ID"`
+	AllotGroup      string         `json:"allot_group,omitempty" doc:"Allot quota group / model family filter"`
 	Preset          string         `json:"preset,omitempty" doc:"Auto-matched curated preset"`
 	Settings        map[string]any `json:"settings" doc:"Settings from discovery metadata and the matched preset that the account's kind supports"`
 	DiscoveredAt    time.Time      `json:"discovered_at" doc:"First discovery"`
@@ -149,6 +163,8 @@ type discoveredModelInput struct {
 	ContextWindow   int64          `json:"context_window,omitempty" doc:"Context window" minimum:"0"`
 	DefaultSettings map[string]any `json:"default_settings,omitempty" doc:"Provider-reported defaults, e.g. max_output_tokens, temperature, extra_body. context_window is top-level only."`
 	Features        []string       `json:"features,omitempty" doc:"Capability slugs, e.g. vision" maxItems:"32"`
+	CanonicalModel  string         `json:"canonical_model,omitempty" doc:"Canonical (logical) model ID served by this native ID; kept when omitted on refresh" maxLength:"256"`
+	AllotGroup      string         `json:"allot_group,omitempty" doc:"Allot quota group (e.g. 3p, gemini); kept when omitted on refresh" maxLength:"64"`
 }
 
 type PutCatalogModelsInput struct {
@@ -206,12 +222,13 @@ type effectiveProfileResponse struct {
 }
 
 type profileSpecResponse struct {
-	Account   string         `json:"account,omitempty" doc:"Selected provider account"`
-	Preset    string         `json:"preset,omitempty" doc:"Explicit preset (empty = auto-match)"`
-	Model     string         `json:"model,omitempty" doc:"Model ID (free text)"`
-	Settings  map[string]any `json:"settings" doc:"Setting overrides"`
-	UpdatedBy string         `json:"updated_by,omitempty" doc:"Principal of the last save"`
-	UpdatedAt time.Time      `json:"updated_at" doc:"Last save"`
+	Account  string         `json:"account,omitempty" doc:"Selected provider account"`
+	Preset   string         `json:"preset,omitempty" doc:"Explicit preset (empty = auto-match)"`
+	Model    string         `json:"model,omitempty" doc:"Model ID (free text)"`
+	Settings map[string]any `json:"settings" doc:"Setting overrides"`
+	RoutingFields
+	UpdatedBy string    `json:"updated_by,omitempty" doc:"Principal of the last save"`
+	UpdatedAt time.Time `json:"updated_at" doc:"Last save"`
 }
 
 type agentProfileResponse struct {
@@ -236,11 +253,12 @@ type TeamProfileOutput struct {
 }
 
 type profileSpecInput struct {
-	Account          string         `json:"account,omitempty" doc:"Existing provider account name"`
-	Preset           string         `json:"preset,omitempty" doc:"Existing preset name (empty = auto-match)"`
-	Model            string         `json:"model,omitempty" doc:"Model ID; free text allowed"`
-	Settings         map[string]any `json:"settings,omitempty" doc:"Setting overrides; null clears an inherited key. A value that the resolved account's kind does not support is refused"`
-	ApplyImmediately bool           `json:"apply_immediately,omitempty" doc:"Request a runtime restart (bumps restart_requested_revision) and, when the agent has a nexus_vm_id and Nexus is configured, queue its replacement. Refused (422) when the agent's running VM reports that the resolved credential_ref is not mounted"`
+	Account  string         `json:"account,omitempty" doc:"Existing provider account name"`
+	Preset   string         `json:"preset,omitempty" doc:"Existing preset name (empty = auto-match)"`
+	Model    string         `json:"model,omitempty" doc:"Model ID; free text allowed"`
+	Settings map[string]any `json:"settings,omitempty" doc:"Setting overrides; null clears an inherited key. A value that the resolved account's kind does not support is refused"`
+	RoutingFields
+	ApplyImmediately bool `json:"apply_immediately,omitempty" doc:"Request a runtime restart (bumps restart_requested_revision) and, when the agent has a nexus_vm_id and Nexus is configured, queue its replacement. Refused (422) when the agent's running VM reports that the resolved credential_ref is not mounted"`
 }
 
 type PutAgentProfileInput struct {
@@ -284,13 +302,85 @@ type HandlePathInput struct {
 	Handle string `path:"handle" doc:"Agent ID or name"`
 }
 
+// RoutingFields is the optional routing policy of a profile. Unset fields
+// inherit from the team default.
+type RoutingFields struct {
+	CanonicalModel  string   `json:"canonical_model,omitempty" doc:"Canonical model to route to dynamically (enables multi-account candidate resolution)"`
+	Strategy        string   `json:"strategy,omitempty" doc:"Allot strategy: drain_soonest_reset (default), sequential or balance"`
+	AvoidColdStart  *bool    `json:"avoid_cold_start,omitempty" doc:"Passed to Allot verbatim; unset lets Allot apply its default"`
+	AllowedAccounts []string `json:"allowed_accounts,omitempty" doc:"Ordered allowlist of account names (also the preference order)" maxItems:"64"`
+	DeniedAccounts  []string `json:"denied_accounts,omitempty" doc:"Accounts that are never candidates" maxItems:"64"`
+	AllowOverflow   *bool    `json:"allow_overflow,omitempty" doc:"Admit overflow-tier accounts (default false)"`
+}
+
+func routingToFields(p domain.RoutingPolicy) RoutingFields {
+	return RoutingFields{
+		CanonicalModel: p.CanonicalModel, Strategy: p.Strategy, AvoidColdStart: p.AvoidColdStart,
+		AllowedAccounts: p.AllowedAccounts, DeniedAccounts: p.DeniedAccounts, AllowOverflow: p.AllowOverflow,
+	}
+}
+
+func (f RoutingFields) policy() domain.RoutingPolicy {
+	return domain.RoutingPolicy{
+		CanonicalModel: f.CanonicalModel, Strategy: f.Strategy, AvoidColdStart: f.AvoidColdStart,
+		AllowedAccounts: f.AllowedAccounts, DeniedAccounts: f.DeniedAccounts, AllowOverflow: f.AllowOverflow,
+	}
+}
+
+type ResolveCandidatesInput struct {
+	Body struct {
+		Agent string `json:"agent" doc:"Agent ID or identity handle" minLength:"1"`
+		Model string `json:"model,omitempty" doc:"Canonical model override (e.g. per work item); default: the profile's canonical_model" maxLength:"256"`
+	}
+}
+
+type candidateAllotResponse struct {
+	Provider string `json:"provider" doc:"Allot provider slug"`
+	Account  string `json:"account" doc:"Allot fleet account slug"`
+	Group    string `json:"group" doc:"Allot quota group (empty = none)"`
+}
+
+// candidateProfileResponse is the ResolvedProfile provisioning shape without
+// revisions, passed verbatim as the dispatch profile.
+type candidateProfileResponse struct {
+	Account       string         `json:"account"`
+	AccountKind   string         `json:"account_kind"`
+	Runtime       string         `json:"runtime"`
+	Harness       string         `json:"harness"`
+	Provider      string         `json:"provider"`
+	Model         string         `json:"model" doc:"Native model ID on the account"`
+	BaseURL       string         `json:"base_url"`
+	CredentialRef string         `json:"credential_ref"`
+	Settings      map[string]any `json:"settings"`
+}
+
+type routingCandidateResponse struct {
+	ID               string                   `json:"id" doc:"Stable opaque ID: <account>:<native model id>"`
+	Tier             string                   `json:"tier" enum:"subscription,overflow"`
+	CredentialSource string                   `json:"credential_source" doc:"auth_share, secret, or empty when the kind does not tell"`
+	Allot            candidateAllotResponse   `json:"allot"`
+	Profile          candidateProfileResponse `json:"profile"`
+}
+
+type ResolveCandidatesOutput struct {
+	Body struct {
+		AgentID        string                     `json:"agent_id"`
+		CanonicalModel string                     `json:"canonical_model" doc:"Routed canonical model (the pinned model when no routing policy applies)"`
+		Strategy       string                     `json:"strategy"`
+		AvoidColdStart *bool                      `json:"avoid_cold_start,omitempty" doc:"Present only when the profile sets it"`
+		Candidates     []routingCandidateResponse `json:"candidates" doc:"Policy-filtered candidates: subscription before overflow, then allowed_accounts order, then account name"`
+	}
+}
+
 // --- converters ---
 
 func accountToResponse(a *domain.ProviderAccount, reveal bool) providerAccountResponse {
 	runtime, harness, provider := a.Effective()
 	r := providerAccountResponse{
 		Name: a.Name, Kind: a.Kind, Runtime: runtime, Harness: harness, Provider: provider,
-		Description: a.Description, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
+		Description: a.Description, Tier: a.EffectiveTier(), Routable: a.Routable,
+		AllotProvider: a.EffectiveAllotProvider(), AllotAccount: a.EffectiveAllotAccount(),
+		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
 	}
 	if reveal {
 		r.BaseURL, r.CredentialRef = a.BaseURL, a.CredentialRef
@@ -328,7 +418,8 @@ func specToResponse(s *domain.ProfileSpec) *profileSpecResponse {
 	}
 	return &profileSpecResponse{
 		Account: s.Account, Preset: s.Preset, Model: s.Model, Settings: settings,
-		UpdatedBy: s.UpdatedBy, UpdatedAt: s.UpdatedAt,
+		RoutingFields: routingToFields(s.Routing),
+		UpdatedBy:     s.UpdatedBy, UpdatedAt: s.UpdatedAt,
 	}
 }
 
@@ -350,7 +441,7 @@ func effectiveToResponse(r *domain.ResolvedProfile, reveal bool) *effectiveProfi
 func specFromInput(in profileSpecInput, updatedBy string) domain.ProfileSpec {
 	return domain.ProfileSpec{
 		Account: in.Account, Preset: in.Preset, Model: in.Model,
-		Settings: in.Settings, UpdatedBy: updatedBy,
+		Settings: in.Settings, Routing: in.policy(), UpdatedBy: updatedBy,
 	}
 }
 
@@ -505,6 +596,8 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		a := &domain.ProviderAccount{
 			Name: in.Name, Kind: in.Kind, BaseURL: in.BaseURL, CredentialRef: in.CredentialRef,
 			Runtime: in.Runtime, Harness: in.Harness, Provider: in.Provider, Description: in.Description,
+			Tier: in.Tier, Routable: in.Routable == nil || *in.Routable,
+			AllotProvider: in.AllotProvider, AllotAccount: in.AllotAccount,
 		}
 		if err := domain.ValidateProviderAccount(a); err != nil {
 			return nil, mapDomainErr(err)
@@ -555,11 +648,15 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		for dst, src := range map[*string]*string{
 			&a.Kind: in.Kind, &a.BaseURL: in.BaseURL, &a.CredentialRef: in.CredentialRef,
 			&a.Runtime: in.Runtime, &a.Harness: in.Harness, &a.Provider: in.Provider,
-			&a.Description: in.Description,
+			&a.Description: in.Description, &a.Tier: in.Tier,
+			&a.AllotProvider: in.AllotProvider, &a.AllotAccount: in.AllotAccount,
 		} {
 			if src != nil {
 				*dst = *src
 			}
+		}
+		if in.Routable != nil {
+			a.Routable = *in.Routable
 		}
 		if err := domain.ValidateProviderAccount(a); err != nil {
 			return nil, mapDomainErr(err)
@@ -612,6 +709,7 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 			dm := discoveredModelResponse{
 				ID: m.ModelID, DisplayName: m.DisplayName, ContextWindow: m.ContextWindow,
 				DefaultSettings: m.DefaultSettings, Features: m.Features,
+				CanonicalModel: m.EffectiveCanonicalModel(), AllotGroup: m.AllotGroup,
 				DiscoveredAt: m.DiscoveredAt, LastSeenAt: m.LastSeenAt,
 			}
 			if p := domain.MatchPreset(presets, provider, m.ModelID); p != nil {
@@ -644,7 +742,8 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		Path:        "/v1/catalog/accounts/{account}/models",
 		Summary:     "Add discovered models for an account",
 		Description: fmt.Sprintf("Additive only: new IDs are inserted and no model is deleted. The reported metadata (display_name, context_window, "+
-			"default_settings, features) of an existing ID is replaced, so omitted fields are reset. "+
+			"default_settings, features) of an existing ID is replaced, so omitted fields are reset; "+
+			"canonical_model and allot_group are kept when omitted. "+
 			"At most %d models per request and %d per account. Never modifies accounts, presets, base_url or credential_ref.",
 			MaxDiscoveredModelsPerRequest, MaxDiscoveredModelsPerAccount),
 		Tags: tags,
@@ -660,6 +759,7 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 			models[i] = domain.DiscoveredModel{
 				ModelID: m.ID, DisplayName: m.DisplayName, ContextWindow: m.ContextWindow,
 				DefaultSettings: m.DefaultSettings, Features: m.Features,
+				CanonicalModel: m.CanonicalModel, AllotGroup: m.AllotGroup,
 			}
 			if err := domain.ValidateDiscoveredModel(&models[i]); err != nil {
 				return nil, mapDomainErr(err)
@@ -1013,6 +1113,59 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 			return nil, mapDomainErr(err)
 		}
 		return teamProfileView(ctx, input.ID)
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "resolve-profile-candidates",
+		Method:      http.MethodPost,
+		Path:        "/v1/profiles/resolve-candidates",
+		Summary:     "Resolve the routing candidates of an agent",
+		Description: "Read-only. Returns the account/model candidates the agent's work may be dispatched to, filtered by the merged routing policy " +
+			"(routable accounts, allowed_accounts/denied_accounts, overflow only with allow_overflow) and ordered subscription before overflow, " +
+			"then by allowed_accounts, then by account name. Without a canonical model (request model or profile canonical_model) the pinned " +
+			"profile is the single candidate. Hive is quota-blind: Allot selects among the candidates. Requires profile:resolve or agent:manage.",
+		Tags: tags,
+	}, func(ctx context.Context, input *ResolveCandidatesInput) (*ResolveCandidatesOutput, error) {
+		caps := []string{"profile:resolve", "agent:manage"}
+		agent, err := lookupAgentByHandle(ctx, store, input.Body.Agent)
+		if err != nil {
+			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
+				if authErr := authorizeAnyTeam(ctx, store, authz, caps...); authErr != nil {
+					return nil, mapDomainErr(authErr)
+				}
+			}
+			return nil, mapDomainErr(err)
+		}
+		if err := authz.AuthorizeRESTAny(ctx, agent.TeamID, caps...); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		res, err := profiles.ResolveCandidates(ctx, agent, input.Body.Model)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		out := &ResolveCandidatesOutput{}
+		out.Body.AgentID = res.AgentID
+		out.Body.CanonicalModel = res.CanonicalModel
+		out.Body.Strategy = res.Strategy
+		out.Body.AvoidColdStart = res.AvoidColdStart
+		out.Body.Candidates = make([]routingCandidateResponse, len(res.Candidates))
+		for i, c := range res.Candidates {
+			p := c.Profile
+			settings := p.Settings
+			if settings == nil {
+				settings = map[string]any{}
+			}
+			out.Body.Candidates[i] = routingCandidateResponse{
+				ID: c.ID, Tier: c.Tier, CredentialSource: c.CredentialSource,
+				Allot: candidateAllotResponse{Provider: c.Allot.Provider, Account: c.Allot.Account, Group: c.Allot.Group},
+				Profile: candidateProfileResponse{
+					Account: p.Account, AccountKind: p.AccountKind, Runtime: p.Runtime, Harness: p.Harness,
+					Provider: p.Provider, Model: p.Model, BaseURL: p.BaseURL, CredentialRef: p.CredentialRef,
+					Settings: settings,
+				},
+			}
+		}
+		return out, nil
 	})
 
 	huma.Register(api, huma.Operation{

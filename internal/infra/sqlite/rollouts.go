@@ -21,10 +21,20 @@ const rolloutAgentCols = "rollout_id, agent_id, position, agent_name, team_id, a
 
 // rolloutSpec is the stored form of a previous profile.
 type rolloutSpec struct {
-	Account  string         `json:"account,omitempty"`
-	Preset   string         `json:"preset,omitempty"`
-	Model    string         `json:"model,omitempty"`
-	Settings map[string]any `json:"settings,omitempty"`
+	Account  string                `json:"account,omitempty"`
+	Preset   string                `json:"preset,omitempty"`
+	Model    string                `json:"model,omitempty"`
+	Settings map[string]any        `json:"settings,omitempty"`
+	Routing  *domain.RoutingPolicy `json:"routing,omitempty"`
+}
+
+// toSpec returns the domain profile spec.
+func (r rolloutSpec) toSpec() *domain.ProfileSpec {
+	spec := &domain.ProfileSpec{Account: r.Account, Preset: r.Preset, Model: r.Model, Settings: r.Settings}
+	if r.Routing != nil {
+		spec.Routing = *r.Routing
+	}
+	return spec
 }
 
 func scanRollout(row interface{ Scan(dest ...any) error }) (*domain.AccountRollout, error) {
@@ -48,7 +58,7 @@ func scanRolloutAgent(row interface{ Scan(dest ...any) error }) (*domain.Rollout
 		if json.Unmarshal([]byte(prev.String), &spec) != nil {
 			return nil, fmt.Errorf("rollout %s agent %s: prev_profile is corrupt", a.RolloutID, a.AgentID)
 		}
-		a.PrevProfile = &domain.ProfileSpec{Account: spec.Account, Preset: spec.Preset, Model: spec.Model, Settings: spec.Settings}
+		a.PrevProfile = spec.toSpec()
 	}
 	return &a, nil
 }
@@ -57,7 +67,12 @@ func encodePrevProfile(p *domain.ProfileSpec) (any, error) {
 	if p == nil {
 		return nil, nil
 	}
-	b, err := json.Marshal(rolloutSpec{Account: p.Account, Preset: p.Preset, Model: p.Model, Settings: p.Settings})
+	stored := rolloutSpec{Account: p.Account, Preset: p.Preset, Model: p.Model, Settings: p.Settings}
+	if !p.Routing.IsZero() {
+		routing := p.Routing
+		stored.Routing = &routing
+	}
+	b, err := json.Marshal(stored)
 	if err != nil {
 		return nil, fmt.Errorf("encode prev_profile: %w", err)
 	}

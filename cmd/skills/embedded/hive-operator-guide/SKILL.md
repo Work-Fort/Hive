@@ -147,6 +147,25 @@ hive profile card hive-dev                      # public view, no base_url/crede
 hive get-provisioning --project hive --work-item wi_123 --json
 ```
 
+#### Multi-account routing
+
+Hive filters and orders the accounts a dispatcher (Flow) may run an agent's work on; Allot picks among them by
+quota. Accounts take `--tier subscription|overflow` (`api` is an alias of `overflow`), `--routable=false` (only
+pinned profiles use the account), `--allot-provider` and `--allot-account`. Discovered models map native IDs to a
+`--canonical-model` and an Allot `--allot-group`; both are kept when a later refresh leaves them out. Profiles take
+`--canonical-model`, `--strategy`, `--avoid-cold-start`, `--allowed-accounts`, `--denied-accounts` and
+`--allow-overflow`. Dispatchers need `profile:resolve`; deploy a Hive build that knows it before granting it.
+
+```bash
+hive catalog accounts create anthropic-key --kind anthropic-api --credential-ref anthropic-key --tier overflow
+hive catalog accounts update claude-work --allot-account work
+hive catalog models add agy agy-opus-native --canonical-model claude-opus-5-5 --allot-group 3p
+hive profile set flow-dev --account claude-work --model claude-opus-5-5 --canonical-model claude-opus-5-5 \
+  --allowed-accounts claude-work,agy --allow-overflow
+hive profiles resolve-candidates flow-dev --model claude-opus-5-5
+hive policy rule create --team '*' --principal <flow-identity> --cap profile:resolve
+```
+
 #### Replacing agents through Nexus
 
 With `--nexus-url` set on the daemon, `--apply-now` also replaces the agent: it finishes its turn, then its VM is

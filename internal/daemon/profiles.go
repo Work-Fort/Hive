@@ -384,3 +384,128 @@ func (s *ProfileService) resyncTeam(ctx context.Context, teamID string, restart 
 	}
 	return nil
 }
+
+// ResolveCandidates returns the policy-filtered, deterministically ordered
+// account/model candidates the agent's work may be dispatched to. model, when
+// set, overrides the canonical model of the merged routing policy. Without a
+// canonical model the agent's pinned profile is the only candidate (none when
+// no profile resolves). Hive stays quota-blind: ordering is policy order
+// only; Allot picks among the candidates.
+func (s *ProfileService) ResolveCandidates(ctx context.Context, agent *domain.Agent, model string) (*domain.RoutingCandidates, error) {
+	if model != "" {
+		if err := domain.ValidateModelID(model); err != nil {
+			return nil, fmt.Errorf("model: %w", err)
+		}
+	}
+	agentP, teamP, err := s.loadLayers(ctx, agent)
+	if err != nil {
+		return nil, err
+	}
+	policy := domain.MergedRouting(agentP, teamP)
+	out := &domain.RoutingCandidates{
+		AgentID:        agent.ID,
+		Strategy:       policy.EffectiveStrategy(),
+		AvoidColdStart: policy.AvoidColdStart,
+		Candidates:     []domain.RoutingCandidate{},
+	}
+	canonical := model
+	if canonical == "" {
+		canonical = policy.CanonicalModel
+	}
+	if canonical == "" {
+		return s.pinnedCandidate(ctx, agent, out)
+	}
+	out.CanonicalModel = canonical
+
+	accounts, err := s.store.ListProviderAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	presets, err := s.store.ListModelPresets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pinnedAccount, pinnedModel, _ := domain.MergedSelection(agentP, teamP)
+	if agentP == nil && teamP == nil {
+		// No profile at all: candidates get the catalog and preset settings.
+		agentP = &domain.ProfileSpec{}
+	}
+	for _, acct := range accounts {
+		if !policy.AccountRoutable(acct) {
+			continue
+		}
+		models, err := s.store.ListDiscoveredModels(ctx, acct.Name)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range models {
+			if m.EffectiveCanonicalModel() != canonical {
+				continue
+			}
+			// An explicit preset belongs to the pinned selection: other
+			// candidates auto-match theirs.
+			keepPreset := acct.Name == pinnedAccount && m.ModelID == pinnedModel
+			r, err := domain.ComputeProfile(retarget(agentP, acct.Name, m.ModelID, keepPreset),
+				retarget(teamP, acct.Name, m.ModelID, keepPreset), acct, presets, m)
+			if err != nil || r == nil {
+				if err != nil && !errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrInvalidProfile) {
+					return nil, err
+				}
+				log.Warn("profile: skipping routing candidate", "agent_id", agent.ID, "account", acct.Name, "model", m.ModelID, "err", err)
+				continue
+			}
+			out.Candidates = append(out.Candidates, domain.NewRoutingCandidate(acct, r, m.AllotGroup))
+		}
+	}
+	domain.SortCandidates(out.Candidates, policy.AllowedAccounts)
+	return out, nil
+}
+
+// pinnedCandidate fills out with the agent's pinned profile as the only
+// candidate. The pinned account is used even when it is not routable.
+func (s *ProfileService) pinnedCandidate(ctx context.Context, agent *domain.Agent, out *domain.RoutingCandidates) (*domain.RoutingCandidates, error) {
+	r, err := s.Compute(ctx, agent)
+	if err != nil {
+		if !errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrInvalidProfile) {
+			return nil, err
+		}
+		log.Warn("profile: cannot resolve agent profile", "agent_id", agent.ID, "err", err)
+		return out, nil
+	}
+	if r == nil {
+		return out, nil
+	}
+	acct, err := s.store.GetProviderAccount(ctx, r.Account)
+	if err != nil {
+		return nil, err
+	}
+	out.CanonicalModel = r.Model
+	group := ""
+	models, err := s.store.ListDiscoveredModels(ctx, r.Account)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range models {
+		if m.ModelID == r.Model {
+			out.CanonicalModel = m.EffectiveCanonicalModel()
+			group = m.AllotGroup
+			break
+		}
+	}
+	out.Candidates = append(out.Candidates, domain.NewRoutingCandidate(acct, r, group))
+	return out, nil
+}
+
+// retarget returns a copy of spec selecting account and model (nil stays
+// nil), without its explicit preset unless keepPreset.
+func retarget(spec *domain.ProfileSpec, account, model string, keepPreset bool) *domain.ProfileSpec {
+	if spec == nil {
+		return nil
+	}
+	c := *spec
+	c.Account, c.Model = account, model
+	if !keepPreset {
+		c.Preset = ""
+	}
+	return &c
+}

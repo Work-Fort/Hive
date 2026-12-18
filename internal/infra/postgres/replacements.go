@@ -54,7 +54,7 @@ func scanReplacement(row interface{ Scan(dest ...any) error }) (*domain.AgentRep
 		if json.Unmarshal([]byte(prevProfile.String), &spec) != nil {
 			return nil, fmt.Errorf("replacement %s: prev_profile is corrupt", r.ID)
 		}
-		r.PrevProfile = &domain.ProfileSpec{Account: spec.Account, Preset: spec.Preset, Model: spec.Model, Settings: spec.Settings}
+		r.PrevProfile = spec.toSpec()
 	}
 	return &r, nil
 }
