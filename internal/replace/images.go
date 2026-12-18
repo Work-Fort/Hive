@@ -58,11 +58,60 @@ var adjutantRuntimes = map[string]string{
 	"antigravity":      "adjutant-acp",
 	"copilot":          "adjutant-acp",
 	"openai":           "adjutant-openai",
+	"native":           "adjutant-native",
+}
+
+// lookupFold returns m[key], comparing keys case-insensitively when there is
+// no exact match.
+func lookupFold[M ~map[string]V, V any](m M, key string) (V, bool) {
+	if v, ok := m[key]; ok {
+		return v, true
+	}
+	for k, v := range m {
+		if strings.EqualFold(k, key) {
+			return v, true
+		}
+	}
+	var zero V
+	return zero, false
+}
+
+// configured reports whether runtime has images or environment variables.
+func (s *Service) configured(runtime string) bool {
+	_, img := lookupFold(s.Images, runtime)
+	_, env := lookupFold(s.Env, runtime)
+	return img || env
+}
+
+// envFor returns the environment variables of runtime, or of its alias (see
+// domain.PairedRuntime) when only that is configured.
+func (s *Service) envFor(runtime string) map[string]string {
+	if env, ok := lookupFold(s.Env, runtime); ok {
+		return env
+	}
+	if alias, ok := domain.PairedRuntime(runtime); ok {
+		env, _ := lookupFold(s.Env, alias)
+		return env
+	}
+	return nil
 }
 
 // runtime returns the name under which the agent's images and environment are
-// configured. prof is the agent's profile, or nil without one.
+// configured. prof is the agent's profile, or nil without one. When neither
+// is configured for the name but for its alias (see domain.PairedRuntime),
+// it returns the alias.
 func (s *Service) runtime(agent *domain.Agent, prof *domain.ResolvedProfile) string {
+	name := s.ownRuntime(agent, prof)
+	if !s.configured(name) {
+		if alias, ok := domain.PairedRuntime(name); ok && s.configured(alias) {
+			return alias
+		}
+	}
+	return name
+}
+
+// ownRuntime is runtime without the alias fallback.
+func (s *Service) ownRuntime(agent *domain.Agent, prof *domain.ResolvedProfile) string {
 	if prof != nil {
 		return prof.Runtime
 	}
@@ -85,6 +134,13 @@ func (m Images) target(runtime, current string) (string, error) {
 		return "", nil
 	}
 	runtime = strings.ToLower(runtime)
+	// An exact match wins, so that agents move between a runtime and its
+	// alias when both are configured.
+	if m[runtime] == nil {
+		if alias, ok := domain.PairedRuntime(runtime); ok && m[alias] != nil {
+			runtime = alias
+		}
+	}
 
 	// Rollout tools own image versions, so another tag of a listed repository
 	// is the same variant. An exact match goes first: some images are told

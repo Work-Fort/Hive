@@ -109,8 +109,19 @@ func (s *Service) queueImage(ctx context.Context, agent *domain.Agent, i *domain
 	if err != nil {
 		return nil, fmt.Errorf("its profile does not resolve: %w", err)
 	}
-	if runtime := s.runtime(agent, prof); !strings.EqualFold(runtime, i.Runtime) {
+	runtime := s.runtime(agent, prof)
+	if !domain.RuntimesEquivalent(runtime, i.Runtime) {
 		return nil, fmt.Errorf("its runtime is %q", runtime)
+	}
+	if !strings.EqualFold(runtime, i.Runtime) {
+		// An image built for the alias only stands in for one of the runtime.
+		exact, err := s.currentExactImage(ctx, agent.ToolSet, runtime, i.NodeID)
+		if err != nil {
+			return nil, err
+		}
+		if exact != "" {
+			return nil, fmt.Errorf("its runtime is %q, and image %s of tool set %q is reported for it", runtime, exact, agent.ToolSet)
+		}
 	}
 	vmCtx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
@@ -130,15 +141,34 @@ func (s *Service) queueImage(ctx context.Context, agent *domain.Agent, i *domain
 	return s.queueToolSet(ctx, agent, prof, i.ReportedBy, i.Image)
 }
 
-// currentImage returns the image that agents of set should run, or "".
+// currentImage returns the image that agents of set should run, or "". An
+// image built for runtime wins over one built for its alias (see
+// domain.RuntimesEquivalent).
 func (s *Service) currentImage(ctx context.Context, set, runtime, nodeID string) (string, error) {
+	return s.findCurrentImage(ctx, set, runtime, nodeID, true)
+}
+
+// currentExactImage is currentImage without the alias fallback.
+func (s *Service) currentExactImage(ctx context.Context, set, runtime, nodeID string) (string, error) {
+	return s.findCurrentImage(ctx, set, runtime, nodeID, false)
+}
+
+func (s *Service) findCurrentImage(ctx context.Context, set, runtime, nodeID string, alias bool) (string, error) {
 	reports, err := s.Store.ListToolSetImages(ctx, set, "")
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errReports, err)
 	}
-	for _, i := range domain.CurrentToolSetImages(reports) {
+	current := domain.CurrentToolSetImages(reports)
+	for _, i := range current {
 		if strings.EqualFold(i.Runtime, runtime) && i.NodeID == nodeID {
 			return i.Image, nil
+		}
+	}
+	if alias {
+		for _, i := range current {
+			if domain.RuntimesEquivalent(i.Runtime, runtime) && i.NodeID == nodeID {
+				return i.Image, nil
+			}
 		}
 	}
 	return "", nil
@@ -160,7 +190,7 @@ func (s *Service) target(ctx context.Context, agent *domain.Agent, runtime strin
 			return "", true, nil
 		case current != "":
 			return current, true, nil
-		case len(reports) > 0 && reports[0].ToolSet == agent.ToolSet && strings.EqualFold(reports[0].Runtime, runtime):
+		case len(reports) > 0 && reports[0].ToolSet == agent.ToolSet && domain.RuntimesEquivalent(reports[0].Runtime, runtime):
 			return "", false, nil // an older or failed image of the set
 		}
 	} else if len(reports) > 0 {
@@ -176,7 +206,9 @@ func (s *Service) target(ctx context.Context, agent *domain.Agent, runtime strin
 }
 
 // switchTarget is target for an agent that is switched on. That has no
-// rollback, so the agent keeps any image of its set that did not fail.
+// rollback, so the agent keeps any image of its set that did not fail, also one
+// built for the alias of its runtime; followUp then moves it to an image built
+// for its runtime itself.
 func (s *Service) switchTarget(ctx context.Context, w *switchWork, runtime string) (string, error) {
 	if w.ToolSet != "" {
 		reports, err := s.Store.ListToolSetImages(ctx, w.ToolSet, w.vm.Image)
@@ -184,7 +216,7 @@ func (s *Service) switchTarget(ctx context.Context, w *switchWork, runtime strin
 			return "", fmt.Errorf("%w: %w", errReports, err)
 		}
 		for _, i := range reports {
-			if i.Failed == "" && strings.EqualFold(i.Runtime, runtime) {
+			if i.Failed == "" && domain.RuntimesEquivalent(i.Runtime, runtime) {
 				return "", nil
 			}
 		}

@@ -36,11 +36,12 @@ type BasePrompt struct {
 }
 
 // Matches reports whether the profile is enabled and every pattern
-// matches the corresponding agent attribute.
+// matches the corresponding agent attribute. A runtime also matches the
+// patterns written for its alias (see PairedRuntime).
 func (b *BasePrompt) Matches(provider, runtime, model string) bool {
 	return b.Enabled &&
 		MatchPromptPattern(b.ProviderPattern, provider) &&
-		MatchPromptPattern(b.RuntimePattern, runtime) &&
+		MatchAnyPromptPattern(b.RuntimePattern, ExpandRuntimeAliases(runtime)...) &&
 		MatchPromptPattern(b.ModelPattern, model)
 }
 
@@ -57,11 +58,12 @@ type BasePromptTarget struct {
 }
 
 // MatchesTarget reports whether the profile is enabled and every pattern
-// matches the target.
+// matches the target. Each runtime candidate also matches the patterns
+// written for its alias (see PairedRuntime).
 func (b *BasePrompt) MatchesTarget(t BasePromptTarget) bool {
 	return b.Enabled &&
 		MatchPromptPattern(b.ProviderPattern, t.Provider) &&
-		MatchAnyPromptPattern(b.RuntimePattern, t.Runtimes...) &&
+		MatchAnyPromptPattern(b.RuntimePattern, ExpandRuntimeAliases(t.Runtimes...)...) &&
 		MatchPromptPattern(b.ModelPattern, t.Model)
 }
 

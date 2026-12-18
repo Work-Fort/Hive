@@ -447,7 +447,7 @@ func CheckVMAgent(vm *nexus.VM, agentID string) error {
 // from what runtime needs.
 func (s *Service) changedEnv(runtime string, env map[string]string) map[string]*string {
 	prev := map[string]*string{}
-	for k, want := range s.Env[runtime] {
+	for k, want := range s.envFor(runtime) {
 		if have, ok := env[k]; !ok {
 			prev[k] = nil
 		} else if have != want {
@@ -584,7 +584,7 @@ func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
 func (s *Service) update(ctx context.Context, r *domain.AgentReplacement) error {
 	set := map[string]string{}
 	for k := range r.PrevEnv {
-		if v, ok := s.Env[r.TargetRuntime][k]; ok {
+		if v, ok := s.envFor(r.TargetRuntime)[k]; ok {
 			set[k] = v
 		}
 	}
@@ -1088,7 +1088,7 @@ func (s *Service) scrub(r *domain.AgentReplacement, msg string) string {
 			values = append(values, *v)
 		}
 	}
-	for _, v := range s.Env[r.TargetRuntime] {
+	for _, v := range s.envFor(r.TargetRuntime) {
 		values = append(values, v)
 	}
 	return scrubValues(msg, values)
