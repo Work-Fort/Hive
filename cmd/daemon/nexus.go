@@ -124,5 +124,6 @@ func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaem
 	profiles.OnPreflight(func(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) error {
 		return svc.PreflightCredential(ctx, agent, prof)
 	})
+	profiles.OnObserveApplied(svc.ObserveApplied)
 	return svc, nil
 }

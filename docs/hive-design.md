@@ -37,6 +37,7 @@ Config hierarchy: CLI flags > env vars (`HIVE_*`) > workspace walk-up (`.hive/co
 /v1/*                         REST API (JSON, OIDC Bearer JWT, hvk_ scoped API key, or mTLS client certificate)
 /v1/agents/me/provisioning    Composed provisioning bundle (roles, assignment, memory) for authenticated caller
 /v1/agents/{id}/provisioning  Composed provisioning bundle for target agent
+/v1/agents/me/applied-profile PUT: the calling agent reports the profile revision it runs (agents only)
 /v1/agents/me/handoff         Single-slot handoff the caller leaves for its next session (also /v1/agents/{id}/handoff)
 /mcp                          MCP server (JSON-RPC 2.0, OIDC Bearer JWT, hvk_ scoped API key, or mTLS client certificate)
 /v1/health                    Health check (unauthenticated)
@@ -410,6 +411,18 @@ Enforced in two places:
   profile (team default, account or preset edits) bumps `profile_revision` (lazily, via a stored hash).
   With Nexus configured, `apply_immediately` also queues a replacement of every affected agent that has a
   `nexus_vm_id`.
+- **Staged changes** (no `apply_immediately`): running agents re-fetch provisioning at each turn boundary and
+  reload compatible same-runtime model, settings and mounted-credential changes in place. A runtime change, a
+  different ACP harness or a `credential_ref` the running VM does not mount needs `apply_immediately` or a
+  replacement; `PUT`/`DELETE /v1/agents/{id}/profile` still save such a change but return advisory `warnings`.
+- **Applied revision** (migration 029): Adjutant reports what it runs with
+  `PUT /v1/agents/me/applied-profile` (`applied_profile_revision`, optional `runtime`, `harness`, `model`) on a ready
+  boot and after a turn-boundary reload; the answer carries `profile_revision` and `in_sync`. For older Adjutant
+  releases Hive records it after a verified replacement or switch-on, and `GET /v1/agents/{id}/profile` asks the
+  running VM's drain status once when the stored value is missing or stale (never the fleet list). Profile views show
+  `applied_profile_revision`, `applied_runtime`, `applied_harness`, `applied_model` and `applied_at` in `effective`;
+  the UI flags agents whose applied revision is below `profile_revision` (*Pending rev N*, or *Replace needed* when
+  the runtime or ACP harness differs).
 - **Multi-account routing** (migration 026). Hive stays quota-blind: it filters and orders candidates by
   policy, and Allot picks among them.
   - Accounts carry `tier` (`subscription`, the default, or `overflow`; input `api` is an alias of `overflow`),

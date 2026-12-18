@@ -21,6 +21,7 @@ import {
   modelChoices,
   modelFromText,
   modelOptionGroups,
+  needsReplacement,
   specToForm,
 } from './model';
 import { ApplyImmediately, Choice, ErrorAlert, FormDrawer, SettingsFields } from './shared';
@@ -169,6 +170,26 @@ export function ProfileEditor(props: {
     );
   });
 
+  // Staged without Apply immediately, a different runtime or ACP harness does
+  // not reach the running agent at its next turn: its VM has to be replaced.
+  const stagingWarning = createMemo((): string => {
+    if (apply() || target.type !== 'agent') return '';
+    const e = target.row.profile?.effective;
+    const a = account();
+    if (!e || !a?.runtime) return '';
+    const next = { runtime: a.runtime, harness: a.harness ?? '' };
+    const fromEffective = needsReplacement({ ...e, applied_runtime: e.runtime, applied_harness: e.harness }, next);
+    if (!fromEffective && !needsReplacement(e, next)) return '';
+    const runs = e.applied_runtime || e.runtime;
+    const harness = e.applied_runtime ? e.applied_harness : e.harness;
+    const rev = e.applied_profile_revision ?? e.profile_revision;
+    return (
+      `${target.row.agent.Name} runs ${runs}${harness ? ` with ${harness}` : ''}; ${a.name} needs ${a.runtime}` +
+      `${a.harness ? ` with ${a.harness}` : ''}. The running VM stays on rev ${rev} until it is replaced: ` +
+      'check Apply immediately, or use Replace after saving.'
+    );
+  });
+
   const result = createMemo(() => formToInput({ ...form, model: model() }, { team, account: account(), applyImmediately: apply() }));
   const errors = (): Errors => (submitted() ? result().errors : {});
 
@@ -183,11 +204,19 @@ export function ProfileEditor(props: {
       } else if (target.type === 'agent') {
         const saved = await store.client().putAgentProfile(target.row.agent.ID, result().input);
         store.applyAgentProfile(saved);
-        toast({
-          color: 'success',
-          title: `${target.row.agent.Name} uses ${saved.effective?.model ?? 'the new profile'}`,
-          description: apply() ? 'A restart was requested.' : 'It switches at the next turn.',
-        });
+        if (saved.warnings?.length) {
+          toast({
+            color: 'warning',
+            title: `${target.row.agent.Name} saved, but it needs a replacement`,
+            description: saved.warnings.join(' '),
+          });
+        } else {
+          toast({
+            color: 'success',
+            title: `${target.row.agent.Name} uses ${saved.effective?.model ?? 'the new profile'}`,
+            description: apply() ? 'A restart was requested.' : 'It switches at the next turn.',
+          });
+        }
       } else {
         await store.client().putTeamProfile(target.row.team.ID, result().input);
         toast({
@@ -362,6 +391,7 @@ export function ProfileEditor(props: {
               <void-stack gap="stack">{settingsFields()}</void-stack>
             </void-collapsible-content>
           </void-collapsible>
+          <StagingWarning message={stagingWarning()} />
           <ApplyImmediately checked={apply()} onChange={setApply} />
         </void-stack>
         <button type="submit" hidden />
@@ -380,6 +410,7 @@ export function ProfileEditor(props: {
       footer={<ApplyImmediately checked={apply()} onChange={setApply} />}
     >
       <ErrorAlert title={bulk ? 'Some agents were not switched' : 'Not saved'} message={failure()} />
+      <StagingWarning message={stagingWarning()} />
       {accountField()}
       {modelField()}
       {presetField()}
@@ -396,6 +427,18 @@ export function ProfileEditor(props: {
         {settingsFields()}
       </Show>
     </FormDrawer>
+  );
+}
+
+/** Non-blocking: the change can still be staged. */
+function StagingWarning(props: { message: string }) {
+  return (
+    <Show when={props.message}>
+      <void-alert color="warning" data-staging-warning="">
+        <void-alert-title>Needs a replacement</void-alert-title>
+        <void-alert-description>{props.message}</void-alert-description>
+      </void-alert>
+    </Show>
   );
 }
 

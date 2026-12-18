@@ -306,6 +306,18 @@ type ProfileRevision struct {
 	ResolvedHash             string
 }
 
+// AppliedProfile is what an agent's runtime last reported (or Hive last
+// verified) it runs with: the profile revision and the effective runtime,
+// harness and model.
+type AppliedProfile struct {
+	AgentID   string
+	Revision  int64
+	Runtime   string
+	Harness   string
+	Model     string
+	AppliedAt time.Time
+}
+
 // ResolvedProfile is the effective profile delivered to a runtime in the
 // provisioning response (frozen contract, #adjutant#237).
 type ResolvedProfile struct {

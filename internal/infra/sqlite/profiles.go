@@ -587,3 +587,55 @@ func (s *Store) AdvanceProfileRevision(ctx context.Context, agentID, hash string
 	}
 	return r, nil
 }
+
+// --- applied profile ---
+
+func (s *Store) GetAppliedProfile(ctx context.Context, agentID string) (*domain.AppliedProfile, error) {
+	var (
+		rev     sql.NullInt64
+		at      string
+		applied = &domain.AppliedProfile{AgentID: agentID}
+	)
+	err := s.db.QueryRowContext(ctx, profileQ(
+		`SELECT applied_profile_revision, applied_runtime, applied_harness, applied_model, applied_at
+		 FROM agent_profile_revisions WHERE agent_id = ?`), agentID).
+		Scan(&rev, &applied.Runtime, &applied.Harness, &applied.Model, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get applied profile: %w", err)
+	}
+	if !rev.Valid {
+		return nil, nil
+	}
+	applied.Revision = rev.Int64
+	if at != "" {
+		if t, err := time.Parse(time.RFC3339Nano, at); err == nil {
+			applied.AppliedAt = t.UTC()
+		}
+	}
+	return applied, nil
+}
+
+func (s *Store) RecordAppliedProfile(ctx context.Context, a *domain.AppliedProfile) error {
+	if a.AppliedAt.IsZero() {
+		a.AppliedAt = time.Now().UTC()
+	}
+	_, err := s.db.ExecContext(ctx, profileQ(
+		`INSERT INTO agent_profile_revisions
+		   (agent_id, applied_profile_revision, applied_runtime, applied_harness, applied_model, applied_at)
+		 VALUES (?, ?, ?, ?, ?, ?)
+		 ON CONFLICT (agent_id) DO UPDATE SET
+		   applied_profile_revision = excluded.applied_profile_revision,
+		   applied_runtime = excluded.applied_runtime, applied_harness = excluded.applied_harness,
+		   applied_model = excluded.applied_model, applied_at = excluded.applied_at`),
+		a.AgentID, a.Revision, a.Runtime, a.Harness, a.Model, a.AppliedAt.UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		if isForeignKeyViolation(err) {
+			return fmt.Errorf("%w: agent %q", domain.ErrNotFound, a.AgentID)
+		}
+		return fmt.Errorf("record applied profile: %w", err)
+	}
+	return nil
+}

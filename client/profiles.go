@@ -205,6 +205,13 @@ type ProfileSpec struct {
 type EffectiveProfile struct {
 	ResolvedProfile
 	Preset string `json:"preset,omitempty"`
+	// AppliedProfileRevision is the revision the agent last reported (or
+	// Hive last verified) running; nil when unknown.
+	AppliedProfileRevision *int64     `json:"applied_profile_revision,omitempty"`
+	AppliedRuntime         string     `json:"applied_runtime,omitempty"`
+	AppliedHarness         string     `json:"applied_harness,omitempty"`
+	AppliedModel           string     `json:"applied_model,omitempty"`
+	AppliedAt              *time.Time `json:"applied_at,omitempty"`
 }
 
 // AgentProfile is returned by the agent profile endpoints.
@@ -214,6 +221,37 @@ type AgentProfile struct {
 	Profile     *ProfileSpec      `json:"profile,omitempty"`
 	TeamDefault *ProfileSpec      `json:"team_default,omitempty"`
 	Effective   *EffectiveProfile `json:"effective,omitempty"`
+	// Warnings explain why a change saved without apply_immediately needs a
+	// replacement (runtime or ACP harness change, unmounted credential_ref).
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// AppliedProfileReport is what a runner reports it booted or reloaded with.
+type AppliedProfileReport struct {
+	AppliedProfileRevision int64  `json:"applied_profile_revision"`
+	Runtime                string `json:"runtime,omitempty"`
+	Harness                string `json:"harness,omitempty"`
+	Model                  string `json:"model,omitempty"`
+}
+
+// AppliedProfile is the recorded applied state of the calling agent.
+type AppliedProfile struct {
+	AgentID                string    `json:"agent_id"`
+	AppliedProfileRevision int64     `json:"applied_profile_revision"`
+	AppliedRuntime         string    `json:"applied_runtime,omitempty"`
+	AppliedHarness         string    `json:"applied_harness,omitempty"`
+	AppliedModel           string    `json:"applied_model,omitempty"`
+	AppliedAt              time.Time `json:"applied_at"`
+	ProfileRevision        int64     `json:"profile_revision"`
+	InSync                 bool      `json:"in_sync"`
+}
+
+// ReportAppliedProfile tells Hive which profile the calling agent runs
+// (PUT /v1/agents/me/applied-profile). Agents only. Older Hive releases answer
+// with ErrNotFound; callers should treat any error as non-fatal.
+func (c *Client) ReportAppliedProfile(ctx context.Context, report AppliedProfileReport) (*AppliedProfile, error) {
+	var out AppliedProfile
+	return &out, c.do(ctx, http.MethodPut, "/v1/agents/me/applied-profile", report, &out)
 }
 
 // TeamProfile is returned by the team profile endpoints.

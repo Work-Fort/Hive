@@ -2,14 +2,14 @@ import { For, Show, createMemo, createSignal } from 'solid-js';
 import { toast } from '@voidable/ui';
 import { on } from '../events';
 import { useBusy } from '../busy';
-import type { Project, Provisioning } from '../api';
+import type { EffectiveProfile, Project, Provisioning } from '../api';
 import { APIError } from '../api';
 import { createReload } from '../reactive';
 import { MemoryList } from '../memory/MemoryList';
 import { DocumentBody, Markdown, SourceCode, plural } from '../ui';
 import { AgentSwitchCell } from './AgentSwitch';
 import { InlineEditor, ProfileEditor } from './ProfileEditor';
-import { AgentRow, REPLACEMENT_VIEW, agentState, isReplacing, isSwitching, profileState, roleOf } from './model';
+import { AgentRow, REPLACEMENT_VIEW, agentState, isReplacing, isSwitching, profileDrift, profileState, roleOf } from './model';
 import { ErrorAlert } from './shared';
 import { ProfilesStore, errorText } from './store';
 
@@ -84,6 +84,30 @@ export function AgentInspector(props: {
     () => store.client().getProvisioning(agent().ID),
     undefined as Provisioning | undefined,
   );
+  // The fleet list only has the stored applied revision. For an agent with a
+  // VM whose report is missing or stale, ask Hive once for this agent: it
+  // checks the running VM (older Adjutant releases do not report).
+  const observed = createReload(
+    () => [store.client(), agent().ID, revision(), props.refresh],
+    async (): Promise<EffectiveProfile | undefined> => {
+      const e = eff();
+      if (!agent().NexusVMID || !e) return undefined;
+      if (e.applied_profile_revision != null && e.applied_profile_revision >= e.profile_revision) return undefined;
+      return (await store.client().getAgentProfile(agent().ID, { observeApplied: true }))?.effective;
+    },
+    undefined as EffectiveProfile | undefined,
+  );
+  const running = (): EffectiveProfile | undefined => {
+    const o = observed.error() ? undefined : observed.value();
+    const e = eff();
+    return o && e && o.profile_revision === e.profile_revision && o.applied_profile_revision != null ? o : e;
+  };
+  const drift = () => {
+    const p = props.row.profile;
+    const e = running();
+    return p && e ? profileDrift({ ...props.row, profile: { ...p, effective: e } }) : undefined;
+  };
+
   const denied = () => {
     const err = provisioning.error();
     return err instanceof APIError && (err.status === 401 || err.status === 403);
@@ -365,6 +389,24 @@ export function AgentInspector(props: {
                       </void-row-text>
                       <AgentSwitchCell store={store} row={props.row} onDisable={props.onDisable} />
                     </void-row>
+                  </Show>
+                  <Show when={drift()}>
+                    {(d) => (
+                      <void-row data-drift={d().kind}>
+                        <void-row-text>
+                          <span>Running profile</span>
+                          <span data-void-type="caption">
+                            rev {d().applied} → rev {d().target} ·{' '}
+                            {d().kind === 'replace'
+                              ? `The runtime or ACP harness changes: it stays on rev ${d().applied} until it is replaced.`
+                              : 'It picks up the new profile at its next turn.'}
+                          </span>
+                        </void-row-text>
+                        <void-badge size="sm" variant="outline" color={d().kind === 'replace' ? 'warning' : 'info'}>
+                          {d().kind === 'replace' ? 'Replace needed' : `Pending rev ${d().target}`}
+                        </void-badge>
+                      </void-row>
+                    )}
                   </Show>
                   <Show when={props.row.replacements?.available || latestReplacement()}>
                     <void-row>

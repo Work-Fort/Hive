@@ -297,6 +297,12 @@ export interface EffectiveProfile {
   settings: Settings;
   profile_revision: number;
   restart_requested_revision: number;
+  /** Revision the agent's runtime last reported running; absent when unknown. */
+  applied_profile_revision?: number;
+  applied_runtime?: string;
+  applied_harness?: string;
+  applied_model?: string;
+  applied_at?: string;
 }
 
 export interface AgentProfile {
@@ -305,6 +311,8 @@ export interface AgentProfile {
   profile?: ProfileSpec;
   team_default?: ProfileSpec;
   effective?: EffectiveProfile;
+  /** Advisory notes on a change saved without apply_immediately that needs a replacement. */
+  warnings?: string[];
 }
 
 export interface TeamProfile {
@@ -784,8 +792,12 @@ export class HiveClient {
     return this.get<Provisioning>(`/v1/agents/${encodeURIComponent(agentID)}/provisioning`);
   }
 
-  getAgentProfile(agentID: string): Promise<AgentProfile> {
-    return this.get<AgentProfile>(profilePath('agents', agentID));
+  /**
+   * observeApplied asks Hive to check the agent's running VM for its applied
+   * revision when the stored one is missing or stale (single-agent views only).
+   */
+  getAgentProfile(agentID: string, opts: { observeApplied?: boolean } = {}): Promise<AgentProfile> {
+    return this.get<AgentProfile>(`${profilePath('agents', agentID)}${opts.observeApplied ? '?observe_applied=true' : ''}`);
   }
 
   putAgentProfile(agentID: string, input: ProfileInput): Promise<AgentProfile> {

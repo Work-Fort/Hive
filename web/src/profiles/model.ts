@@ -117,6 +117,56 @@ export function isReplacing(row: AgentRow): boolean {
   return state !== undefined && state !== 'applied' && state !== 'failed';
 }
 
+/** Runtime names Adjutant treats as the same runtime. */
+const RUNTIME_ALIASES: Record<string, string> = {
+  'adjutant-openai': 'adjutant-native',
+  openai: 'native',
+};
+
+function sameRuntime(a: string, b: string): boolean {
+  const norm = (r: string) => {
+    const l = r.trim().toLowerCase();
+    return RUNTIME_ALIASES[l] ?? l;
+  };
+  return norm(a) === norm(b);
+}
+
+/**
+ * How the profile an agent runs differs from its target: `pending` when a
+ * turn-boundary reload picks it up, `replace` when the runtime or ACP harness
+ * changes and only a replacement applies it.
+ */
+export interface ProfileDrift {
+  kind: 'pending' | 'replace';
+  applied: number;
+  target: number;
+}
+
+/**
+ * The drift between what the agent last reported running and its current
+ * profile revision. Undefined when in sync, unknown, or while a replacement
+ * is underway.
+ */
+export function profileDrift(row: AgentRow): ProfileDrift | undefined {
+  const eff = row.profile?.effective;
+  const applied = eff?.applied_profile_revision;
+  if (!eff || applied == null || applied >= eff.profile_revision || isReplacing(row)) return undefined;
+  return { kind: needsReplacement(eff) ? 'replace' : 'pending', applied, target: eff.profile_revision };
+}
+
+/** Whether the target profile changes the runtime or ACP harness the agent reported running. */
+export function needsReplacement(
+  eff: { runtime: string; harness: string; applied_runtime?: string; applied_harness?: string },
+  next?: { runtime: string; harness: string },
+): boolean {
+  const target = next ?? eff;
+  const runtime = eff.applied_runtime;
+  if (!runtime) return false;
+  if (!sameRuntime(runtime, target.runtime)) return true;
+  // An unreported harness is unknown, not a change.
+  return target.runtime === 'adjutant-acp' && !!eff.applied_harness && eff.applied_harness !== target.harness;
+}
+
 export const REPLACEMENT_VIEW: Record<ReplacementState, { label: string; color: 'info' | 'notice' | 'success' | 'error' }> = {
   pending: { label: 'Replacement queued', color: 'info' },
   draining: { label: 'Finishing its turn', color: 'info' },
