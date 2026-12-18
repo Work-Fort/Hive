@@ -557,6 +557,9 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			if err := policy.ValidateGroupMember(m); err != nil {
 				return nil, huma.Error400BadRequest(err.Error())
 			}
+			if !isAdmin && guard.IsProtectedPrincipal(m) {
+				return nil, forbiddenAdmin("principal " + m + " is protected")
+			}
 		}
 		if err := store.CreatePolicyGroup(ctx, g); err != nil {
 			return nil, mapDomainErr(err)

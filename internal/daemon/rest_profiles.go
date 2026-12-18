@@ -468,8 +468,14 @@ func callerName(ctx context.Context) string {
 
 // callerAgent returns the agent record of the authenticated caller, or nil
 // when the caller is not a registered agent.
+// OIDC callers are humans and never resolve to an agent row, even when an
+// agent shares their name.
 func callerAgent(ctx context.Context, store domain.Store) *domain.Agent {
-	name := callerName(ctx)
+	id, ok := hiveauth.IdentityFromContext(ctx)
+	if !ok || id.AuthMethod == "oidc" {
+		return nil
+	}
+	name := id.CanonicalName()
 	if name == "" {
 		return nil
 	}

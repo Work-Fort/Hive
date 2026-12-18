@@ -79,6 +79,13 @@ func TestPrincipalNamespaces_OIDCGroupOnlyAdminIsProtected(t *testing.T) {
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/groups", ops, map[string]any{"name": "workers"})
 	e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/groups/workers/members", ops, map[string]any{"principal": "carol"})
 	e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/groups/workers/members", ops, map[string]any{"principal": "sub-carol"})
+	// Nor by creating a new group that already lists her.
+	for _, m := range []string{"carol", "sub-carol", "user:carol"} {
+		e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/groups", ops,
+			map[string]any{"name": "sneaky", "members": []string{m}})
+	}
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/groups", ops,
+		map[string]any{"name": "bots", "members": []string{"worker-1"}})
 
 	// Agent registration with carol's sub or username.
 	e.expect(http.StatusForbidden, http.MethodPost, "/v1/agents", ops, e.newAgentBody("carol"))
@@ -173,6 +180,44 @@ func TestPrincipalNamespaces_OIDCCallerIsNotSameNamedAgent(t *testing.T) {
 	_, _, _, _, team, err := e.authz.resolveCaller(oidc, "rita")
 	if err != nil || team != "" {
 		t.Errorf("OIDC resolveCaller team = %q, %v; want none", team, err)
+	}
+
+	// The package-level callerAgent helper and everything built on it.
+	if a := callerAgent(oidc, e.store); a != nil {
+		t.Errorf("OIDC callerAgent = %+v, want nil", a)
+	}
+	if a := callerAgent(mtls, e.store); a == nil || a.ID != "rita" {
+		t.Errorf("agent callerAgent = %+v, want rita", a)
+	}
+	if err := authorizeAnyTeam(oidc, e.store, e.authz, "task:read"); !errors.Is(err, domain.ErrPermissionDenied) {
+		t.Errorf("OIDC rita authorizeAnyTeam = %v, want denied", err)
+	}
+	if err := authorizeAnyTeam(mtls, e.store, e.authz, "task:read"); err != nil {
+		t.Errorf("agent rita authorizeAnyTeam = %v", err)
+	}
+	e.importPolicy(`{"hive": [
+	  {"team": "self", "principals": ["rita"], "capabilities": ["task:read"]},
+	  {"team": "*", "principals": ["rita"], "capabilities": ["agent:configure"]},
+	]}`)
+	led := &domain.Agent{ID: "rita-worker", Name: "rita-worker", TeamID: e.teamA.ID, LeadID: "rita"}
+	if err := e.store.CreateAgent(ctx, led); err != nil {
+		t.Fatal(err)
+	}
+	if err := authorizeConfigureAgent(oidc, e.store, e.authz, led); !errors.Is(err, domain.ErrPermissionDenied) {
+		t.Errorf("OIDC rita configure led agent = %v, want denied", err)
+	}
+	if err := authorizeConfigureAgent(mtls, e.store, e.authz, led); err != nil {
+		t.Errorf("agent rita configure led agent = %v", err)
+	}
+	ritaAgent, err := e.store.GetAgent(ctx, "rita")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := refuseSelf(oidc, e.store, ritaAgent, "restart"); err != nil {
+		t.Errorf("OIDC rita refuseSelf = %v, want nil (not the agent)", err)
+	}
+	if err := refuseSelf(mtls, e.store, ritaAgent, "restart"); err == nil {
+		t.Error("agent rita refuseSelf = nil, want refused")
 	}
 
 	// An explicit user membership still counts for the OIDC caller.

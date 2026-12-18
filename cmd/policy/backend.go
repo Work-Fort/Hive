@@ -141,7 +141,11 @@ func (b dbBackend) Policy(ctx context.Context) (*client.Policy, error) {
 	if err != nil {
 		return nil, err
 	}
-	guard := internalpolicy.NewGuard(snap, nil)
+	principals, err := b.s.ListOIDCPrincipals(ctx)
+	if err != nil {
+		return nil, err
+	}
+	guard := internalpolicy.NewGuardWithContext(snap, nil, principals, nil)
 	out := &client.Policy{Source: "db", Revision: snap.Revision, BootstrapAdmins: []string{}, Groups: []client.PolicyGroup{}, Rules: []client.PolicyRule{}}
 	for _, g := range snap.Groups {
 		out.Groups = append(out.Groups, toClientGroup(g, guard))
