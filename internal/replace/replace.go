@@ -80,6 +80,7 @@ type Store interface {
 	domain.ToolSetStore
 	domain.AppliedProfileStore
 	GetAgent(ctx context.Context, id string) (*domain.Agent, error)
+	GetAgentProfile(ctx context.Context, agentID string) (*domain.AgentProfile, error)
 	ListAgents(ctx context.Context, teamID string) ([]*domain.Agent, error)
 }
 
@@ -124,6 +125,9 @@ type Config struct {
 	// RestoreProfile gives a rolled back agent its previous own profile. Nil:
 	// a rollback only restores the VM.
 	RestoreProfile RestoreProfileFunc
+	// OwnProfile returns an agent's own profile for its verified state. Nil:
+	// Store.GetAgentProfile.
+	OwnProfile OwnProfileFunc
 	// Images lists the images of each runtime. Empty: never change an image.
 	Images Images
 	// Env maps a runtime to the VM environment variables it needs.
@@ -304,8 +308,12 @@ func (s *Service) process(ctx context.Context, r *domain.AgentReplacement) error
 		var err error
 		switch r.State {
 		case domain.ReplacementPending:
+			preflight := s.preflight
+			if r.Source == domain.ReplacementSourceRecovery {
+				preflight = s.recoverPreflight
+			}
 			var started bool
-			if started, err = s.preflight(ctx, r); err == nil && !started {
+			if started, err = preflight(ctx, r); err == nil && !started {
 				return nil
 			}
 		case domain.ReplacementDraining:
@@ -313,13 +321,22 @@ func (s *Service) process(ctx context.Context, r *domain.AgentReplacement) error
 		case domain.ReplacementStopping:
 			err = s.stop(ctx, r)
 		case domain.ReplacementUpdating:
-			err = s.update(ctx, r)
+			if r.Source == domain.ReplacementSourceRecovery {
+				err = s.recoverUpdate(ctx, r)
+			} else {
+				err = s.update(ctx, r)
+			}
 		case domain.ReplacementStarting:
 			err = s.start(ctx, r)
 		case domain.ReplacementVerifying:
 			err = s.verify(ctx, r)
 		case domain.ReplacementRollingBack:
-			err = s.rollBack(ctx, r)
+			if r.Source == domain.ReplacementSourceRecovery {
+				// Never return to the state the agent could not start in.
+				err = s.failRecovery(ctx, r, "Recovery interrupted", errors.New("it is not rolled back"))
+			} else {
+				err = s.rollBack(ctx, r)
+			}
 		default:
 			err = fmt.Errorf("unknown state %q", r.State)
 		}
@@ -577,6 +594,14 @@ func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
 			// Always ask again right before the stop: a drained agent goes back
 			// to work by itself after 15 minutes.
 			st, err := s.VMs.DrainStatus(ctx, r.NexusVMID)
+			if r.Source == domain.ReplacementSourceRecovery {
+				// An agent that cannot start has no turn to lose, and neither
+				// has one that cannot even answer.
+				var ae *nexus.APIError
+				if (err == nil && idle(st)) || errors.As(err, &ae) {
+					st, err = &nexus.DrainStatus{State: stateDrained}, nil
+				}
+			}
 			if err == nil && st.State != stateDrained {
 				return s.abort(ctx, r, "The agent went back to work before it could be stopped.")
 			}
@@ -631,6 +656,7 @@ func (s *Service) update(ctx context.Context, r *domain.AgentReplacement) error 
 			if err != nil {
 				return err
 			}
+			s.recordManagedImage(ctx, r.AgentID, r.TargetImage)
 		}
 		if len(set) > 0 {
 			return s.VMs.PatchEnv(ctx, r.NexusVMID, set, nil)
@@ -696,6 +722,9 @@ func (s *Service) rollBackFrom(ctx context.Context, r *domain.AgentReplacement, 
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	if r.Source == domain.ReplacementSourceRecovery {
+		return s.failRecovery(ctx, r, what, err)
+	}
 	r.Error = s.scrub(r, what+": "+err.Error())
 	return s.advance(ctx, r, domain.ReplacementRollingBack)
 }
@@ -722,6 +751,9 @@ func (s *Service) verify(ctx context.Context, r *domain.AgentReplacement) error 
 				return err
 			}
 			if *st.Ready && *st.ProfileRevision >= want {
+				// Record the verified state first, so whoever sees the
+				// replacement applied sees its new baseline too.
+				s.recordVerifiedReplacement(ctx, r, prof)
 				if err := s.finish(ctx, r, domain.ReplacementApplied, ""); err != nil {
 					return err
 				}
@@ -918,6 +950,7 @@ func (s *Service) restore(ctx context.Context, r *domain.AgentReplacement) error
 	if err := s.VMs.SetImage(ctx, r.NexusVMID, r.PrevImage); err != nil {
 		return err
 	}
+	s.recordManagedImage(ctx, r.AgentID, r.PrevImage)
 	if len(r.PrevEnv) == 0 {
 		return nil
 	}
@@ -1021,6 +1054,9 @@ func (s *Service) vmGone(ctx context.Context, r *domain.AgentReplacement, err er
 
 // abort gives up before the VM was stopped and returns the agent to work.
 func (s *Service) abort(ctx context.Context, r *domain.AgentReplacement, reason string) error {
+	if r.Source == domain.ReplacementSourceRecovery {
+		return s.failRecovery(ctx, r, "Recovery stopped", errors.New(reason))
+	}
 	var err error
 	for n := 1; n <= maxAttempts; n++ {
 		if err = s.VMs.CancelDrain(ctx, r.NexusVMID); err == nil {

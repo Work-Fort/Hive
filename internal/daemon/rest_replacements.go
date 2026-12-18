@@ -27,7 +27,7 @@ type replacementResponse struct {
 	TargetImage    string     `json:"target_image,omitempty" doc:"Absent when the image does not change"`
 	Error          string     `json:"error,omitempty" doc:"Why it failed or is being rolled back"`
 	Actor          string     `json:"actor,omitempty" doc:"Who requested it"`
-	Source         string     `json:"source" doc:"profile (apply_immediately), manual or tool_set (a new image was reported)"`
+	Source         string     `json:"source" doc:"profile (apply_immediately), manual, tool_set (a new image was reported) or recovery (automatic recovery to the verified state)"`
 	DrainStartedAt *time.Time `json:"drain_started_at,omitempty"`
 	DrainedAt      *time.Time `json:"drained_at,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`
@@ -62,9 +62,10 @@ type ListReplacementsInput struct {
 
 type ReplacementListOutput struct {
 	Body struct {
-		Available    bool                     `json:"available" doc:"Hive can replace this agent: Nexus is configured and the agent has a nexus_vm_id"`
-		Lock         *replacementLockResponse `json:"lock,omitempty" doc:"Current replacement lock"`
-		Replacements []replacementResponse    `json:"replacements" doc:"Newest first"`
+		Available     bool                     `json:"available" doc:"Hive can replace this agent: Nexus is configured and the agent has a nexus_vm_id"`
+		Lock          *replacementLockResponse `json:"lock,omitempty" doc:"Current replacement lock"`
+		Replacements  []replacementResponse    `json:"replacements" doc:"Newest first"`
+		VerifiedState *verifiedStateResponse   `json:"verified_state,omitempty" doc:"Last state the agent was verified to run in; automatic recovery returns it there"`
 	}
 }
 
@@ -118,8 +119,10 @@ func replaceErr(err error) error {
 	switch {
 	case errors.Is(err, replace.ErrDisabled):
 		return huma.Error503ServiceUnavailable(err.Error())
-	case errors.Is(err, replace.ErrNoVM), errors.Is(err, replace.ErrSwitchRefused):
+	case errors.Is(err, replace.ErrNoVM), errors.Is(err, replace.ErrSwitchRefused), errors.Is(err, replace.ErrRecoveryCheck):
 		return huma.Error422UnprocessableEntity(err.Error())
+	case errors.Is(err, replace.ErrNexusUnavailable):
+		return huma.Error503ServiceUnavailable(err.Error())
 	case errors.Is(err, replace.ErrSwitchedOff):
 		return huma.Error409Conflict(err.Error())
 	}
@@ -136,7 +139,7 @@ func auditLock(ctx context.Context, action, agentID, holder string, extra ...any
 // registerReplacementRoutes exposes agent replacements, the agent switch and the
 // replacement lock that Hive shares with rollout tools. Changes need the same
 // rights as changing the agent's profile with apply_immediately.
-func registerReplacementRoutes(api huma.API, store domain.Store, svc *replace.Service, authz *AuthzService) {
+func registerReplacementRoutes(api huma.API, store domain.Store, svc *replace.Service, profiles *ProfileService, authz *AuthzService) {
 	tags := []string{"Replacements"}
 
 	// target loads the agent and authorizes the caller to replace it.
@@ -244,8 +247,17 @@ func registerReplacementRoutes(api huma.API, store domain.Store, svc *replace.Se
 		} else if !errors.Is(err, domain.ErrNotFound) {
 			return nil, mapDomainErr(err)
 		}
+		vs, err := store.GetAgentVerifiedState(ctx, agent.ID)
+		if err == nil {
+			v := verifiedStateToResponse(vs)
+			out.Body.VerifiedState = &v
+		} else if !errors.Is(err, domain.ErrNotFound) {
+			return nil, mapDomainErr(err)
+		}
 		return out, nil
 	})
+
+	registerRecoveryRoutes(api, store, svc, profiles, authz, target)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "acquire-agent-replacement-lock",

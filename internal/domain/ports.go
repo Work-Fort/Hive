@@ -311,6 +311,20 @@ type ReplacementStore interface {
 	// succeeds when there is no unexpired lock and returns
 	// ErrReplacementLocked when someone else holds it.
 	ReleaseReplacementLock(ctx context.Context, agentID, holder string, force bool) error
+
+	// GetAgentVerifiedState returns ErrNotFound when none was recorded yet.
+	GetAgentVerifiedState(ctx context.Context, agentID string) (*AgentVerifiedState, error)
+	// UpsertAgentVerifiedState stores st as the agent's verified baseline. It
+	// clears the last recovery key, so a later change can be recovered from.
+	// The recovery attempt's time and replacement stay. Returns ErrNotFound
+	// when the agent does not exist.
+	UpsertAgentVerifiedState(ctx context.Context, st *AgentVerifiedState) error
+	// RecordAgentManagedImage sets the last image Hive placed on the agent's
+	// VM. It does nothing when no verified state exists yet.
+	RecordAgentManagedImage(ctx context.Context, agentID, image string) error
+	// RecordAgentRecoveryAttempt stores that a recovery was queued for the
+	// change fingerprinted by key. Does nothing without a verified state.
+	RecordAgentRecoveryAttempt(ctx context.Context, agentID, key, replacementID string, at time.Time) error
 }
 
 // ToolSetStore persists tool sets and the images reported for them.

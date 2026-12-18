@@ -848,6 +848,17 @@ agent can never do them to itself (see **No self-change**).
   someone else holds it
 - `DELETE /v1/agents/:id/replacement-lock` — release it (`?holder=`; `?force=true` releases anyone's and needs
   `agent:manage`)
+- `POST /v1/agents/:id/recover` — automatic recovery to the last verified image and own profile. Hive queues a
+  `recovery` replacement (202, `{action: "queued", revert_image, revert_profile, target_image, replacement}`) only
+  when Nexus reports `health.gave_up` and Adjutant `unhealthy_reason: start_failed`, at most once per change of image
+  and profile; otherwise 200 with `{action: "skipped" | "noop", reason}`. A recovery skips the drain, does not wait
+  for another lock holder and never rolls back. 503 without Nexus, 422 when the VM is missing or not the agent's
+- `PUT /v1/agents/:id/verified-state` — `{image?, source?}`: record the agent's verified image (omitted: the one Nexus
+  reports) with its current own profile; for rollout tools that change images themselves. Without it, recovery
+  leaves an image swapped from outside alone (`unmanaged_image`)
+- `GET /v1/agents/:id/verified-state` — the verified state (404 while none is recorded; also `agent:read`). Stored in
+  `agent_verified_states`: image, `last_managed_image`, keyless own profile spec, its hash and revision, source,
+  actor and the last recovery key; never secrets or VM environment
 
 ### Account Rollouts
 

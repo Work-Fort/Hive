@@ -21,7 +21,8 @@ type AgentReplacement struct {
 	TargetImage    string `json:"target_image,omitempty"`
 	Error          string `json:"error,omitempty"`
 	Actor          string `json:"actor,omitempty"`
-	// Source is profile, manual or tool_set (a new image was reported).
+	// Source is profile, manual, tool_set (a new image was reported) or
+	// recovery (automatic recovery to the verified state).
 	Source         string     `json:"source"`
 	DrainStartedAt *time.Time `json:"drain_started_at,omitempty"`
 	DrainedAt      *time.Time `json:"drained_at,omitempty"`
@@ -35,6 +36,8 @@ type AgentReplacements struct {
 	Available    bool               `json:"available"`
 	Lock         *ReplacementLock   `json:"lock,omitempty"`
 	Replacements []AgentReplacement `json:"replacements"`
+	// VerifiedState is the state automatic recovery returns the agent to.
+	VerifiedState *AgentVerifiedState `json:"verified_state,omitempty"`
 }
 
 // ReplacementLock is an expiring per-agent lease for whoever replaces it.

@@ -44,6 +44,8 @@ type fakeVMs struct {
 	ready     bool
 	rev       int64
 	bootError string
+	// unhealthy is the unhealthy_reason Adjutant reports ("": healthy).
+	unhealthy string
 	old       bool // an Adjutant without ready and profile_revision
 	// authRefs and secretRefs are the mounted credentials; nil: not reported.
 	authRefs, secretRefs []string
@@ -143,7 +145,11 @@ func (f *fakeVMs) DrainStatus(_ context.Context, id string) (*nexus.DrainStatus,
 			f.drain, f.polls = "drained", 0
 		}
 	}
-	st := &nexus.DrainStatus{State: f.drain, Error: f.bootError, AuthRefs: f.authRefs, SecretRefs: f.secretRefs}
+	st := &nexus.DrainStatus{State: f.drain, Error: f.bootError, AuthRefs: f.authRefs, SecretRefs: f.secretRefs, UnhealthyReason: f.unhealthy}
+	if f.unhealthy != "" {
+		healthy := false
+		st.Healthy = &healthy
+	}
 	if !f.old {
 		ready, rev := f.ready, f.rev
 		st.Ready, st.ProfileRevision = &ready, &rev
@@ -179,9 +185,9 @@ func (f *fakeVMs) Start(_ context.Context, id string) error {
 		return errState
 	}
 	f.vm.State, f.vm.ExitReason, f.drain = "running", "", "running"
-	f.ready, f.rev, f.bootError = true, f.bootRev, ""
+	f.ready, f.rev, f.bootError, f.unhealthy = true, f.bootRev, "", ""
 	if f.brokenBoot[f.vm.Image] {
-		f.ready, f.rev, f.bootError = false, 0, "credential folder is not mounted"
+		f.ready, f.rev, f.bootError, f.unhealthy = false, 0, "credential folder is not mounted", ReasonStartFailed
 	}
 	return nil
 }

@@ -35,6 +35,8 @@ func TestREST_AgentCannotChangeItself(t *testing.T) {
 		{http.MethodPost, self + "/replacement-lock", map[string]any{}},
 		{http.MethodDelete, self + "/replacement-lock", nil},
 		{http.MethodDelete, self + "/replacement-lock?force=true", nil},
+		{http.MethodPost, self + "/recover", nil},
+		{http.MethodPut, self + "/verified-state", map[string]any{"image": "img:v1"}},
 		{http.MethodPut, self + "/profile", profile},
 		{http.MethodPut, self + "/profile", map[string]any{"account": "work", "model": "m1", "apply_immediately": true}},
 		{http.MethodDelete, self + "/profile", nil},

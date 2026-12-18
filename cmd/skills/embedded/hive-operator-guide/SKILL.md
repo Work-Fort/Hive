@@ -212,6 +212,40 @@ hive agents replacements hive-dev                   # progress, failure reasons 
   `POST /v1/agents/<id>/replacement-lock` with `{"holder":"<run>","ttl_seconds":600}`. Repeat the call to renew,
   and `DELETE` with `?holder=<run>` when done. A 409 names the holder and `expires_at`.
 
+#### Automatic recovery to the last verified state
+
+Hive remembers the last image and own profile each agent was verified to run with (never secrets or VM environment):
+after a verified replacement, switch-on or recovery, or when a rollout tool reports it. A monitor that sees an agent
+fail to start asks Hive to put it back there:
+
+```bash
+hive agents recover hive-dev                          # queued (202), or skipped/noop with the reason (200)
+hive agents verified-state hive-dev                   # image, own profile, source and the last recovery
+hive agents verified-state hive-dev --set-image <ref> # record an image you verified, with the current own profile
+hive agents verified-state hive-dev --set-current     # the same with the image Nexus reports for the VM
+```
+
+- API: `POST /v1/agents/<id>/recover`, `PUT /v1/agents/<id>/verified-state` with `{"image":"<ref>","source":"<label>"}`
+  (both optional; `source` defaults to `external`), `GET /v1/agents/<id>/verified-state` (404 while none is
+  recorded). `GET /v1/agents/<id>/replacements` includes `verified_state`. Recover and PUT need the same rights as the
+  replacement lock; GET also `agent:read`. Hive does not poll: recovery only happens on this call.
+- Hive checks the agent itself and never trusts the caller: it recovers only when Nexus gave up restarting the VM
+  (`health.gave_up`) and Adjutant reports `unhealthy_reason: start_failed`. `sign_in`, `provider_limit`,
+  `prompt_failed`, `starting` and healthy agents are skipped with `ineligible_reason`; `not_gave_up` while Nexus still
+  restarts it.
+- Also skipped: `disabled` (switched off), `locked` (with `lock_holder`), `replacement_in_progress`,
+  `no_verified_state`, `image_missing` (the verified image is not on the node; Hive logs an `ALERT`) and
+  `already_attempted`: each change of image and profile is recovered from at most once, until a new state is
+  verified. `noop` with `already_on_verified_state` means there is nothing to go back to.
+- Only the agent's own profile is restored, never a team profile. The image goes back only when the VM still runs the
+  last image Hive placed there. A rollout tool that changes images itself must report each verified image with
+  `PUT .../verified-state`; otherwise Hive leaves the image alone (`unmanaged_image`, audit
+  `agent.recovery.unmanaged_image`) and restores only the own profile.
+- A recovery does not drain (the agent has no turn to lose) and does not wait for someone else's lock. If the agent
+  still does not come up, it is not rolled back: the VM is left running for inspection, and Hive logs
+  `ALERT recovery: ...` and audits `agent.recovery.failed`. Other audit events: `agent.recovery.triggered`,
+  `agent.recovery.applied`, `agent.verified_state.put`.
+
 #### Tool sets
 
 A tool set lists the tools that a group of agents needs: RPM packages, downloaded binaries, environment variables and

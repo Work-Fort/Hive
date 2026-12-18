@@ -182,3 +182,19 @@ func TestDeletedWhenStopped(t *testing.T) {
 		}
 	}
 }
+
+func TestHealthAndUnhealthyReason(t *testing.T) {
+	c, _ := serve(t, map[string]reply{
+		"GET /v1/vms/vm1":       {200, `{"id":"vm1","state":"running","health":{"state":"failing","restarts":5,"gave_up":true,"last_failure":"exit 1"},"restart_gave_up":true}`},
+		"POST /v1/vms/vm1/exec": {200, `{"exit_code":0,"stdout":"{\"state\":\"running\",\"ready\":false,\"healthy\":false,\"unhealthy_reason\":\"start_failed\",\"unhealthy_detail\":\"harness\\nexited\"}"}`},
+	})
+	ctx := context.Background()
+	vm, err := c.GetVM(ctx, "vm1")
+	if err != nil || vm.Health == nil || !vm.Health.GaveUp || vm.Health.Restarts != 5 || vm.Health.State != "failing" || !vm.RestartGaveUp {
+		t.Fatalf("vm = %+v, %v", vm, err)
+	}
+	st, err := c.DrainStatus(ctx, "vm1")
+	if err != nil || st.Healthy == nil || *st.Healthy || st.UnhealthyReason != "start_failed" || st.UnhealthyDetail != "harness exited" {
+		t.Fatalf("status = %+v, %v", st, err)
+	}
+}

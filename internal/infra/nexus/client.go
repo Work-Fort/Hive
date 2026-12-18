@@ -57,6 +57,20 @@ type VM struct {
 	Tags       []string          `json:"tags"`
 	// StoppedTTLSec is how long Nexus keeps the stopped VM; 0 is forever.
 	StoppedTTLSec int `json:"stopped_ttl_sec"`
+	// Health is Nexus' restart supervision of the VM; nil for Nexus releases
+	// that do not report it.
+	Health *Health `json:"health,omitempty"`
+	// RestartGaveUp is set when Nexus stopped restarting the VM.
+	RestartGaveUp bool `json:"restart_gave_up,omitempty"`
+}
+
+// Health is how Nexus' restart supervision sees a VM.
+type Health struct {
+	State    string `json:"state,omitempty"`
+	Restarts int    `json:"restarts"`
+	// GaveUp is set when Nexus stopped restarting the VM after it kept failing.
+	GaveUp      bool   `json:"gave_up"`
+	LastFailure string `json:"last_failure,omitempty"`
 }
 
 // DeletedWhenStopped reports whether Nexus would delete the VM some time after
@@ -88,6 +102,12 @@ type DrainStatus struct {
 	// slice means that none is mounted.
 	AuthRefs   []string `json:"auth_refs"`
 	SecretRefs []string `json:"secret_refs"`
+	// Healthy is Adjutant's own verdict; nil for releases that do not report
+	// it. UnhealthyReason says why it is not healthy: start_failed, sign_in,
+	// provider_limit, prompt_failed or starting.
+	Healthy         *bool  `json:"healthy"`
+	UnhealthyReason string `json:"unhealthy_reason"`
+	UnhealthyDetail string `json:"unhealthy_detail"`
 }
 
 // APIError is a non-2xx answer from Nexus. Transport failures are not.
@@ -276,6 +296,8 @@ func (c *Client) DrainStatus(ctx context.Context, id string) (*DrainStatus, erro
 		return nil, fmt.Errorf("%q printed no valid JSON", strings.Join(cmdDrainStatus, " "))
 	}
 	st.Error = clip(st.Error)
+	st.UnhealthyDetail = clip(st.UnhealthyDetail)
+	st.UnhealthyReason = clip(st.UnhealthyReason)
 	return &st, nil
 }
 

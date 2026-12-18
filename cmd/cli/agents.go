@@ -317,6 +317,98 @@ func newAgentsCmd() *cobra.Command {
 		},
 	}
 
+	recoverCmd := &cobra.Command{
+		Use:   "recover <id>",
+		Short: "Recover an agent that cannot start to its last verified image and own profile",
+		Long: "Hive queues a recovery only when Nexus gave up restarting the agent's VM and its Adjutant\n" +
+			"reports start_failed, and at most once per change of image and profile. Otherwise it says why not.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			res, err := c.RecoverAgent(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), res)
+			}
+			out := cmd.OutOrStdout()
+			fmt.Fprint(out, res.Action)
+			if res.Reason != "" {
+				fmt.Fprintf(out, "\treason=%s", res.Reason)
+			}
+			if res.UnhealthyReason != "" {
+				fmt.Fprintf(out, "\tunhealthy_reason=%s", res.UnhealthyReason)
+			}
+			if res.LockHolder != "" {
+				fmt.Fprintf(out, "\tlock_holder=%s", res.LockHolder)
+			}
+			if res.Action == "queued" {
+				fmt.Fprintf(out, "\trevert_image=%t\trevert_profile=%t", res.RevertImage, res.RevertProfile)
+				if res.TargetImage != "" {
+					fmt.Fprintf(out, "\ttarget_image=%s", res.TargetImage)
+				}
+			}
+			fmt.Fprintln(out)
+			if res.Replacement != nil {
+				printReplacement(out, *res.Replacement)
+			}
+			return nil
+		},
+	}
+
+	var setImage, setSource string
+	var setCurrent bool
+	verifiedCmd := &cobra.Command{
+		Use:   "verified-state <id>",
+		Short: "Show, or record, the state automatic recovery returns an agent to",
+		Long: "Without flags, shows the agent's last verified image and own profile. With --set-image, records\n" +
+			"that the agent runs fine on that image with its current own profile; --set-current takes the\n" +
+			"image Nexus reports for its VM.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			var st *client.AgentVerifiedState
+			if setImage != "" || setCurrent {
+				if setImage != "" && setCurrent {
+					return fmt.Errorf("--set-image and --set-current exclude each other")
+				}
+				st, err = c.PutAgentVerifiedState(cmd.Context(), args[0], client.VerifiedStateRequest{Image: setImage, Source: setSource})
+			} else {
+				st, err = c.GetAgentVerifiedState(cmd.Context(), args[0])
+			}
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), st)
+			}
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "%s\timage=%s\tmanaged_image=%s\tsource=%s\tverified=%s", st.AgentID, st.VerifiedImage,
+				st.LastManagedImage, st.VerifiedSource, st.VerifiedAt.Format(time.RFC3339))
+			if p := st.VerifiedProfile; p != nil {
+				fmt.Fprintf(out, "\taccount=%s\tmodel=%s", p.Account, p.Model)
+			} else if st.VerifiedProfileSaved {
+				fmt.Fprint(out, "\town_profile=none")
+			}
+			fmt.Fprintf(out, "\trevision=%d", st.VerifiedProfileRevision)
+			if st.LastRecoveryReplacementID != "" {
+				fmt.Fprintf(out, "\tlast_recovery=%s", st.LastRecoveryReplacementID)
+			}
+			fmt.Fprintln(out)
+			return nil
+		},
+	}
+	verifiedCmd.Flags().StringVar(&setImage, "set-image", "", "Record this image as verified, with the agent's current own profile")
+	verifiedCmd.Flags().BoolVar(&setCurrent, "set-current", false, "Record the image Nexus reports for the agent's VM as verified")
+	verifiedCmd.Flags().StringVar(&setSource, "source", "", "Label of who verified it (default external)")
+
 	switchCmd := func(use, short, long string, do func(*cobra.Command, *client.Client, string) (*client.Agent, error)) *cobra.Command {
 		return &cobra.Command{
 			Use: use, Short: short, Long: long, Args: cobra.ExactArgs(1),
@@ -354,7 +446,7 @@ func newAgentsCmd() *cobra.Command {
 			return c.SwitchOnAgent(cmd.Context(), id)
 		})
 
-	cmd.AddCommand(disableCmd, enableCmd, meCmd, provCmd, listCmd, getCmd, createCmd, updateCmd, deleteCmd, setRolesCmd, replaceCmd, replacementsCmd)
+	cmd.AddCommand(disableCmd, enableCmd, meCmd, provCmd, listCmd, getCmd, createCmd, updateCmd, deleteCmd, setRolesCmd, replaceCmd, replacementsCmd, recoverCmd, verifiedCmd)
 	return cmd
 }
 

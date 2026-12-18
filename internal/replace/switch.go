@@ -480,6 +480,7 @@ func (s *Service) switchUpdate(ctx context.Context, w *switchWork) (time.Duratio
 			}
 			return s.retryOrGiveUp(ctx, w, "its image could not be changed", err)
 		}
+		s.recordManagedImage(ctx, w.ID, image)
 	}
 	set := map[string]string{}
 	for k := range s.changedEnv(runtime, w.vm.Env) {
@@ -530,6 +531,9 @@ func (s *Service) switchVerify(ctx context.Context, w *switchWork) (time.Duratio
 		case st.Ready == nil || st.ProfileRevision == nil:
 			last = "its Adjutant cannot report the profile"
 		case *st.Ready && *st.ProfileRevision >= want:
+			// Record the verified state first, so whoever sees the switch
+			// on sees its new baseline too.
+			s.recordVerified(ctx, w.ID, w.vm.Image, domain.VerifiedSourceSwitchOn, w.Switch.ChangedBy, prof)
 			if err := s.settle(ctx, w, domain.SwitchOn, ""); err != nil {
 				return 0, err
 			}

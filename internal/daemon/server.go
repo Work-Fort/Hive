@@ -86,7 +86,7 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 		profiles = cfg.Provisioning.Profiles()
 	}
 	registerProfileRoutes(api, cfg.Store, profiles, authz)
-	registerReplacementRoutes(api, cfg.Store, cfg.Replacements, authz)
+	registerReplacementRoutes(api, cfg.Store, cfg.Replacements, profiles, authz)
 	registerToolSetRoutes(api, cfg.Store, cfg.Replacements, authz)
 	rollouts := cfg.Rollouts
 	if rollouts == nil {
