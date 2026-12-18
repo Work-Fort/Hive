@@ -270,7 +270,7 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
         onChange={(v) => setField('credential_ref', v)}
       />
       <Show when={!known() || input().runtime || input().harness || input().provider}>
-        <Text label="Runtime" required={!known()} value={form.runtime} error={errors().runtime} placeholder="adjutant-openai" onChange={(v) => setField('runtime', v)} />
+        <Text label="Runtime" required={!known()} value={form.runtime} error={errors().runtime} placeholder="adjutant-native" onChange={(v) => setField('runtime', v)} />
         <Text label="Harness" required={!known()} value={form.harness} error={errors().harness} placeholder="openai-loop" onChange={(v) => setField('harness', v)} />
         <Text label="Provider" required={!known()} value={form.provider} error={errors().provider} placeholder="openai-compatible" onChange={(v) => setField('provider', v)} />
       </Show>

@@ -155,7 +155,7 @@ func TestResolveCandidates_REST(t *testing.T) {
 		candidateIDs(res) != "claude-work:claude-opus-5-5,agy:agy-opus-native,anthropic-key:claude-opus-5-5" {
 		t.Fatalf("policy = %s", raw)
 	}
-	if o := res.Candidates[2]; o.Tier != "overflow" || o.CredentialSource != "secret" || o.Profile.Runtime != "adjutant-openai" ||
+	if o := res.Candidates[2]; o.Tier != "overflow" || o.CredentialSource != "secret" || o.Profile.Runtime != "adjutant-native" ||
 		o.Allot.Provider != "anthropic-api" {
 		t.Errorf("overflow candidate = %+v", o)
 	}

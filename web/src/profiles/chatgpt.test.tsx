@@ -12,7 +12,7 @@ const responses: Record<string, unknown> = {
   '/v1/teams/t1/profile': { team_id: 't1' },
   '/v1/catalog/accounts': [
     { name: 'api', kind: 'openai-compatible', base_url: 'http://h/v1', credential_ref: 'key', runtime: 'adjutant-openai', harness: 'custom', provider: 'openai-compatible' },
-    { name: 'gpt', kind: 'openai-chatgpt', credential_ref: 'login', runtime: 'adjutant-openai', harness: 'responses-loop', provider: 'openai-chatgpt' },
+    { name: 'gpt', kind: 'openai-chatgpt', credential_ref: 'login', runtime: 'adjutant-native', harness: 'responses-loop', provider: 'openai-chatgpt' },
   ],
   '/v1/catalog/credentials': { credentials: [{ source: 'secret', ref: 'key' }, { source: 'auth_share', ref: 'login' }] },
 };
