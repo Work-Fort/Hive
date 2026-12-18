@@ -122,6 +122,7 @@ func switchTest(t *testing.T, fn func(t *testing.T, e *env)) {
 var bringUp = []string{"image " + openaiImage, "env", "start"}
 
 func TestSwitch_OffAndOn(t *testing.T) {
+	t.Parallel()
 	switchTest(t, func(t *testing.T, e *env) {
 		e.switchTo(false, false)
 		sw := e.await(time.Hour, domain.SwitchOff, "")
@@ -154,6 +155,7 @@ func TestSwitch_OffAndOn(t *testing.T) {
 
 // A wait has no time limit, keeps the agent's own lock, and holds up nobody else.
 func TestSwitch_WaitsWithoutBlockingOthers(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		ctx := context.Background()
@@ -197,6 +199,7 @@ func TestSwitch_WaitsWithoutBlockingOthers(t *testing.T) {
 }
 
 func TestSwitch_StopNow(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		setup func(f *fakeVMs)
 		later bool // asked for during the wait
@@ -207,6 +210,7 @@ func TestSwitch_StopNow(t *testing.T) {
 		"no answer":       {func(f *fakeVMs) { f.fail["status"] = errors.New("exited with code 1") }, true, []string{"stop"}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			switchTest(t, func(t *testing.T, e *env) {
 				tc.setup(e.vms)
 				if tc.later {
@@ -226,6 +230,7 @@ func TestSwitch_StopNow(t *testing.T) {
 		})
 	}
 	t.Run("shortens a stop", func(t *testing.T) {
+		t.Parallel()
 		switchTest(t, func(t *testing.T, e *env) {
 			e.vms.stopPolls = 1000
 			e.switchTo(false, false)
@@ -242,7 +247,9 @@ func TestSwitch_StopNow(t *testing.T) {
 }
 
 func TestSwitch_BackOn(t *testing.T) {
+	t.Parallel()
 	t.Run("during the drain", func(t *testing.T) {
+		t.Parallel()
 		switchTest(t, func(t *testing.T, e *env) {
 			e.vms.polls = -1
 			e.switchTo(false, false)
@@ -254,6 +261,7 @@ func TestSwitch_BackOn(t *testing.T) {
 		})
 	})
 	t.Run("after the stop", func(t *testing.T) {
+		t.Parallel()
 		switchTest(t, func(t *testing.T, e *env) {
 			e.vms.stopPolls = 10
 			e.switchTo(false, false)
@@ -266,6 +274,7 @@ func TestSwitch_BackOn(t *testing.T) {
 	})
 	// The request arrives while the stop is on its way to Nexus.
 	t.Run("during the stop request", func(t *testing.T) {
+		t.Parallel()
 		switchTest(t, func(t *testing.T, e *env) {
 			e.vms.hook = func(op string) {
 				if op == "stop" {
@@ -279,6 +288,7 @@ func TestSwitch_BackOn(t *testing.T) {
 		})
 	})
 	t.Run("cancelling fails", func(t *testing.T) {
+		t.Parallel()
 		switchTest(t, func(t *testing.T, e *env) {
 			e.vms.polls, e.vms.fail["cancel"] = -1, errors.New("exited with code 1")
 			e.switchTo(false, false)
@@ -289,6 +299,7 @@ func TestSwitch_BackOn(t *testing.T) {
 		})
 	})
 	t.Run("and off again while starting", func(t *testing.T) {
+		t.Parallel()
 		switchTest(t, func(t *testing.T, e *env) {
 			e.switchTo(false, true)
 			e.await(time.Hour, domain.SwitchOff, "")
@@ -312,6 +323,7 @@ func TestSwitch_BackOn(t *testing.T) {
 // A drained agent resumes by itself after 15 minutes. It must not be stopped
 // in its new turn.
 func TestSwitch_DrainExpires(t *testing.T) {
+	t.Parallel()
 	switchTest(t, func(t *testing.T, e *env) {
 		expired := false
 		e.vms.hook = func(op string) {
@@ -328,6 +340,7 @@ func TestSwitch_DrainExpires(t *testing.T) {
 
 // Nexus restarts a crashed VM, so it is told to stop even though it is down.
 func TestSwitch_AlreadyDown(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"crashed", "exited", "stopped"} {
 		switchTest(t, func(t *testing.T, e *env) {
 			e.vms.vm.State, e.vms.vm.ExitReason = "stopped", reason
@@ -339,6 +352,7 @@ func TestSwitch_AlreadyDown(t *testing.T) {
 }
 
 func TestSwitch_Refused(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		setup func(f *fakeVMs)
 		want  string
@@ -349,6 +363,7 @@ func TestSwitch_Refused(t *testing.T) {
 		"would be lost": {func(f *fakeVMs) { f.vm.StoppedTTLSec, f.vm.Tags = 600, []string{"agent"} }, "do-not-reap"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			switchTest(t, func(t *testing.T, e *env) {
 				tc.setup(e.vms)
 				if err := e.trySwitch(false, true); !errors.Is(err, ErrSwitchRefused) || !strings.Contains(err.Error(), tc.want) {
@@ -397,6 +412,7 @@ func TestSwitch_Refused(t *testing.T) {
 }
 
 func TestSwitch_StopFails(t *testing.T) {
+	t.Parallel()
 	switchTest(t, func(t *testing.T, e *env) {
 		e.vms.fail["stop"] = errState
 		e.switchTo(false, false)
@@ -415,6 +431,7 @@ func TestSwitch_StopFails(t *testing.T) {
 }
 
 func TestSwitch_Lock(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	take := func(e *env) {
 		if err := e.store.ReleaseReplacementLock(ctx, "dev", "", true); err != nil {
@@ -463,6 +480,7 @@ func TestSwitch_Lock(t *testing.T) {
 }
 
 func TestSwitch_Replacement(t *testing.T) {
+	t.Parallel()
 	replaced := func(e *env, want domain.ReplacementState, errPart string) {
 		e.t.Helper()
 		if r := e.latest(); r.State != want || !strings.Contains(r.Error, errPart) {
@@ -470,6 +488,7 @@ func TestSwitch_Replacement(t *testing.T) {
 		}
 	}
 	t.Run("draining is cancelled", func(t *testing.T) {
+		t.Parallel()
 		switchTest(t, func(t *testing.T, e *env) {
 			e.vms.polls = -1
 			e.request(domain.ReplacementSourceManual)
@@ -481,6 +500,7 @@ func TestSwitch_Replacement(t *testing.T) {
 		})
 	})
 	t.Run("a later step is finished", func(t *testing.T) {
+		t.Parallel()
 		switchTest(t, func(t *testing.T, e *env) {
 			off := false
 			e.vms.hook = func(op string) {
@@ -498,6 +518,7 @@ func TestSwitch_Replacement(t *testing.T) {
 		})
 	})
 	t.Run("a queued one does not start the VM", func(t *testing.T) {
+		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			e := newEnv(t)
 			e.request(domain.ReplacementSourceProfile)
@@ -517,6 +538,7 @@ func TestSwitch_Replacement(t *testing.T) {
 
 // A failed start is shown, and the agent is not switched off again.
 func TestSwitch_OnFails(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		setup func(f *fakeVMs)
 		want  string
@@ -532,6 +554,7 @@ func TestSwitch_OnFails(t *testing.T) {
 		}, "environment could not be changed", "stopped"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			switchTest(t, func(t *testing.T, e *env) {
 				e.switchTo(false, true)
 				e.await(time.Hour, domain.SwitchOff, "")
@@ -558,10 +581,12 @@ func TestSwitch_OnFails(t *testing.T) {
 
 // Nexus being unreachable means waiting, in every step.
 func TestSwitch_NexusOutage(t *testing.T) {
+	t.Parallel()
 	for _, step := range []domain.SwitchStep{
 		domain.SwitchDraining, domain.SwitchStopping, domain.SwitchUpdating, domain.SwitchStarting, domain.SwitchVerifying,
 	} {
 		t.Run(string(step), func(t *testing.T) {
+			t.Parallel()
 			switchTest(t, func(t *testing.T, e *env) {
 				down := false
 				e.vms.hook = func(op string) {
@@ -586,9 +611,11 @@ func TestSwitch_NexusOutage(t *testing.T) {
 // Hive is stopped at every Nexus call of switching off and on. The next process
 // finishes the job.
 func TestSwitch_ResumesAfterRestart(t *testing.T) {
+	t.Parallel()
 	for _, op := range []string{"drain", "status", "get", "stop", "image " + openaiImage, "env", "start"} {
 		for nth := 1; nth <= 9; nth++ {
 			t.Run(fmt.Sprintf("%s/%d", strings.Fields(op)[0], nth), func(t *testing.T) {
+				t.Parallel()
 				synctest.Test(t, func(t *testing.T) {
 					e := newEnv(t)
 					e.vms.stopPolls = 3
@@ -639,6 +666,7 @@ func (e *env) noProfile(runtime string) {
 
 // Agent records use Adjutant's runtime names, not those of --runtime-images.
 func TestRuntimeWithoutProfile(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"acp", "claude", "claude-agent-acp", "agy", "antigravity", "openai", "ACP"} {
 		image, token, added := acpImage, oldSecret, false
 		update := []string{"start"}
@@ -659,6 +687,7 @@ func TestRuntimeWithoutProfile(t *testing.T) {
 			}
 		}
 		t.Run("replace/"+name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				e := newEnv(t)
 				setup(e)
@@ -668,6 +697,7 @@ func TestRuntimeWithoutProfile(t *testing.T) {
 			})
 		})
 		t.Run("switch/"+name, func(t *testing.T) {
+			t.Parallel()
 			switchTest(t, func(t *testing.T, e *env) {
 				setup(e)
 				e.switchTo(false, false)
@@ -682,6 +712,7 @@ func TestRuntimeWithoutProfile(t *testing.T) {
 
 // An agent that could not be started again is not stopped.
 func TestSwitch_NoImageForNextStart(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		setup func(e *env)
 		want  string
@@ -698,6 +729,7 @@ func TestSwitch_NoImageForNextStart(t *testing.T) {
 	} {
 		for _, now := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/now=%t", name, now), func(t *testing.T) {
+				t.Parallel()
 				switchTest(t, func(t *testing.T, e *env) {
 					tc.setup(e)
 					e.switchTo(false, now)

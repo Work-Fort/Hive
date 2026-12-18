@@ -241,13 +241,51 @@ type env struct {
 	logs  *bytes.Buffer
 }
 
+var (
+	templateOnce sync.Once
+	templateData []byte
+	templateErr  error
+)
+
+// templateCopy returns a fresh copy of a fully migrated database, so the
+// many tests each get their own store without running every migration again.
+func templateCopy(t *testing.T) string {
+	t.Helper()
+	templateOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "replace-template")
+		if err != nil {
+			templateErr = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		path := filepath.Join(dir, "hive.db")
+		s, err := sqlite.Open(path)
+		if err != nil {
+			templateErr = err
+			return
+		}
+		if templateErr = s.Close(); templateErr != nil {
+			return
+		}
+		templateData, templateErr = os.ReadFile(path)
+	})
+	if templateErr != nil {
+		t.Fatal(templateErr)
+	}
+	path := filepath.Join(t.TempDir(), "hive.db")
+	if err := os.WriteFile(path, templateData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 // newEnv must run in a synctest bubble: its fake clock only moves while all
 // goroutines wait, so the tests use the production timing and do not depend on
 // the machine's speed. It has an agent on the ACP image whose profile now wants the OpenAI one.
 // The VM's name differs from the agent's, which must not matter.
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	store, err := sqlite.Open(filepath.Join(t.TempDir(), "hive.db"))
+	store, err := sqlite.Open(templateCopy(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,10 +321,8 @@ func newEnv(t *testing.T) *env {
 		Env:     map[string]map[string]string{"adjutant-openai": {"TOKEN": newSecret, "ADDED": "added-value"}},
 		NewID:   func() string { n++; return fmt.Sprintf("rp_%d", n) },
 		Timing:  DefaultTiming(),
+		Logger:  log.NewWithOptions(e.logs, log.Options{Level: log.DebugLevel}),
 	})
-	log.SetOutput(e.logs)
-	log.SetLevel(log.DebugLevel)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	return e
 }
 
@@ -350,6 +386,7 @@ func (e *env) config(image, token string, added bool) {
 }
 
 func TestReplace_ImageAndEnv(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		e.request(domain.ReplacementSourceProfile)
@@ -378,6 +415,7 @@ func TestReplace_ImageAndEnv(t *testing.T) {
 }
 
 func TestReplace_ProfileOnly(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		e.prof.Runtime = "adjutant-acp"
@@ -399,6 +437,7 @@ func TestReplace_ProfileOnly(t *testing.T) {
 
 // Without a profile the runtime reports revision 0, whatever Hive's counter is.
 func TestReplace_ProfileRemoved(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		e.prof, e.vms.bootRev = nil, 0
@@ -411,6 +450,7 @@ func TestReplace_ProfileRemoved(t *testing.T) {
 }
 
 func TestReplace_PreflightLeavesAgentAlone(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		setup func(e *env)
 		want  string
@@ -442,6 +482,7 @@ func TestReplace_PreflightLeavesAgentAlone(t *testing.T) {
 		}, "no nexus_vm_id"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				e := newEnv(t)
 				e.request(domain.ReplacementSourceManual)
@@ -464,6 +505,7 @@ func TestReplace_PreflightLeavesAgentAlone(t *testing.T) {
 }
 
 func TestReplace_DrainTimeout(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		e.vms.polls = -1
@@ -486,6 +528,7 @@ func TestReplace_DrainTimeout(t *testing.T) {
 }
 
 func TestReplace_DrainCancelledOutside(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		e.vms.polls = -1
@@ -507,6 +550,7 @@ func TestReplace_DrainCancelledOutside(t *testing.T) {
 
 // A drained agent resumes work after 15 minutes; it must not be stopped then.
 func TestReplace_ResumedBeforeStop(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		r := e.request(domain.ReplacementSourceManual)
@@ -520,6 +564,7 @@ func TestReplace_ResumedBeforeStop(t *testing.T) {
 }
 
 func TestReplace_StopFails(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		e.vms.fail["stop"] = errState
@@ -532,6 +577,7 @@ func TestReplace_StopFails(t *testing.T) {
 // Nexus accepts a stop at once, and the VM keeps running until it has exited.
 // Hive, even a restarted one, asks once and touches nothing before that.
 func TestReplace_WaitsForAsyncStop(t *testing.T) {
+	t.Parallel()
 	const polls = 4
 	forward := []string{"drain", "stop", "image " + openaiImage, "env", "start"}
 	back := []string{"stop", "image " + acpImage, "env", "start"}
@@ -545,6 +591,7 @@ func TestReplace_WaitsForAsyncStop(t *testing.T) {
 		"roll back, Hive restarts": {rollBack: true, restart: true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				e := newEnv(t)
 				e.vms.stopPolls = polls
@@ -595,12 +642,14 @@ func TestReplace_WaitsForAsyncStop(t *testing.T) {
 // Nexus may be about to restart a VM that went down by itself, so it is told to
 // keep the VM stopped before anything is changed.
 func TestReplace_HoldsCrashedVM(t *testing.T) {
+	t.Parallel()
 	forward := []string{"drain", "stop", "image " + openaiImage, "env", "start"}
 	for state, want := range map[domain.ReplacementState][]string{
 		domain.ReplacementStopping:    forward,
 		domain.ReplacementRollingBack: slices.Concat(forward, []string{"stop", "image " + acpImage, "env", "start"}),
 	} {
 		t.Run(string(state), func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				e := newEnv(t)
 				rollBack := state == domain.ReplacementRollingBack
@@ -628,6 +677,7 @@ func TestReplace_HoldsCrashedVM(t *testing.T) {
 
 // Nexus reports a failed stop only by the VM running on.
 func TestReplace_AcceptedStopFails(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		e.vms.keepsUp = true
@@ -650,6 +700,7 @@ func TestReplace_AcceptedStopFails(t *testing.T) {
 }
 
 func TestReplace_TransientErrorsAreRetried(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		for _, op := range []string{"drain", "stop", "image " + openaiImage, "env", "start"} {
@@ -662,6 +713,7 @@ func TestReplace_TransientErrorsAreRetried(t *testing.T) {
 }
 
 func TestReplace_RollsBack(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		setup func(e *env)
 		want  string
@@ -677,6 +729,7 @@ func TestReplace_RollsBack(t *testing.T) {
 		}, "profile revision 4 of 5"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				e := newEnv(t)
 				tc.setup(e)
@@ -706,6 +759,7 @@ func TestReplace_RollsBack(t *testing.T) {
 // A broken profile on an unchanged VM has nothing to restore, so the agent is
 // not stopped again: its runtime recovers once the profile is corrected.
 func TestReplace_BrokenProfileWithoutVMChange(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		e.prof.Runtime = "adjutant-acp"
@@ -717,6 +771,7 @@ func TestReplace_BrokenProfileWithoutVMChange(t *testing.T) {
 }
 
 func TestReplace_RollbackFails(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		e.vms.fail["image "+openaiImage] = errState
@@ -744,11 +799,13 @@ func TestReplace_RollbackFails(t *testing.T) {
 // Hive is stopped at every single Nexus call, before and after it took effect.
 // A new process must finish the job without leaving the agent down.
 func TestReplace_ResumesAfterCrash(t *testing.T) {
+	t.Parallel()
 	ops := []string{"drain", "status", "get", "stop", "image " + openaiImage, "env", "start"}
 	for _, op := range ops {
 		for nth := 1; nth <= 4; nth++ {
 			for _, broken := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%d/broken=%t", strings.Fields(op)[0], nth, broken), func(t *testing.T) {
+					t.Parallel()
 					synctest.Test(t, func(t *testing.T) {
 						e := newEnv(t)
 						e.vms.brokenBoot[openaiImage] = broken
@@ -782,6 +839,7 @@ func TestReplace_ResumesAfterCrash(t *testing.T) {
 // A rollback that Hive resumes after a restart runs the hook again before it
 // restores the VM.
 func TestReplace_RollBackHookAfterRestart(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		e.vms.fail["image "+openaiImage] = errState
@@ -810,6 +868,7 @@ func TestReplace_RollBackHookAfterRestart(t *testing.T) {
 }
 
 func TestReplace_Lock(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx := context.Background()
 		steal := func(e *env, holder string) {
@@ -863,6 +922,7 @@ func TestReplace_Lock(t *testing.T) {
 }
 
 func TestReplace_WorkerRunsQueue(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		ctx, cancel := context.WithCancel(context.Background())
@@ -883,11 +943,13 @@ func TestReplace_WorkerRunsQueue(t *testing.T) {
 // A change that does not switch the runtime keeps a customised image, whatever
 // its tag; a switch moves the agent to the same variant.
 func TestReplace_Variants(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ runtime, want string }{
 		{"adjutant-acp", "localhost/adjutant-acp-allot:v7"},
 		{"adjutant-openai", openaiAllotImage},
 	} {
 		t.Run(tc.runtime, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				e := newEnv(t)
 				e.vms.vm.Image = "localhost/adjutant-acp-allot:v7"
@@ -908,6 +970,7 @@ func TestReplace_Variants(t *testing.T) {
 // One failed status read must not cut off a turn, but an agent that never
 // answers must still be rolled back.
 func TestReplace_RollbackStatusErrors(t *testing.T) {
+	t.Parallel()
 	steps := []string{"drain", "stop", "image " + openaiImage, "env", "start"}
 	back := []string{"stop", "image " + acpImage, "env", "start"}
 	for name, tc := range map[string]struct {
@@ -923,6 +986,7 @@ func TestReplace_RollbackStatusErrors(t *testing.T) {
 		"cannot report ready": {failures: 1, old: true, want: slices.Concat(steps, []string{"drain"}, back)},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				e := newEnv(t)
 				e.vms.bootRev = 4 // starts and works, but never reaches revision 5
@@ -989,12 +1053,14 @@ func (e *env) withProfiles(prev *domain.ProfileSpec) *fakeProfiles {
 }
 
 func TestReplace_RollsBackProfile(t *testing.T) {
+	t.Parallel()
 	steps := []string{"drain", "stop", "image " + openaiImage, "env", "start"}
 	for name, prev := range map[string]*domain.ProfileSpec{
 		"own profile":    {Account: "openai", Model: "m1"},
 		"no own profile": nil,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				e := newEnv(t)
 				e.vms.brokenBoot[openaiImage] = true
@@ -1019,6 +1085,7 @@ func TestReplace_RollsBackProfile(t *testing.T) {
 
 // A replacement without a recorded profile only restores the VM.
 func TestReplace_RollbackWithoutPrevProfile(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		e.vms.brokenBoot[openaiImage] = true
@@ -1035,6 +1102,7 @@ func TestReplace_RollbackWithoutPrevProfile(t *testing.T) {
 // On the branch where the VM already runs its previous image and environment,
 // the profile is restored too.
 func TestReplace_RollsBackProfileWithoutVMChange(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		e.prof.Runtime = "adjutant-acp"
@@ -1051,8 +1119,10 @@ func TestReplace_RollsBackProfileWithoutVMChange(t *testing.T) {
 // Hive stops at each step of the rollback, also right after the profile was
 // restored. The resumed rollback does not restore it again.
 func TestReplace_ProfileRestoredOnceAfterRestart(t *testing.T) {
+	t.Parallel()
 	for _, op := range []string{"stop", "profile", "image " + acpImage, "env", "start"} {
 		t.Run(strings.Fields(op)[0], func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				e := newEnv(t)
 				e.vms.brokenBoot[openaiImage] = true
@@ -1089,6 +1159,7 @@ func TestReplace_ProfileRestoredOnceAfterRestart(t *testing.T) {
 
 // An agent that stays at work keeps the new image, environment and profile.
 func TestReplace_BusyAgentKeepsNewProfile(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		e.vms.bootRev = 4 // works, but never reports revision 5
@@ -1112,6 +1183,7 @@ func TestReplace_BusyAgentKeepsNewProfile(t *testing.T) {
 // then leaves it alone, so the revision moves once. A profile saved again
 // meanwhile is not undone either.
 func TestReplace_ProfileRestoreCooperates(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		e.vms.brokenBoot[openaiImage] = true
@@ -1144,6 +1216,7 @@ func TestReplace_ProfileRestoreCooperates(t *testing.T) {
 
 // A profile that cannot be restored must not keep the agent stopped.
 func TestReplace_ProfileRestoreFails(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		e.vms.brokenBoot[openaiImage] = true
@@ -1166,6 +1239,7 @@ const nativeImage = "localhost/adjutant-native:v1"
 // An adjutant-native agent gets the adjutant-openai image and environment while
 // only those are configured.
 func TestReplace_NativeFallsBackToOpenAI(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		e.prof.Runtime = "adjutant-native"
@@ -1182,6 +1256,7 @@ func TestReplace_NativeFallsBackToOpenAI(t *testing.T) {
 // the adjutant-openai image to the adjutant-native one, keeping the
 // adjutant-openai environment while only that is configured.
 func TestReplace_NativeExactWins(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		images, err := NewImages(map[string]map[string]string{
