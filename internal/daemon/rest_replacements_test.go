@@ -19,6 +19,7 @@ import (
 type replaceEnv struct {
 	*dbPolicyEnv
 	nexus *stillVM
+	svc   *replace.Service
 }
 
 // newReplaceEnv has agent-alpha with a VM, led by the configure-only
@@ -52,7 +53,7 @@ func newReplaceEnv(t *testing.T) *replaceEnv {
 		OIDCValidator: e.tokens, Policy: e.prov, BootstrapAdmins: []string{"root-admin"},
 		Health: health, Store: e.store, Provisioning: prov, Replacements: svc,
 	})
-	return &replaceEnv{dbPolicyEnv: e, nexus: vms}
+	return &replaceEnv{dbPolicyEnv: e, nexus: vms, svc: svc}
 }
 
 func TestREST_ReplaceAgent(t *testing.T) {
