@@ -23,6 +23,7 @@ import {
   isOnDemand,
   isPersistent,
   isReplacing,
+  profileDrift,
   isSwitching,
   paginate,
   popoverFilterCount,
@@ -175,12 +176,14 @@ export function AgentsView(props: {
   };
 
   const reset = async (row: AgentRow, apply: boolean) => {
-    store.applyAgentProfile(await store.client().deleteAgentProfile(row.agent.ID, apply));
-    toast({
-      color: 'success',
-      title: `${row.agent.Name} was reset`,
-      description: row.profile?.team_default ? 'It follows the team default now.' : 'It has no profile now.',
-    });
+    const saved = await store.client().deleteAgentProfile(row.agent.ID, apply);
+    store.applyAgentProfile(saved);
+    const followed = row.profile?.team_default ? 'It follows the team default now.' : 'It has no profile now.';
+    toast(
+      saved.warnings?.length
+        ? { color: 'warning', title: `${row.agent.Name} was reset, but it needs a replacement`, description: `${followed} ${saved.warnings.join(' ')}` }
+        : { color: 'success', title: `${row.agent.Name} was reset`, description: followed },
+    );
   };
 
   const replace = async (row: AgentRow) => {
@@ -675,6 +678,26 @@ function AgentTableRow(props: {
           <void-badge size="sm" variant="outline" color="notice">
             override
           </void-badge>
+        </Show>
+        <Show when={profileDrift(props.row)}>
+          {(d) => (
+            <>
+              {' '}
+              <void-badge
+                size="sm"
+                variant="outline"
+                color={d().kind === 'replace' ? 'warning' : 'info'}
+                data-drift={d().kind}
+                title={
+                  d().kind === 'replace'
+                    ? `Runs rev ${d().applied}; rev ${d().target} changes the runtime or harness and needs Replace.`
+                    : `Runs rev ${d().applied}; picks up rev ${d().target} at its next turn.`
+                }
+              >
+                {d().kind === 'replace' ? 'Replace needed' : `Pending rev ${d().target}`}
+              </void-badge>
+            </>
+          )}
         </Show>
         <div data-void-type="caption">{eff()?.account ?? (props.row.error ? 'Profile unreadable' : 'No account')}</div>
       </td>

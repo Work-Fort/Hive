@@ -204,7 +204,7 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
       title={account ? `Edit ${account.name}` : 'Add provider account'}
       description={
         account
-          ? 'Agents on this account pick up the change at their next turn.'
+          ? 'Agents on this account pick up compatible same-runtime changes at their next turn; a different runtime or ACP harness, or a credential their VM does not mount, needs a replacement.'
           : 'An account is a subscription or endpoint that agents can run on.'
       }
       busy={busy()}

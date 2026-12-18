@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/charmbracelet/log"
 	"github.com/danielgtaylor/huma/v2"
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
@@ -222,6 +223,11 @@ type effectiveProfileResponse struct {
 	Settings                 map[string]any `json:"settings"`
 	ProfileRevision          int64          `json:"profile_revision"`
 	RestartRequestedRevision int64          `json:"restart_requested_revision"`
+	AppliedProfileRevision   *int64         `json:"applied_profile_revision,omitempty" doc:"Profile revision the agent's runtime last reported (or Hive last verified) running; absent when unknown. Below profile_revision the agent has not picked up the latest change yet"`
+	AppliedRuntime           string         `json:"applied_runtime,omitempty" doc:"Runtime the agent last reported running"`
+	AppliedHarness           string         `json:"applied_harness,omitempty" doc:"ACP harness the agent last reported running"`
+	AppliedModel             string         `json:"applied_model,omitempty" doc:"Model the agent last reported running"`
+	AppliedAt                *time.Time     `json:"applied_at,omitempty" doc:"When the applied state was last recorded"`
 }
 
 type profileSpecResponse struct {
@@ -240,10 +246,16 @@ type agentProfileResponse struct {
 	Profile     *profileSpecResponse      `json:"profile,omitempty" doc:"The agent's own profile; absent when it only inherits"`
 	TeamDefault *profileSpecResponse      `json:"team_default,omitempty" doc:"The team default profile, if any"`
 	Effective   *effectiveProfileResponse `json:"effective,omitempty" doc:"Resolved effective profile; absent when none resolves"`
+	Warnings    []string                  `json:"warnings,omitempty" doc:"Advisory notes on a change saved without apply_immediately that the running agent cannot pick up at its next turn (runtime or ACP harness change, unmounted credential_ref): it needs Apply immediately or Replace"`
 }
 
 type AgentProfileOutput struct {
 	Body agentProfileResponse
+}
+
+type GetAgentProfileInput struct {
+	ID             string `path:"id" doc:"Agent ID"`
+	ObserveApplied bool   `query:"observe_applied" doc:"When the stored applied_profile_revision is missing or below profile_revision, ask the agent's running VM once (adjutant drain --status, bounded) and record what it reports. For single-agent inspection of older Adjutant releases; needs Nexus and a nexus_vm_id, else ignored"`
 }
 
 type ListAgentProfilesInput struct {
@@ -269,7 +281,7 @@ type profileSpecInput struct {
 	Model    string         `json:"model,omitempty" doc:"Model ID; free text allowed"`
 	Settings map[string]any `json:"settings,omitempty" doc:"Setting overrides; null clears an inherited key. A value that the resolved account's kind does not support is refused"`
 	RoutingFields
-	ApplyImmediately bool `json:"apply_immediately,omitempty" doc:"Request a runtime restart (bumps restart_requested_revision) and, when the agent has a nexus_vm_id and Nexus is configured, queue its replacement. Refused (422) when the agent's running VM reports that the resolved credential_ref is not mounted"`
+	ApplyImmediately bool `json:"apply_immediately,omitempty" doc:"Request a runtime restart (bumps restart_requested_revision) and, when the agent has a nexus_vm_id and Nexus is configured, queue its replacement. Refused (422) when the agent's running VM reports that the resolved credential_ref is not mounted. Without it the change is staged: running agents pick up compatible same-runtime model, settings and mounted-credential changes at their next turn, while a runtime change, a different ACP harness or an unmounted credential_ref needs apply_immediately or a replacement (agent saves then return warnings)"`
 }
 
 type PutAgentProfileInput struct {
@@ -284,7 +296,31 @@ type PutTeamProfileInput struct {
 
 type DeleteProfileInput struct {
 	ID               string `path:"id" doc:"Agent or team ID"`
-	ApplyImmediately bool   `query:"apply_immediately" doc:"Request a runtime restart"`
+	ApplyImmediately bool   `query:"apply_immediately" doc:"Request a runtime restart. Without it the change is staged for the agent's next turn (see PUT)"`
+}
+
+type appliedProfileResponse struct {
+	AgentID                string    `json:"agent_id"`
+	AppliedProfileRevision int64     `json:"applied_profile_revision" doc:"Recorded applied profile revision"`
+	AppliedRuntime         string    `json:"applied_runtime,omitempty"`
+	AppliedHarness         string    `json:"applied_harness,omitempty"`
+	AppliedModel           string    `json:"applied_model,omitempty"`
+	AppliedAt              time.Time `json:"applied_at"`
+	ProfileRevision        int64     `json:"profile_revision" doc:"The agent's current profile revision in Hive"`
+	InSync                 bool      `json:"in_sync" doc:"applied_profile_revision >= profile_revision"`
+}
+
+type PutAppliedProfileInput struct {
+	Body struct {
+		AppliedProfileRevision int64  `json:"applied_profile_revision" minimum:"0" doc:"Profile revision the runtime booted or reloaded with (0: no profile)"`
+		Runtime                string `json:"runtime,omitempty" maxLength:"128" doc:"Runtime the runner actually runs"`
+		Harness                string `json:"harness,omitempty" maxLength:"128" doc:"ACP harness the runner actually runs"`
+		Model                  string `json:"model,omitempty" maxLength:"256" doc:"Model the runner actually uses"`
+	}
+}
+
+type AppliedProfileOutput struct {
+	Body appliedProfileResponse
 }
 
 type cardProfileResponse struct {
@@ -447,6 +483,17 @@ func effectiveToResponse(r *domain.ResolvedProfile, reveal bool) *effectiveProfi
 		out.BaseURL, out.CredentialRef = r.BaseURL, r.CredentialRef
 	}
 	return out
+}
+
+// withApplied adds the applied state a (nil: unknown) to out.
+func withApplied(out *effectiveProfileResponse, a *domain.AppliedProfile) {
+	if out == nil || a == nil {
+		return
+	}
+	rev := a.Revision
+	out.AppliedProfileRevision = &rev
+	out.AppliedRuntime, out.AppliedHarness, out.AppliedModel = a.Runtime, a.Harness, a.Model
+	out.AppliedAt = timePtr(a.AppliedAt)
 }
 
 func specFromInput(in profileSpecInput, updatedBy string) domain.ProfileSpec {
@@ -964,10 +1011,26 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 	})
 }
 
+// stagedBefore returns the agent's resolved profile before a change that is
+// saved without apply_immediately (nil otherwise or when none resolves), to
+// warn about changes the running agent cannot pick up at its next turn.
+func stagedBefore(ctx context.Context, profiles *ProfileService, agent *domain.Agent, applyImmediately bool) *domain.ResolvedProfile {
+	if applyImmediately {
+		return nil
+	}
+	r, err := profiles.Compute(ctx, agent)
+	if err != nil {
+		return nil
+	}
+	return r
+}
+
 func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileService, authz *AuthzService) {
 	tags := []string{"Profiles"}
 
-	agentProfileView := func(ctx context.Context, agent *domain.Agent, effective *domain.ResolvedProfile, resolved bool) (*AgentProfileOutput, error) {
+	// observe asks the agent's running VM for its applied revision when the
+	// recorded one is missing or stale (single-agent reads only).
+	agentProfileView := func(ctx context.Context, agent *domain.Agent, effective *domain.ResolvedProfile, resolved, observe bool) (*AgentProfileOutput, error) {
 		resp := agentProfileResponse{AgentID: agent.ID, TeamID: agent.TeamID}
 		if ap, err := store.GetAgentProfile(ctx, agent.ID); err == nil {
 			resp.Profile = specToResponse(&ap.ProfileSpec)
@@ -989,6 +1052,13 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 			effective = r
 		}
 		resp.Effective = effectiveToResponse(effective, isProfileAdmin(ctx, authz, agent.TeamID))
+		if resp.Effective != nil {
+			applied, err := profiles.Applied(ctx, agent, effective, observe)
+			if err != nil {
+				return nil, mapDomainErr(err)
+			}
+			withApplied(resp.Effective, applied)
+		}
 		return &AgentProfileOutput{Body: resp}, nil
 	}
 
@@ -997,9 +1067,9 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		Method:      http.MethodGet,
 		Path:        "/v1/agents/{id}/profile",
 		Summary:     "Get an agent's worker profile",
-		Description: "Returns the agent's own profile, the team default and the resolved effective profile with revisions. base_url and credential_ref are shown to agent:manage holders only.",
+		Description: "Returns the agent's own profile, the team default and the resolved effective profile with revisions and the applied revision the agent last reported. base_url and credential_ref are shown to agent:manage holders only.",
 		Tags:        tags,
-	}, func(ctx context.Context, input *IDPathInput) (*AgentProfileOutput, error) {
+	}, func(ctx context.Context, input *GetAgentProfileInput) (*AgentProfileOutput, error) {
 		agent, err := store.GetAgent(ctx, input.ID)
 		if err != nil {
 			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
@@ -1012,7 +1082,7 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		if err := authz.AuthorizeRESTAny(ctx, agent.TeamID, "agent:manage", "agent:configure", "agent:read"); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return agentProfileView(ctx, agent, nil, false)
+		return agentProfileView(ctx, agent, nil, false, input.ObserveApplied)
 	})
 
 	huma.Register(api, huma.Operation{
@@ -1082,6 +1152,14 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 				return nil, mapDomainErr(err)
 			}
 			resp.Effective = effectiveToResponse(effective, reveal(agent.TeamID))
+			if resp.Effective != nil {
+				// Stored state only: never ask the VMs of a whole fleet.
+				applied, err := profiles.Applied(ctx, agent, effective, false)
+				if err != nil {
+					return nil, mapDomainErr(err)
+				}
+				withApplied(resp.Effective, applied)
+			}
 			out = append(out, resp)
 		}
 		// A caller who may read no team's agents is refused, as by GET /v1/agents.
@@ -1099,7 +1177,9 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		Path:        "/v1/agents/{id}/profile",
 		Summary:     "Set an agent's worker profile",
 		Description: "Replaces the agent's own profile. Allowed for agent:manage, or agent:configure when the agent's lead_id is the caller (the profile of a `<project>-dev` agent is the project's default worker profile). " +
-			"Only existing accounts and presets can be selected. Every save bumps profile_revision; apply_immediately also sets restart_requested_revision.",
+			"Only existing accounts and presets can be selected. Every save bumps profile_revision; apply_immediately also sets restart_requested_revision and queues a replacement. " +
+			"Without apply_immediately the change is staged: running agents pick up compatible same-runtime model, settings and mounted-credential changes at their next turn. " +
+			"A runtime change, a different ACP harness or a credential_ref the running VM does not mount is still saved but needs apply_immediately or a replacement; warnings then say so.",
 		Tags: tags,
 	}, func(ctx context.Context, input *PutAgentProfileInput) (*AgentProfileOutput, error) {
 		agent, err := store.GetAgent(ctx, input.ID)
@@ -1114,11 +1194,16 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		if err := authorizeConfigureAgent(ctx, store, authz, agent); err != nil {
 			return nil, mapDomainErr(err)
 		}
+		before := stagedBefore(ctx, profiles, agent, input.Body.ApplyImmediately)
 		r, err := profiles.SaveAgentProfile(ctx, agent, specFromInput(input.Body, callerName(ctx)), input.Body.ApplyImmediately)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return agentProfileView(ctx, agent, r, true)
+		out, err := agentProfileView(ctx, agent, r, true, false)
+		if err == nil && !input.Body.ApplyImmediately {
+			out.Body.Warnings = profiles.StagingWarnings(ctx, agent, before, r)
+		}
+		return out, err
 	})
 
 	huma.Register(api, huma.Operation{
@@ -1126,8 +1211,9 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		Method:      http.MethodDelete,
 		Path:        "/v1/agents/{id}/profile",
 		Summary:     "Remove an agent's own worker profile",
-		Description: "The team default (if any) then applies. Bumps profile_revision; apply_immediately also requests a restart.",
-		Tags:        tags,
+		Description: "The team default (if any) then applies. Bumps profile_revision; apply_immediately also requests a restart. " +
+			"Without apply_immediately the change is staged for the agent's next turn, as for PUT, and warnings say when it needs a replacement.",
+		Tags: tags,
 	}, func(ctx context.Context, input *DeleteProfileInput) (*AgentProfileOutput, error) {
 		agent, err := store.GetAgent(ctx, input.ID)
 		if err != nil {
@@ -1141,11 +1227,71 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		if err := authorizeConfigureAgent(ctx, store, authz, agent); err != nil {
 			return nil, mapDomainErr(err)
 		}
+		before := stagedBefore(ctx, profiles, agent, input.ApplyImmediately)
 		r, err := profiles.DeleteAgentProfile(ctx, agent, input.ApplyImmediately)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return agentProfileView(ctx, agent, r, true)
+		out, err := agentProfileView(ctx, agent, r, true, false)
+		if err == nil && !input.ApplyImmediately {
+			out.Body.Warnings = profiles.StagingWarnings(ctx, agent, before, r)
+		}
+		return out, err
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "put-my-applied-profile",
+		Method:      http.MethodPut,
+		Path:        "/v1/agents/me/applied-profile",
+		Summary:     "Report the profile the calling agent runs",
+		Description: "Agent-only and idempotent: the runner reports the profile revision (and runtime, harness and model) it booted or reloaded with, on a ready boot and after a turn-boundary reload. " +
+			"Hive shows it beside profile_revision so drift is visible. Requires role:read, agent:read or agent:manage on the agent's team, like GET /v1/agents/me; people (OIDC) are refused.",
+		Tags: tags,
+	}, func(ctx context.Context, input *PutAppliedProfileInput) (*AppliedProfileOutput, error) {
+		id, ok := hiveauth.IdentityFromContext(ctx)
+		if !ok || id.CanonicalName() == "" {
+			return nil, huma.Error401Unauthorized("no authenticated identity")
+		}
+		if id.AuthMethod == "oidc" {
+			return nil, huma.Error403Forbidden("only agents report the profile they run")
+		}
+		agent, err := store.GetAgent(ctx, id.CanonicalName())
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if err := authz.AuthorizeRESTAny(ctx, agent.TeamID, "role:read", "agent:read", "agent:manage"); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if input.Body.AppliedProfileRevision < 0 {
+			return nil, huma.Error422UnprocessableEntity("applied_profile_revision must be >= 0")
+		}
+		a := &domain.AppliedProfile{
+			AgentID: agent.ID, Revision: input.Body.AppliedProfileRevision,
+			Runtime: input.Body.Runtime, Harness: input.Body.Harness, Model: input.Body.Model,
+			AppliedAt: time.Now().UTC(),
+		}
+		if err := store.RecordAppliedProfile(ctx, a); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		r, err := profiles.Resolve(ctx, agent)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		current := targetRevisionOf(r)
+		if r == nil {
+			rev, err := store.GetProfileRevision(ctx, agent.ID)
+			if err != nil {
+				return nil, mapDomainErr(err)
+			}
+			current = rev.ProfileRevision
+		}
+		log.Debug("applied profile reported", "agent_id", agent.ID,
+			"applied_profile_revision", a.Revision, "profile_revision", current, "runtime", a.Runtime, "harness", a.Harness, "model", a.Model)
+		return &AppliedProfileOutput{Body: appliedProfileResponse{
+			AgentID: agent.ID, AppliedProfileRevision: a.Revision,
+			AppliedRuntime: a.Runtime, AppliedHarness: a.Harness, AppliedModel: a.Model, AppliedAt: a.AppliedAt,
+			ProfileRevision: current, InSync: a.Revision >= current,
+		}}, nil
 	})
 
 	teamProfileView := func(ctx context.Context, teamID string) (*TeamProfileOutput, error) {

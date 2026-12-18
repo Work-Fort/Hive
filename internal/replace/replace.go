@@ -78,6 +78,7 @@ type Store interface {
 	domain.ReplacementStore
 	domain.SwitchStore
 	domain.ToolSetStore
+	domain.AppliedProfileStore
 	GetAgent(ctx context.Context, id string) (*domain.Agent, error)
 	ListAgents(ctx context.Context, teamID string) ([]*domain.Agent, error)
 }
@@ -354,7 +355,14 @@ func (s *Service) preflight(ctx context.Context, r *domain.AgentReplacement) (bo
 		return true, s.finish(ctx, r, domain.ReplacementFailed, "Not started, the agent was left as it was: "+err.Error())
 	}
 	if satisfied {
-		return true, s.finish(ctx, r, domain.ReplacementApplied, "")
+		if err := s.finish(ctx, r, domain.ReplacementApplied, ""); err != nil {
+			return true, err
+		}
+		if r.Source == domain.ReplacementSourceProfile {
+			// check found the agent already running r.TargetRevision or later.
+			s.recordApplied(ctx, r.AgentID, r.TargetRevision, r.TargetRuntime, prof)
+		}
+		return true, nil
 	}
 	r.DrainStartedAt = time.Now().UTC()
 	err = s.advance(ctx, r, domain.ReplacementDraining)
@@ -699,12 +707,16 @@ func (s *Service) verify(ctx context.Context, r *domain.AgentReplacement) error 
 		case st.Ready == nil || st.ProfileRevision == nil:
 			last = "its Adjutant cannot report the profile"
 		default:
-			want, err := s.wantedRevision(ctx, r)
+			want, prof, err := s.wantedRevision(ctx, r)
 			if err != nil {
 				return err
 			}
 			if *st.Ready && *st.ProfileRevision >= want {
-				return s.finish(ctx, r, domain.ReplacementApplied, "")
+				if err := s.finish(ctx, r, domain.ReplacementApplied, ""); err != nil {
+					return err
+				}
+				s.recordApplied(ctx, r.AgentID, *st.ProfileRevision, r.TargetRuntime, prof)
+				return nil
 			}
 			last = fmt.Sprintf("ready=%t, profile revision %d of %d", *st.Ready, *st.ProfileRevision, want)
 		}
@@ -719,16 +731,17 @@ func (s *Service) verify(ctx context.Context, r *domain.AgentReplacement) error 
 
 // wantedRevision is r.TargetRevision, or 0 when the profile was removed
 // meanwhile: the agent then started without one.
-func (s *Service) wantedRevision(ctx context.Context, r *domain.AgentReplacement) (int64, error) {
+// The agent's current profile is returned with it.
+func (s *Service) wantedRevision(ctx context.Context, r *domain.AgentReplacement) (int64, *domain.ResolvedProfile, error) {
 	agent, err := s.Store.GetAgent(ctx, r.AgentID)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	prof, err := s.Resolve(ctx, agent)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return min(r.TargetRevision, targetRevision(prof)), nil
+	return min(r.TargetRevision, targetRevision(prof)), prof, nil
 }
 
 // rollBack restores the previous image and environment and starts the VM. It

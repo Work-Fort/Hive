@@ -26,6 +26,20 @@ type ProfileService struct {
 	// preflight, if set, checks a profile before a change with
 	// apply_immediately saves it.
 	preflight PreflightHook
+	// observe, if set, asks a single agent's running VM which profile
+	// revision it runs (fallback for older Adjutant releases).
+	observe ObserveAppliedHook
+}
+
+// ObserveAppliedHook asks the agent's running VM which profile revision it
+// runs and records it, returning the recorded state or nil when it cannot be
+// known. It must be bounded and is only used for single-agent views.
+type ObserveAppliedHook func(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) *domain.AppliedProfile
+
+// OnObserveApplied sets the hook that observes the applied profile of a
+// running agent. Call it before the service is used.
+func (s *ProfileService) OnObserveApplied(hook ObserveAppliedHook) {
+	s.observe = hook
 }
 
 // PreflightHook checks, before anything is saved, that agent can be restarted
@@ -508,4 +522,84 @@ func retarget(spec *domain.ProfileSpec, account, model string, keepPreset bool) 
 		c.Preset = ""
 	}
 	return &c
+}
+
+// Applied returns the agent's last recorded applied profile (nil: unknown).
+// When observe is set and the record is missing or older than prof's
+// revision, the agent's running VM is asked once (best effort, bounded).
+func (s *ProfileService) Applied(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile, observe bool) (*domain.AppliedProfile, error) {
+	a, err := s.store.GetAppliedProfile(ctx, agent.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !observe || s.observe == nil || agent.NexusVMID == "" {
+		return a, nil
+	}
+	if a != nil && a.Revision >= targetRevisionOf(prof) {
+		return a, nil
+	}
+	if seen := s.observe(ctx, agent, prof); seen != nil {
+		return seen, nil
+	}
+	return a, nil
+}
+
+func targetRevisionOf(p *domain.ResolvedProfile) int64 {
+	if p == nil {
+		return 0
+	}
+	return p.ProfileRevision
+}
+
+// StagingWarnings explains why a change saved without apply_immediately will
+// not reach the running agent at its next turn: the runtime or the ACP harness
+// changes (from the previously resolved profile before, or from what the agent
+// last reported running), or the agent's running VM reports that the new
+// credential_ref is not mounted. Such changes need a replacement. The checks
+// are best effort and never fail the save.
+func (s *ProfileService) StagingWarnings(ctx context.Context, agent *domain.Agent, before, after *domain.ResolvedProfile) []string {
+	if after == nil {
+		return nil
+	}
+	const tail = "; the running agent stays on its current profile until it is replaced (Apply immediately or Replace)"
+	var warnings []string
+	type ref struct{ runtime, harness string }
+	refs := []ref{}
+	if before != nil {
+		refs = append(refs, ref{before.Runtime, before.Harness})
+	}
+	if a, err := s.store.GetAppliedProfile(ctx, agent.ID); err == nil && a != nil && a.Runtime != "" {
+		refs = append(refs, ref{a.Runtime, a.Harness})
+	}
+	runtimeWarned, harnessWarned := false, false
+	for _, r := range refs {
+		switch {
+		case !domain.RuntimesEquivalent(r.runtime, after.Runtime):
+			if !runtimeWarned {
+				warnings = append(warnings, fmt.Sprintf("runtime changes from %s to %s%s", r.runtime, after.Runtime, tail))
+				runtimeWarned = true
+			}
+		// An unreported harness ("") is unknown, not a change.
+		case r.harness != "" && r.harness != after.Harness && domain.RuntimesEquivalent(after.Runtime, runtimeACP):
+			if !harnessWarned {
+				warnings = append(warnings, fmt.Sprintf("ACP harness changes from %s to %s%s", r.harness, orNone(after.Harness), tail))
+				harnessWarned = true
+			}
+		}
+	}
+	if s.preflight != nil {
+		if err := s.preflight(ctx, agent, after); errors.Is(err, domain.ErrCredentialNotMounted) {
+			warnings = append(warnings, err.Error()+tail)
+		}
+	}
+	return warnings
+}
+
+const runtimeACP = "adjutant-acp"
+
+func orNone(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
 }

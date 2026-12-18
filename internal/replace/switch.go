@@ -517,8 +517,11 @@ func (s *Service) switchVerify(ctx context.Context, w *switchWork) (time.Duratio
 	if w.running() {
 		// Lower when the profile was removed after the start.
 		want := w.Switch.TargetRevision
-		if prof, err := s.Resolve(ctx, w.Agent); err == nil {
+		prof, err := s.Resolve(ctx, w.Agent)
+		if err == nil {
 			want = min(want, targetRevision(prof))
+		} else {
+			prof = nil
 		}
 		st, err := s.VMs.DrainStatus(ctx, w.vm.ID)
 		switch {
@@ -529,7 +532,11 @@ func (s *Service) switchVerify(ctx context.Context, w *switchWork) (time.Duratio
 		case st.Ready == nil || st.ProfileRevision == nil:
 			last = "its Adjutant cannot report the profile"
 		case *st.Ready && *st.ProfileRevision >= want:
-			return 0, s.settle(ctx, w, domain.SwitchOn, "")
+			if err := s.settle(ctx, w, domain.SwitchOn, ""); err != nil {
+				return 0, err
+			}
+			s.recordApplied(ctx, w.ID, *st.ProfileRevision, s.runtime(w.Agent, prof), prof)
+			return 0, nil
 		default:
 			last = fmt.Sprintf("ready=%t, profile revision %d of %d", *st.Ready, *st.ProfileRevision, want)
 		}

@@ -115,7 +115,9 @@ export function formatTime(value?: string): string {
 }
 
 export const APPLY_HELP =
-  'Unchecked, running agents switch at their next turn. Checked, they finish their current turn and are then replaced.';
+  'Unchecked, the change is staged: running agents pick up compatible same-runtime model, settings and mounted-credential changes at their next turn. ' +
+  'A different runtime or ACP harness, or a credential their VM does not mount, needs Apply immediately or Replace. ' +
+  'Checked, they finish their current turn and are then replaced.';
 
 export function ApplyImmediately(props: { checked: boolean; onChange: (checked: boolean) => void }) {
   return (

@@ -265,6 +265,21 @@ type ProfileStore interface {
 	// When it bumps and restart is set, restart_requested_revision is set
 	// to the new profile_revision. Returns the resulting state.
 	AdvanceProfileRevision(ctx context.Context, agentID, hash string, force, restart bool) (*ProfileRevision, error)
+
+	AppliedProfileStore
+}
+
+// AppliedProfileStore records which profile revision an agent's runtime
+// actually runs.
+type AppliedProfileStore interface {
+	// GetAppliedProfile returns the agent's last recorded applied profile,
+	// or nil (and no error) when none was recorded yet.
+	GetAppliedProfile(ctx context.Context, agentID string) (*AppliedProfile, error)
+	// RecordAppliedProfile stores a as the agent's applied profile, creating
+	// the agent's revision row when needed (its profile_revision and
+	// restart_requested_revision stay untouched). Returns ErrNotFound when
+	// the agent does not exist.
+	RecordAppliedProfile(ctx context.Context, a *AppliedProfile) error
 }
 
 // ReplacementStore persists agent replacements and the per-agent
