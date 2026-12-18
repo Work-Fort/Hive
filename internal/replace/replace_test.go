@@ -951,3 +951,210 @@ func TestReplace_RollbackStatusErrors(t *testing.T) {
 		})
 	}
 }
+
+// fakeProfiles stands in for daemon.ProfileService: the agent's own profile
+// and a revision that moves when the restored profile differs.
+type fakeProfiles struct {
+	e        *env
+	own      *domain.ProfileSpec
+	restores int // that changed the profile
+	calls    int
+}
+
+func (p *fakeProfiles) restore(_ context.Context, _ *domain.Agent, spec *domain.ProfileSpec) error {
+	p.calls++
+	p.e.vms.mu.Lock()
+	p.e.vms.calls = append(p.e.vms.calls, "profile")
+	p.e.vms.mu.Unlock()
+	if (spec == nil) == (p.own == nil) && (spec == nil || spec.Account == p.own.Account) {
+		return nil
+	}
+	p.own = spec
+	p.restores++
+	p.e.prof.ProfileRevision++
+	return nil
+}
+
+// withProfiles makes e's profile change one of the agent's own profile, from
+// prev (nil: none) to the profile in e.prof.
+func (e *env) withProfiles(prev *domain.ProfileSpec) *fakeProfiles {
+	p := &fakeProfiles{e: e, own: &domain.ProfileSpec{Account: "agy-gemini"}}
+	e.svc.RestoreProfile = p.restore
+	if _, err := e.svc.RequestWithPrevProfile(context.Background(), e.agent, "kim", domain.ReplacementSourceProfile, prev); err != nil {
+		e.t.Fatal(err)
+	}
+	return p
+}
+
+func TestReplace_RollsBackProfile(t *testing.T) {
+	steps := []string{"drain", "stop", "image " + openaiImage, "env", "start"}
+	for name, prev := range map[string]*domain.ProfileSpec{
+		"own profile":    {Account: "openai", Model: "m1"},
+		"no own profile": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t)
+				e.vms.brokenBoot[openaiImage] = true
+				p := e.withProfiles(prev)
+				if r := e.latest(); !r.PrevProfileSaved || (r.PrevProfile == nil) != (prev == nil) {
+					t.Fatalf("stored previous profile = %v saved=%t", r.PrevProfile, r.PrevProfileSaved)
+				}
+				e.finished(domain.ReplacementFailed, "credential folder")
+				// The profile is back before the VM starts again.
+				e.calls(slices.Concat(steps, []string{"stop", "profile", "image " + acpImage, "env", "start"})...)
+				e.config(acpImage, oldSecret, false)
+				if p.restores != 1 || p.e.prof.ProfileRevision != 6 || (p.own == nil) != (prev == nil) {
+					t.Errorf("restores %d, revision %d, own %v", p.restores, e.prof.ProfileRevision, p.own)
+				}
+				if !strings.Contains(e.logs.String(), "action=agent.replacement.profile_restored") {
+					t.Error("no audit of the restored profile")
+				}
+			})
+		})
+	}
+}
+
+// A replacement without a recorded profile only restores the VM.
+func TestReplace_RollbackWithoutPrevProfile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.vms.brokenBoot[openaiImage] = true
+		p := &fakeProfiles{e: e}
+		e.svc.RestoreProfile = p.restore
+		e.request(domain.ReplacementSourceProfile)
+		e.finished(domain.ReplacementFailed, "credential folder")
+		if p.calls != 0 {
+			t.Errorf("profile restored %d times", p.calls)
+		}
+	})
+}
+
+// On the branch where the VM already runs its previous image and environment,
+// the profile is restored too.
+func TestReplace_RollsBackProfileWithoutVMChange(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.prof.Runtime = "adjutant-acp"
+		e.vms.brokenBoot[acpImage] = true
+		p := e.withProfiles(&domain.ProfileSpec{Account: "openai"})
+		e.finished(domain.ReplacementFailed, "previous image and environment")
+		e.calls("drain", "stop", "start", "profile")
+		if p.restores != 1 {
+			t.Errorf("restores = %d", p.restores)
+		}
+	})
+}
+
+// Hive stops at each step of the rollback, also right after the profile was
+// restored. The resumed rollback does not restore it again.
+func TestReplace_ProfileRestoredOnceAfterRestart(t *testing.T) {
+	for _, op := range []string{"stop", "profile", "image " + acpImage, "env", "start"} {
+		t.Run(strings.Fields(op)[0], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t)
+				e.vms.brokenBoot[openaiImage] = true
+				p := e.withProfiles(&domain.ProfileSpec{Account: "openai"})
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				e.vms.hook = func(got string) {
+					if got == op && e.latest().State == domain.ReplacementRollingBack {
+						cancel()
+					}
+				}
+				restore := e.svc.RestoreProfile
+				e.svc.RestoreProfile = func(ctx context.Context, a *domain.Agent, spec *domain.ProfileSpec) error {
+					err := restore(ctx, a, spec)
+					if op == "profile" {
+						cancel() // after it took effect
+					}
+					return err
+				}
+				e.svc.RunPending(ctx)
+				e.vms.hook = nil
+				if r := e.latest(); r.State != domain.ReplacementRollingBack {
+					t.Fatalf("state %s after the stop, want rolling_back", r.State)
+				}
+				e.finished(domain.ReplacementFailed, "credential folder")
+				e.config(acpImage, oldSecret, false)
+				if p.restores != 1 || e.prof.ProfileRevision != 6 {
+					t.Errorf("restores %d, revision %d", p.restores, e.prof.ProfileRevision)
+				}
+			})
+		})
+	}
+}
+
+// An agent that stays at work keeps the new image, environment and profile.
+func TestReplace_BusyAgentKeepsNewProfile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.vms.bootRev = 4 // works, but never reports revision 5
+		p := e.withProfiles(&domain.ProfileSpec{Account: "openai"})
+		e.vms.hook = func(op string) {
+			if op == "start" {
+				e.vms.mu.Lock()
+				e.vms.polls = -1 // never finishes its turn
+				e.vms.mu.Unlock()
+			}
+		}
+		e.finished(domain.ReplacementFailed, "left on the new image")
+		e.config(openaiImage, newSecret, true)
+		if p.calls != 0 || p.own.Account != "agy-gemini" {
+			t.Errorf("profile restored: calls %d, own %v", p.calls, p.own)
+		}
+	})
+}
+
+// An account rollout's hook restores the same profile first; the replacement
+// then leaves it alone, so the revision moves once. A profile saved again
+// meanwhile is not undone either.
+func TestReplace_ProfileRestoreCooperates(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.vms.brokenBoot[openaiImage] = true
+		prev := &domain.ProfileSpec{Account: "openai"}
+		p := e.withProfiles(prev)
+		e.svc.OnRollBack(func(ctx context.Context, _ *domain.AgentReplacement) {
+			if err := p.restore(ctx, e.agent, prev); err != nil {
+				t.Error(err)
+			}
+		})
+		e.finished(domain.ReplacementFailed, "credential folder")
+		if p.calls != 1 || p.restores != 1 || e.prof.ProfileRevision != 6 {
+			t.Errorf("calls %d, restores %d, revision %d", p.calls, p.restores, e.prof.ProfileRevision)
+		}
+
+		e = newEnv(t)
+		e.vms.brokenBoot[openaiImage] = true
+		p = e.withProfiles(prev)
+		e.vms.hook = func(op string) {
+			if op == "start" && e.prof.ProfileRevision == 5 {
+				e.prof.ProfileRevision = 7 // saved again by someone
+			}
+		}
+		e.finished(domain.ReplacementFailed, "credential folder")
+		if p.calls != 0 || p.own.Account != "agy-gemini" {
+			t.Errorf("newer profile undone: calls %d, own %v", p.calls, p.own)
+		}
+	})
+}
+
+// A profile that cannot be restored must not keep the agent stopped.
+func TestReplace_ProfileRestoreFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.vms.brokenBoot[openaiImage] = true
+		e.withProfiles(&domain.ProfileSpec{Account: "openai"})
+		calls := 0
+		e.svc.RestoreProfile = func(context.Context, *domain.Agent, *domain.ProfileSpec) error {
+			calls++
+			return errors.New("database is locked")
+		}
+		e.finished(domain.ReplacementFailed, "previous profile could not be restored")
+		e.config(acpImage, oldSecret, false)
+		if calls != maxAttempts || !strings.Contains(e.logs.String(), "ALERT replacement: the previous profile") {
+			t.Errorf("%d attempts, alert logged: %t", calls, strings.Contains(e.logs.String(), "ALERT"))
+		}
+	})
+}

@@ -185,3 +185,64 @@ func TestReplacementMigrationDown(t *testing.T) {
 		t.Fatalf("agent = %+v, %v", a, err)
 	}
 }
+
+func TestReplacementPrevProfileStore(t *testing.T) {
+	s := newReplacementStore(t)
+	ctx := context.Background()
+	prev := &domain.ProfileSpec{Account: "openai", Model: "m1", Settings: map[string]any{"temperature": 0.5}}
+	r, err := s.CreateAgentReplacement(ctx, &domain.AgentReplacement{
+		ID: "rp_1", AgentID: "a1", NexusVMID: "vm-a1", Actor: "kim", Source: domain.ReplacementSourceProfile,
+		PrevProfile: prev, PrevProfileSaved: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.PrevProfileSaved || r.PrevProfile == nil || r.PrevProfile.Account != "openai" || r.PrevProfile.Model != "m1" ||
+		r.PrevProfile.Settings["temperature"] != 0.5 {
+		t.Fatalf("created = %+v saved=%t", r.PrevProfile, r.PrevProfileSaved)
+	}
+	// A newer profile change reuses the pending replacement, which keeps the
+	// profile the agent runs.
+	again, err := s.CreateAgentReplacement(ctx, &domain.AgentReplacement{
+		ID: "rp_2", AgentID: "a1", NexusVMID: "vm-a1", Actor: "kim", Source: domain.ReplacementSourceProfile,
+		PrevProfile: &domain.ProfileSpec{Account: "agy-gemini"}, PrevProfileSaved: true,
+	})
+	if err != nil || again.ID != "rp_1" || again.PrevProfile == nil || again.PrevProfile.Account != "openai" {
+		t.Fatalf("reused = %+v, %v", again, err)
+	}
+	// It survives updates and the end of the replacement.
+	r = again
+	r.State = domain.ReplacementRollingBack
+	if err := s.UpdateAgentReplacement(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	r.State = domain.ReplacementFailed
+	if err := s.UpdateAgentReplacement(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.ListAgentReplacements(ctx, "a1", 1)
+	if err != nil || len(list) != 1 || !list[0].PrevProfileSaved || list[0].PrevProfile.Account != "openai" {
+		t.Fatalf("after update = %+v, %v", list, err)
+	}
+
+	// No own profile before: saved, but nil. A pending replacement without a
+	// recorded profile takes the one of a profile change that reuses it.
+	if _, err := s.CreateAgentReplacement(ctx, &domain.AgentReplacement{
+		ID: "rp_3", AgentID: "a2", NexusVMID: "vm-a2", Actor: "kim", Source: domain.ReplacementSourceManual,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.CreateAgentReplacement(ctx, &domain.AgentReplacement{
+		ID: "rp_4", AgentID: "a2", NexusVMID: "vm-a2", Actor: "kim", Source: domain.ReplacementSourceProfile, PrevProfileSaved: true,
+	})
+	if err != nil || got.ID != "rp_3" || !got.PrevProfileSaved || got.PrevProfile != nil {
+		t.Fatalf("reused without profile = %+v, %v", got, err)
+	}
+	got, err = s.CreateAgentReplacement(ctx, &domain.AgentReplacement{
+		ID: "rp_5", AgentID: "a2", NexusVMID: "vm-a2", Actor: "kim", Source: domain.ReplacementSourceProfile,
+		PrevProfile: &domain.ProfileSpec{Account: "later"}, PrevProfileSaved: true,
+	})
+	if err != nil || got.ID != "rp_3" || got.PrevProfile != nil {
+		t.Fatalf("recorded nil profile was replaced: %+v, %v", got.PrevProfile, err)
+	}
+}

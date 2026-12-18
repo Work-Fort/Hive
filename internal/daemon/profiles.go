@@ -22,13 +22,37 @@ type ProfileService struct {
 	store domain.Store
 	// onRestart, if set, runs after a change with apply_immediately bumped the
 	// agent's revision.
-	onRestart func(ctx context.Context, agentID string) error
+	onRestart RestartHook
 }
+
+// PrevProfile is an agent's own profile from before a change. Saved is false
+// when the change did not touch it (a team default changed); Spec is nil when
+// the agent had no own profile.
+type PrevProfile struct {
+	Spec  *domain.ProfileSpec
+	Saved bool
+}
+
+// RestartHook carries out a restart that a profile change asked for. prev
+// lets a failed restart put the agent's own profile back.
+type RestartHook func(ctx context.Context, agentID string, prev PrevProfile) error
 
 // OnRestart sets the hook that carries out requested restarts. Call it before
 // the service is used.
-func (s *ProfileService) OnRestart(hook func(ctx context.Context, agentID string) error) {
+func (s *ProfileService) OnRestart(hook RestartHook) {
 	s.onRestart = hook
+}
+
+// ownProfile returns the agent's own profile, nil without one.
+func (s *ProfileService) ownProfile(ctx context.Context, agentID string) (*domain.ProfileSpec, error) {
+	ap, err := s.store.GetAgentProfile(ctx, agentID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &ap.ProfileSpec, nil
 }
 
 // NewProfileService creates a ProfileService.
@@ -115,11 +139,12 @@ func (s *ProfileService) Resolve(ctx context.Context, agent *domain.Agent) (*dom
 }
 
 func (s *ProfileService) sync(ctx context.Context, agentID string, r *domain.ResolvedProfile, force, restart bool) (*domain.ResolvedProfile, error) {
-	return s.syncHook(ctx, agentID, r, force, restart, true)
+	return s.syncHook(ctx, agentID, r, force, restart, true, PrevProfile{})
 }
 
-// syncHook is sync; hook tells whether a requested restart runs onRestart.
-func (s *ProfileService) syncHook(ctx context.Context, agentID string, r *domain.ResolvedProfile, force, restart, hook bool) (*domain.ResolvedProfile, error) {
+// syncHook is sync; hook tells whether a requested restart runs onRestart,
+// which gets prev.
+func (s *ProfileService) syncHook(ctx context.Context, agentID string, r *domain.ResolvedProfile, force, restart, hook bool, prev PrevProfile) (*domain.ResolvedProfile, error) {
 	hash := r.Hash()
 	var rev *domain.ProfileRevision
 	if !force {
@@ -138,7 +163,7 @@ func (s *ProfileService) syncHook(ctx context.Context, agentID string, r *domain
 			return nil, err
 		}
 		if restart && hook && s.onRestart != nil {
-			if err := s.onRestart(ctx, agentID); err != nil {
+			if err := s.onRestart(ctx, agentID, prev); err != nil {
 				return nil, fmt.Errorf("profile saved, but the agent's replacement was not queued: %w", err)
 			}
 		}
@@ -234,15 +259,30 @@ func (s *ProfileService) saveAgentProfile(ctx context.Context, agent *domain.Age
 	if err := domain.ValidateOwnSettings(r.AccountKind, spec.Settings); err != nil {
 		return nil, err
 	}
+	var prev PrevProfile
+	if applyImmediately && hook {
+		if prev.Spec, err = s.ownProfile(ctx, agent.ID); err != nil {
+			return nil, err
+		}
+		prev.Saved = true
+	}
 	if err := s.store.PutAgentProfile(ctx, &domain.AgentProfile{AgentID: agent.ID, ProfileSpec: spec}); err != nil {
 		return nil, err
 	}
-	return s.syncHook(ctx, agent.ID, r, true, applyImmediately, hook)
+	return s.syncHook(ctx, agent.ID, r, true, applyImmediately, hook, prev)
 }
 
 // DeleteAgentProfile removes the agent's own profile (the team default, if
 // any, then applies) and bumps the revision.
 func (s *ProfileService) DeleteAgentProfile(ctx context.Context, agent *domain.Agent, applyImmediately bool) (*domain.ResolvedProfile, error) {
+	var prev PrevProfile
+	if applyImmediately {
+		var err error
+		if prev.Spec, err = s.ownProfile(ctx, agent.ID); err != nil {
+			return nil, err
+		}
+		prev.Saved = true
+	}
 	if err := s.store.DeleteAgentProfile(ctx, agent.ID); err != nil {
 		return nil, err
 	}
@@ -253,7 +293,7 @@ func (s *ProfileService) DeleteAgentProfile(ctx context.Context, agent *domain.A
 	if err != nil {
 		r = nil
 	}
-	return s.sync(ctx, agent.ID, r, true, applyImmediately)
+	return s.syncHook(ctx, agent.ID, r, true, applyImmediately, true, prev)
 }
 
 // SaveTeamProfile stores the team default profile and re-syncs the

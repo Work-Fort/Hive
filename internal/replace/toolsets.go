@@ -127,7 +127,7 @@ func (s *Service) queueImage(ctx context.Context, agent *domain.Agent, i *domain
 	if vm.Image == i.Image && !replacing {
 		return nil, errors.New("it runs this image already")
 	}
-	return s.queue(ctx, agent, prof, i.ReportedBy, domain.ReplacementSourceToolSet, i.Image)
+	return s.queueToolSet(ctx, agent, prof, i.ReportedBy, i.Image)
 }
 
 // currentImage returns the image that agents of set should run, or "".
@@ -208,7 +208,7 @@ func (s *Service) followUp(ctx context.Context, w *switchWork) error {
 	if err != nil || image == "" || image == w.vm.Image {
 		return err
 	}
-	_, err = s.queue(ctx, w.Agent, prof, w.Switch.ChangedBy, domain.ReplacementSourceToolSet, image)
+	_, err = s.queueToolSet(ctx, w.Agent, prof, w.Switch.ChangedBy, image)
 	return err
 }
 

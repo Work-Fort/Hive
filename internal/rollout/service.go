@@ -42,6 +42,9 @@ type Profiles interface {
 // Replacer queues agent replacements (see replace.Service).
 type Replacer interface {
 	Request(ctx context.Context, agent *domain.Agent, actor, source string) (*domain.AgentReplacement, error)
+	// RequestWithPrevProfile is Request for a change of the agent's own
+	// profile: a rollback of the replacement restores prev with the VM.
+	RequestWithPrevProfile(ctx context.Context, agent *domain.Agent, actor, source string, prev *domain.ProfileSpec) (*domain.AgentReplacement, error)
 }
 
 // Config configures a Service.
@@ -396,7 +399,15 @@ func (s *Service) queue(ctx context.Context, r *domain.AccountRollout, a *domain
 	if _, err := s.Profiles.SaveAgentProfileQuietly(ctx, agent, *spec, true); err != nil {
 		return s.fail(ctx, r, a, agent, "The profile could not be saved: "+err.Error())
 	}
-	rp, err := s.Replace.Request(ctx, agent, r.Actor, domain.ReplacementSourceProfile)
+	// The profile recorded before the rollout began, not the current one: after
+	// a restart the new profile may have been saved already.
+	var rp *domain.AgentReplacement
+	var err error
+	if a.PrevSaved {
+		rp, err = s.Replace.RequestWithPrevProfile(ctx, agent, r.Actor, domain.ReplacementSourceProfile, a.PrevProfile)
+	} else {
+		rp, err = s.Replace.Request(ctx, agent, r.Actor, domain.ReplacementSourceProfile)
+	}
 	if err != nil {
 		return s.fail(ctx, r, a, agent, "The agent's replacement could not be queued: "+err.Error())
 	}
@@ -515,6 +526,12 @@ func (s *Service) fail(ctx context.Context, r *domain.AccountRollout, a *domain.
 // RolledBack is a replace.Service hook: when the replacement of an agent that
 // a rollout is switching rolls back, the agent gets its previous profile back
 // before it starts again.
+//
+// replace.Service restores the same profile itself for replacements that the
+// rollout queued with RequestWithPrevProfile; it skips its own restore once
+// the revision moved, and restoring the same profile twice resolves to the
+// same content, so the revision is bumped only once. This hook covers
+// replacements queued before Hive recorded the previous profile on them.
 func (s *Service) RolledBack(ctx context.Context, rp *domain.AgentReplacement) {
 	r, err := s.Store.GetActiveAccountRollout(ctx)
 	if err != nil {

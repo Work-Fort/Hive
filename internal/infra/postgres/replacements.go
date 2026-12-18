@@ -15,7 +15,7 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
-const replacementCols = "id, agent_id, nexus_vm_id, target_revision, target_runtime, state, prev_image, prev_env, target_image, error, actor, source, version, drain_started_at, drained_at, created_at, updated_at"
+const replacementCols = "id, agent_id, nexus_vm_id, target_revision, target_runtime, state, prev_image, prev_env, target_image, error, actor, source, prev_profile, prev_profile_saved, version, drain_started_at, drained_at, created_at, updated_at"
 
 // replacementTime scans a nullable timestamp; NULL leaves *t unchanged.
 type replacementTime struct{ t *time.Time }
@@ -37,9 +37,9 @@ func replacementTS(t time.Time) any {
 
 func scanReplacement(row interface{ Scan(dest ...any) error }) (*domain.AgentReplacement, error) {
 	var r domain.AgentReplacement
-	var prevEnv sql.NullString
+	var prevEnv, prevProfile sql.NullString
 	if err := row.Scan(&r.ID, &r.AgentID, &r.NexusVMID, &r.TargetRevision, &r.TargetRuntime, &r.State, &r.PrevImage, &prevEnv,
-		&r.TargetImage, &r.Error, &r.Actor, &r.Source, &r.Version, replacementTime{&r.DrainStartedAt}, replacementTime{&r.DrainedAt},
+		&r.TargetImage, &r.Error, &r.Actor, &r.Source, &prevProfile, &r.PrevProfileSaved, &r.Version, replacementTime{&r.DrainStartedAt}, replacementTime{&r.DrainedAt},
 		replacementTime{&r.CreatedAt}, replacementTime{&r.UpdatedAt}); err != nil {
 		return nil, err
 	}
@@ -48,6 +48,13 @@ func scanReplacement(row interface{ Scan(dest ...any) error }) (*domain.AgentRep
 			// Never wrap the decoder's error: it can quote the input.
 			return nil, fmt.Errorf("replacement %s: prev_env is corrupt", r.ID)
 		}
+	}
+	if prevProfile.Valid {
+		var spec rolloutSpec
+		if json.Unmarshal([]byte(prevProfile.String), &spec) != nil {
+			return nil, fmt.Errorf("replacement %s: prev_profile is corrupt", r.ID)
+		}
+		r.PrevProfile = &domain.ProfileSpec{Account: spec.Account, Preset: spec.Preset, Model: spec.Model, Settings: spec.Settings}
 	}
 	return &r, nil
 }
@@ -72,13 +79,18 @@ func (s *Store) queryReplacements(ctx context.Context, where string, args ...any
 // CreateAgentReplacement queues r, or returns the agent's pending replacement.
 func (s *Store) CreateAgentReplacement(ctx context.Context, r *domain.AgentReplacement) (*domain.AgentReplacement, error) {
 	now := profileTS(time.Now())
+	prevProfile, err := encodePrevProfile(r.PrevProfile)
+	if err != nil {
+		return nil, err
+	}
 	// The pending row can start between the insert and the read, so try again.
 	for range 3 {
 		res, err := s.db.ExecContext(ctx, profileQ(
-			`INSERT INTO agent_replacements (id, agent_id, nexus_vm_id, target_revision, target_image, state, actor, source, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
+			`INSERT INTO agent_replacements (id, agent_id, nexus_vm_id, target_revision, target_image, state, actor, source,
+			   prev_profile, prev_profile_saved, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT (agent_id) WHERE state = 'pending' DO NOTHING`),
-			r.ID, r.AgentID, r.NexusVMID, r.TargetRevision, r.TargetImage, r.Actor, r.Source, now, now)
+			r.ID, r.AgentID, r.NexusVMID, r.TargetRevision, r.TargetImage, r.Actor, r.Source, prevProfile, r.PrevProfileSaved, now, now)
 		if err != nil {
 			if isForeignKeyViolation(err) {
 				return nil, fmt.Errorf("%w: agent %q", domain.ErrNotFound, r.AgentID)
@@ -88,7 +100,7 @@ func (s *Store) CreateAgentReplacement(ctx context.Context, r *domain.AgentRepla
 		where, arg := "agent_id = ? AND state = 'pending'", r.AgentID
 		if n, _ := res.RowsAffected(); n == 1 {
 			where, arg = "id = ?", r.ID
-		} else if err := s.reusePendingReplacement(ctx, r, now); err != nil {
+		} else if err := s.reusePendingReplacement(ctx, r, prevProfile, now); err != nil {
 			return nil, err
 		}
 		got, err := s.queryReplacements(ctx, where, arg)
@@ -103,14 +115,24 @@ func (s *Store) CreateAgentReplacement(ctx context.Context, r *domain.AgentRepla
 }
 
 // reusePendingReplacement makes the agent's pending replacement cover r too. The
-// new version makes a worker that is just starting it read it again.
-func (s *Store) reusePendingReplacement(ctx context.Context, r *domain.AgentReplacement, now any) error {
+// new version makes a worker that is just starting it read it again. A
+// previous profile it recorded already stays: that is the one the agent runs.
+func (s *Store) reusePendingReplacement(ctx context.Context, r *domain.AgentReplacement, prevProfile, now any) error {
 	q, args := "source = ?, actor = ? WHERE source = 'tool_set' AND", []any{now, r.Source, r.Actor, r.AgentID}
 	if r.Source == domain.ReplacementSourceToolSet {
 		q, args = "target_image = ? WHERE", []any{now, r.TargetImage, r.AgentID}
 	}
 	_, err := s.db.ExecContext(ctx, profileQ(
 		"UPDATE agent_replacements SET version = version + 1, updated_at = ?, "+q+" agent_id = ? AND state = 'pending'"), args...)
+	if err != nil {
+		return fmt.Errorf("reuse agent replacement: %w", err)
+	}
+	if !r.PrevProfileSaved {
+		return nil
+	}
+	_, err = s.db.ExecContext(ctx, profileQ(
+		`UPDATE agent_replacements SET version = version + 1, updated_at = ?, prev_profile = ?, prev_profile_saved = TRUE
+		 WHERE agent_id = ? AND state = 'pending' AND NOT prev_profile_saved`), now, prevProfile, r.AgentID)
 	if err != nil {
 		return fmt.Errorf("reuse agent replacement: %w", err)
 	}

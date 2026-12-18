@@ -27,6 +27,14 @@ func (f *fakeReplacer) Request(ctx context.Context, agent *domain.Agent, actor, 
 	})
 }
 
+func (f *fakeReplacer) RequestWithPrevProfile(ctx context.Context, agent *domain.Agent, actor, source string, prev *domain.ProfileSpec) (*domain.AgentReplacement, error) {
+	f.n++
+	return f.store.CreateAgentReplacement(ctx, &domain.AgentReplacement{
+		ID: fmt.Sprintf("rp_%d", f.n), AgentID: agent.ID, NexusVMID: agent.NexusVMID, Actor: actor, Source: source,
+		PrevProfile: prev, PrevProfileSaved: true,
+	})
+}
+
 type env struct {
 	t        *testing.T
 	ctx      context.Context

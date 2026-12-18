@@ -305,15 +305,20 @@ func registerReplacementRoutes(api huma.API, store domain.Store, svc *replace.Se
 }
 
 // ReplaceOnRestart returns a ProfileService hook that replaces agents with a
-// registered VM when a profile change asks for a restart. An agent that is
+// registered VM when a profile change asks for a restart. A change of the
+// agent's own profile is rolled back together with the VM. An agent that is
 // switched off gets the change when it is switched on.
-func ReplaceOnRestart(store domain.Store, svc *replace.Service) func(ctx context.Context, agentID string) error {
-	return func(ctx context.Context, agentID string) error {
+func ReplaceOnRestart(store domain.Store, svc *replace.Service) RestartHook {
+	return func(ctx context.Context, agentID string, prev PrevProfile) error {
 		agent, err := store.GetAgent(ctx, agentID)
 		if err != nil {
 			return err
 		}
-		_, err = svc.Request(ctx, agent, callerName(ctx), domain.ReplacementSourceProfile)
+		if prev.Saved {
+			_, err = svc.RequestWithPrevProfile(ctx, agent, callerName(ctx), domain.ReplacementSourceProfile, prev.Spec)
+		} else {
+			_, err = svc.Request(ctx, agent, callerName(ctx), domain.ReplacementSourceProfile)
+		}
 		if errors.Is(err, replace.ErrNoVM) || errors.Is(err, replace.ErrDisabled) || errors.Is(err, replace.ErrSwitchedOff) {
 			return nil
 		}

@@ -114,7 +114,8 @@ func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaem
 		return nil, err
 	}
 	svc := replace.New(replace.Config{
-		Store: store, VMs: client, Resolve: profiles.Resolve, Images: images, Env: env,
+		Store: store, VMs: client, Resolve: profiles.Resolve, RestoreProfile: profiles.RestoreAgentProfile,
+		Images: images, Env: env,
 		NewID:  func() string { return hiveDaemon.NewID("rp") },
 		Timing: replace.DefaultTiming(),
 	})
