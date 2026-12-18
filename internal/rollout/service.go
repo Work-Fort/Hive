@@ -47,6 +47,12 @@ type Replacer interface {
 	RequestWithPrevProfile(ctx context.Context, agent *domain.Agent, actor, source string, prev *domain.ProfileSpec) (*domain.AgentReplacement, error)
 }
 
+// Credentials checks that a profile's credential is mounted in an agent's
+// running VM (see replace.Service.PreflightCredential).
+type Credentials interface {
+	PreflightCredential(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) error
+}
+
 // Config configures a Service.
 type Config struct {
 	Store    Store
@@ -54,6 +60,9 @@ type Config struct {
 	// Replace is nil when Hive has no Nexus: agents then only get their
 	// profile.
 	Replace Replacer
+	// Credentials, if set, checks an agent's credential before its profile is
+	// changed and it is restarted.
+	Credentials Credentials
 	// Images lists the images of each runtime, for the preview only.
 	Images map[string]map[string]string
 	NewID  func() string
@@ -378,6 +387,11 @@ func (s *Service) start(ctx context.Context, r *domain.AccountRollout, a *domain
 	eff, _ := s.Profiles.ComputeSpec(ctx, agent, a.PrevProfile)
 	spec := targetSpec(a.PrevProfile, acct, a.ToModel, r.Preset, eff)
 	action, reason := s.action(agent)
+	if action == domain.RolloutActionSwitch && s.Credentials != nil {
+		if err := s.preflight(ctx, agent, spec); err != nil {
+			return s.failUnchanged(ctx, r, a, "Not switched, the agent was left as it was: "+err.Error())
+		}
+	}
 	if action == domain.RolloutActionUpdate {
 		if _, err := s.Profiles.SaveAgentProfileQuietly(ctx, agent, *spec, agent.Switch.Enabled); err != nil {
 			return s.fail(ctx, r, a, agent, "The profile could not be saved: "+err.Error())
@@ -500,6 +514,16 @@ func (s *Service) queuedReplacement(ctx context.Context, r *domain.AccountRollou
 	return nil, nil
 }
 
+// preflight checks that the credential of the profile the agent gets from spec
+// is mounted in its running VM.
+func (s *Service) preflight(ctx context.Context, agent *domain.Agent, spec *domain.ProfileSpec) error {
+	prof, err := s.Profiles.ComputeSpec(ctx, agent, spec)
+	if err != nil {
+		return nil // saving the profile reports it
+	}
+	return s.Credentials.PreflightCredential(ctx, agent, prof)
+}
+
 // fail returns the agent to its previous profile and pauses the rollout.
 func (s *Service) fail(ctx context.Context, r *domain.AccountRollout, a *domain.RolloutAgent, agent *domain.Agent, reason string) error {
 	// A failed restore still ends the agent's step, so the rollout can pause
@@ -510,6 +534,12 @@ func (s *Service) fail(ctx context.Context, r *domain.AccountRollout, a *domain.
 			reason = fmt.Sprintf("Switch failed: %s Restoring the old profile also failed: %s; fix the agent's profile by hand.", reason, err)
 		}
 	}
+	return s.failUnchanged(ctx, r, a, reason)
+}
+
+// failUnchanged marks a failed and pauses the rollout, without touching the
+// agent's profile.
+func (s *Service) failUnchanged(ctx context.Context, r *domain.AccountRollout, a *domain.RolloutAgent, reason string) error {
 	a.Status, a.Reason = domain.RolloutAgentFailed, reason
 	if err := s.Store.UpdateRolloutAgent(ctx, a); err != nil {
 		return err

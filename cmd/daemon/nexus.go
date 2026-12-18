@@ -116,9 +116,13 @@ func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaem
 	svc := replace.New(replace.Config{
 		Store: store, VMs: client, Resolve: profiles.Resolve, RestoreProfile: profiles.RestoreAgentProfile,
 		Images: images, Env: env,
-		NewID:  func() string { return hiveDaemon.NewID("rp") },
-		Timing: replace.DefaultTiming(),
+		CredentialSource: hiveDaemon.CredentialSourceFromInventory(store),
+		NewID:            func() string { return hiveDaemon.NewID("rp") },
+		Timing:           replace.DefaultTiming(),
 	})
 	profiles.OnRestart(hiveDaemon.ReplaceOnRestart(store, svc))
+	profiles.OnPreflight(func(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) error {
+		return svc.PreflightCredential(ctx, agent, prof)
+	})
 	return svc, nil
 }

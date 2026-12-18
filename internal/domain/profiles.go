@@ -203,6 +203,45 @@ const (
 	CredentialSourceAuthShare = "auth_share"
 )
 
+// ErrCredentialNotMounted is returned when the credential a profile needs is
+// not mounted in the agent's running VM (mapped to HTTP 422).
+var ErrCredentialNotMounted = errors.New("credential not mounted")
+
+// AccountKindCopilotToken is a GitHub Copilot personal access token, a secret
+// file resolved by the adjutant-acp runtime.
+const AccountKindCopilotToken = "copilot-token"
+
+// credentialSourceByKind is where the runtime of each well-known account kind
+// resolves credential_ref.
+var credentialSourceByKind = map[string]string{
+	AccountKindClaudeACP:        CredentialSourceAuthShare,
+	AccountKindAgyACP:           CredentialSourceAuthShare,
+	AccountKindOpenAIChatGPT:    CredentialSourceAuthShare,
+	AccountKindAnthropicAPI:     CredentialSourceSecret,
+	AccountKindGoogleAPI:        CredentialSourceSecret,
+	AccountKindOpenAICompatible: CredentialSourceSecret,
+	AccountKindCopilotToken:     CredentialSourceSecret,
+}
+
+// CredentialSourceOfKind returns the credential source (CredentialSourceSecret
+// or CredentialSourceAuthShare) of an account kind, or "" when the kind does
+// not tell.
+func CredentialSourceOfKind(kind string) string {
+	return credentialSourceByKind[kind]
+}
+
+// CredentialPath returns the default path at which a runtime finds ref from
+// source. For an unknown source it lists both.
+func CredentialPath(source, ref string) string {
+	switch source {
+	case CredentialSourceAuthShare:
+		return "/run/workfort-auth/" + ref
+	case CredentialSourceSecret:
+		return "/run/secrets/" + ref
+	}
+	return "/run/workfort-auth/" + ref + " or /run/secrets/" + ref
+}
+
 // MaxCredentialRefsPerSource caps the inventory of one source.
 const MaxCredentialRefsPerSource = 500
 

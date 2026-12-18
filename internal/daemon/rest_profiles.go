@@ -240,7 +240,7 @@ type profileSpecInput struct {
 	Preset           string         `json:"preset,omitempty" doc:"Existing preset name (empty = auto-match)"`
 	Model            string         `json:"model,omitempty" doc:"Model ID; free text allowed"`
 	Settings         map[string]any `json:"settings,omitempty" doc:"Setting overrides; null clears an inherited key. A value that the resolved account's kind does not support is refused"`
-	ApplyImmediately bool           `json:"apply_immediately,omitempty" doc:"Request a runtime restart (bumps restart_requested_revision) and, when the agent has a nexus_vm_id and Nexus is configured, queue its replacement"`
+	ApplyImmediately bool           `json:"apply_immediately,omitempty" doc:"Request a runtime restart (bumps restart_requested_revision) and, when the agent has a nexus_vm_id and Nexus is configured, queue its replacement. Refused (422) when the agent's running VM reports that the resolved credential_ref is not mounted"`
 }
 
 type PutAgentProfileInput struct {

@@ -23,6 +23,19 @@ type ProfileService struct {
 	// onRestart, if set, runs after a change with apply_immediately bumped the
 	// agent's revision.
 	onRestart RestartHook
+	// preflight, if set, checks a profile before a change with
+	// apply_immediately saves it.
+	preflight PreflightHook
+}
+
+// PreflightHook checks, before anything is saved, that agent can be restarted
+// with prof (nil: no profile). An error leaves the profile unchanged.
+type PreflightHook func(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) error
+
+// OnPreflight sets the hook that checks profiles that are to be applied
+// immediately. Call it before the service is used.
+func (s *ProfileService) OnPreflight(hook PreflightHook) {
+	s.preflight = hook
 }
 
 // PrevProfile is an agent's own profile from before a change. Saved is false
@@ -259,6 +272,11 @@ func (s *ProfileService) saveAgentProfile(ctx context.Context, agent *domain.Age
 	if err := domain.ValidateOwnSettings(r.AccountKind, spec.Settings); err != nil {
 		return nil, err
 	}
+	if applyImmediately && hook && s.preflight != nil {
+		if err := s.preflight(ctx, agent, r); err != nil {
+			return nil, err
+		}
+	}
 	var prev PrevProfile
 	if applyImmediately && hook {
 		if prev.Spec, err = s.ownProfile(ctx, agent.ID); err != nil {
@@ -277,6 +295,24 @@ func (s *ProfileService) saveAgentProfile(ctx context.Context, agent *domain.Age
 func (s *ProfileService) DeleteAgentProfile(ctx context.Context, agent *domain.Agent, applyImmediately bool) (*domain.ResolvedProfile, error) {
 	var prev PrevProfile
 	if applyImmediately {
+		if s.preflight != nil {
+			_, teamP, err := s.loadLayers(ctx, agent)
+			if err != nil {
+				return nil, err
+			}
+			// The profile the agent restarts with; one that does not resolve
+			// is treated as none, as below.
+			next, err := s.computeLayers(ctx, nil, teamP)
+			if err != nil && !errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrInvalidProfile) {
+				return nil, err
+			}
+			if err != nil {
+				next = nil
+			}
+			if err := s.preflight(ctx, agent, next); err != nil {
+				return nil, err
+			}
+		}
 		var err error
 		if prev.Spec, err = s.ownProfile(ctx, agent.ID); err != nil {
 			return nil, err

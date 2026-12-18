@@ -45,7 +45,9 @@ type fakeVMs struct {
 	rev       int64
 	bootError string
 	old       bool // an Adjutant without ready and profile_revision
-	images    []string
+	// authRefs and secretRefs are the mounted credentials; nil: not reported.
+	authRefs, secretRefs []string
+	images               []string
 
 	polls      int   // status polls until a drain completes; <0 = never
 	stopPolls  int   // VM reads that still show an accepted stop as draining
@@ -141,7 +143,7 @@ func (f *fakeVMs) DrainStatus(_ context.Context, id string) (*nexus.DrainStatus,
 			f.drain, f.polls = "drained", 0
 		}
 	}
-	st := &nexus.DrainStatus{State: f.drain, Error: f.bootError}
+	st := &nexus.DrainStatus{State: f.drain, Error: f.bootError, AuthRefs: f.authRefs, SecretRefs: f.secretRefs}
 	if !f.old {
 		ready, rev := f.ready, f.rev
 		st.Ready, st.ProfileRevision = &ready, &rev
