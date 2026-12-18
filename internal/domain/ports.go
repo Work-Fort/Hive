@@ -96,6 +96,9 @@ type DocumentStore interface {
 	// GetDocumentsMetaByIDs returns the existing documents among ids in one
 	// query, without their Content. Unknown ids are skipped.
 	GetDocumentsMetaByIDs(ctx context.Context, ids []string) ([]*Document, error)
+	// ListDocumentsMeta returns all documents of kind (every kind when kind
+	// is empty) without content, ordered by updated_at DESC, then id ASC.
+	ListDocumentsMeta(ctx context.Context, kind DocumentKind) ([]*Document, error)
 	UpdateDocument(ctx context.Context, id, title, content string) error
 	DeleteDocument(ctx context.Context, id string) error
 

@@ -200,3 +200,131 @@ describe('document deep links', () => {
     expect(highlighted()).toBeNull();
   });
 });
+
+describe('agent deep links', () => {
+  let el: HTMLElement;
+  let hive: ReturnType<typeof fakeHive>;
+  let releaseAgents: () => void = () => {};
+
+  const agents = [
+    { ID: 'a1', Name: 'Agent One', TeamID: 't1' },
+    { ID: 'agent two', Name: 'Agent Two', TeamID: 't1' },
+  ];
+
+  const setup = (route?: string, opts: { slow?: boolean } = {}) => {
+    const gate = new Promise<void>((r) => (releaseAgents = r));
+    hive = fakeHive({
+      '/v1/health': { status: 'healthy', checks: [] },
+      '/v1/teams': [{ ID: 't1', Name: 'Team One' }],
+      '/v1/agents': opts.slow
+        ? async () => {
+            await gate;
+            return agents;
+          }
+        : agents,
+    });
+    el = document.createElement('div');
+    document.body.append(el);
+    mount(el, { apiBase: '', route });
+  };
+
+  afterEach(() => {
+    releaseAgents();
+    unmount(el);
+    el.remove();
+    vi.unstubAllGlobals();
+  });
+
+  const activeSection = () => el.querySelector('void-page[data-domain]:not([hidden])')?.getAttribute('data-domain');
+  const inspector = () => el.querySelector('void-drawer[aria-label^="Agent "]');
+  const alert = () => el.querySelector('void-alert[aria-label="Agent link"]');
+  const deepLink = (detail: Record<string, string>) => {
+    window.dispatchEvent(new CustomEvent('workfort:deep-link', { detail }));
+    flush();
+  };
+  const settle = async () => {
+    await new Promise((r) => setTimeout(r, 20));
+    flush();
+  };
+
+  it('opens the inspector from the initial route', async () => {
+    setup('/forts/kaz/hive/agents/a1');
+    await vi.waitFor(() => expect(inspector()?.getAttribute('aria-label')).toBe('Agent Agent One'));
+    expect(activeSection()).toBe('agents');
+    expect(alert()).toBeNull();
+  });
+
+  it('waits for the roster before resolving the initial route', async () => {
+    setup('/hive/agents/agent%20two', { slow: true });
+    await settle();
+    expect(inspector()).toBeNull();
+    expect(alert()).toBeNull();
+    releaseAgents();
+    await vi.waitFor(() => expect(inspector()?.getAttribute('aria-label')).toBe('Agent Agent Two'));
+  });
+
+  it('opens the inspector from a workfort:deep-link event', async () => {
+    setup('/hive/teams');
+    await vi.waitFor(() => expect(hive.calls.some((c) => c.url === '/v1/agents')).toBe(true));
+    expect(activeSection()).toBe('teams');
+    deepLink({ serviceRoute: '/hive/agents/a1' });
+    await vi.waitFor(() => expect(inspector()?.getAttribute('aria-label')).toBe('Agent Agent One'));
+    expect(activeSection()).toBe('agents');
+  });
+
+  it('shows a dismissible alert for an agent missing from the roster', async () => {
+    setup('/hive/memory');
+    await settle();
+    deepLink({ path: '/hive/agents/ghost' });
+    await vi.waitFor(() => expect(alert()?.querySelector('void-alert-title')?.textContent).toBe('Agent not found'));
+    expect(alert()?.textContent).toContain('ghost');
+    expect(activeSection()).toBe('agents');
+    expect(inspector()).toBeNull();
+    alert()!.dispatchEvent(new CustomEvent('void-close', { cancelable: true }));
+    flush();
+    expect(alert()).toBeNull();
+  });
+
+  it('drops a pending link on a newer deep link', async () => {
+    setup('/hive/agents/a1', { slow: true });
+    await settle();
+    deepLink({ rawRoute: '/forts/kaz/hive/teams' });
+    releaseAgents();
+    await settle();
+    await settle();
+    expect(activeSection()).toBe('teams');
+    expect(inspector()).toBeNull();
+    expect(alert()).toBeNull();
+  });
+
+  it('lets the newest of two agent links win', async () => {
+    setup('/hive/agents/a1', { slow: true });
+    await settle();
+    deepLink({ path: '/hive/agents/agent%20two' });
+    releaseAgents();
+    await vi.waitFor(() => expect(inspector()?.getAttribute('aria-label')).toBe('Agent Agent Two'));
+  });
+
+  it('drops a pending link on sidebar navigation', async () => {
+    setup('/hive/agents/ghost', { slow: true });
+    await settle();
+    const teamsLink = [...el.querySelectorAll('void-nav-links a')].find((a) => a.textContent === 'Teams') as HTMLElement;
+    teamsLink.click();
+    flush();
+    releaseAgents();
+    await settle();
+    await settle();
+    expect(activeSection()).toBe('teams');
+    expect(alert()).toBeNull();
+  });
+
+  it('closes the inspector and opens it again on the same link', async () => {
+    setup('/hive/agents/a1');
+    await vi.waitFor(() => expect(inspector()).not.toBeNull());
+    inspector()!.dispatchEvent(new CustomEvent('void-close', { cancelable: true }));
+    flush();
+    expect(inspector()).toBeNull();
+    deepLink({ path: '/hive/agents/a1' });
+    await vi.waitFor(() => expect(inspector()?.getAttribute('aria-label')).toBe('Agent Agent One'));
+  });
+});

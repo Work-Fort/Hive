@@ -2,9 +2,13 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"regexp"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -39,6 +43,7 @@ type RefsOutput struct {
 }
 
 func registerRefRoutes(api huma.API, store domain.Store, authz *AuthzService) {
+	registerDocumentSearchRoute(api, store, authz)
 	huma.Register(api, huma.Operation{
 		OperationID: "resolve-refs",
 		Method:      http.MethodPost,
@@ -80,6 +85,91 @@ func registerRefRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		}
 		return out, nil
 	})
+}
+
+type ListDocumentsInput struct {
+	Q     string `query:"q" doc:"Case-insensitive search: exact id, id prefix, then title substring"`
+	Kind  string `query:"kind" doc:"Only documents of this kind (default: all)" enum:"org_memory,team_memory,project_memory,memory,role"`
+	Limit int    `query:"limit" default:"15" minimum:"1" maximum:"50" doc:"Maximum number of results"`
+}
+
+// documentItem is a document search result: its entity ref and update time.
+type documentItem struct {
+	entityRef
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type ListDocumentsOutput struct {
+	Body struct {
+		Items []documentItem `json:"items"`
+	}
+}
+
+func registerDocumentSearchRoute(api huma.API, store domain.Store, authz *AuthzService) {
+	huma.Register(api, huma.Operation{
+		OperationID: "search-documents",
+		Method:      http.MethodGet,
+		Path:        "/v1/documents",
+		Summary:     "Search documents readable by the caller",
+		Description: "Lists the memory and role documents the caller may read across all scopes. " +
+			"Without q, the most recently updated first; with q, exact id matches first, then id " +
+			"prefix matches, then title substring matches, each most recently updated first. " +
+			"Unreadable documents are silently omitted.",
+		Tags: []string{"Documents"},
+	}, func(ctx context.Context, input *ListDocumentsInput) (*ListDocumentsOutput, error) {
+		docs, err := store.ListDocumentsMeta(ctx, domain.DocumentKind(input.Kind))
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		q := strings.ToLower(strings.TrimSpace(input.Q))
+		type ranked struct {
+			doc  *domain.Document
+			rank int
+		}
+		var matches []ranked
+		for _, doc := range docs {
+			rank, ok := documentSearchRank(doc, q)
+			if !ok {
+				continue
+			}
+			if authorizeDocument(ctx, store, authz, doc, false) != nil {
+				continue
+			}
+			matches = append(matches, ranked{doc, rank})
+		}
+		slices.SortStableFunc(matches, func(a, b ranked) int {
+			return cmp.Or(cmp.Compare(a.rank, b.rank), b.doc.UpdatedAt.Compare(a.doc.UpdatedAt), cmp.Compare(a.doc.ID, b.doc.ID))
+		})
+
+		out := &ListDocumentsOutput{}
+		out.Body.Items = []documentItem{}
+		names := ownerNames{store: store, cache: map[string]string{}}
+		for _, m := range matches {
+			if len(out.Body.Items) >= input.Limit {
+				break
+			}
+			if ref, ok := docRef(ctx, &names, m.doc); ok {
+				out.Body.Items = append(out.Body.Items, documentItem{entityRef: ref, UpdatedAt: m.doc.UpdatedAt.UTC()})
+			}
+		}
+		return out, nil
+	})
+}
+
+// documentSearchRank ranks doc against the lowercased query q: 0 for an exact
+// id match, 1 for an id prefix, 2 for a title substring; false when it does
+// not match. An empty q matches every document with rank 0.
+func documentSearchRank(doc *domain.Document, q string) (int, bool) {
+	id := strings.ToLower(doc.ID)
+	switch {
+	case q == "" || id == q:
+		return 0, true
+	case strings.HasPrefix(id, q):
+		return 1, true
+	case strings.Contains(strings.ToLower(doc.Title), q):
+		return 2, true
+	}
+	return 0, false
 }
 
 // docRef maps a document to its entity ref; false for unknown kinds.

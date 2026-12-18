@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountsTabFromRoute, rolesViewFromRoute, sectionFromRoute } from './App';
+import { accountsTabFromRoute, agentIDFromRoute, rolesViewFromRoute, sectionFromRoute } from './App';
 
 describe('routes of the five domains', () => {
   it.each([
@@ -30,5 +30,25 @@ describe('routes of the five domains', () => {
     expect(accountsTabFromRoute('/hive/presets')).toBe('presets');
     expect(accountsTabFromRoute('/hive/accounts')).toBe('accounts');
     expect(accountsTabFromRoute('/hive/teams')).toBeUndefined();
+  });
+});
+
+describe('agentIDFromRoute', () => {
+  it.each([
+    ['/hive/agents/agent-alpha-claude', 'agent-alpha-claude'],
+    ['hive/agents/agent-alpha-claude/', 'agent-alpha-claude'],
+    ['/forts/kaz/hive/agents/agent-alpha-claude', 'agent-alpha-claude'],
+    ['/hive/agents/a1?tab=profile#x', 'a1'],
+    ['/hive/agents/agent%20one', 'agent one'],
+    ['/hive/agents/teams', 'teams'],
+    ['/hive/agents/%E0%A4%A', undefined],
+    ['/hive/agents', undefined],
+    ['/hive/agents/', undefined],
+    ['/hive/agents/a1/profile', undefined],
+    ['/hive/teams/t1', undefined],
+    ['', undefined],
+    [undefined, undefined],
+  ])('%s -> %s', (route, want) => {
+    expect(agentIDFromRoute(route)).toBe(want);
   });
 });

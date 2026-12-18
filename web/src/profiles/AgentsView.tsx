@@ -69,6 +69,10 @@ export function AgentsView(props: {
   teams: Team[];
   /** Reloads inspector reads whenever this changes. */
   refresh: number;
+  /** Opens the inspector of this agent; each new object opens it again. */
+  inspect?: { id: string };
+  /** Called when the inspector is closed. */
+  onInspectorClose?: () => void;
 }) {
   const { store } = props;
   const [search, setSearch] = createSignal('');
@@ -165,6 +169,12 @@ export function AgentsView(props: {
     setInspectorTab(tab);
     setInspecting(id);
   };
+  createEffect(
+    () => props.inspect,
+    (req) => {
+      if (req) untrack(() => inspect(req.id));
+    },
+  );
 
   const closeRollout = (started: boolean) => {
     if (started) select([]);
@@ -524,7 +534,10 @@ export function AgentsView(props: {
             onReset={() => setResetting(row)}
             onReplace={() => setReplacing(row)}
             onDisable={() => setDisabling(row)}
-            onClose={() => setInspecting('')}
+            onClose={() => {
+              setInspecting('');
+              props.onInspectorClose?.();
+            }}
           />
         )}
       </Show>
