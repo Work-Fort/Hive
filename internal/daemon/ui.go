@@ -24,12 +24,13 @@ const StatusHeadlessUI = 267
 // only when non-empty so they are omitted from the wire form otherwise.
 func uiHealthManifest(version, uiHash string) *commonv1.ServiceManifest {
 	m := &commonv1.ServiceManifest{
-		Name:      "hive",
-		Label:     "Hive",
-		Route:     "/hive",
-		Display:   "nav",
-		SetupMode: false,
-		AdminOnly: false,
+		Name:         "hive",
+		Label:        "Hive",
+		Route:        "/hive",
+		Display:      "nav",
+		SetupMode:    false,
+		AdminOnly:    false,
+		CommandsPath: proto.String("/v1/commands"),
 	}
 	if version != "" {
 		m.Version = proto.String(version)
