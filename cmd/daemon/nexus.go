@@ -116,6 +116,13 @@ func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaem
 	svc := replace.New(replace.Config{
 		Store: store, VMs: client, Resolve: profiles.Resolve, RestoreProfile: profiles.RestoreAgentProfile,
 		Images: images, Env: env,
+		Node: func(nodeURL string) (replace.WakeVMs, error) {
+			node, err := client.ForNode(nodeURL)
+			if err != nil {
+				return nil, err
+			}
+			return node, nil
+		},
 		CredentialSource: hiveDaemon.CredentialSourceFromInventory(store),
 		NewID:            func() string { return hiveDaemon.NewID("rp") },
 		Timing:           replace.DefaultTiming(),

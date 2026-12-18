@@ -1,0 +1,470 @@
+// SPDX-License-Identifier: Apache-2.0
+package replace
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/charmbracelet/log"
+
+	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/infra/nexus"
+	"github.com/Work-Fort/Hive/internal/infra/sqlite"
+)
+
+// fakeNode behaves like one Nexus node for wakes.
+type fakeNode struct {
+	VMs     // drain calls are never made by a wake
+	vms     map[string]*nexus.VM
+	images  []string
+	calls   []string
+	fail    map[string]error // by operation
+	created []nexus.CreateVMRequest
+}
+
+func (f *fakeNode) failed(op string) error {
+	f.calls = append(f.calls, op)
+	for prefix, err := range f.fail {
+		if strings.HasPrefix(op, prefix) {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *fakeNode) GetVM(_ context.Context, id string) (*nexus.VM, error) {
+	vm, ok := f.vms[id]
+	if !ok {
+		return nil, nexus.ErrVMNotFound
+	}
+	c := *vm
+	c.Env = maps.Clone(vm.Env)
+	return &c, nil
+}
+
+func (f *fakeNode) Start(_ context.Context, id string) error {
+	if err := f.failed("start " + id); err != nil {
+		return err
+	}
+	f.vms[id].State, f.vms[id].ExitReason = nexus.StateRunning, ""
+	return nil
+}
+
+func (f *fakeNode) Stop(_ context.Context, id string, _ int) error {
+	if err := f.failed("stop " + id); err != nil {
+		return err
+	}
+	f.vms[id].State, f.vms[id].ExitReason = "stopped", "stopped"
+	return nil
+}
+
+func (f *fakeNode) SetImage(_ context.Context, id, image string) error {
+	if err := f.failed("image " + id + " " + image); err != nil {
+		return err
+	}
+	f.vms[id].Image = image
+	return nil
+}
+
+func (f *fakeNode) PatchEnv(_ context.Context, id string, set map[string]string, _ []string) error {
+	keys := slices.Sorted(maps.Keys(set))
+	if err := f.failed("env " + id + " " + strings.Join(keys, ",")); err != nil {
+		return err
+	}
+	maps.Copy(f.vms[id].Env, set)
+	return nil
+}
+
+func (f *fakeNode) HasImage(_ context.Context, _, ref string) (bool, error) {
+	return slices.Contains(f.images, ref), nil
+}
+
+func (f *fakeNode) CreateVM(_ context.Context, req nexus.CreateVMRequest) (*nexus.VM, error) {
+	if err := f.failed("create " + req.Name); err != nil {
+		return nil, err
+	}
+	f.created = append(f.created, req)
+	vm := &nexus.VM{ID: "vm-new", NodeID: "node-1", Name: req.Name, State: "created", Image: req.Image,
+		Env: maps.Clone(req.Env), Tags: req.Tags, StoppedTTLSec: req.StoppedTTLSec}
+	f.vms[vm.ID] = vm
+	return vm, nil
+}
+
+func (f *fakeNode) AttachDrive(_ context.Context, driveID, vmID string, readOnly bool) error {
+	return f.failed(fmt.Sprintf("attach %s %s ro=%t", driveID, vmID, readOnly))
+}
+
+func (f *fakeNode) DetachDrive(_ context.Context, driveID, vmID string) error {
+	return f.failed("detach " + driveID + " " + vmID)
+}
+
+func (f *fakeNode) DeleteVM(_ context.Context, id string) error {
+	if err := f.failed("delete " + id); err != nil {
+		return err
+	}
+	delete(f.vms, id)
+	return nil
+}
+
+type wakeEnv struct {
+	t     *testing.T
+	store domain.Store
+	node  *fakeNode
+	svc   *Service
+	logs  *bytes.Buffer
+	nodes []string
+}
+
+// newWakeEnv has agent dev on VM vm1, which runs the ACP image while its
+// profile wants the OpenAI runtime.
+func newWakeEnv(t *testing.T) *wakeEnv {
+	t.Helper()
+	store, err := sqlite.Open(templateCopy(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	ctx := context.Background()
+	if err := store.CreateTeam(ctx, &domain.Team{ID: "tm", Name: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateAgent(ctx, &domain.Agent{ID: "dev", Name: "dev", TeamID: "tm", NexusVMID: "vm1"}); err != nil {
+		t.Fatal(err)
+	}
+	e := &wakeEnv{t: t, store: store, logs: &bytes.Buffer{}}
+	e.node = &fakeNode{
+		vms: map[string]*nexus.VM{"vm1": {ID: "vm1", NodeID: "node-1", State: nexus.StateRunning, Image: acpImage,
+			Env: map[string]string{AgentNameEnv: "dev"}}},
+		images: []string{acpImage, openaiImage}, fail: map[string]error{},
+	}
+	images, err := NewImages(map[string]map[string]string{
+		"adjutant-acp":    {"base": acpImage, "allot": acpAllotImage},
+		"adjutant-openai": {"base": openaiImage, "allot": openaiAllotImage},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.svc = New(Config{
+		Store: store, VMs: e.node,
+		Node: func(u string) (WakeVMs, error) {
+			e.nodes = append(e.nodes, u)
+			return e.node, nil
+		},
+		Resolve: func(context.Context, *domain.Agent) (*domain.ResolvedProfile, error) {
+			return &domain.ResolvedProfile{Runtime: "adjutant-openai", ProfileRevision: 5}, nil
+		},
+		Images: images,
+		Env:    map[string]map[string]string{"adjutant-openai": {"TOKEN": newSecret}},
+		NewID:  func() string { return "rp_1" },
+		Timing: DefaultTiming(),
+		Logger: log.NewWithOptions(e.logs, log.Options{Level: log.DebugLevel}),
+	})
+	return e
+}
+
+func (e *wakeEnv) wake() (*WakeResult, error) {
+	e.t.Helper()
+	res, err := e.svc.Wake(context.Background(), "dev", "flow", WakeRequest{Reason: "mention", Channel: "hive", MessageID: "42", RequestedBy: "kaz"})
+	// The lock is always released.
+	if _, lerr := e.store.GetReplacementLock(context.Background(), "dev"); !errors.Is(lerr, domain.ErrNotFound) {
+		e.t.Errorf("lock after wake: %v", lerr)
+	}
+	return res, err
+}
+
+func (e *wakeEnv) refused(err error, status string) *WakeError {
+	e.t.Helper()
+	var we *WakeError
+	if !errors.As(err, &we) || we.Status != status {
+		e.t.Fatalf("err = %v, want status %s", err, status)
+	}
+	return we
+}
+
+func (e *wakeEnv) calls(want ...string) {
+	e.t.Helper()
+	if !slices.Equal(e.node.calls, want) {
+		e.t.Errorf("calls =\n%s\nwant\n%s", strings.Join(e.node.calls, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func (e *wakeEnv) vmID() string {
+	e.t.Helper()
+	a, err := e.store.GetAgent(context.Background(), "dev")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return a.NexusVMID
+}
+
+func (e *wakeEnv) spec() *domain.AgentWakeSpec {
+	e.t.Helper()
+	w := &domain.AgentWakeSpec{
+		AgentID: "dev", NodeURL: "https://node-1:8377", NodeID: "node-1", StateDrive: "dev-state", SecretsDrive: "dev-secrets",
+		SecretsDriveReadOnly: true, Cores: 2, MemoryGiB: 4, Tags: []string{"agent"}, Env: map[string]string{"LOG_LEVEL": "info", "TOKEN": "spec-value"},
+	}
+	if err := w.Normalize(); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.store.PutAgentWakeSpec(context.Background(), w); err != nil {
+		e.t.Fatal(err)
+	}
+	return w
+}
+
+func (e *wakeEnv) verified(image string) {
+	e.t.Helper()
+	if err := e.store.UpsertAgentVerifiedState(context.Background(), &domain.AgentVerifiedState{
+		AgentID: "dev", VerifiedImage: image, LastManagedImage: image, VerifiedSource: domain.VerifiedSourceExternal,
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func TestWake_AlreadyRunning(t *testing.T) {
+	e := newWakeEnv(t)
+	res, err := e.wake()
+	if err != nil || res.Status != WakeAlreadyRunning || res.NexusVMID != "vm1" || res.Recreated {
+		t.Fatalf("wake = %+v, %v", res, err)
+	}
+	e.calls()
+	if !strings.Contains(e.logs.String(), "agent.wake") || !strings.Contains(e.logs.String(), "requested_by=kaz") {
+		t.Errorf("no audit log: %s", e.logs)
+	}
+}
+
+func TestWake_StartsStoppedVM(t *testing.T) {
+	e := newWakeEnv(t)
+	e.node.vms["vm1"].State, e.node.vms["vm1"].ExitReason = "stopped", "crashed"
+	res, err := e.wake()
+	if err != nil || res.Status != WakeWaking || res.NexusVMID != "vm1" || res.Recreated {
+		t.Fatalf("wake = %+v, %v", res, err)
+	}
+	// Held first, so Nexus does not restart it during the update.
+	e.calls("stop vm1", "image vm1 "+openaiImage, "env vm1 TOKEN", "start vm1")
+	if strings.Contains(e.logs.String(), newSecret) {
+		t.Error("logs leak an env value")
+	}
+}
+
+func TestWake_StoppedVMKeepsAnUnknownImage(t *testing.T) {
+	e := newWakeEnv(t)
+	vm := e.node.vms["vm1"]
+	vm.State, vm.ExitReason, vm.Image = "stopped", "stopped", "localhost/custom:v1"
+	res, err := e.wake()
+	if err != nil || res.Status != WakeWaking {
+		t.Fatalf("wake = %+v, %v", res, err)
+	}
+	e.calls("env vm1 TOKEN", "start vm1")
+}
+
+func TestWake_Refusals(t *testing.T) {
+	ctx := context.Background()
+	t.Run("draining", func(t *testing.T) {
+		e := newWakeEnv(t)
+		e.node.vms["vm1"].Draining = true
+		_, err := e.wake()
+		e.refused(err, WakeLocked)
+	})
+	t.Run("switched off", func(t *testing.T) {
+		e := newWakeEnv(t)
+		a, _ := e.store.GetAgent(ctx, "dev")
+		sw := a.Switch
+		sw.Enabled, sw.Step = false, domain.SwitchOff
+		if err := e.store.UpdateAgentSwitch(ctx, "dev", &sw); err != nil {
+			t.Fatal(err)
+		}
+		_, err := e.wake()
+		e.refused(err, WakeDisabled)
+		e.calls()
+	})
+	t.Run("locked", func(t *testing.T) {
+		e := newWakeEnv(t)
+		if _, err := e.store.AcquireReplacementLock(ctx, "dev", "rollout", "", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		_, err := e.svc.Wake(ctx, "dev", "flow", WakeRequest{})
+		if we := e.refused(err, WakeLocked); !strings.Contains(we.Error(), "rollout") {
+			t.Errorf("err = %v", we)
+		}
+		if l, err := e.store.GetReplacementLock(ctx, "dev"); err != nil || l.Holder != "rollout" {
+			t.Errorf("someone else's lock was touched: %+v, %v", l, err)
+		}
+	})
+	t.Run("another agent's VM", func(t *testing.T) {
+		e := newWakeEnv(t)
+		e.node.vms["vm1"].Env[AgentNameEnv] = "other"
+		_, err := e.wake()
+		e.refused(err, WakeNotWakeable)
+	})
+	t.Run("reaped without spec", func(t *testing.T) {
+		e := newWakeEnv(t)
+		delete(e.node.vms, "vm1")
+		_, err := e.wake()
+		if we := e.refused(err, WakeNotWakeable); !strings.Contains(we.Error(), "wake-spec") {
+			t.Errorf("err = %v", we)
+		}
+	})
+	t.Run("no Nexus", func(t *testing.T) {
+		var svc *Service
+		_, err := svc.Wake(ctx, "dev", "flow", WakeRequest{})
+		var we *WakeError
+		if !errors.As(err, &we) || we.Status != WakeNexusUnavailable {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("missing agent", func(t *testing.T) {
+		e := newWakeEnv(t)
+		_, err := e.svc.Wake(ctx, "nope", "flow", WakeRequest{})
+		e.refused(err, WakeNotWakeable)
+	})
+}
+
+func TestWake_RecreatesReapedVM(t *testing.T) {
+	e := newWakeEnv(t)
+	delete(e.node.vms, "vm1")
+	e.spec()
+	// Verified on the ACP image; the profile now wants the OpenAI variant.
+	e.verified(acpImage)
+	res, err := e.wake()
+	if err != nil || res.Status != WakeWaking || res.NexusVMID != "vm-new" || !res.Recreated {
+		t.Fatalf("wake = %+v, %v", res, err)
+	}
+	e.calls("create dev", "attach dev-state vm-new ro=false", "attach dev-secrets vm-new ro=true", "start vm-new")
+	if e.vmID() != "vm-new" {
+		t.Errorf("nexus_vm_id = %q", e.vmID())
+	}
+	if len(e.nodes) == 0 || e.nodes[0] != "https://node-1:8377" {
+		t.Errorf("node calls = %v", e.nodes)
+	}
+	req := e.node.created[0]
+	want := map[string]string{"LOG_LEVEL": "info", "TOKEN": newSecret, AgentNameEnv: "dev"}
+	if req.Image != openaiImage || req.Cores != 2 || req.MemoryGiB != 4 || req.StoppedTTLSec != 600 ||
+		!slices.Equal(req.Tags, []string{"agent"}) || !maps.Equal(req.Env, want) {
+		t.Errorf("create = %+v", req)
+	}
+	if vs, err := e.store.GetAgentVerifiedState(context.Background(), "dev"); err != nil || vs.LastManagedImage != openaiImage {
+		t.Errorf("verified state = %+v, %v", vs, err)
+	}
+	for _, v := range []string{newSecret, "spec-value"} {
+		if strings.Contains(e.logs.String(), v) {
+			t.Errorf("logs leak %s", v)
+		}
+	}
+}
+
+func TestWake_RecreatesWithoutVMID(t *testing.T) {
+	e := newWakeEnv(t)
+	if err := e.store.SetAgentNexusVMID(context.Background(), "dev", ""); err != nil {
+		t.Fatal(err)
+	}
+	e.spec()
+	// No verified state and two OpenAI variants: the image is unknown.
+	_, err := e.wake()
+	e.refused(err, WakeNotWakeable)
+	e.calls()
+
+	// With one image for the runtime, it is that one.
+	e.svc.Images = Images{"adjutant-openai": {"base": openaiImage}}
+	res, err := e.wake()
+	if err != nil || !res.Recreated || e.node.created[0].Image != openaiImage {
+		t.Fatalf("wake = %+v, %v", res, err)
+	}
+}
+
+func TestWake_RecreatedImageMustBeOnNode(t *testing.T) {
+	e := newWakeEnv(t)
+	delete(e.node.vms, "vm1")
+	e.spec()
+	e.verified(openaiImage)
+	e.node.images = []string{acpImage}
+	_, err := e.wake()
+	e.refused(err, WakeNotWakeable)
+	e.calls()
+}
+
+func TestWake_FailedRecreateLeavesNothing(t *testing.T) {
+	for name, tc := range map[string]struct {
+		op     string
+		err    error
+		status string
+		calls  []string
+	}{
+		"drive attached": {"attach dev-secrets", &nexus.APIError{Op: "attach drive", Status: 409, Detail: "drive is attached to a VM"}, WakeDriveAttached,
+			[]string{"create dev", "attach dev-state vm-new ro=false", "attach dev-secrets vm-new ro=true", "detach dev-state vm-new", "delete vm-new"}},
+		"attach refused": {"attach dev-state", &nexus.APIError{Op: "attach drive", Status: 403, Detail: "not allowed"}, WakeNexusUnavailable,
+			[]string{"create dev", "attach dev-state vm-new ro=false", "delete vm-new"}},
+		"start fails": {"start", &nexus.APIError{Op: "start VM", Status: 500, Detail: "boom"}, WakeNexusUnavailable,
+			[]string{"create dev", "attach dev-state vm-new ro=false", "attach dev-secrets vm-new ro=true", "start vm-new",
+				"detach dev-state vm-new", "detach dev-secrets vm-new", "delete vm-new"}},
+		"quota": {"create", &nexus.APIError{Op: "create VM", Status: 403, Detail: "cpu cores quota exceeded (9 > 8): forbidden"}, WakeCapacityExceeded,
+			[]string{"create dev"}},
+		"name taken": {"create", &nexus.APIError{Op: "create VM", Status: 409, Detail: "already exists"}, WakeNotWakeable,
+			[]string{"create dev"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newWakeEnv(t)
+			delete(e.node.vms, "vm1")
+			e.spec()
+			e.verified(openaiImage)
+			e.node.fail[tc.op] = tc.err
+			_, err := e.wake()
+			we := e.refused(err, tc.status)
+			if tc.status == WakeCapacityExceeded && we.RetryAfterSec != DefaultRetryAfterSec {
+				t.Errorf("retry after = %d", we.RetryAfterSec)
+			}
+			e.calls(tc.calls...)
+			// The reaped VM's ID stays registered.
+			if e.vmID() != "vm1" {
+				t.Errorf("nexus_vm_id = %q", e.vmID())
+			}
+			if _, ok := e.node.vms["vm-new"]; ok {
+				t.Error("the new VM was left behind")
+			}
+		})
+	}
+}
+
+func TestNexusWakeErr(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status string
+		retry  int
+	}{
+		{&nexus.APIError{Status: http.StatusForbidden, Detail: "Memory Quota Exceeded (9 GiB > 8 GiB)"}, WakeCapacityExceeded, 60},
+		{&nexus.APIError{Status: http.StatusForbidden, Detail: "vm_scope does not allow peer forwarding"}, WakeNexusUnavailable, 0},
+		{&nexus.APIError{Status: http.StatusTooManyRequests, RetryAfter: 12}, WakeCapacityExceeded, 12},
+		{&nexus.APIError{Status: http.StatusServiceUnavailable}, WakeCapacityExceeded, 60},
+		{&nexus.APIError{Status: http.StatusInternalServerError}, WakeNexusUnavailable, 0},
+		{errors.New("connection refused"), WakeNexusUnavailable, 0},
+	} {
+		we := nexusWakeErr("op", tc.err)
+		if we.Status != tc.status || we.RetryAfterSec != tc.retry {
+			t.Errorf("%v = %s/%d, want %s/%d", tc.err, we.Status, we.RetryAfterSec, tc.status, tc.retry)
+		}
+	}
+}
+
+func TestWake_VMOnAnotherNode(t *testing.T) {
+	e := newWakeEnv(t)
+	e.spec()
+	e.verified(openaiImage)
+	// The spec's node does not have vm1, but the cluster does.
+	other := &fakeNode{vms: map[string]*nexus.VM{}, images: []string{openaiImage}, fail: map[string]error{}}
+	e.svc.Node = func(string) (WakeVMs, error) { return other, nil }
+	res, err := e.wake()
+	if err != nil || res.Status != WakeAlreadyRunning || res.NexusVMID != "vm1" || res.Recreated {
+		t.Fatalf("wake = %+v, %v", res, err)
+	}
+	if len(other.calls) != 0 || len(other.created) != 0 {
+		t.Errorf("spec node calls = %v", other.calls)
+	}
+}

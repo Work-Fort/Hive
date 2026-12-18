@@ -35,7 +35,7 @@ func mapDomainErr(err error) error {
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, domain.ErrCredentialNotMounted):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
-	case errors.Is(err, domain.ErrInvalidProfile), errors.Is(err, domain.ErrInvalidTeam), errors.Is(err, domain.ErrInvalidAgent), errors.Is(err, domain.ErrInvalidToolSet), errors.Is(err, domain.ErrInvalidProject):
+	case errors.Is(err, domain.ErrInvalidProfile), errors.Is(err, domain.ErrInvalidTeam), errors.Is(err, domain.ErrInvalidAgent), errors.Is(err, domain.ErrInvalidToolSet), errors.Is(err, domain.ErrInvalidProject), errors.Is(err, domain.ErrInvalidWakeSpec):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, domain.ErrCycleDetected):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())

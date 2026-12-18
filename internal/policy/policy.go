@@ -30,6 +30,9 @@ var KnownCapabilities = map[string]struct{}{
 	// agent:configure lets Team Leads select accounts/presets and adjust
 	// worker profiles of agents whose lead_id is the caller.
 	"agent:configure": {},
+	// agent:wake lets a caller (Flow's wake controller) start, or recreate
+	// from its wake spec, a persistent agent's VM. agent:manage implies it.
+	"agent:wake": {},
 	// profile:resolve lets dispatchers (Flow) read an agent's routing
 	// candidates, including credential refs, without managing agents.
 	"profile:resolve": {},

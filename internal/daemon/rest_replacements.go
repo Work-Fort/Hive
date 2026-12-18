@@ -258,6 +258,7 @@ func registerReplacementRoutes(api huma.API, store domain.Store, svc *replace.Se
 	})
 
 	registerRecoveryRoutes(api, store, svc, profiles, authz, target)
+	registerWakeRoutes(api, store, svc, authz)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "acquire-agent-replacement-lock",

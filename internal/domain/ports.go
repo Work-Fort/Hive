@@ -327,6 +327,21 @@ type ReplacementStore interface {
 	RecordAgentRecoveryAttempt(ctx context.Context, agentID, key, replacementID string, at time.Time) error
 }
 
+// WakeSpecStore persists how Hive recreates a persistent agent's VM.
+type WakeSpecStore interface {
+	// GetAgentWakeSpec returns ErrNotFound when the agent has none.
+	GetAgentWakeSpec(ctx context.Context, agentID string) (*AgentWakeSpec, error)
+	// PutAgentWakeSpec creates or replaces the agent's spec and fills in its
+	// timestamps. Returns ErrNotFound when the agent does not exist.
+	PutAgentWakeSpec(ctx context.Context, s *AgentWakeSpec) error
+	// DeleteAgentWakeSpec returns ErrNotFound when the agent has none.
+	DeleteAgentWakeSpec(ctx context.Context, agentID string) error
+	// SetAgentNexusVMID registers the VM the agent runs in now (empty: none).
+	// Returns ErrNotFound without the agent and ErrAlreadyExists when another
+	// agent has the VM.
+	SetAgentNexusVMID(ctx context.Context, agentID, vmID string) error
+}
+
 // ToolSetStore persists tool sets and the images reported for them.
 type ToolSetStore interface {
 	// PutToolSet creates or replaces the set t.Name and fills in the rest of t.
@@ -387,6 +402,7 @@ type Store interface {
 	PolicyStore
 	ProfileStore
 	ReplacementStore
+	WakeSpecStore
 	ToolSetStore
 	SwitchStore
 	LocalModeStore

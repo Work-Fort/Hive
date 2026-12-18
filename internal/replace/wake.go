@@ -1,0 +1,440 @@
+// SPDX-License-Identifier: Apache-2.0
+package replace
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/infra/nexus"
+)
+
+// Wake statuses. Every answer of POST /v1/agents/{id}/wake carries one.
+const (
+	WakeWaking           = "waking"
+	WakeAlreadyRunning   = "already_running"
+	WakeDisabled         = "disabled"
+	WakeLocked           = "locked"
+	WakeNotWakeable      = "not_wakeable"
+	WakeCapacityExceeded = "capacity_exceeded"
+	WakeDriveAttached    = "drive_attached"
+	WakeNexusUnavailable = "nexus_unavailable"
+)
+
+const (
+	// wakeHolder holds the agent's replacement lock during a wake.
+	wakeHolder = "hive:wake"
+	// DefaultRetryAfterSec is how long a caller waits after a full Nexus,
+	// unless Nexus says otherwise.
+	DefaultRetryAfterSec = 60
+	// cleanupTimeout bounds removing a VM that could not be woken.
+	cleanupTimeout = 30 * time.Second
+)
+
+// WakeVMs is the Nexus API of one node that a wake needs (see nexus.Client).
+type WakeVMs interface {
+	VMs
+	CreateVM(ctx context.Context, req nexus.CreateVMRequest) (*nexus.VM, error)
+	AttachDrive(ctx context.Context, driveID, vmID string, readOnly bool) error
+	DetachDrive(ctx context.Context, driveID, vmID string) error
+	DeleteVM(ctx context.Context, id string) error
+}
+
+// NodeFunc returns the Nexus API of the node at nodeURL. A wake talks to the
+// node directly: Nexus does not forward VM changes of a caller with a
+// vm_scope to its peers.
+type NodeFunc func(nodeURL string) (WakeVMs, error)
+
+// WakeRequest says who asked to wake an agent and why. It is only logged.
+type WakeRequest struct {
+	Reason      string
+	Channel     string
+	MessageID   string
+	RequestedBy string
+}
+
+// WakeResult is a successful wake.
+type WakeResult struct {
+	// Status is WakeWaking or WakeAlreadyRunning.
+	Status    string
+	AgentID   string
+	NexusVMID string
+	// Recreated is set when Hive created a new VM from the wake spec.
+	Recreated bool
+}
+
+// WakeError is a wake that did not happen. Its message never holds an
+// environment value.
+type WakeError struct {
+	// Status is one of the Wake* statuses other than waking and
+	// already_running.
+	Status string
+	// RetryAfterSec is set for WakeCapacityExceeded.
+	RetryAfterSec int
+	Err           error
+}
+
+func (e *WakeError) Error() string { return e.Err.Error() }
+func (e *WakeError) Unwrap() error { return e.Err }
+
+func wakeErr(status string, format string, args ...any) *WakeError {
+	return &WakeError{Status: status, Err: fmt.Errorf(format, args...)}
+}
+
+// nexusWakeErr classifies a failed Nexus call (locked contract,
+// #workfort#1396 and #workfort#1401). Only a 403 that says that a quota is
+// exceeded means a full Nexus; other refusals are configuration errors.
+func nexusWakeErr(what string, err error) *WakeError {
+	var ae *nexus.APIError
+	if errors.As(err, &ae) {
+		retry := ae.RetryAfter
+		if retry <= 0 {
+			retry = DefaultRetryAfterSec
+		}
+		switch {
+		case ae.Status == http.StatusForbidden && strings.Contains(strings.ToLower(ae.Detail), "quota exceeded"):
+			return &WakeError{Status: WakeCapacityExceeded, RetryAfterSec: DefaultRetryAfterSec, Err: fmt.Errorf("%s: %w", what, err)}
+		case ae.Status == http.StatusTooManyRequests || ae.Status == http.StatusServiceUnavailable:
+			return &WakeError{Status: WakeCapacityExceeded, RetryAfterSec: retry, Err: fmt.Errorf("%s: %w", what, err)}
+		}
+	}
+	return &WakeError{Status: WakeNexusUnavailable, Err: fmt.Errorf("%s: %w", what, err)}
+}
+
+// driveAttached reports whether Nexus refused a drive because another VM
+// has it.
+func driveAttached(err error) bool {
+	var ae *nexus.APIError
+	return errors.As(err, &ae) && (ae.Status == http.StatusConflict || strings.Contains(strings.ToLower(ae.Detail), "drive is attached"))
+}
+
+// Wake makes sure the persistent agent's VM runs: it starts a stopped VM, or
+// recreates one that Nexus reaped from the agent's wake spec, on the agent's
+// last image and with its current profile. It never waits for the agent to
+// be ready. Errors other than *WakeError are Hive's own failures.
+func (s *Service) Wake(ctx context.Context, agentID, actor string, req WakeRequest) (res *WakeResult, err error) {
+	if s == nil {
+		return nil, &WakeError{Status: WakeNexusUnavailable, Err: ErrDisabled}
+	}
+	var image string
+	defer func() { s.auditWake(agentID, actor, req, image, res, err) }()
+
+	if lock, lerr := s.Store.AcquireReplacementLock(ctx, agentID, wakeHolder, "waking the agent", s.Timing.LockTTL); lerr != nil {
+		switch {
+		case errors.Is(lerr, domain.ErrReplacementLocked) && lock != nil:
+			return nil, wakeErr(WakeLocked, "the agent's replacement lock is held by %s until %s", lock.Holder, lock.ExpiresAt.UTC().Format(time.RFC3339))
+		case errors.Is(lerr, domain.ErrReplacementLocked):
+			return nil, &WakeError{Status: WakeLocked, Err: lerr}
+		case errors.Is(lerr, domain.ErrNotFound):
+			return nil, wakeErr(WakeNotWakeable, "agent %q does not exist", agentID)
+		}
+		return nil, lerr
+	}
+	defer func() {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+		defer cancel()
+		if rerr := s.Store.ReleaseReplacementLock(rctx, agentID, wakeHolder, false); rerr != nil && !errors.Is(rerr, domain.ErrReplacementLocked) {
+			s.log().Warn("wake: release lock (it expires by itself)", "agent_id", agentID, "err", rerr)
+		}
+	}()
+
+	// Read again under the lock.
+	agent, err := s.Store.GetAgent(ctx, agentID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, wakeErr(WakeNotWakeable, "agent %q does not exist", agentID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !agent.Switch.Enabled {
+		return nil, wakeErr(WakeDisabled, "the agent is switched off; switch it on to bring it back")
+	}
+	if !agent.Switch.Step.Settled() {
+		return nil, wakeErr(WakeLocked, "the agent is being switched on (step %s)", agent.Switch.Step)
+	}
+	spec, err := s.Store.GetAgentWakeSpec(ctx, agent.ID)
+	if errors.Is(err, domain.ErrNotFound) {
+		spec, err = nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var node WakeVMs
+	if spec != nil {
+		if s.Node == nil {
+			return nil, &WakeError{Status: WakeNexusUnavailable, Err: errors.New("Hive cannot reach Nexus nodes directly")}
+		}
+		if node, err = s.Node(spec.NodeURL); err != nil {
+			return nil, wakeErr(WakeNotWakeable, "the wake spec's node_url cannot be used: %w", err)
+		}
+	}
+
+	if agent.NexusVMID != "" {
+		vms := s.VMs
+		if node != nil {
+			vms = node
+		}
+		vm, err := vms.GetVM(ctx, agent.NexusVMID)
+		if errors.Is(err, nexus.ErrVMNotFound) && node != nil {
+			// The VM may live on another node than the spec's; never create
+			// a second one then.
+			vms = s.VMs
+			vm, err = vms.GetVM(ctx, agent.NexusVMID)
+		}
+		switch {
+		case errors.Is(err, nexus.ErrVMNotFound):
+			// Reaped: recreate it below.
+		case err != nil:
+			return nil, nexusWakeErr("read the agent's VM", err)
+		default:
+			image = vm.Image
+			return s.wakeExisting(ctx, vms, agent, vm)
+		}
+	}
+
+	if spec == nil {
+		if agent.NexusVMID == "" {
+			return nil, wakeErr(WakeNotWakeable, "the agent has no VM and no wake spec; an operator must set one with PUT /v1/agents/%s/wake-spec", agent.ID)
+		}
+		return nil, wakeErr(WakeNotWakeable, "VM %s of the agent no longer exists and the agent has no wake spec; an operator must set one with PUT /v1/agents/%s/wake-spec", agent.NexusVMID, agent.ID)
+	}
+	res, image, err = s.recreate(ctx, node, agent, spec)
+	return res, err
+}
+
+// wakeExisting starts the agent's stopped VM after applying what changed
+// while it was down, as switching it on would.
+func (s *Service) wakeExisting(ctx context.Context, vms VMs, agent *domain.Agent, vm *nexus.VM) (*WakeResult, error) {
+	if err := CheckVMAgent(vm, agent.ID); err != nil {
+		return nil, &WakeError{Status: WakeNotWakeable, Err: err}
+	}
+	res := &WakeResult{AgentID: agent.ID, NexusVMID: vm.ID}
+	switch {
+	case vm.State == nexus.StateRunning && !vm.Draining:
+		res.Status = WakeAlreadyRunning
+		return res, nil
+	case vm.Draining:
+		return nil, wakeErr(WakeLocked, "VM %s is stopping; wake the agent once it stopped", vm.ID)
+	}
+	prof, err := s.Resolve(ctx, agent)
+	if err != nil {
+		return nil, &WakeError{Status: WakeNotWakeable, Err: fmt.Errorf("the agent's profile does not resolve: %w", err)}
+	}
+	runtime := s.runtime(agent, prof)
+	image, err := s.wakeTarget(ctx, vms, agent, runtime, vm)
+	if err != nil {
+		return nil, err
+	}
+	set := map[string]string{}
+	for k := range s.changedEnv(runtime, vm.Env) {
+		set[k] = s.envFor(runtime)[k]
+	}
+	if (image != "" || len(set) > 0) && vm.StoppedItself() {
+		// Keep Nexus from restarting it during the update.
+		if err := vms.Stop(ctx, vm.ID, stopGraceSec); err != nil {
+			return nil, nexusWakeErr("hold the stopped VM", err)
+		}
+	}
+	if image != "" {
+		if err := vms.SetImage(ctx, vm.ID, image); err != nil {
+			return nil, nexusWakeErr("change the VM's image", err)
+		}
+		s.recordManagedImage(ctx, agent.ID, image)
+	}
+	if len(set) > 0 {
+		if err := vms.PatchEnv(ctx, vm.ID, set, nil); err != nil {
+			return nil, nexusWakeErr("change the VM's environment", err)
+		}
+	}
+	if err := vms.Start(ctx, vm.ID); err != nil {
+		return nil, nexusWakeErr("start the VM", err)
+	}
+	res.Status = WakeWaking
+	return res, nil
+}
+
+// wakeTarget returns the image a stopped VM moves to before it starts, or ""
+// to keep its own. A wake brings the agent back rather than refuse it, so an
+// image that cannot be decided or is not on the node keeps the current one.
+func (s *Service) wakeTarget(ctx context.Context, vms VMs, agent *domain.Agent, runtime string, vm *nexus.VM) (string, error) {
+	image, _, err := s.target(ctx, agent, runtime, vm)
+	if errors.Is(err, errReports) {
+		return "", err
+	}
+	if err != nil {
+		s.log().Warn("wake: the VM keeps its image", "agent_id", agent.ID, "nexus_vm_id", vm.ID, "image", vm.Image, "err", err)
+		return "", nil
+	}
+	if image == "" {
+		return "", nil
+	}
+	ok, err := vms.HasImage(ctx, vm.NodeID, image)
+	if err != nil {
+		return "", nexusWakeErr("check the image", err)
+	}
+	if !ok {
+		s.log().Warn("wake: the VM keeps its image, the new one is not on its node", "agent_id", agent.ID, "nexus_vm_id", vm.ID,
+			"image", image, "node_id", vm.NodeID)
+		return "", nil
+	}
+	return image, nil
+}
+
+// wakeImage returns the image a recreated VM runs: the current image of the
+// agent's tool set on the node, else its verified or last managed image
+// (moved to its runtime's variant), else the only image of its runtime in
+// --runtime-images.
+func (s *Service) wakeImage(ctx context.Context, agent *domain.Agent, runtime, nodeID string) (string, error) {
+	if agent.ToolSet != "" {
+		image, err := s.currentImage(ctx, agent.ToolSet, runtime, nodeID)
+		if err != nil {
+			return "", err
+		}
+		if image != "" {
+			return image, nil
+		}
+	}
+	vs, err := s.Store.GetAgentVerifiedState(ctx, agent.ID)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return "", err
+	}
+	if vs != nil {
+		for _, image := range []string{vs.VerifiedImage, vs.LastManagedImage} {
+			if image == "" {
+				continue
+			}
+			if moved, err := s.Images.target(runtime, image); err == nil && moved != "" {
+				return moved, nil
+			}
+			return image, nil
+		}
+	}
+	variants, ok := lookupFold(s.Images, runtime)
+	if !ok {
+		if alias, found := domain.PairedRuntime(runtime); found {
+			variants, ok = lookupFold(s.Images, alias)
+		}
+	}
+	if ok && len(variants) == 1 {
+		return slices.Collect(maps.Values(variants))[0], nil
+	}
+	if len(variants) > 1 {
+		return "", wakeErr(WakeNotWakeable, "the agent's image is unknown: it has no verified state and runtime %q has several images in --runtime-images", runtime)
+	}
+	return "", wakeErr(WakeNotWakeable, "the agent's image is unknown: no tool set image, no verified state and no image of runtime %q in --runtime-images", runtime)
+}
+
+// recreate creates the agent's VM from spec on its node, attaches its drives,
+// registers it and starts it. Whatever fails, the new VM is removed again, so
+// that no stopped VM holds quota.
+func (s *Service) recreate(ctx context.Context, node WakeVMs, agent *domain.Agent, spec *domain.AgentWakeSpec) (*WakeResult, string, error) {
+	prof, err := s.Resolve(ctx, agent)
+	if err != nil {
+		return nil, "", &WakeError{Status: WakeNotWakeable, Err: fmt.Errorf("the agent's profile does not resolve: %w", err)}
+	}
+	runtime := s.runtime(agent, prof)
+	image, err := s.wakeImage(ctx, agent, runtime, spec.NodeID)
+	if err != nil {
+		return nil, "", err
+	}
+	ok, err := node.HasImage(ctx, spec.NodeID, image)
+	if err != nil {
+		return nil, image, nexusWakeErr("check the image", err)
+	}
+	if !ok {
+		return nil, image, wakeErr(WakeNotWakeable, "image %s is not on the agent's node", image)
+	}
+
+	env := map[string]string{}
+	maps.Copy(env, spec.Env)
+	maps.Copy(env, s.envFor(runtime))
+	env[AgentNameEnv] = agent.ID
+	req := nexus.CreateVMRequest{
+		Name: spec.Name(agent.ID), Tags: spec.Tags, Image: image, NetworkID: spec.NetworkID, RootSize: spec.RootSize,
+		Cores: spec.Cores, MemoryGiB: spec.MemoryGiB, IdleTimeoutSec: spec.MaxIdleMinutes * 60,
+		MaxDurationSec: spec.MaxDurationMinutes * 60, StoppedTTLSec: spec.StoppedTTLSec, RunsAs: spec.RunsAs,
+		RestartPolicy: spec.RestartPolicy, Env: env, Shares: spec.Shares,
+	}
+	if req.StoppedTTLSec <= 0 {
+		req.StoppedTTLSec = domain.DefaultWakeStoppedTTLSec
+	}
+	vm, err := node.CreateVM(ctx, req)
+	if err != nil {
+		var ae *nexus.APIError
+		if errors.As(err, &ae) && ae.Status == http.StatusConflict {
+			return nil, image, wakeErr(WakeNotWakeable, "a VM named %s exists already on the node; register it as the agent's nexus_vm_id or delete it: %w", req.Name, err)
+		}
+		return nil, image, nexusWakeErr("create the VM", err)
+	}
+
+	var attached []string
+	prev, registered := agent.NexusVMID, false
+	fail := func(w error) (*WakeResult, string, error) {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+		defer cancel()
+		if registered {
+			if err := s.Store.SetAgentNexusVMID(cctx, agent.ID, prev); err != nil {
+				s.log().Error("ALERT wake: the agent's previous nexus_vm_id could not be restored", "agent_id", agent.ID,
+					"nexus_vm_id", vm.ID, "prev_nexus_vm_id", prev, "err", err)
+			}
+		}
+		for _, d := range attached {
+			if err := node.DetachDrive(cctx, d, vm.ID); err != nil {
+				s.log().Warn("wake: detach drive from the failed VM", "agent_id", agent.ID, "nexus_vm_id", vm.ID, "drive", d, "err", err)
+			}
+		}
+		if err := node.DeleteVM(cctx, vm.ID); err != nil {
+			s.log().Error("ALERT wake: the failed VM could not be deleted and may hold quota", "agent_id", agent.ID, "nexus_vm_id", vm.ID, "err", err)
+		}
+		return nil, image, w
+	}
+	for _, d := range []struct {
+		id       string
+		readOnly bool
+	}{{spec.StateDrive, false}, {spec.SecretsDrive, spec.SecretsDriveReadOnly}} {
+		if d.id == "" {
+			continue
+		}
+		if err := node.AttachDrive(ctx, d.id, vm.ID, d.readOnly); err != nil {
+			if driveAttached(err) {
+				return fail(&WakeError{Status: WakeDriveAttached, Err: fmt.Errorf("drive %s is attached to another VM: %w", d.id, err)})
+			}
+			return fail(nexusWakeErr("attach drive "+d.id, err))
+		}
+		attached = append(attached, d.id)
+	}
+	if err := s.Store.SetAgentNexusVMID(ctx, agent.ID, vm.ID); err != nil {
+		return fail(fmt.Errorf("register the new VM: %w", err))
+	}
+	registered = true
+	if err := node.Start(ctx, vm.ID); err != nil {
+		return fail(nexusWakeErr("start the new VM", err))
+	}
+	s.recordManagedImage(ctx, agent.ID, image)
+	return &WakeResult{Status: WakeWaking, AgentID: agent.ID, NexusVMID: vm.ID, Recreated: true}, image, nil
+}
+
+// auditWake logs a wake. It never logs the environment.
+func (s *Service) auditWake(agentID, actor string, req WakeRequest, image string, res *WakeResult, err error) {
+	kv := []any{
+		"actor", actor, "action", "agent.wake", "agent_id", agentID, "image", image,
+		"reason", req.Reason, "channel", req.Channel, "message_id", req.MessageID, "requested_by", req.RequestedBy,
+		"timestamp", time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if res != nil {
+		s.log().Info("audit", append(kv, "outcome", res.Status, "nexus_vm_id", res.NexusVMID, "recreated", res.Recreated)...)
+		return
+	}
+	outcome := "error"
+	var we *WakeError
+	if errors.As(err, &we) {
+		outcome = we.Status
+	}
+	s.log().Warn("audit", append(kv, "outcome", outcome, "error", scrubValues(err.Error(), nil))...)
+}

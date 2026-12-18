@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: Apache-2.0
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Work-Fort/Hive/client"
+)
+
+func TestAgentsWake(t *testing.T) {
+	var got []string
+	status := http.StatusAccepted
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = append(got, strings.TrimSpace(r.Method+" "+r.URL.Path+" "+string(b)))
+		w.WriteHeader(status)
+		switch status {
+		case http.StatusAccepted:
+			_, _ = io.WriteString(w, `{"status":"waking","agent_id":"dev","nexus_vm_id":"vm-new","recreated":true}`)
+		default:
+			_, _ = io.WriteString(w, `{"status":"capacity_exceeded","retry_after_seconds":60,"error":"quota exceeded"}`)
+		}
+	}))
+	defer srv.Close()
+
+	out, err := runAgents(t, srv.URL, "wake", "dev", "--reason", "mention", "--channel", "hive", "--message-id", "42")
+	if err != nil || !strings.Contains(out, "waking") || !strings.Contains(out, "nexus_vm_id=vm-new") || !strings.Contains(out, "recreated=true") {
+		t.Errorf("wake = %q, %v", out, err)
+	}
+	if want := `POST /v1/agents/dev/wake {"reason":"mention","channel":"hive","message_id":"42"}`; got[0] != want {
+		t.Errorf("request = %q", got[0])
+	}
+
+	status = http.StatusServiceUnavailable
+	out, err = runAgents(t, srv.URL, "wake", "dev")
+	var ae *client.APIError
+	if !errors.As(err, &ae) || ae.StatusCode != 503 || !strings.Contains(out, "capacity_exceeded") || !strings.Contains(out, "retry_after_seconds=60") {
+		t.Errorf("refused wake = %q, %v", out, err)
+	}
+	out, err = runAgents(t, srv.URL, "wake", "dev", "--json")
+	var js map[string]any
+	if err == nil || json.Unmarshal([]byte(out), &js) != nil || js["status"] != "capacity_exceeded" {
+		t.Errorf("json = %q, %v", out, err)
+	}
+}
+
+func TestAgentsWakeSpec(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = append(got, strings.TrimSpace(r.Method+" "+r.URL.Path+" "+string(b)))
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_, _ = io.WriteString(w, `{"agent_id":"dev","node_url":"https://node-1","node_id":"node-1","cores":2,"memory_gib":4,"secrets_drive_read_only":true,"tags":["agent"],"env":{"LOG_LEVEL":"info"},"stopped_ttl_sec":600}`)
+	}))
+	defer srv.Close()
+
+	out, err := runAgents(t, srv.URL, "wake-spec", "get", "dev")
+	if err != nil || !strings.Contains(out, "cores=2") || !strings.Contains(out, "env_keys=LOG_LEVEL") || strings.Contains(out, "info") {
+		t.Errorf("get = %q, %v", out, err)
+	}
+	file := filepath.Join(t.TempDir(), "spec.json")
+	if err := os.WriteFile(file, []byte(`{"node_url":"https://node-1","cores":1,"memory_gib":2,"tags":["agent"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runAgents(t, srv.URL, "wake-spec", "set", "dev", "--file", file, "--cores", "2", "--state-drive", "dev-state",
+		"--secrets-drive", "dev-secrets", "--env", "LOG_LEVEL=info", "--share", "models"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runAgents(t, srv.URL, "wake-spec", "set", "dev", "--node-url", "https://node-1", "--cores", "1", "--memory", "1",
+		"--secrets-drive-writable"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runAgents(t, srv.URL, "wake-spec", "set", "dev", "--cores", "1"); err == nil {
+		t.Error("set without node url accepted")
+	}
+	if _, err := runAgents(t, srv.URL, "wake-spec", "set", "dev", "--node-url", "https://n", "--env", "hunter22"); err == nil || strings.Contains(err.Error(), "hunter22") {
+		t.Errorf("bad --env err = %v", err)
+	}
+	if _, err := runAgents(t, srv.URL, "wake-spec", "delete", "dev"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"GET /v1/agents/dev/wake-spec",
+		`PUT /v1/agents/dev/wake-spec {"node_url":"https://node-1","state_drive":"dev-state","secrets_drive":"dev-secrets","shares":["models"],"cores":2,"memory_gib":2,"tags":["agent"],"env":{"LOG_LEVEL":"info"}}`,
+		`PUT /v1/agents/dev/wake-spec {"node_url":"https://node-1","secrets_drive_read_only":false,"cores":1,"memory_gib":1}`,
+		"DELETE /v1/agents/dev/wake-spec",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("requests =\n%s", strings.Join(got, "\n"))
+	}
+}
