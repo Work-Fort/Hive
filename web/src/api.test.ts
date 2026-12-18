@@ -9,6 +9,8 @@ const respond = (status: number, body?: unknown) => {
 
 afterEach(() => vi.unstubAllGlobals());
 
+const body = { title: 'T', content: '# c' };
+
 describe('HiveClient', () => {
   it('writes through the host base with the host session', async () => {
     const fetch = respond(200, {});
@@ -65,4 +67,46 @@ describe('HiveClient', () => {
     expect(fetch.mock.calls[0][0]).toBe('/v1/account-rollouts/r1/skip/a%2Fb');
     expect(fetch.mock.calls[0][1]).toMatchObject({ method: 'POST', body: undefined });
   });
+
+  it.each<[string, (c: HiveClient) => Promise<unknown>, string, string, unknown?]>([
+    ['listProjects', (c) => c.listProjects(), 'GET', '/v1/projects'],
+    ['listProjects by team', (c) => c.listProjects('t 1'), 'GET', '/v1/projects?team_id=t%201'],
+    ['createProject', (c) => c.createProject({ name: 'p', team_id: 't' }), 'POST', '/v1/projects', { name: 'p', team_id: 't' }],
+    ['deleteProject', (c) => c.deleteProject('pr/1'), 'DELETE', '/v1/projects/pr%2F1'],
+    ['listBasePrompts', (c) => c.listBasePrompts(), 'GET', '/v1/base-prompts'],
+    ['listBasePrompts by team', (c) => c.listBasePrompts('t'), 'GET', '/v1/base-prompts?team_id=t'],
+    ['createBasePrompt', (c) => c.createBasePrompt({ name: 'n', content: 'c' }), 'POST', '/v1/base-prompts', { name: 'n', content: 'c' }],
+    ['updateBasePrompt', (c) => c.updateBasePrompt('bp_1', { enabled: false }), 'PATCH', '/v1/base-prompts/bp_1', { enabled: false }],
+    ['deleteBasePrompt', (c) => c.deleteBasePrompt('bp_1'), 'DELETE', '/v1/base-prompts/bp_1'],
+    ['listOrgMemory', (c) => c.listOrgMemory(), 'GET', '/v1/org/memory'],
+    ['createOrgMemory', (c) => c.createOrgMemory(body), 'POST', '/v1/org/memory', body],
+    ['updateOrgMemory', (c) => c.updateOrgMemory('d', body), 'PUT', '/v1/org/memory/d', body],
+    ['deleteOrgMemory', (c) => c.deleteOrgMemory('d'), 'DELETE', '/v1/org/memory/d'],
+    ['listTeamMemory', (c) => c.listTeamMemory('t'), 'GET', '/v1/teams/t/memory'],
+    ['createTeamMemory', (c) => c.createTeamMemory('t', body), 'POST', '/v1/teams/t/memory', body],
+    ['updateTeamMemory', (c) => c.updateTeamMemory('t', 'd', body), 'PUT', '/v1/teams/t/memory/d', body],
+    ['deleteTeamMemory', (c) => c.deleteTeamMemory('t', 'd'), 'DELETE', '/v1/teams/t/memory/d'],
+    ['listProjectMemory', (c) => c.listProjectMemory('p'), 'GET', '/v1/projects/p/memory'],
+    ['createProjectMemory', (c) => c.createProjectMemory('p', body), 'POST', '/v1/projects/p/memory', body],
+    ['updateProjectMemory', (c) => c.updateProjectMemory('p', 'd', body), 'PUT', '/v1/projects/p/memory/d', body],
+    ['deleteProjectMemory', (c) => c.deleteProjectMemory('p', 'd'), 'DELETE', '/v1/projects/p/memory/d'],
+    ['createAgentMemory', (c) => c.createAgentMemory('a', body), 'POST', '/v1/agents/a/memory', body],
+    ['updateDocument', (c) => c.updateDocument('d', body), 'PUT', '/v1/documents/d', body],
+    ['deleteDocument', (c) => c.deleteDocument('d'), 'DELETE', '/v1/documents/d'],
+    [
+      'updateAgent',
+      (c) => c.updateAgent('a', { name: 'A', team_id: 't', model: 'm', runtime: 'r', project: '' }),
+      'PUT',
+      '/v1/agents/a',
+      { name: 'A', team_id: 't', model: 'm', runtime: 'r', project: '' },
+    ],
+  ])('%s', async (_name, call, method, url, sent) => {
+    const fetch = respond(200, {});
+    await call(new HiveClient(''));
+    const [gotURL, init] = fetch.mock.calls[0];
+    expect(gotURL).toBe(url);
+    expect(init.method).toBe(method);
+    expect(init.body).toBe(sent === undefined ? undefined : JSON.stringify(sent));
+  });
 });
+

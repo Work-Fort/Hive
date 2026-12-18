@@ -85,6 +85,35 @@ export function Text(props: {
   );
 }
 
+/** A labelled multi-line input, such as for Markdown. */
+export function TextArea(props: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  helper?: string;
+  error?: string;
+  rows?: number;
+  required?: boolean;
+}) {
+  return (
+    <void-field label={props.label} helper={props.helper ?? ''} error={props.error ?? ''} required={!!props.required}>
+      <void-textarea
+        value={props.value}
+        rows={props.rows ?? 12}
+        spellcheck="false"
+        ref={on('void-textarea', { 'void-input': (ev) => props.onChange(ev.detail.value) })}
+      />
+    </void-field>
+  );
+}
+
+/** A timestamp in the reader's locale; the raw text when it does not parse. */
+export function formatTime(value?: string): string {
+  if (!value) return '';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
+}
+
 export const APPLY_HELP =
   'Unchecked, running agents switch at their next turn. Checked, they finish their current turn and are then replaced.';
 

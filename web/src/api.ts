@@ -31,8 +31,71 @@ export interface Document {
   Content: string;
   RoleID: string;
   AgentID: string;
+  /** Set on team memory. */
+  TeamID?: string;
+  /** Set on project memory. */
+  ProjectID?: string;
+  /** Who created the document (shared memory only). */
+  AuthorID?: string;
+  /** Who last changed the document (shared memory only). */
+  UpdatedBy?: string;
   CreatedAt: string;
   UpdatedAt: string;
+}
+
+/** Body of every memory write. */
+export interface MemoryInput {
+  title: string;
+  content: string;
+}
+
+export interface Project {
+  ID: string;
+  Name: string;
+  TeamID: string;
+  CreatedAt: string;
+  UpdatedAt: string;
+}
+
+export interface BasePrompt {
+  id: string;
+  name: string;
+  provider_pattern: string;
+  runtime_pattern: string;
+  model_pattern: string;
+  priority: number;
+  enabled: boolean;
+  content: string;
+  /** Absent for system-level prompts. */
+  team_id?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateBasePromptInput {
+  name: string;
+  provider_pattern?: string;
+  runtime_pattern?: string;
+  model_pattern?: string;
+  priority?: number;
+  enabled?: boolean;
+  content: string;
+  /** Empty or absent for a system-level prompt. */
+  team_id?: string;
+}
+
+/** Omitted fields are unchanged; team_id "" makes the prompt system-level. */
+export type UpdateBasePromptInput = Partial<CreateBasePromptInput>;
+
+export interface UpdateAgentInput {
+  name: string;
+  team_id: string;
+  /** Replaced on every update: pass the current value to keep it. */
+  model?: string;
+  /** Replaced on every update: pass the current value to keep it. */
+  runtime?: string;
+  /** Project name; omitted leaves it unchanged, "" clears it. */
+  project?: string;
 }
 
 export interface Agent {
@@ -44,6 +107,10 @@ export interface Agent {
   LeadID?: string;
   /** The Nexus VM the agent runs in. */
   NexusVMID?: string;
+  /** Tool set whose images the agent runs on. */
+  ToolSet?: string;
+  /** Name of the project the agent works on. */
+  Project?: string;
   AssignedRole?: string;
   CurrentProject?: string;
   CurrentWorkflowID?: string;
@@ -445,6 +512,100 @@ export class HiveClient {
     return this.get<Document[]>(`/v1/agents/${encodeURIComponent(agentID)}/memory`);
   }
 
+  createAgentMemory(agentID: string, body: MemoryInput): Promise<Document> {
+    return this.request<Document>('POST', `/v1/agents/${encodeURIComponent(agentID)}/memory`, body);
+  }
+
+  /** Updates any document, such as an agent's memory. */
+  updateDocument(docID: string, body: MemoryInput): Promise<Document> {
+    return this.request<Document>('PUT', documentPath(docID), body);
+  }
+
+  deleteDocument(docID: string): Promise<void> {
+    return this.request<void>('DELETE', documentPath(docID));
+  }
+
+  /** Replaces name, team, model and runtime; project is tri-state. */
+  updateAgent(agentID: string, body: UpdateAgentInput): Promise<Agent> {
+    return this.request<Agent>('PUT', `/v1/agents/${encodeURIComponent(agentID)}`, body);
+  }
+
+  listOrgMemory(): Promise<Document[]> {
+    return this.get<Document[]>('/v1/org/memory');
+  }
+
+  createOrgMemory(body: MemoryInput): Promise<Document> {
+    return this.request<Document>('POST', '/v1/org/memory', body);
+  }
+
+  updateOrgMemory(docID: string, body: MemoryInput): Promise<Document> {
+    return this.request<Document>('PUT', `/v1/org/memory/${encodeURIComponent(docID)}`, body);
+  }
+
+  deleteOrgMemory(docID: string): Promise<void> {
+    return this.request<void>('DELETE', `/v1/org/memory/${encodeURIComponent(docID)}`);
+  }
+
+  listTeamMemory(teamID: string): Promise<Document[]> {
+    return this.get<Document[]>(scopedMemoryPath('teams', teamID));
+  }
+
+  createTeamMemory(teamID: string, body: MemoryInput): Promise<Document> {
+    return this.request<Document>('POST', scopedMemoryPath('teams', teamID), body);
+  }
+
+  updateTeamMemory(teamID: string, docID: string, body: MemoryInput): Promise<Document> {
+    return this.request<Document>('PUT', scopedMemoryPath('teams', teamID, docID), body);
+  }
+
+  deleteTeamMemory(teamID: string, docID: string): Promise<void> {
+    return this.request<void>('DELETE', scopedMemoryPath('teams', teamID, docID));
+  }
+
+  listProjectMemory(projectID: string): Promise<Document[]> {
+    return this.get<Document[]>(scopedMemoryPath('projects', projectID));
+  }
+
+  createProjectMemory(projectID: string, body: MemoryInput): Promise<Document> {
+    return this.request<Document>('POST', scopedMemoryPath('projects', projectID), body);
+  }
+
+  updateProjectMemory(projectID: string, docID: string, body: MemoryInput): Promise<Document> {
+    return this.request<Document>('PUT', scopedMemoryPath('projects', projectID, docID), body);
+  }
+
+  deleteProjectMemory(projectID: string, docID: string): Promise<void> {
+    return this.request<void>('DELETE', scopedMemoryPath('projects', projectID, docID));
+  }
+
+  listProjects(teamID?: string): Promise<Project[]> {
+    return this.get<Project[]>(`/v1/projects${teamQuery(teamID)}`);
+  }
+
+  createProject(input: { name: string; team_id: string }): Promise<Project> {
+    return this.request<Project>('POST', '/v1/projects', input);
+  }
+
+  deleteProject(id: string): Promise<void> {
+    return this.request<void>('DELETE', `/v1/projects/${encodeURIComponent(id)}`);
+  }
+
+  listBasePrompts(teamID?: string): Promise<BasePrompt[]> {
+    return this.get<BasePrompt[]>(`/v1/base-prompts${teamQuery(teamID)}`);
+  }
+
+  createBasePrompt(input: CreateBasePromptInput): Promise<BasePrompt> {
+    return this.request<BasePrompt>('POST', '/v1/base-prompts', input);
+  }
+
+  updateBasePrompt(id: string, input: UpdateBasePromptInput): Promise<BasePrompt> {
+    return this.request<BasePrompt>('PATCH', `/v1/base-prompts/${encodeURIComponent(id)}`, input);
+  }
+
+  deleteBasePrompt(id: string): Promise<void> {
+    return this.request<void>('DELETE', `/v1/base-prompts/${encodeURIComponent(id)}`);
+  }
+
   listTeamTasks(teamID: string): Promise<Task[]> {
     return this.get<Task[]>(`/v1/teams/${encodeURIComponent(teamID)}/tasks`);
   }
@@ -610,6 +771,19 @@ export class HiveClient {
   skipRolloutAgent(id: string, agentID: string): Promise<Rollout> {
     return this.request<Rollout>('POST', `${rolloutPath(id)}/skip/${encodeURIComponent(agentID)}`);
   }
+}
+
+function documentPath(id: string): string {
+  return `/v1/documents/${encodeURIComponent(id)}`;
+}
+
+function scopedMemoryPath(scope: 'teams' | 'projects', id: string, docID?: string): string {
+  const base = `/v1/${scope}/${encodeURIComponent(id)}/memory`;
+  return docID === undefined ? base : `${base}/${encodeURIComponent(docID)}`;
+}
+
+function teamQuery(teamID?: string): string {
+  return teamID ? `?team_id=${encodeURIComponent(teamID)}` : '';
 }
 
 function rolloutPath(id: string): string {

@@ -365,7 +365,10 @@ function Row(props: {
         <Show when={props.row.category !== 'other'}>
           <void-badge size="sm" variant="outline">{CATEGORY_LABEL[props.row.category]}</void-badge>
         </Show>
-        <div data-void-type="caption">{props.row.teamName}</div>
+        <div data-void-type="caption">
+          {props.row.teamName}
+          {agent().Project ? ` · project ${agent().Project}` : ''}
+        </div>
       </td>
       <Show when={props.showSwitch}>
         <td>

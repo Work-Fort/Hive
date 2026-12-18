@@ -1,0 +1,344 @@
+import { For, Show, createMemo, createSignal, createStore } from 'solid-js';
+import { toast } from '@voidable/ui';
+import { on } from '../events';
+import type { BasePrompt, CreateBasePromptInput, HiveClient, Team } from '../api';
+import { createReload, fieldSetter } from '../reactive';
+import { Choice, ConfirmDialog, ErrorAlert, FormDrawer, Text, TextArea } from '../profiles/shared';
+import { errorText } from '../profiles/store';
+
+/** Delivered to every agent, so it cannot belong to a team. */
+export const SHUTDOWN_HANDOFF_PROMPT_ID = 'bp_shutdown_handoff';
+
+/** 'all', 'global' or a team ID. */
+export type PromptScopeFilter = string;
+
+/** Ordered as Hive emits them: by priority, then name. */
+export function sortPrompts(prompts: BasePrompt[]): BasePrompt[] {
+  return [...prompts].sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name));
+}
+
+export function filterPrompts(prompts: BasePrompt[], scope: PromptScopeFilter, search: string): BasePrompt[] {
+  const q = search.trim().toLowerCase();
+  return prompts.filter((p) => {
+    if (scope === 'global' && p.team_id) return false;
+    if (scope !== 'all' && scope !== 'global' && p.team_id !== scope) return false;
+    if (!q) return true;
+    return [p.name, p.provider_pattern, p.runtime_pattern, p.model_pattern, p.content].some((f) =>
+      (f ?? '').toLowerCase().includes(q),
+    );
+  });
+}
+
+function preview(content: string, max = 120): string {
+  const flat = content.replace(/\s+/g, ' ').trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+export function BasePromptsPanel(props: { client: HiveClient; teams: Team[]; refresh: number }) {
+  const prompts = createReload(
+    () => [props.client, props.refresh],
+    async () => sortPrompts((await props.client.listBasePrompts()) ?? []),
+    [] as BasePrompt[],
+  );
+  const [scope, setScope] = createSignal<PromptScopeFilter>('all');
+  const [search, setSearch] = createSignal('');
+  const [viewing, setViewing] = createSignal('');
+  const [editing, setEditing] = createSignal<{ prompt?: BasePrompt }>();
+  const [removing, setRemoving] = createSignal<BasePrompt>();
+  const [toggling, setToggling] = createSignal<string>('');
+  const shown = createMemo(() => filterPrompts(prompts.value(), scope(), search()));
+  const viewed = () => prompts.value().find((p) => p.id === viewing());
+  const teamName = (id?: string) => (id ? (props.teams.find((t) => t.ID === id)?.Name ?? id) : 'Global');
+
+  const replace = (updated: BasePrompt) =>
+    prompts.mutate((list) => sortPrompts(list.map((p) => (p.id === updated.id ? updated : p))));
+
+  const toggle = async (p: BasePrompt, enabled: boolean) => {
+    setToggling(p.id);
+    try {
+      replace(await props.client.updateBasePrompt(p.id, { enabled }));
+    } catch (err) {
+      toast({ color: 'error', description: `${p.name} was not changed: ${errorText(err)}` });
+      // The switch already moved; put it back.
+      replace({ ...p });
+    } finally {
+      setToggling('');
+    }
+  };
+
+  const remove = async (p: BasePrompt) => {
+    await props.client.deleteBasePrompt(p.id);
+    toast({ color: 'success', description: `Base prompt ${p.name} deleted.` });
+    if (viewing() === p.id) setViewing('');
+    void prompts.reload();
+  };
+
+  return (
+    <void-section>
+      <void-section-head>
+        <h2>Base prompts</h2>
+        <p>
+          Markdown given to every agent whose provider, runtime and model match. Global prompts reach all teams; the lowest
+          priority number comes first.
+        </p>
+        <void-actions>
+          <void-button size="sm" variant="filled" ref={on('void-button', { 'void-click': () => setEditing({}) })}>
+            Add base prompt
+          </void-button>
+        </void-actions>
+      </void-section-head>
+      <ErrorAlert title="Base prompts could not be loaded" message={prompts.error() ? errorText(prompts.error()) : ''} />
+      <void-toolbar>
+        <Choice
+          label="Scope"
+          value={scope()}
+          groups={[
+            {
+              options: [
+                { value: 'all', label: 'All scopes' },
+                { value: 'global', label: 'Global' },
+              ],
+            },
+            { label: 'Teams', options: props.teams.map((t) => ({ value: t.ID, label: t.Name })) },
+          ]}
+          onChange={setScope}
+        />
+        <Text label="Search" value={search()} placeholder="Name, pattern or content" onChange={setSearch} />
+      </void-toolbar>
+      <p role="status" data-void-type="caption">
+        Showing {shown().length} of {prompts.value().length} base prompts
+      </p>
+      <Show
+        when={shown().length > 0}
+        fallback={
+          <void-empty bordered size="sm">
+            <h3>{prompts.loading() ? 'Loading...' : 'No base prompts'}</h3>
+          </void-empty>
+        }
+      >
+        <void-table stack="" hoverable aria-label="Base prompts">
+          <table>
+            <thead>
+              <tr>
+                <th data-stack="title">Name</th>
+                <th>Matches</th>
+                <th data-numeric>Priority</th>
+                <th>Enabled</th>
+                <th>Content</th>
+                <th data-stack="actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <For each={shown()}>
+                {(p) => (
+                  <tr>
+                    <td>
+                      <strong>{p.name}</strong>
+                      <div>
+                        <void-badge size="sm" variant="outline" color={p.team_id ? 'info' : 'default'}>
+                          {teamName(p.team_id)}
+                        </void-badge>
+                      </div>
+                    </td>
+                    <td>
+                      <PatternBadge label="provider" pattern={p.provider_pattern} />
+                      <PatternBadge label="runtime" pattern={p.runtime_pattern} />
+                      <PatternBadge label="model" pattern={p.model_pattern} />
+                    </td>
+                    <td data-numeric>{p.priority}</td>
+                    <td>
+                      <void-switch
+                        size="sm"
+                        checked={p.enabled}
+                        disabled={toggling() === p.id}
+                        aria-label={`Enable ${p.name}`}
+                        ref={on('void-switch', { 'void-change': (ev) => void toggle(p, ev.detail.checked) })}
+                      />
+                    </td>
+                    <td>
+                      <span data-void-type="caption">{preview(p.content)}</span>
+                    </td>
+                    <td>
+                      <void-actions>
+                        <void-button
+                          variant="ghost"
+                          size="sm"
+                          aria-label={`View ${p.name}`}
+                          ref={on('void-button', { 'void-click': () => setViewing((v) => (v === p.id ? '' : p.id)) })}
+                        >
+                          {viewing() === p.id ? 'Hide' : 'View'}
+                        </void-button>
+                        <void-button variant="ghost" size="sm" aria-label={`Edit ${p.name}`} ref={on('void-button', { 'void-click': () => setEditing({ prompt: p }) })}>
+                          Edit
+                        </void-button>
+                        <void-button variant="ghost" size="sm" aria-label={`Delete ${p.name}`} ref={on('void-button', { 'void-click': () => setRemoving(p) })}>
+                          Delete
+                        </void-button>
+                      </void-actions>
+                    </td>
+                  </tr>
+                )}
+              </For>
+            </tbody>
+          </table>
+        </void-table>
+      </Show>
+      <Show when={viewed()} keyed>
+        {(p) => (
+          <void-card variant="bordered" aria-label="Base prompt content">
+            <void-card-header>
+              <void-card-title>{p.name}</void-card-title>
+              <void-card-description>
+                {p.id} · {teamName(p.team_id)} · priority {p.priority}
+              </void-card-description>
+            </void-card-header>
+            <void-card-body>
+              <pre style={{ 'white-space': 'pre-wrap', margin: '0' }}>{p.content}</pre>
+            </void-card-body>
+          </void-card>
+        )}
+      </Show>
+      <Show when={editing()} keyed>
+        {(e) => (
+          <BasePromptEditor
+            client={props.client}
+            teams={props.teams}
+            prompt={e.prompt}
+            onSaved={() => void prompts.reload()}
+            onClose={() => setEditing(undefined)}
+          />
+        )}
+      </Show>
+      <Show when={removing()} keyed>
+        {(p) => (
+          <ConfirmDialog
+            title={`Delete ${p.name}?`}
+            description={
+              p.id === SHUTDOWN_HANDOFF_PROMPT_ID
+                ? 'Agents stop receiving the shutdown handoff instructions. Disable it instead to keep it for later.'
+                : 'Agents stop receiving it from their next turn. Disable it instead to keep it for later.'
+            }
+            action="Delete base prompt"
+            onConfirm={() => remove(p)}
+            onClose={() => setRemoving(undefined)}
+          />
+        )}
+      </Show>
+    </void-section>
+  );
+}
+
+function PatternBadge(props: { label: string; pattern: string }) {
+  return (
+    <void-badge size="sm" variant="outline" title={`${props.label} pattern`}>
+      {props.label}: {props.pattern || '*'}
+    </void-badge>
+  );
+}
+
+type PromptForm = Required<Omit<CreateBasePromptInput, 'priority'>> & { priority: number | null };
+
+function BasePromptEditor(props: {
+  client: HiveClient;
+  teams: Team[];
+  prompt?: BasePrompt;
+  onSaved: () => void;
+  onClose: () => void;
+}) {
+  const { prompt } = props;
+  const system = prompt?.id === SHUTDOWN_HANDOFF_PROMPT_ID;
+  const [form, setForm] = createStore<PromptForm>({
+    name: prompt?.name ?? '',
+    provider_pattern: prompt?.provider_pattern ?? '',
+    runtime_pattern: prompt?.runtime_pattern ?? '',
+    model_pattern: prompt?.model_pattern ?? '',
+    priority: prompt?.priority ?? 100,
+    enabled: prompt?.enabled ?? true,
+    content: prompt?.content ?? '',
+    team_id: prompt?.team_id ?? '',
+  });
+  const setField = fieldSetter(setForm);
+  const [submitted, setSubmitted] = createSignal(false);
+  const [busy, setBusy] = createSignal(false);
+  const [failure, setFailure] = createSignal('');
+
+  const errors = () => {
+    if (!submitted()) return {} as Record<string, string>;
+    const e: Record<string, string> = {};
+    if (!form.name.trim()) e.name = 'Required.';
+    if (!form.content.trim()) e.content = 'Required.';
+    return e;
+  };
+
+  const save = async () => {
+    setSubmitted(true);
+    setFailure('');
+    if (!form.name.trim() || !form.content.trim()) return;
+    const input: CreateBasePromptInput = {
+      ...form,
+      name: form.name.trim(),
+      priority: form.priority ?? 100,
+      team_id: system ? '' : form.team_id,
+    };
+    setBusy(true);
+    try {
+      if (prompt) await props.client.updateBasePrompt(prompt.id, input);
+      else await props.client.createBasePrompt(input);
+      toast({ color: 'success', description: `Base prompt ${input.name} saved.` });
+      props.onSaved();
+      props.onClose();
+    } catch (err) {
+      setFailure(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <FormDrawer
+      title={prompt ? `Edit ${prompt.name}` : 'Add base prompt'}
+      description="Patterns are case-insensitive globs; separate alternatives with |. Empty matches everything."
+      busy={busy()}
+      submitLabel={prompt ? 'Save' : 'Add base prompt'}
+      onSubmit={() => void save()}
+      onClose={props.onClose}
+    >
+      <ErrorAlert title="Not saved" message={failure()} />
+      <Text label="Name" required value={form.name} error={errors().name} onChange={(v) => setField('name', v)} />
+      <Choice
+        label="Scope"
+        value={system ? '' : form.team_id}
+        helper={
+          system
+            ? 'The shutdown handoff prompt reaches every agent, so it stays global.'
+            : 'Global prompts reach every team; a team prompt only that team\'s agents.'
+        }
+        groups={[
+          { options: [{ value: '', label: 'Global' }] },
+          { label: 'Teams', options: system ? [] : props.teams.map((t) => ({ value: t.ID, label: t.Name })) },
+        ]}
+        onChange={(v) => setField('team_id', v)}
+      />
+      <void-split>
+        <Text label="Provider pattern" value={form.provider_pattern} placeholder="anthropic|google" onChange={(v) => setField('provider_pattern', v)} />
+        <Text label="Runtime pattern" value={form.runtime_pattern} placeholder="claude*" onChange={(v) => setField('runtime_pattern', v)} />
+      </void-split>
+      <Text label="Model pattern" value={form.model_pattern} placeholder="*opus*" onChange={(v) => setField('model_pattern', v)} />
+      <void-field label="Priority" helper="Lower numbers come first.">
+        <void-number-input
+          value={form.priority}
+          precision={0}
+          controls="right"
+          ref={on('void-number-input', {
+            'void-input': (ev) => setField('priority', ev.detail.value),
+            'void-change': (ev) => setField('priority', ev.detail.value),
+          })}
+        />
+      </void-field>
+      <void-checkbox checked={form.enabled} ref={on('void-checkbox', { 'void-change': (ev) => setField('enabled', ev.detail.checked) })}>
+        Enabled
+      </void-checkbox>
+      <TextArea label="Content" required value={form.content} error={errors().content} helper="Markdown." onChange={(v) => setField('content', v)} />
+    </FormDrawer>
+  );
+}

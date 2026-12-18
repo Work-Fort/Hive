@@ -11,8 +11,12 @@ import {
   Team,
 } from './api';
 import { ProfilesPanel, ProfilesTab, profilesTabFromRoute } from './profiles/ProfilesPanel';
+import { BasePromptsPanel } from './prompts/BasePromptsPanel';
+import { MemoryList } from './memory/MemoryList';
+import { MemoryPanel } from './memory/MemoryPanel';
+import { AgentProjectDialog, ProjectsCard } from './projects/ProjectsCard';
 
-export type HiveSection = 'teams' | 'roles' | 'agents' | 'tasks' | 'profiles';
+export type HiveSection = 'teams' | 'roles' | 'agents' | 'tasks' | 'profiles' | 'prompts' | 'memory';
 
 export interface DeepLinkDetail {
   rawRoute?: string;
@@ -32,10 +36,11 @@ export interface HiveAppProps {
 export function sectionFromRoute(route?: string): HiveSection {
   const clean = (route ?? '').toLowerCase();
   if (profilesTabFromRoute(route)) return 'profiles';
+  const segments = clean.split(/[/?#]/);
+  if (segments.includes('base-prompts') || segments.includes('prompts')) return 'prompts';
+  if (segments.includes('memory')) return 'memory';
   if (clean.includes('/roles') || clean.includes('/docs')) return 'roles';
-  if (clean.includes('/agents') || clean.includes('/pool') || clean.includes('/memory')) {
-    return 'agents';
-  }
+  if (clean.includes('/agents') || clean.includes('/pool')) return 'agents';
   if (clean.includes('/tasks')) return 'tasks';
   return 'teams';
 }
@@ -77,6 +82,9 @@ export function App(props: HiveAppProps) {
   );
   // The panel reads every agent's profile, so it loads on first visit only.
   const profilesOpened = createMemo<boolean>((opened) => !!opened || section() === 'profiles');
+  const promptsOpened = createMemo<boolean>((opened) => !!opened || section() === 'prompts');
+  const memoryOpened = createMemo<boolean>((opened) => !!opened || section() === 'memory');
+  const [projectFor, setProjectFor] = createSignal<Agent>();
   const [refreshCount, setRefreshCount] = createSignal(0);
   const [loading, setLoading] = createSignal(false);
   const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
@@ -89,7 +97,6 @@ export function App(props: HiveAppProps) {
   const [roleDocs, setRoleDocs] = createSignal<Document[]>([]);
 
   const [selectedAgentID, setSelectedAgentID] = createSignal<string>('');
-  const [agentMemory, setAgentMemory] = createSignal<Document[]>([]);
 
   const [selectedTeamID, setSelectedTeamID] = createSignal<string>('');
   const [tasks, setTasks] = createSignal<Task[]>([]);
@@ -131,18 +138,7 @@ export function App(props: HiveAppProps) {
     }
   };
 
-  const loadAgentMemory = async (agentID: string) => {
-    setSelectedAgentID(agentID);
-    if (!agentID) {
-      setAgentMemory([]);
-      return;
-    }
-    try {
-      setAgentMemory(await client().listAgentMemory(agentID));
-    } catch (err) {
-      setErrorMsg(formatErr(err));
-    }
-  };
+  const selectedAgent = () => agents().find((a) => a.ID === selectedAgentID());
 
   const loadTasks = async (teamID: string) => {
     setSelectedTeamID(teamID);
@@ -189,13 +185,7 @@ export function App(props: HiveAppProps) {
         setRoleDocs([]);
       }
 
-      if (ags.length > 0) {
-        const nextAgent = ags.some((a) => a.ID === selectedAgentID()) ? selectedAgentID() : ags[0].ID;
-        await loadAgentMemory(nextAgent);
-      } else {
-        setSelectedAgentID('');
-        setAgentMemory([]);
-      }
+      setSelectedAgentID(ags.some((a) => a.ID === selectedAgentID()) ? selectedAgentID() : (ags[0]?.ID ?? ''));
     } catch (err) {
       setErrorMsg(formatErr(err));
     } finally {
@@ -232,8 +222,8 @@ export function App(props: HiveAppProps) {
         </void-button>
       </header>
 
-      {/* The profiles panel loads, and reports errors, on its own. */}
-      <Show when={section() !== 'profiles' && errorMsg()}>
+      {/* These panels load, and report errors, on their own. */}
+      <Show when={!['profiles', 'prompts', 'memory'].includes(section()) && errorMsg()}>
         <void-alert color="warning">
           <void-alert-title>Unable to load full workspace data</void-alert-title>
           <void-alert-description>{errorMsg()}</void-alert-description>
@@ -256,6 +246,8 @@ export function App(props: HiveAppProps) {
           <void-tabs-trigger value="roles">Roles & Docs ({roles().length})</void-tabs-trigger>
           <void-tabs-trigger value="agents">Agents & Pool ({agents().length})</void-tabs-trigger>
           <void-tabs-trigger value="tasks">Tasks ({tasks().length})</void-tabs-trigger>
+          <void-tabs-trigger value="prompts">Base Prompts</void-tabs-trigger>
+          <void-tabs-trigger value="memory">Memory</void-tabs-trigger>
           <void-tabs-trigger value="profiles">Accounts & Models</void-tabs-trigger>
         </void-tabs-list>
 
@@ -280,6 +272,9 @@ export function App(props: HiveAppProps) {
               </Show>
             </void-card-body>
           </void-card>
+          <div style={{ 'margin-top': '1rem' }}>
+            <ProjectsCard client={client()} teams={teams()} refresh={refreshCount()} />
+          </div>
         </void-tabs-content>
 
         <void-tabs-content value="roles">
@@ -335,7 +330,7 @@ export function App(props: HiveAppProps) {
             <void-card variant="bordered">
               <void-card-header>
                 <void-card-title>Agents & Pool Leases</void-card-title>
-                <void-card-description>Select an agent to inspect memory documents</void-card-description>
+                <void-card-description>Select an agent to manage its memory documents</void-card-description>
               </void-card-header>
               <void-card-body>
                 <Show when={agents().length > 0} fallback={<p>No agents registered.</p>}>
@@ -346,12 +341,25 @@ export function App(props: HiveAppProps) {
                           <div>
                             <void-button
                               variant={selectedAgentID() === ag.ID ? 'filled' : 'ghost'}
-                              onClick={() => void loadAgentMemory(ag.ID)}
+                              onClick={() => setSelectedAgentID(ag.ID)}
                             >
                               {ag.ID}
                             </void-button>
                             <div style={{ 'font-size': '0.85rem', opacity: '0.8' }}>
                               team={ag.TeamID}{ag.Model ? ` model=${ag.Model}` : ''}{ag.Runtime ? ` runtime=${ag.Runtime}` : ''}
+                            </div>
+                            <div style={{ display: 'flex', gap: '0.5rem', 'align-items': 'center', 'margin-top': '0.25rem' }}>
+                              <Show when={ag.Project} fallback={<span data-void-type="caption">No project</span>}>
+                                <void-badge size="sm" variant="outline" color="info">project: {ag.Project}</void-badge>
+                              </Show>
+                              <void-button
+                                size="sm"
+                                variant="ghost"
+                                aria-label={`Set project of ${ag.Name || ag.ID}`}
+                                ref={on('void-button', { 'void-click': () => setProjectFor(ag) })}
+                              >
+                                {ag.Project ? 'Change project' : 'Set project'}
+                              </void-button>
                             </div>
                           </div>
                           <Show
@@ -371,26 +379,30 @@ export function App(props: HiveAppProps) {
             </void-card>
 
             <void-card variant="bordered">
-              <void-card-header>
-                <void-card-title>Agent Memory</void-card-title>
-                <void-card-description>{selectedAgentID() || 'None selected'}</void-card-description>
-              </void-card-header>
               <void-card-body>
-                <Show when={agentMemory().length > 0} fallback={<p>No memory documents.</p>}>
-                  <div style={{ display: 'grid', gap: '0.75rem' }}>
-                    <For each={agentMemory()}>
-                      {(doc) => (
-                        <article style={{ padding: '0.5rem', 'border-bottom': '1px solid var(--void-border, #333)' }}>
-                          <strong>{doc.Title}</strong>
-                          <pre style={{ 'white-space': 'pre-wrap', margin: '0.5rem 0 0' }}>{doc.Content}</pre>
-                        </article>
-                      )}
-                    </For>
-                  </div>
+                <Show when={selectedAgent()} keyed fallback={<p>No agent selected.</p>}>
+                  {(ag) => (
+                    <MemoryList
+                      client={client()}
+                      scope={{ level: 'agent', id: ag.ID, label: ag.Name || ag.ID }}
+                      refresh={refreshCount()}
+                    />
+                  )}
                 </Show>
               </void-card-body>
             </void-card>
           </div>
+          <Show when={projectFor()} keyed>
+            {(ag) => (
+              <AgentProjectDialog
+                client={client()}
+                agent={ag}
+                teams={teams()}
+                onSaved={(updated) => setAgents((list) => list.map((a) => (a.ID === updated.ID ? updated : a)))}
+                onClose={() => setProjectFor(undefined)}
+              />
+            )}
+          </Show>
         </void-tabs-content>
 
         <void-tabs-content value="tasks">
@@ -435,6 +447,18 @@ export function App(props: HiveAppProps) {
               </Show>
             </void-card-body>
           </void-card>
+        </void-tabs-content>
+
+        <void-tabs-content value="prompts">
+          <Show when={promptsOpened()}>
+            <BasePromptsPanel client={client()} teams={teams()} refresh={refreshCount()} />
+          </Show>
+        </void-tabs-content>
+
+        <void-tabs-content value="memory">
+          <Show when={memoryOpened()}>
+            <MemoryPanel client={client()} teams={teams()} agents={agents()} refresh={refreshCount()} />
+          </Show>
         </void-tabs-content>
 
         <void-tabs-content value="profiles">
