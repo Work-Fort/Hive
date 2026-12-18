@@ -166,7 +166,7 @@ func assertUIHealthWire(t *testing.T, raw []byte, wantVersion, wantHash string) 
 	if err := json.Unmarshal(raw, &body); err != nil {
 		t.Fatalf("decode manifest: %v (%s)", err, raw)
 	}
-	want := map[string]any{"name": "hive", "label": "Hive", "route": "/hive", "display": "nav"}
+	want := map[string]any{"name": "hive", "label": "Hive", "route": "/hive", "display": "nav", "commands_path": "/v1/commands"}
 	if wantVersion != "" {
 		want["version"] = wantVersion
 	}
@@ -183,7 +183,7 @@ func assertUIHealthWire(t *testing.T, raw []byte, wantVersion, wantHash string) 
 			t.Errorf("unexpected manifest key %q (%s)", k, raw)
 		}
 	}
-	for _, camel := range []string{"uiHash", "setupMode", "adminOnly", "wsPaths", "notificationPath"} {
+	for _, camel := range []string{"uiHash", "setupMode", "adminOnly", "wsPaths", "notificationPath", "commandsPath"} {
 		if _, exists := body[camel]; exists {
 			t.Errorf("manifest contains camelCase key %q (%s)", camel, raw)
 		}
@@ -201,6 +201,9 @@ func assertUIHealthWire(t *testing.T, raw []byte, wantVersion, wantHash string) 
 	}
 	if (m.Version != nil) != (wantVersion != "") || m.GetVersion() != wantVersion {
 		t.Errorf("round-trip version = %v, want %q", m.Version, wantVersion)
+	}
+	if m.GetCommandsPath() != "/v1/commands" {
+		t.Errorf("round-trip commands_path = %q, want /v1/commands", m.GetCommandsPath())
 	}
 	if (m.UiHash != nil) != (wantHash != "") || m.GetUiHash() != wantHash {
 		t.Errorf("round-trip ui_hash = %v, want %q", m.UiHash, wantHash)
@@ -224,7 +227,7 @@ func TestUIHealthManifest_OptionalFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := string(raw), `{"name":"hive","label":"Hive","route":"/hive","display":"nav"}`; got != want {
+	if got, want := string(raw), `{"name":"hive","label":"Hive","route":"/hive","display":"nav","commands_path":"/v1/commands"}`; got != want {
 		t.Fatalf("manifest = %s, want %s", got, want)
 	}
 }
