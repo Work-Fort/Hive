@@ -16,6 +16,11 @@ type DataSource interface {
 	UpdateTeam(ctx context.Context, id string, u domain.TeamUpdate) error
 	LookupTeamByName(ctx context.Context, name string) (*domain.Team, error)
 
+	// Projects
+	ListProjects(ctx context.Context) ([]*domain.Project, error)
+	CreateProject(ctx context.Context, p *domain.Project) error
+	LookupProjectByName(ctx context.Context, name string) (*domain.Project, error)
+
 	// Roles
 	ListAllRoles(ctx context.Context) ([]*domain.Role, error)
 	CreateRole(ctx context.Context, r *domain.Role) error
@@ -47,6 +52,14 @@ type DataSource interface {
 	CreateDocument(ctx context.Context, d *domain.Document) error
 	UpdateDocument(ctx context.Context, id, title, content string) error
 	LookupDocumentByOwnerAndTitle(ctx context.Context, ownerID, title string) (*domain.Document, error)
+	// ListSharedMemory lists the shared memory documents of kind (org_memory,
+	// team_memory or project_memory) owned by ownerID (a team or project ID;
+	// empty for org_memory).
+	ListSharedMemory(ctx context.Context, kind domain.DocumentKind, ownerID string) ([]*domain.Document, error)
+	// UpdateSharedMemory replaces the title and content of shared memory
+	// document id of kind owned by ownerID. updatedBy is recorded where the
+	// data source allows it (the REST API records the caller instead).
+	UpdateSharedMemory(ctx context.Context, kind domain.DocumentKind, ownerID, id, title, content, updatedBy string) error
 
 	// Tasks
 	ListTeamTasks(ctx context.Context, teamID string) ([]*domain.Task, error)

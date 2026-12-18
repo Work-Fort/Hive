@@ -47,8 +47,9 @@ Creating an agent or moving it to another team changes membership, so it needs
 upgrading, add `team:manage` to the rules of operators who do this. Deploy a Hive
 build that knows `team:read` before granting it. Every change is written to the daemon log as an `audit` entry.
 
-`hive export` keeps team slugs, display names and handles, tool sets and the agents' references to them, but not
-explicit members, team memory, base prompts or the images reported for tool sets.
+`hive export` keeps team slugs, display names and handles, tool sets and the agents' references to them, projects,
+agents' projects and organization, team and project memory, but not explicit members, base prompts or the images
+reported for tool sets.
 
 ### Team memory
 
@@ -80,8 +81,13 @@ hive project suggest          # preview <project>-<role> names; changes nothing
 hive memory list --project sharkfin
 ```
 
-`hive export` does not carry projects, agents' projects or organization and
-project memory yet.
+`hive export` carries projects (`projects/`), agents' projects and organization, team
+and project memory (`documents/org--*.md`, `team-*--*.md`, `project-*--*.md`).
+`hive import --upsert` matches memory by kind, owner and title, and refuses a
+project that exists in another team: project names and teams never change. An
+agent file without `project` clears the agent's project on `--upsert`. Imports
+through `--db` keep memory authors and editors; through the API, the importer
+becomes the author.
 
 ## 2. Agents and Role Composition
 

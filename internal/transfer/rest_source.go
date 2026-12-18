@@ -178,6 +178,7 @@ func agentFromClient(a client.Agent) *domain.Agent {
 	return &domain.Agent{
 		ID: a.ID, Name: a.Name, TeamID: a.TeamID,
 		Model: a.Model, Runtime: a.Runtime, LeadID: a.LeadID, NexusVMID: a.NexusVMID, ToolSet: a.ToolSet,
+		Project:      a.Project,
 		AssignedRole: a.AssignedRole, CurrentProject: a.CurrentProject,
 		CurrentWorkflowID: a.CurrentWorkflowID, LeaseExpiresAt: a.LeaseExpiresAt,
 		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
@@ -199,16 +200,16 @@ func (r *restDataSource) ListAllAgents(ctx context.Context) ([]*domain.Agent, er
 func (r *restDataSource) CreateAgent(ctx context.Context, a *domain.Agent) error {
 	_, err := r.c.CreateAgentWithInput(ctx, client.CreateAgentInput{
 		ID: a.ID, Name: a.Name, TeamID: a.TeamID,
-		Model: a.Model, Runtime: a.Runtime, LeadID: a.LeadID, ToolSet: a.ToolSet,
+		Model: a.Model, Runtime: a.Runtime, LeadID: a.LeadID, ToolSet: a.ToolSet, Project: a.Project,
 	})
 	return err
 }
 
 func (r *restDataSource) UpdateAgent(ctx context.Context, a *domain.Agent) error {
-	// a.LeadID is authoritative (callers start from the stored record), so
-	// always send it: "" clears the lead.
-	lead := a.LeadID
-	in := client.UpdateAgentInput{Name: a.Name, TeamID: a.TeamID, Model: a.Model, Runtime: a.Runtime, LeadID: &lead}
+	// a.LeadID and a.Project are authoritative (callers start from the stored
+	// record), so always send them: "" clears them.
+	lead, project := a.LeadID, a.Project
+	in := client.UpdateAgentInput{Name: a.Name, TeamID: a.TeamID, Model: a.Model, Runtime: a.Runtime, LeadID: &lead, Project: &project}
 	if a.ToolSet != "" { // an import never clears it
 		in.ToolSet = &a.ToolSet
 	}
@@ -289,12 +290,93 @@ func (r *restDataSource) ListAgentMemory(ctx context.Context, agentID string) ([
 }
 
 func (r *restDataSource) CreateDocument(ctx context.Context, d *domain.Document) error {
-	if d.RoleID != "" {
-		_, err := r.c.CreateRoleDocument(ctx, d.RoleID, d.Title, d.Content)
+	var err error
+	switch {
+	case d.Kind == domain.DocumentKindOrgMemory:
+		_, err = r.c.CreateOrgMemory(ctx, d.Title, d.Content)
+	case d.Kind == domain.DocumentKindTeamMemory:
+		_, err = r.c.CreateTeamMemory(ctx, d.TeamID, d.Title, d.Content)
+	case d.Kind == domain.DocumentKindProjectMemory:
+		_, err = r.c.CreateProjectMemory(ctx, d.ProjectID, d.Title, d.Content)
+	case d.RoleID != "":
+		_, err = r.c.CreateRoleDocument(ctx, d.RoleID, d.Title, d.Content)
+	default:
+		_, err = r.c.CreateAgentMemory(ctx, d.AgentID, d.Title, d.Content)
+	}
+	return err
+}
+
+func (r *restDataSource) ListSharedMemory(ctx context.Context, kind domain.DocumentKind, ownerID string) ([]*domain.Document, error) {
+	var docs []client.Document
+	var err error
+	switch kind {
+	case domain.DocumentKindOrgMemory:
+		docs, err = r.c.ListOrgMemory(ctx)
+	case domain.DocumentKindTeamMemory:
+		docs, err = r.c.ListTeamMemory(ctx, ownerID)
+	case domain.DocumentKindProjectMemory:
+		docs, err = r.c.ListProjectMemory(ctx, ownerID)
+	default:
+		return nil, fmt.Errorf("document kind %q is not shared memory", kind)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return clientDocsToDomain(docs), nil
+}
+
+// UpdateSharedMemory ignores updatedBy: the server records the caller.
+func (r *restDataSource) UpdateSharedMemory(ctx context.Context, kind domain.DocumentKind, ownerID, id, title, content, _ string) error {
+	var err error
+	switch kind {
+	case domain.DocumentKindOrgMemory:
+		_, err = r.c.UpdateOrgMemory(ctx, id, title, content)
+	case domain.DocumentKindTeamMemory:
+		_, err = r.c.UpdateTeamMemory(ctx, ownerID, id, title, content)
+	case domain.DocumentKindProjectMemory:
+		_, err = r.c.UpdateProjectMemory(ctx, ownerID, id, title, content)
+	default:
+		err = fmt.Errorf("document kind %q is not shared memory", kind)
+	}
+	return err
+}
+
+func projectFromClient(p client.Project) *domain.Project {
+	return &domain.Project{ID: p.ID, Name: p.Name, TeamID: p.TeamID, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+}
+
+func (r *restDataSource) ListProjects(ctx context.Context) ([]*domain.Project, error) {
+	projects, err := r.c.ListProjects(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*domain.Project, len(projects))
+	for i, p := range projects {
+		out[i] = projectFromClient(p)
+	}
+	return out, nil
+}
+
+func (r *restDataSource) CreateProject(ctx context.Context, p *domain.Project) error {
+	created, err := r.c.CreateProject(ctx, p.Name, p.TeamID)
+	if err != nil {
 		return err
 	}
-	_, err := r.c.CreateAgentMemory(ctx, d.AgentID, d.Title, d.Content)
-	return err
+	p.ID = created.ID // server-assigned; see CreateTeam
+	return nil
+}
+
+func (r *restDataSource) LookupProjectByName(ctx context.Context, name string) (*domain.Project, error) {
+	projects, err := r.c.ListProjects(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range projects {
+		if p.Name == name {
+			return projectFromClient(p), nil
+		}
+	}
+	return nil, fmt.Errorf("%w: project named %q", domain.ErrNotFound, name)
 }
 
 func (r *restDataSource) UpdateDocument(ctx context.Context, id, title, content string) error {
@@ -393,7 +475,8 @@ func clientDocsToDomain(docs []client.Document) []*domain.Document {
 func clientDocToDomain(d client.Document) *domain.Document {
 	return &domain.Document{
 		ID: d.ID, Kind: domain.DocumentKind(d.Kind), Title: d.Title,
-		Content: d.Content, RoleID: d.RoleID, AgentID: d.AgentID,
+		Content: d.Content, RoleID: d.RoleID, AgentID: d.AgentID, TeamID: d.TeamID, ProjectID: d.ProjectID,
+		AuthorID: d.AuthorID, UpdatedBy: d.UpdatedBy,
 		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
 	}
 }

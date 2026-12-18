@@ -15,6 +15,7 @@ import (
 // ExportResult holds counts of exported entities.
 type ExportResult struct {
 	Teams       int
+	Projects    int
 	Roles       int
 	Permissions int
 	ToolSets    int
@@ -26,7 +27,7 @@ type ExportResult struct {
 // Export fetches all entities from the DataSource and writes them
 // to the target directory in dependency order.
 func Export(ctx context.Context, ds DataSource, dir string) (*ExportResult, error) {
-	subdirs := []string{"teams", "roles", "permissions", "tool_sets", "agents", "documents", "tasks"}
+	subdirs := []string{"teams", "projects", "roles", "permissions", "tool_sets", "agents", "documents", "tasks"}
 	for _, sub := range subdirs {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0755); err != nil {
 			return nil, fmt.Errorf("create directory %s: %w", sub, err)
@@ -49,6 +50,25 @@ func Export(ctx context.Context, ds DataSource, dir string) (*ExportResult, erro
 			return nil, fmt.Errorf("write team %q: %w", t.Name, err)
 		}
 		result.Teams++
+	}
+
+	// Build team ID->name map
+	teamNames := make(map[string]string)
+	for _, t := range teams {
+		teamNames[t.ID] = t.Name
+	}
+
+	// Projects
+	projects, err := ds.ListProjects(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list projects: %w", err)
+	}
+	for _, p := range projects {
+		pf := ProjectFile{Name: p.Name, Team: teamNames[p.TeamID], CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+		if err := writeYAML(filepath.Join(dir, "projects", SanitizeName(p.Name)+".yaml"), pf); err != nil {
+			return nil, fmt.Errorf("write project %q: %w", p.Name, err)
+		}
+		result.Projects++
 	}
 
 	// Roles
@@ -104,11 +124,6 @@ func Export(ctx context.Context, ds DataSource, dir string) (*ExportResult, erro
 	if err != nil {
 		return nil, fmt.Errorf("list agents: %w", err)
 	}
-	// Build team ID->name map
-	teamNames := make(map[string]string)
-	for _, t := range teams {
-		teamNames[t.ID] = t.Name
-	}
 	// Agent ID->name map so lead_id is exported as the lead's name.
 	agentNamesByID := make(map[string]string, len(agents))
 	for _, a := range agents {
@@ -143,7 +158,7 @@ func Export(ctx context.Context, ds DataSource, dir string) (*ExportResult, erro
 
 		af := AgentFile{
 			Name: a.Name, Team: teamNames[a.TeamID],
-			Model: a.Model, Runtime: a.Runtime, Lead: agentNamesByID[a.LeadID], ToolSet: a.ToolSet,
+			Model: a.Model, Runtime: a.Runtime, Lead: agentNamesByID[a.LeadID], ToolSet: a.ToolSet, Project: a.Project,
 			CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
 			Roles: roleEntries, Permissions: permEntries,
 		}
@@ -160,7 +175,7 @@ func Export(ctx context.Context, ds DataSource, dir string) (*ExportResult, erro
 			return nil, fmt.Errorf("list documents for role %q: %w", r.Name, err)
 		}
 		for _, d := range docs {
-			if err := writeDocument(dir, "role", r.Name, d); err != nil {
+			if err := writeDocument(dir, docOwner{kind: "role", name: r.Name}, d); err != nil {
 				return nil, fmt.Errorf("write document for role %q: %w", r.Name, err)
 			}
 			result.Documents++
@@ -172,8 +187,33 @@ func Export(ctx context.Context, ds DataSource, dir string) (*ExportResult, erro
 			return nil, fmt.Errorf("list memory for agent %q: %w", a.Name, err)
 		}
 		for _, d := range docs {
-			if err := writeDocument(dir, "agent", a.Name, d); err != nil {
+			if err := writeDocument(dir, docOwner{kind: "agent", name: a.Name}, d); err != nil {
 				return nil, fmt.Errorf("write document for agent %q: %w", a.Name, err)
+			}
+			result.Documents++
+		}
+	}
+	// Shared memory: organization, teams, projects
+	type sharedOwner struct {
+		kind  domain.DocumentKind
+		id    string
+		owner docOwner
+	}
+	shared := []sharedOwner{{kind: domain.DocumentKindOrgMemory, owner: docOwner{kind: "org"}}}
+	for _, t := range teams {
+		shared = append(shared, sharedOwner{domain.DocumentKindTeamMemory, t.ID, docOwner{kind: "team", name: t.Name}})
+	}
+	for _, p := range projects {
+		shared = append(shared, sharedOwner{domain.DocumentKindProjectMemory, p.ID, docOwner{kind: "project", name: p.Name}})
+	}
+	for _, sh := range shared {
+		docs, err := ds.ListSharedMemory(ctx, sh.kind, sh.id)
+		if err != nil {
+			return nil, fmt.Errorf("list %s %s: %w", sh.kind, sh.owner, err)
+		}
+		for _, d := range docs {
+			if err := writeDocument(dir, sh.owner, d); err != nil {
+				return nil, fmt.Errorf("write %s %s: %w", sh.kind, sh.owner, err)
 			}
 			result.Documents++
 		}
@@ -218,22 +258,46 @@ func writeYAML(path string, v any) error {
 	return os.WriteFile(path, data, 0644)
 }
 
-func writeDocument(dir, kind, ownerName string, d *domain.Document) error {
+// docOwner names the owner of an exported document: kind is "role", "agent",
+// "team", "project" or "org" (which has no name).
+type docOwner struct {
+	kind, name string
+}
+
+func (o docOwner) String() string {
+	if o.name == "" {
+		return o.kind
+	}
+	return fmt.Sprintf("%s %q", o.kind, o.name)
+}
+
+func writeDocument(dir string, owner docOwner, d *domain.Document) error {
 	fm := &DocumentFrontMatter{
 		Title: d.Title, Kind: string(d.Kind),
 		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
 	}
-	if kind == "role" {
-		fm.Role = ownerName
-	} else if kind == "agent" {
-		fm.Agent = ownerName
-	} else {
-		return fmt.Errorf("unknown document kind %q", kind)
+	if d.Kind.IsSharedMemory() {
+		fm.Author, fm.UpdatedBy = d.AuthorID, d.UpdatedBy
+	}
+	prefix := owner.kind + "-" + SanitizeName(owner.name)
+	switch owner.kind {
+	case "role":
+		fm.Role = owner.name
+	case "agent":
+		fm.Agent = owner.name
+	case "team":
+		fm.Team = owner.name
+	case "project":
+		fm.Project = owner.name
+	case "org":
+		prefix = "org"
+	default:
+		return fmt.Errorf("unknown document owner kind %q", owner.kind)
 	}
 	data, err := MarshalFrontMatter(fm, d.Content)
 	if err != nil {
 		return fmt.Errorf("marshal document %q: %w", d.Title, err)
 	}
-	filename := kind + "-" + SanitizeName(ownerName) + "--" + SanitizeName(d.Title) + ".md"
+	filename := prefix + "--" + SanitizeName(d.Title) + ".md"
 	return os.WriteFile(filepath.Join(dir, "documents", filename), data, 0644)
 }

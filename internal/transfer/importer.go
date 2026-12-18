@@ -26,6 +26,7 @@ type ImportOptions struct {
 // ImportResult holds counts of import actions.
 type ImportResult struct {
 	Teams       int
+	Projects    int
 	Roles       int
 	Permissions int
 	ToolSets    int
@@ -42,6 +43,11 @@ func Import(ctx context.Context, ds DataSource, dir string, opts ImportOptions) 
 	teams, err := parseDir[TeamFile](filepath.Join(dir, "teams"), ".yaml")
 	if err != nil {
 		return nil, fmt.Errorf("parse teams: %w", err)
+	}
+	// Older exports have no projects directory.
+	projects, err := parseDir[ProjectFile](filepath.Join(dir, "projects"), ".yaml")
+	if err != nil {
+		return nil, fmt.Errorf("parse projects: %w", err)
 	}
 	roles, err := parseDir[RoleFile](filepath.Join(dir, "roles"), ".yaml")
 	if err != nil {
@@ -74,6 +80,14 @@ func Import(ctx context.Context, ds DataSource, dir string, opts ImportOptions) 
 			return nil, fmt.Errorf("validate team %q: %w", tf.Name, err)
 		}
 	}
+	for _, pf := range projects {
+		if err := domain.ValidateProjectName(pf.Name); err != nil {
+			return nil, fmt.Errorf("validate project %q: %w", pf.Name, err)
+		}
+		if pf.Team == "" {
+			return nil, fmt.Errorf("validate project %q: team is required", pf.Name)
+		}
+	}
 	for _, rf := range roles {
 		if err := validate.ValidateRole(map[string]any{"name": rf.Name}); err != nil {
 			return nil, fmt.Errorf("validate role %q: %w", rf.Name, err)
@@ -100,6 +114,9 @@ func Import(ctx context.Context, ds DataSource, dir string, opts ImportOptions) 
 		if err := validate.Markdown(doc.Body); err != nil {
 			return nil, fmt.Errorf("validate document %q content: %w", doc.FM.Title, err)
 		}
+		if err := validateDocumentOwner(doc.FM); err != nil {
+			return nil, fmt.Errorf("validate document %q: %w", doc.FM.Title, err)
+		}
 	}
 	for _, tf := range tasks {
 		if err := validate.ValidateTask(map[string]any{
@@ -110,6 +127,10 @@ func Import(ctx context.Context, ds DataSource, dir string, opts ImportOptions) 
 	}
 
 	var result ImportResult
+
+	// created holds the IDs of the owners this import creates (in a dry run,
+	// placeholders): they own no documents yet, so those need no lookup.
+	created := make(map[string]bool)
 
 	// Phase 2: Import teams
 	teamIDs := make(map[string]string) // name -> ID
@@ -122,7 +143,58 @@ func Import(ctx context.Context, ds DataSource, dir string, opts ImportOptions) 
 		if updated {
 			result.Updated++
 		} else {
+			created[id] = true
 			result.Teams++
+		}
+	}
+	resolveTeam := func(name string) (string, error) {
+		if id, ok := teamIDs[name]; ok {
+			return id, nil
+		}
+		existing, err := ds.LookupTeamByName(ctx, name)
+		if err != nil {
+			return "", err
+		}
+		teamIDs[name] = existing.ID
+		return existing.ID, nil
+	}
+
+	// Import projects, which agents and project memory refer to
+	projectIDs := make(map[string]string) // name -> ID
+	for _, pf := range projects {
+		tID, err := resolveTeam(pf.Team)
+		if err != nil {
+			return nil, fmt.Errorf("resolve team %q for project %q: %w", pf.Team, pf.Name, err)
+		}
+		id, updated, err := importProject(ctx, ds, pf, tID, opts)
+		if err != nil {
+			return nil, fmt.Errorf("import project %q: %w", pf.Name, err)
+		}
+		projectIDs[pf.Name] = id
+		if updated {
+			result.Updated++
+		} else {
+			created[id] = true
+			result.Projects++
+		}
+	}
+	resolveProject := func(name string) (string, error) {
+		if id, ok := projectIDs[name]; ok {
+			return id, nil
+		}
+		existing, err := ds.LookupProjectByName(ctx, name)
+		if err != nil {
+			return "", err
+		}
+		projectIDs[name] = existing.ID
+		return existing.ID, nil
+	}
+	for _, af := range agents {
+		if af.Project == "" {
+			continue
+		}
+		if _, err := resolveProject(af.Project); err != nil {
+			return nil, fmt.Errorf("resolve project %q for agent %q: %w", af.Project, af.Name, err)
 		}
 	}
 
@@ -151,6 +223,7 @@ func Import(ctx context.Context, ds DataSource, dir string, opts ImportOptions) 
 		if updated {
 			result.Updated++
 		} else {
+			created[id] = true
 			result.Roles++
 		}
 	}
@@ -173,18 +246,14 @@ func Import(ctx context.Context, ds DataSource, dir string, opts ImportOptions) 
 	// Phase 5: Import agents (with roles and permissions), leads first
 	agentIDs := make(map[string]string) // name -> ID
 	for _, af := range sortedAgents {
-		tID, ok := teamIDs[af.Team]
-		if !ok {
-			existing, err := ds.LookupTeamByName(ctx, af.Team)
-			if err != nil {
-				return nil, fmt.Errorf("resolve team %q for agent %q: %w", af.Team, af.Name, err)
-			}
-			tID = existing.ID
-			teamIDs[af.Team] = tID
+		tID, err := resolveTeam(af.Team)
+		if err != nil {
+			return nil, fmt.Errorf("resolve team %q for agent %q: %w", af.Team, af.Name, err)
 		}
 
 		leadID := ""
 		if af.Lead != "" {
+			var ok bool
 			leadID, ok = agentIDs[af.Lead]
 			if !ok {
 				existing, err := ds.LookupAgentByName(ctx, af.Lead)
@@ -204,6 +273,7 @@ func Import(ctx context.Context, ds DataSource, dir string, opts ImportOptions) 
 		if updated {
 			result.Updated++
 		} else {
+			created[id] = true
 			result.Agents++
 		}
 	}
@@ -211,7 +281,9 @@ func Import(ctx context.Context, ds DataSource, dir string, opts ImportOptions) 
 	// Phase 6: Import documents
 	for _, doc := range documents {
 		ownerID := ""
-		if doc.FM.Role != "" {
+		var err error
+		switch domain.DocumentKind(doc.FM.Kind) {
+		case domain.DocumentKindRole:
 			id, ok := roleIDs[doc.FM.Role]
 			if !ok {
 				existing, err := ds.LookupRoleByName(ctx, doc.FM.Role)
@@ -221,7 +293,7 @@ func Import(ctx context.Context, ds DataSource, dir string, opts ImportOptions) 
 				id = existing.ID
 			}
 			ownerID = id
-		} else {
+		case domain.DocumentKindMemory:
 			id, ok := agentIDs[doc.FM.Agent]
 			if !ok {
 				existing, err := ds.LookupAgentByName(ctx, doc.FM.Agent)
@@ -231,9 +303,17 @@ func Import(ctx context.Context, ds DataSource, dir string, opts ImportOptions) 
 				id = existing.ID
 			}
 			ownerID = id
+		case domain.DocumentKindTeamMemory:
+			if ownerID, err = resolveTeam(doc.FM.Team); err != nil {
+				return nil, fmt.Errorf("resolve team %q for document %q: %w", doc.FM.Team, doc.FM.Title, err)
+			}
+		case domain.DocumentKindProjectMemory:
+			if ownerID, err = resolveProject(doc.FM.Project); err != nil {
+				return nil, fmt.Errorf("resolve project %q for document %q: %w", doc.FM.Project, doc.FM.Title, err)
+			}
 		}
 
-		updated, err := importDocument(ctx, ds, doc, ownerID, opts)
+		updated, err := importDocument(ctx, ds, doc, ownerID, created[ownerID], opts)
 		if err != nil {
 			return nil, fmt.Errorf("import document %q: %w", doc.FM.Title, err)
 		}
@@ -246,13 +326,9 @@ func Import(ctx context.Context, ds DataSource, dir string, opts ImportOptions) 
 
 	// Phase 7: Import tasks
 	for _, tf := range tasks {
-		tID, ok := teamIDs[tf.Team]
-		if !ok {
-			existing, err := ds.LookupTeamByName(ctx, tf.Team)
-			if err != nil {
-				return nil, fmt.Errorf("resolve team %q for task %q: %w", tf.Team, tf.Title, err)
-			}
-			tID = existing.ID
+		tID, err := resolveTeam(tf.Team)
+		if err != nil {
+			return nil, fmt.Errorf("resolve team %q for task %q: %w", tf.Team, tf.Title, err)
 		}
 
 		agentID := ""
@@ -579,7 +655,7 @@ func importAgent(ctx context.Context, ds DataSource, af AgentFile, teamID, leadI
 		if !opts.DryRun {
 			a := &domain.Agent{
 				ID: id, Name: af.Name, TeamID: teamID,
-				Model: af.Model, Runtime: af.Runtime, LeadID: leadID, ToolSet: af.ToolSet,
+				Model: af.Model, Runtime: af.Runtime, LeadID: leadID, ToolSet: af.ToolSet, Project: af.Project,
 				CreatedAt: af.CreatedAt, UpdatedAt: af.UpdatedAt,
 			}
 			if err := ds.CreateAgent(ctx, a); err != nil {
@@ -597,6 +673,9 @@ func importAgent(ctx context.Context, ds DataSource, af AgentFile, teamID, leadI
 			if af.ToolSet != "" { // older exports lack it
 				a.ToolSet = af.ToolSet
 			}
+			// The file is authoritative for the project, as for the lead:
+			// no project clears it.
+			a.Project = af.Project
 			if err := ds.UpdateAgent(ctx, &a); err != nil {
 				return "", false, err
 			}
@@ -654,38 +733,135 @@ func importAgent(ctx context.Context, ds DataSource, af AgentFile, teamID, leadI
 	return id, updated, nil
 }
 
-func importDocument(ctx context.Context, ds DataSource, doc parsedDocument, ownerID string, opts ImportOptions) (bool, error) {
-	existing, err := ds.LookupDocumentByOwnerAndTitle(ctx, ownerID, doc.FM.Title)
-	if err == nil {
+// importDocument imports doc for its owner ownerID (empty for organization
+// memory). newOwner reports that this import created the owner, so the
+// document cannot exist yet.
+func importDocument(ctx context.Context, ds DataSource, doc parsedDocument, ownerID string, newOwner bool, opts ImportOptions) (bool, error) {
+	kind := domain.DocumentKind(doc.FM.Kind)
+	var existing *domain.Document
+	if !newOwner {
+		var err error
+		existing, err = lookupDocument(ctx, ds, kind, ownerID, doc.FM.Title)
+		if err != nil {
+			return false, err
+		}
+	}
+	if existing != nil {
 		if !opts.Upsert {
 			return false, fmt.Errorf("document %q already exists", doc.FM.Title)
 		}
 		if !opts.DryRun {
-			if err := ds.UpdateDocument(ctx, existing.ID, doc.FM.Title, doc.Body); err != nil {
+			var err error
+			if kind.IsSharedMemory() {
+				err = ds.UpdateSharedMemory(ctx, kind, ownerID, existing.ID, doc.FM.Title, doc.Body, doc.FM.UpdatedBy)
+			} else {
+				err = ds.UpdateDocument(ctx, existing.ID, doc.FM.Title, doc.Body)
+			}
+			if err != nil {
 				return false, err
 			}
 		}
 		return true, nil
 	}
-	if !errors.Is(err, domain.ErrNotFound) {
-		return false, err
-	}
 	if !opts.DryRun {
 		d := &domain.Document{
-			ID: newID("doc"), Kind: domain.DocumentKind(doc.FM.Kind),
+			ID: newID("doc"), Kind: kind,
 			Title: doc.FM.Title, Content: doc.Body,
 			CreatedAt: doc.FM.CreatedAt, UpdatedAt: doc.FM.UpdatedAt,
 		}
-		if doc.FM.Role != "" {
+		switch kind {
+		case domain.DocumentKindRole:
 			d.RoleID = ownerID
-		} else {
+		case domain.DocumentKindMemory:
 			d.AgentID = ownerID
+		case domain.DocumentKindTeamMemory:
+			d.TeamID = ownerID
+		case domain.DocumentKindProjectMemory:
+			d.ProjectID = ownerID
+		}
+		if kind.IsSharedMemory() {
+			d.AuthorID, d.UpdatedBy = doc.FM.Author, doc.FM.UpdatedBy
 		}
 		if err := ds.CreateDocument(ctx, d); err != nil {
 			return false, err
 		}
 	}
 	return false, nil
+}
+
+// lookupDocument returns the document of kind owned by ownerID titled title,
+// or nil when there is none.
+func lookupDocument(ctx context.Context, ds DataSource, kind domain.DocumentKind, ownerID, title string) (*domain.Document, error) {
+	if !kind.IsSharedMemory() {
+		d, err := ds.LookupDocumentByOwnerAndTitle(ctx, ownerID, title)
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil, nil
+		}
+		return d, err
+	}
+	docs, err := ds.ListSharedMemory(ctx, kind, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range docs {
+		if d.Title == title {
+			return d, nil
+		}
+	}
+	return nil, nil
+}
+
+// validateDocumentOwner checks that a document names exactly the owner its
+// kind requires.
+func validateDocumentOwner(fm DocumentFrontMatter) error {
+	owners := map[string]string{"role": fm.Role, "agent": fm.Agent, "team": fm.Team, "project": fm.Project}
+	want := map[domain.DocumentKind]string{
+		domain.DocumentKindRole:          "role",
+		domain.DocumentKindMemory:        "agent",
+		domain.DocumentKindTeamMemory:    "team",
+		domain.DocumentKindProjectMemory: "project",
+		domain.DocumentKindOrgMemory:     "",
+	}
+	field, ok := want[domain.DocumentKind(fm.Kind)]
+	if !ok {
+		return fmt.Errorf("unknown kind %q", fm.Kind)
+	}
+	for name, value := range owners {
+		switch {
+		case name == field && value == "":
+			return fmt.Errorf("kind %q requires %s", fm.Kind, name)
+		case name != field && value != "":
+			return fmt.Errorf("kind %q does not take %s", fm.Kind, name)
+		}
+	}
+	return nil
+}
+
+// importProject creates the project, or with Upsert accepts an existing one
+// of the same team: project names and teams never change.
+func importProject(ctx context.Context, ds DataSource, pf ProjectFile, teamID string, opts ImportOptions) (string, bool, error) {
+	existing, err := ds.LookupProjectByName(ctx, pf.Name)
+	if err == nil {
+		if !opts.Upsert {
+			return "", false, fmt.Errorf("project %q already exists", pf.Name)
+		}
+		if existing.TeamID != teamID {
+			return "", false, fmt.Errorf("project %q belongs to another team than %q: project teams are immutable", pf.Name, pf.Team)
+		}
+		return existing.ID, true, nil
+	}
+	if !errors.Is(err, domain.ErrNotFound) {
+		return "", false, err
+	}
+	id := newID("prj")
+	if !opts.DryRun {
+		p := &domain.Project{ID: id, Name: pf.Name, TeamID: teamID, CreatedAt: pf.CreatedAt, UpdatedAt: pf.UpdatedAt}
+		if err := ds.CreateProject(ctx, p); err != nil {
+			return "", false, err
+		}
+		id = p.ID // REST data sources return a server-assigned ID
+	}
+	return id, false, nil
 }
 
 func importTask(ctx context.Context, ds DataSource, tf TaskFile, teamID, agentID string, opts ImportOptions) (bool, error) {
