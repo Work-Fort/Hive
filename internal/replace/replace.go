@@ -76,6 +76,7 @@ type VMs interface {
 // Store is the persistence used by the Service.
 type Store interface {
 	domain.ReplacementStore
+	domain.WakeSpecStore
 	domain.SwitchStore
 	domain.ToolSetStore
 	domain.AppliedProfileStore
@@ -128,6 +129,9 @@ type Config struct {
 	// OwnProfile returns an agent's own profile for its verified state. Nil:
 	// Store.GetAgentProfile.
 	OwnProfile OwnProfileFunc
+	// Node returns the Nexus API of one node, for waking agents (see Wake).
+	// Nil: agents with a wake spec cannot be woken.
+	Node NodeFunc
 	// Images lists the images of each runtime. Empty: never change an image.
 	Images Images
 	// Env maps a runtime to the VM environment variables it needs.

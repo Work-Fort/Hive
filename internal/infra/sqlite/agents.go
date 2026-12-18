@@ -561,3 +561,18 @@ func (s *Store) ListAgentsByAssignment(ctx context.Context, f domain.AgentAssign
 	}
 	return agents, rows.Err()
 }
+
+// SetAgentNexusVMID registers the VM the agent runs in now.
+func (s *Store) SetAgentNexusVMID(ctx context.Context, agentID, vmID string) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE agents SET nexus_vm_id = ?, updated_at = datetime('now') WHERE id = ?", nullableString(vmID), agentID)
+	if err != nil {
+		if isUniqueViolation(err) {
+			return fmt.Errorf("%w: another agent has nexus_vm_id %q", domain.ErrAlreadyExists, vmID)
+		}
+		return fmt.Errorf("set agent nexus_vm_id: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("%w: agent %q", domain.ErrNotFound, agentID)
+	}
+	return nil
+}

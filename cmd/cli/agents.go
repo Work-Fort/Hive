@@ -447,6 +447,7 @@ func newAgentsCmd() *cobra.Command {
 		})
 
 	cmd.AddCommand(disableCmd, enableCmd, meCmd, provCmd, listCmd, getCmd, createCmd, updateCmd, deleteCmd, setRolesCmd, replaceCmd, replacementsCmd, recoverCmd, verifiedCmd)
+	cmd.AddCommand(newWakeCmds(&opts, &jsonOut)...)
 	return cmd
 }
 

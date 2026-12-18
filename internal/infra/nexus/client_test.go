@@ -198,3 +198,86 @@ func TestHealthAndUnhealthyReason(t *testing.T) {
 		t.Fatalf("status = %+v, %v", st, err)
 	}
 }
+
+func TestWakeCalls(t *testing.T) {
+	c, got := serve(t, map[string]reply{
+		"POST /v1/vms":                    {201, `{"id":"vm9","name":"dev","state":"created","tags":["agent"]}`},
+		"POST /v1/drives/state-1/attach":  {200, `{"status":"ok"}`},
+		"POST /v1/drives/secret-1/attach": {200, `{"status":"ok"}`},
+		"POST /v1/drives/state-1/detach":  {200, `{"status":"ok"}`},
+		"DELETE /v1/vms/vm9":              {204, ``},
+	})
+	ctx := context.Background()
+	vm, err := c.CreateVM(ctx, CreateVMRequest{Name: "dev", Tags: []string{"agent"}, Image: "img:v1", Cores: 2, MemoryGiB: 4,
+		StoppedTTLSec: 600, Env: map[string]string{"ADJUTANT_AGENT_NAME": "dev"}})
+	if err != nil || vm.ID != "vm9" {
+		t.Fatalf("create = %+v, %v", vm, err)
+	}
+	if err := c.AttachDrive(ctx, "state-1", "vm9", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.AttachDrive(ctx, "secret-1", "vm9", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DetachDrive(ctx, "state-1", "vm9"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteVM(ctx, "vm9"); err != nil {
+		t.Fatal(err)
+	}
+	// A VM that is gone already counts as deleted.
+	if err := c.DeleteVM(ctx, "gone"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		`POST /v1/vms {"name":"dev","tags":["agent"],"image":"img:v1","cores":2,"memory_gib":4,"stopped_ttl_sec":600,"env":{"ADJUTANT_AGENT_NAME":"dev"}}`,
+		`POST /v1/drives/state-1/attach {"vm_id":"vm9"}`,
+		`POST /v1/drives/secret-1/attach {"read_only":true,"vm_id":"vm9"}`,
+		`POST /v1/drives/state-1/detach?vm_id=vm9`,
+		`DELETE /v1/vms/vm9`,
+		`DELETE /v1/vms/gone`,
+	}
+	if strings.Join(*got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("requests =\n%s", strings.Join(*got, "\n"))
+	}
+	if strings.Contains(strings.Join(*got, ""), `"owner"`) {
+		t.Error("owner was sent")
+	}
+}
+
+func TestCreateVMErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "17")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"detail":"cpu cores quota exceeded (9 > 8); env TOKEN=hunter22 rejected"}`)
+	}))
+	defer srv.Close()
+	c, err := New(Config{URL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.CreateVM(context.Background(), CreateVMRequest{Name: "dev", Env: map[string]string{"TOKEN": "hunter22"}})
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Status != 403 || ae.RetryAfter != 17 || !strings.Contains(ae.Detail, "quota exceeded") {
+		t.Fatalf("err = %#v", err)
+	}
+	if strings.Contains(err.Error(), "hunter22") {
+		t.Errorf("error leaks an env value: %v", err)
+	}
+}
+
+func TestForNode(t *testing.T) {
+	c, err := New(Config{URL: "https://nexus.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", "ftp://node", "https://user:pw@node", "https://"} {
+		if _, err := c.ForNode(bad); err == nil {
+			t.Errorf("ForNode(%q) accepted", bad)
+		}
+	}
+	n, err := c.ForNode("https://node-2.example:8377/")
+	if err != nil || n.base != "https://node-2.example:8377" || n.http != c.http {
+		t.Fatalf("node client = %+v, %v", n, err)
+	}
+}

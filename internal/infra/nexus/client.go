@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package nexus is the small part of the Nexus VM API that Hive needs to
-// replace an agent in place. It deliberately has no way to run an arbitrary
-// command, to touch drives, or to create or delete a VM.
+// replace an agent in place and to wake a persistent agent whose VM Nexus
+// reaped. It deliberately has no way to run an arbitrary command or to create
+// or delete a drive; it can only attach and detach existing drives, and create
+// and delete VMs, which Nexus limits to Hive's own agent-tagged VMs.
 package nexus
 
 import (
@@ -17,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -115,6 +118,8 @@ type APIError struct {
 	Op     string
 	Status int
 	Detail string
+	// RetryAfter is the Retry-After header in seconds; 0 when absent.
+	RetryAfter int
 }
 
 func (e *APIError) Error() string {
@@ -176,6 +181,26 @@ func New(cfg Config) (*Client, error) {
 	return &Client{base: strings.TrimRight(cfg.URL, "/"), tokenFile: cfg.TokenFile, http: hc}, nil
 }
 
+// ForNode returns a client for the Nexus node at nodeURL with the same
+// identity. VM changes of a caller with a vm_scope must go to the node that
+// owns the VM: Nexus refuses to forward them to a peer.
+func (c *Client) ForNode(nodeURL string) (*Client, error) {
+	u, err := url.Parse(nodeURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return nil, errors.New("nexus node url must be an http(s) URL without credentials")
+	}
+	return &Client{base: strings.TrimRight(nodeURL, "/"), tokenFile: c.tokenFile, http: c.http}, nil
+}
+
+// retryAfter parses a Retry-After header given in seconds.
+func retryAfter(v string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
 // do sends one request. With secret set, an error never includes the response
 // body, because Nexus may echo the rejected value.
 func (c *Client) do(ctx context.Context, op, method, path string, secret bool, body, out any) error {
@@ -214,7 +239,7 @@ func (c *Client) do(ctx context.Context, op, method, path string, secret bool, b
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		ae := &APIError{Op: op, Status: resp.StatusCode}
+		ae := &APIError{Op: op, Status: resp.StatusCode, RetryAfter: retryAfter(resp.Header.Get("Retry-After"))}
 		var problem struct {
 			Detail string `json:"detail"`
 		}
@@ -332,6 +357,71 @@ func (c *Client) PatchEnv(ctx context.Context, id string, set map[string]string,
 	return c.do(ctx, "patch env", http.MethodPatch, vmPath(id, "/env"), true, body, nil)
 }
 
+// CreateVMRequest is the VM Hive creates to wake an agent. Owner is never
+// sent, so Nexus makes Hive's identity the owner, which its vm_scope needs.
+// Env may hold values that must not appear in errors.
+type CreateVMRequest struct {
+	Name           string            `json:"name"`
+	Tags           []string          `json:"tags,omitempty"`
+	Image          string            `json:"image,omitempty"`
+	NetworkID      string            `json:"network_id,omitempty"`
+	RootSize       string            `json:"root_size,omitempty"`
+	Cores          int               `json:"cores,omitempty"`
+	MemoryGiB      int               `json:"memory_gib,omitempty"`
+	IdleTimeoutSec int               `json:"idle_timeout_sec,omitempty"`
+	MaxDurationSec int               `json:"max_duration_sec,omitempty"`
+	StoppedTTLSec  int               `json:"stopped_ttl_sec,omitempty"`
+	RunsAs         string            `json:"runs_as,omitempty"`
+	RestartPolicy  string            `json:"restart_policy,omitempty"`
+	Env            map[string]string `json:"env,omitempty"`
+	Shares         []string          `json:"shares,omitempty"`
+}
+
+// CreateVM creates a stopped VM and returns it.
+func (c *Client) CreateVM(ctx context.Context, req CreateVMRequest) (*VM, error) {
+	var vm VM
+	if err := c.do(ctx, "create VM", http.MethodPost, "/v1/vms", false, req, &vm); err != nil {
+		// The detail tells a full quota from other refusals, but Nexus may
+		// echo a rejected environment value: those are removed.
+		var ae *APIError
+		if errors.As(err, &ae) {
+			ae.Detail = redact(ae.Detail, req.Env)
+		}
+		return nil, err
+	}
+	if vm.ID == "" {
+		return nil, errors.New("nexus create VM: no VM ID in the response")
+	}
+	return &vm, nil
+}
+
+// DeleteVM deletes a VM. Its drives stay. A VM that is gone already counts as
+// deleted.
+func (c *Client) DeleteVM(ctx context.Context, id string) error {
+	err := c.do(ctx, "delete VM", http.MethodDelete, vmPath(id, ""), false, nil, nil)
+	var ae *APIError
+	if errors.As(err, &ae) && ae.Status == http.StatusNotFound {
+		return nil
+	}
+	return err
+}
+
+func drivePath(id, action string) string { return "/v1/drives/" + url.PathEscape(id) + action }
+
+// AttachDrive attaches an existing drive to a stopped VM.
+func (c *Client) AttachDrive(ctx context.Context, driveID, vmID string, readOnly bool) error {
+	body := map[string]any{"vm_id": vmID}
+	if readOnly {
+		body["read_only"] = true
+	}
+	return c.do(ctx, "attach drive", http.MethodPost, drivePath(driveID, "/attach"), false, body, nil)
+}
+
+// DetachDrive detaches a drive from a stopped VM. Other VMs keep it.
+func (c *Client) DetachDrive(ctx context.Context, driveID, vmID string) error {
+	return c.do(ctx, "detach drive", http.MethodPost, drivePath(driveID, "/detach")+"?vm_id="+url.QueryEscape(vmID), false, nil, nil)
+}
+
 // HasImage reports whether cluster node nodeID has image ref. GET /v1/images
 // only lists the images of the node that answers, so for another node the
 // request goes through Nexus's peer proxy.
@@ -365,6 +455,22 @@ func (c *Client) HasImage(ctx context.Context, nodeID, ref string) (bool, error)
 	}) bool {
 		return i.Ref == ref
 	}), nil
+}
+
+// redact removes the values of env from s.
+func redact(s string, env map[string]string) string {
+	values := make([]string, 0, len(env))
+	for _, v := range env {
+		if len(v) >= 4 {
+			values = append(values, v)
+		}
+	}
+	// Longest first, so that no part of a longer value remains.
+	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
+	for _, v := range values {
+		s = strings.ReplaceAll(s, v, "[redacted]")
+	}
+	return s
 }
 
 // clip makes foreign text fit for a one-line error message.
