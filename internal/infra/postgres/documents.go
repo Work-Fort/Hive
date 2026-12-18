@@ -79,8 +79,24 @@ func (s *Store) GetDocumentsMetaByIDs(ctx context.Context, ids []string) ([]*dom
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := s.db.QueryContext(ctx,
-		policySQL("SELECT "+documentMetaCols+" FROM documents WHERE id IN ("+placeholders+")"), args...)
+	return s.queryDocumentsMeta(ctx, "SELECT "+documentMetaCols+" FROM documents WHERE id IN ("+placeholders+")", args...)
+}
+
+// ListDocumentsMeta returns every document of kind (all kinds when kind is
+// empty) without its content, most recently updated first, then by id.
+func (s *Store) ListDocumentsMeta(ctx context.Context, kind domain.DocumentKind) ([]*domain.Document, error) {
+	query, args := "SELECT "+documentMetaCols+" FROM documents", []any(nil)
+	if kind != "" {
+		query, args = query+" WHERE kind = ?", []any{kind}
+	}
+	// Sorted in Go by listNewestFirst: SQLite timestamps are text that does
+	// not always sort chronologically.
+	return s.listNewestFirst(s.queryDocumentsMeta(ctx, query, args...))
+}
+
+// queryDocumentsMeta runs a query selecting documentMetaCols.
+func (s *Store) queryDocumentsMeta(ctx context.Context, query string, args ...any) ([]*domain.Document, error) {
+	rows, err := s.db.QueryContext(ctx, policySQL(query), args...)
 	if err != nil {
 		return nil, fmt.Errorf("get documents: %w", err)
 	}

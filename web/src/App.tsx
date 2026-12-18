@@ -81,6 +81,23 @@ export function documentIDFromRoute(route?: string): string | undefined {
   return m && DOC_ID.test(m[1]) ? m[1] : undefined;
 }
 
+/**
+ * The agent a deep link points at: `/hive/agents/<id>`, optionally under
+ * `/forts/<fort>`. The ID is URL-decoded; bare `/hive/agents` and longer
+ * paths point at no agent.
+ */
+export function agentIDFromRoute(route?: string): string | undefined {
+  if (!route) return undefined;
+  const path = route.split(/[?#]/)[0].replace(/^\/?forts\/[^/]+/, '');
+  const m = /^\/?hive\/agents\/([^/]+)\/?$/.exec(path);
+  if (!m) return undefined;
+  try {
+    return decodeURIComponent(m[1]) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Where memory documents of each kind are shown. */
 const MEMORY_LEVELS: Record<string, { level: MemoryLevel; owner: (d: Document) => string }> = {
   org_memory: { level: 'org', owner: () => '' },
@@ -128,7 +145,7 @@ export function App(props: HiveAppProps) {
   // Follow the route the host passes; navigation inside the app overrides it
   // until the route changes again.
   const [section, setSection] = createSignal<HiveSection>((prev) =>
-    props.route ? sectionFromRoute(props.route) : (prev ?? 'agents'),
+    props.route ? (agentIDFromRoute(props.route) ? 'agents' : sectionFromRoute(props.route)) : (prev ?? 'agents'),
   );
   const [rolesView, setRolesView] = createSignal<RolesView>((prev) => rolesViewFromRoute(props.route) ?? prev ?? 'roles');
   const [accountsTab, setAccountsTab] = createSignal<AccountsTab>((prev) => accountsTabFromRoute(props.route) ?? prev ?? 'accounts');
@@ -154,16 +171,26 @@ export function App(props: HiveAppProps) {
   const [highlightDocID, setHighlightDocID] = createSignal('');
   // The deep-linked memory document, opened in the memory domain.
   const [memoryFocus, setMemoryFocus] = createSignal<MemoryFocus>();
-  const [linkError, setLinkError] = createSignal<{ title: string; message: string } | null>(null);
+  const [linkError, setLinkError] = createSignal<{ title: string; message: string; label?: string } | null>(null);
+  // The deep-linked agent, waiting for the roster to load.
+  const [pendingAgent, setPendingAgent] = createSignal('');
+  // The agent to open in the inspector; a new object for every deep link.
+  const [agentRequest, setAgentRequest] = createSignal<{ id: string }>();
 
   // Accounts and presets are admin views; a deep link to them falls back to the agents.
   const shown = (): HiveSection => (section() === 'accounts' && store.state.loaded && !store.state.catalogAdmin ? 'agents' : section());
 
   // Only the newest deep link may apply its document: older answers are stale.
   let linkSeq = 0;
-  const openDocument = async (id: string) => {
-    const seq = ++linkSeq;
+  /** Cancels every pending deep link. */
+  const cancelLinks = () => {
+    linkSeq++;
+    setPendingAgent('');
     setLinkError(null);
+  };
+  const openDocument = async (id: string) => {
+    cancelLinks();
+    const seq = linkSeq;
     try {
       const doc = await client().getDocument(id);
       if (seq !== linkSeq) return;
@@ -191,14 +218,50 @@ export function App(props: HiveAppProps) {
     setMemoryFocus({ level: where.level, ownerID: where.owner(doc), docID: doc.ID });
   };
 
+  /** Opens the inspector of agent id once the roster has loaded. */
+  const openAgent = (id: string) => {
+    cancelLinks();
+    setSection('agents');
+    setPendingAgent(id);
+  };
+
+  // Resolve the deep-linked agent against the loaded roster: agents missing
+  // from it do not exist or may not be read.
+  createEffect(
+    () => {
+      const id = pendingAgent();
+      if (!id || !store.state.loaded) return undefined;
+      return { id, found: store.state.agents.some((r) => r.agent.ID === id) };
+    },
+    (r) => {
+      if (!r) return;
+      untrack(() => {
+        setPendingAgent('');
+        if (r.found) {
+          setAgentRequest({ id: r.id });
+        } else {
+          setLinkError({
+            title: 'Agent not found',
+            message: `Agent ${r.id} does not exist or you may not read it.`,
+            label: 'Agent link',
+          });
+        }
+      });
+    },
+  );
+
   const navigate = (route: string) => {
     const docID = documentIDFromRoute(route);
     if (docID) {
       void openDocument(docID);
       return;
     }
-    linkSeq++;
-    setLinkError(null);
+    const agentID = agentIDFromRoute(route);
+    if (agentID) {
+      openAgent(agentID);
+      return;
+    }
+    cancelLinks();
     setSection(sectionFromRoute(route));
     const view = rolesViewFromRoute(route);
     if (view) setRolesView(view);
@@ -210,6 +273,12 @@ export function App(props: HiveAppProps) {
     () => documentIDFromRoute(props.route),
     (docID) => {
       if (docID) untrack(() => void openDocument(docID));
+    },
+  );
+  createEffect(
+    () => agentIDFromRoute(props.route),
+    (agentID) => {
+      if (agentID) untrack(() => openAgent(agentID));
     },
   );
 
@@ -282,8 +351,7 @@ export function App(props: HiveAppProps) {
       aria-current={shown() === item.section ? 'page' : undefined}
       onClick={(ev) => {
         ev.preventDefault();
-        linkSeq++;
-        setLinkError(null);
+        cancelLinks();
         setSection(item.section);
       }}
     >
@@ -297,7 +365,7 @@ export function App(props: HiveAppProps) {
         {(e) => (
           <void-alert
             color="error"
-            aria-label="Document link"
+            aria-label={e.label ?? 'Document link'}
             ref={on('void-alert', {
               'void-close': (ev) => {
                 ev.preventDefault();
@@ -378,6 +446,8 @@ export function App(props: HiveAppProps) {
               teamFilter={teamFilter()}
               onTeamFilter={setTeamFilter}
               refresh={refreshCount()}
+              inspect={agentRequest()}
+              onInspectorClose={() => setPendingAgent('')}
             />
           </Page>
           <Page section="teams">
