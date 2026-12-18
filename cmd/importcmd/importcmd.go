@@ -60,6 +60,7 @@ func NewCmd() *cobra.Command {
 				fmt.Println("Imported:")
 			}
 			fmt.Printf("  teams:       %d create\n", result.Teams)
+			fmt.Printf("  projects:    %d create\n", result.Projects)
 			fmt.Printf("  roles:       %d create\n", result.Roles)
 			fmt.Printf("  permissions: %d create\n", result.Permissions)
 			fmt.Printf("  tool sets:   %d create\n", result.ToolSets)

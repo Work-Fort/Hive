@@ -3,6 +3,7 @@ package transfer
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/Work-Fort/Hive/internal/domain"
 )
@@ -135,4 +136,35 @@ func (d *dbDataSource) UpdateTask(ctx context.Context, id string, t *domain.Task
 
 func (d *dbDataSource) LookupTaskByTeamAndTitle(ctx context.Context, teamID, title string) (*domain.Task, error) {
 	return d.store.LookupTaskByTeamAndTitle(ctx, teamID, title)
+}
+
+func (d *dbDataSource) ListProjects(ctx context.Context) ([]*domain.Project, error) {
+	return d.store.ListProjects(ctx, "")
+}
+
+func (d *dbDataSource) CreateProject(ctx context.Context, p *domain.Project) error {
+	return d.store.CreateProject(ctx, p)
+}
+
+func (d *dbDataSource) LookupProjectByName(ctx context.Context, name string) (*domain.Project, error) {
+	return d.store.LookupProjectByName(ctx, name)
+}
+
+func (d *dbDataSource) ListSharedMemory(ctx context.Context, kind domain.DocumentKind, ownerID string) ([]*domain.Document, error) {
+	switch kind {
+	case domain.DocumentKindOrgMemory:
+		return d.store.ListOrgMemory(ctx)
+	case domain.DocumentKindTeamMemory:
+		return d.store.ListTeamMemory(ctx, ownerID)
+	case domain.DocumentKindProjectMemory:
+		return d.store.ListProjectMemory(ctx, ownerID)
+	}
+	return nil, fmt.Errorf("document kind %q is not shared memory", kind)
+}
+
+func (d *dbDataSource) UpdateSharedMemory(ctx context.Context, kind domain.DocumentKind, ownerID, id, title, content, updatedBy string) error {
+	if kind == domain.DocumentKindTeamMemory {
+		return d.store.UpdateTeamMemory(ctx, ownerID, id, title, content, updatedBy)
+	}
+	return d.store.UpdateSharedMemory(ctx, kind, id, title, content, updatedBy)
 }

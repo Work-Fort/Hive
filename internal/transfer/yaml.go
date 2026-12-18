@@ -44,6 +44,14 @@ type ToolSetFile struct {
 	domain.ToolSetContent `yaml:",inline"`
 }
 
+// ProjectFile describes a project. Its name and team never change.
+type ProjectFile struct {
+	Name      string    `yaml:"name"`
+	Team      string    `yaml:"team"`
+	CreatedAt time.Time `yaml:"created_at"`
+	UpdatedAt time.Time `yaml:"updated_at"`
+}
+
 type AgentRoleEntry struct {
 	Role     string `yaml:"role"`
 	Priority int    `yaml:"priority"`
@@ -61,6 +69,7 @@ type AgentFile struct {
 	Runtime     string                 `yaml:"runtime,omitempty"`
 	Lead        string                 `yaml:"lead,omitempty"` // lead agent's name (org hierarchy)
 	ToolSet     string                 `yaml:"tool_set,omitempty"`
+	Project     string                 `yaml:"project,omitempty"` // project name
 	CreatedAt   time.Time              `yaml:"created_at"`
 	UpdatedAt   time.Time              `yaml:"updated_at"`
 	Roles       []AgentRoleEntry       `yaml:"roles,omitempty"`
@@ -68,10 +77,16 @@ type AgentFile struct {
 }
 
 type DocumentFrontMatter struct {
-	Title     string    `yaml:"title"`
-	Kind      string    `yaml:"kind"`
-	Role      string    `yaml:"role,omitempty"`
-	Agent     string    `yaml:"agent,omitempty"`
+	Title   string `yaml:"title"`
+	Kind    string `yaml:"kind"`
+	Role    string `yaml:"role,omitempty"`
+	Agent   string `yaml:"agent,omitempty"`
+	Team    string `yaml:"team,omitempty"`    // team_memory
+	Project string `yaml:"project,omitempty"` // project_memory
+	// Author and UpdatedBy are the callers who created and last changed a
+	// shared memory document. Only database imports keep them.
+	Author    string    `yaml:"author,omitempty"`
+	UpdatedBy string    `yaml:"updated_by,omitempty"`
 	CreatedAt time.Time `yaml:"created_at"`
 	UpdatedAt time.Time `yaml:"updated_at"`
 }
