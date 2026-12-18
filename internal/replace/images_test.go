@@ -9,6 +9,7 @@ import (
 )
 
 func TestImagesTarget(t *testing.T) {
+	t.Parallel()
 	images, err := NewImages(map[string]map[string]string{
 		"ACP":    {"Sharkfin": "reg:5000/acp-sharkfin:v1", "allot": "reg:5000/acp-allot:v1", "media": "reg:5000/acp-media:v1"},
 		"openai": {"sharkfin": "reg:5000/openai-sharkfin:v1", "allot": "reg:5000/openai-allot:v1"},
@@ -57,6 +58,7 @@ func TestImagesTarget(t *testing.T) {
 }
 
 func TestNewImages_Rejects(t *testing.T) {
+	t.Parallel()
 	for name, m := range map[string]map[string]map[string]string{
 		"same image in two runtimes": {"a": {"x": "img:v1"}, "b": {"x": "img:v1"}},
 		"same image in one runtime":  {"a": {"x": "img:v1", "y": "img:v1"}},
@@ -75,6 +77,7 @@ func TestNewImages_Rejects(t *testing.T) {
 }
 
 func TestServiceRuntime(t *testing.T) {
+	t.Parallel()
 	images := Images{"adjutant-acp": {"base": "acp:v1"}, "agy": {"base": "agy:v1"}}
 	env := map[string]map[string]string{"openai": {"K": "v"}, "Claude": {"K": "v"}}
 	for _, tc := range []struct{ record, profile, want string }{
@@ -104,6 +107,7 @@ func TestServiceRuntime(t *testing.T) {
 }
 
 func TestImagesTarget_NativeAlias(t *testing.T) {
+	t.Parallel()
 	const (
 		openaiBase = "reg:5000/openai:v1"
 		nativeBase = "reg:5000/native:v1"
@@ -139,6 +143,7 @@ func TestImagesTarget_NativeAlias(t *testing.T) {
 }
 
 func TestServiceRuntime_NativeAlias(t *testing.T) {
+	t.Parallel()
 	agent := func(rt string) *domain.Agent { return &domain.Agent{Runtime: rt} }
 	prof := func(rt string) *domain.ResolvedProfile { return &domain.ResolvedProfile{Runtime: rt} }
 	for _, tc := range []struct {
@@ -169,6 +174,7 @@ func TestServiceRuntime_NativeAlias(t *testing.T) {
 }
 
 func TestEnvFor_NativeAlias(t *testing.T) {
+	t.Parallel()
 	openai := map[string]string{"K": "openai"}
 	native := map[string]string{"K": "native"}
 	for _, tc := range []struct {

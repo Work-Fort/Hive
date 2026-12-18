@@ -91,6 +91,7 @@ func (e *env) markedFailed(image string, want bool) {
 }
 
 func TestToolSet_ReportedImage(t *testing.T) {
+	t.Parallel()
 	toolSetTest(t, func(t *testing.T, e *env) {
 		// Without a report nothing changes.
 		e.request(domain.ReplacementSourceManual)
@@ -124,6 +125,7 @@ func TestToolSet_ReportedImage(t *testing.T) {
 
 // Without a report, Replace and the generic images work as without a set.
 func TestToolSet_NoReport(t *testing.T) {
+	t.Parallel()
 	toolSetTest(t, func(t *testing.T, e *env) {
 		e.prof.Runtime = "adjutant-openai"
 		other := report(mediaOpenAI)
@@ -138,6 +140,7 @@ func TestToolSet_NoReport(t *testing.T) {
 }
 
 func TestToolSet_PendingReplacement(t *testing.T) {
+	t.Parallel()
 	toolSetTest(t, func(t *testing.T, e *env) {
 		ctx := context.Background()
 		// One pending replacement covers both reports and takes the last image.
@@ -175,6 +178,7 @@ func TestToolSet_PendingReplacement(t *testing.T) {
 }
 
 func TestToolSet_RuntimeChange(t *testing.T) {
+	t.Parallel()
 	toolSetTest(t, func(t *testing.T, e *env) {
 		e.reported(mediaV1, "queued")
 		e.finished(domain.ReplacementApplied, "")
@@ -194,6 +198,7 @@ func TestToolSet_RuntimeChange(t *testing.T) {
 }
 
 func TestToolSet_Cleared(t *testing.T) {
+	t.Parallel()
 	toolSetTest(t, func(t *testing.T, e *env) {
 		e.reported(mediaV1, "queued")
 		e.finished(domain.ReplacementApplied, "")
@@ -210,6 +215,7 @@ func TestToolSet_Cleared(t *testing.T) {
 
 // An agent on an image of its set is never "not listed", even if none is current.
 func TestToolSet_OlderImageIsKnown(t *testing.T) {
+	t.Parallel()
 	toolSetTest(t, func(t *testing.T, e *env) {
 		e.reported(mediaV1, "queued")
 		e.finished(domain.ReplacementApplied, "")
@@ -224,6 +230,7 @@ func TestToolSet_OlderImageIsKnown(t *testing.T) {
 }
 
 func TestToolSet_ReportRefused(t *testing.T) {
+	t.Parallel()
 	toolSetTest(t, func(t *testing.T, e *env) {
 		ctx := context.Background()
 		refused := func(i *domain.ToolSetImage, want error) {
@@ -263,6 +270,7 @@ func (e *env) addAgent(vms cluster, id string) *fakeVMs {
 
 // One agent finds out that an image is bad; the others are left alone.
 func TestToolSet_BadImage(t *testing.T) {
+	t.Parallel()
 	toolSetTest(t, func(t *testing.T, e *env) {
 		ctx := context.Background()
 		vms := cluster{"vm1": e.vms}
@@ -322,6 +330,7 @@ func TestToolSet_BadImage(t *testing.T) {
 
 // Only failures after the change say something about the image.
 func TestToolSet_WhichFailuresMarkTheImage(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		setup  func(f *fakeVMs)
 		want   string
@@ -336,6 +345,7 @@ func TestToolSet_WhichFailuresMarkTheImage(t *testing.T) {
 		"broken after change": {func(f *fakeVMs) { f.brokenBoot[mediaV1] = true }, "credential folder", true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			toolSetTest(t, func(t *testing.T, e *env) {
 				e.reported(mediaV1, "queued")
 				tc.setup(e.vms)
@@ -349,8 +359,10 @@ func TestToolSet_WhichFailuresMarkTheImage(t *testing.T) {
 
 // Nexus would delete the container before it noticed the missing image.
 func TestToolSet_ImageGoneAfterStop(t *testing.T) {
+	t.Parallel()
 	for _, restart := range []bool{false, true} {
 		t.Run(fmt.Sprintf("restart=%t", restart), func(t *testing.T) {
+			t.Parallel()
 			toolSetTest(t, func(t *testing.T, e *env) {
 				e.reported(mediaV1, "queued")
 				ctx, cancel := context.WithCancel(context.Background())
@@ -375,10 +387,12 @@ func TestToolSet_ImageGoneAfterStop(t *testing.T) {
 
 // Hive is stopped at every Nexus call of a rollout.
 func TestToolSet_ResumesAfterCrash(t *testing.T) {
+	t.Parallel()
 	for _, op := range []string{"drain", "status", "get", "stop", "image " + mediaV1, "start"} {
 		for nth := 1; nth <= 4; nth++ {
 			for _, broken := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%d/broken=%t", strings.Fields(op)[0], nth, broken), func(t *testing.T) {
+					t.Parallel()
 					toolSetTest(t, func(t *testing.T, e *env) {
 						e.reported(mediaV1, "queued")
 						e.vms.brokenBoot[mediaV1] = broken
@@ -413,8 +427,10 @@ func TestToolSet_ResumesAfterCrash(t *testing.T) {
 // Switching on cannot roll back, so it keeps a working image and leaves the
 // newer one to a replacement.
 func TestToolSet_SwitchOn(t *testing.T) {
+	t.Parallel()
 	for _, failed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("failed=%t", failed), func(t *testing.T) {
+			t.Parallel()
 			switchTest(t, func(t *testing.T, e *env) {
 				e.useToolSet()
 				e.reported(mediaV1, "queued")
@@ -448,6 +464,7 @@ func TestToolSet_SwitchOn(t *testing.T) {
 
 // The report skipped the agent, because it was about to be switched off.
 func TestToolSet_SwitchOffCancelled(t *testing.T) {
+	t.Parallel()
 	switchTest(t, func(t *testing.T, e *env) {
 		e.useToolSet()
 		e.vms.polls = -1
@@ -464,6 +481,7 @@ func TestToolSet_SwitchOffCancelled(t *testing.T) {
 
 // A cleared set could not be started again, so the agent is not stopped.
 func TestToolSet_SwitchOffWithClearedSet(t *testing.T) {
+	t.Parallel()
 	switchTest(t, func(t *testing.T, e *env) {
 		e.useToolSet()
 		e.reported(mediaV1, "queued")
@@ -482,6 +500,7 @@ func TestToolSet_SwitchOffWithClearedSet(t *testing.T) {
 
 // An agent that reports an image for its own set is not replaced by it.
 func TestToolSet_ReporterNotReplaced(t *testing.T) {
+	t.Parallel()
 	toolSetTest(t, func(t *testing.T, e *env) {
 		vms := cluster{"vm1": e.vms}
 		e.svc.VMs = vms
@@ -518,6 +537,7 @@ func (e *env) reportAs(runtime, image string) string {
 // An adjutant-native agent takes an image of its tool set reported for
 // adjutant-openai until one for adjutant-native is reported, which wins.
 func TestToolSet_NativeAlias(t *testing.T) {
+	t.Parallel()
 	toolSetTest(t, func(t *testing.T, e *env) {
 		images, err := NewImages(map[string]map[string]string{
 			"adjutant-acp":    {"base": acpImage},
@@ -570,6 +590,7 @@ func TestToolSet_NativeAlias(t *testing.T) {
 
 // The reverse: an adjutant-openai agent takes an adjutant-native report.
 func TestToolSet_OpenAIOnNativeReport(t *testing.T) {
+	t.Parallel()
 	toolSetTest(t, func(t *testing.T, e *env) {
 		e.vms.images = append(e.vms.images, mediaNative)
 		e.prof.Runtime = "adjutant-openai"
@@ -582,6 +603,7 @@ func TestToolSet_OpenAIOnNativeReport(t *testing.T) {
 }
 
 func TestSwitchTarget_NativeAlias(t *testing.T) {
+	t.Parallel()
 	toolSetTest(t, func(t *testing.T, e *env) {
 		ctx := context.Background()
 		e.vms.images = append(e.vms.images, mediaNative)

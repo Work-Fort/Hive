@@ -15,6 +15,7 @@ import (
 )
 
 func TestDrainStatus_RefsDecode(t *testing.T) {
+	t.Parallel()
 	var old, none, some nexus.DrainStatus
 	if err := json.Unmarshal([]byte(`{"state":"running"}`), &old); err != nil {
 		t.Fatal(err)
@@ -37,6 +38,7 @@ func TestDrainStatus_RefsDecode(t *testing.T) {
 }
 
 func TestCheckMountedCredential(t *testing.T) {
+	t.Parallel()
 	auth, secret := domain.CredentialSourceAuthShare, domain.CredentialSourceSecret
 	for name, tc := range map[string]struct {
 		auth, secret []string
@@ -57,6 +59,7 @@ func TestCheckMountedCredential(t *testing.T) {
 		"unknown both unreported": {nil, nil, "", "x", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			err := CheckMountedCredential("vm1", &nexus.DrainStatus{AuthRefs: tc.auth, SecretRefs: tc.secret}, tc.source, tc.ref)
 			if tc.want == "" {
 				if err != nil {
@@ -73,6 +76,7 @@ func TestCheckMountedCredential(t *testing.T) {
 }
 
 func TestCredentialSourceOfKind(t *testing.T) {
+	t.Parallel()
 	for kind, want := range map[string]string{
 		domain.AccountKindClaudeACP: domain.CredentialSourceAuthShare, domain.AccountKindAgyACP: domain.CredentialSourceAuthShare,
 		domain.AccountKindOpenAIChatGPT: domain.CredentialSourceAuthShare, domain.AccountKindAnthropicAPI: domain.CredentialSourceSecret,
@@ -92,6 +96,7 @@ func (e *env) withCredential(kind, ref string) {
 
 // A replacement checks the refs it read anyway, before it drains.
 func TestReplace_CredentialPreflight(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		kind, ref    string
 		auth, secret []string
@@ -107,6 +112,7 @@ func TestReplace_CredentialPreflight(t *testing.T) {
 		"unknown kind present": {"github-copilot", "gh", []string{"gh"}, []string{}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				e := newEnv(t)
 				e.withCredential(tc.kind, tc.ref)
@@ -128,6 +134,7 @@ func TestReplace_CredentialPreflight(t *testing.T) {
 
 // Unknown kinds are classified by CredentialSource.
 func TestReplace_CredentialSourceFunc(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		e.withCredential("github-copilot", "gh")
@@ -143,6 +150,7 @@ func TestReplace_CredentialSourceFunc(t *testing.T) {
 }
 
 func TestPreflightCredential(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for name, tc := range map[string]struct {
 		setup func(e *env)
@@ -159,6 +167,7 @@ func TestPreflightCredential(t *testing.T) {
 		"no profile":        {func(e *env) { e.prof = nil }, false},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				e := newEnv(t)
 				e.agent.Switch.Enabled = true
@@ -181,6 +190,7 @@ func TestPreflightCredential(t *testing.T) {
 // Switching on a running agent whose VM lacks the credential is refused and
 // changes nothing.
 func TestSwitch_OnRefusedWithoutCredential(t *testing.T) {
+	t.Parallel()
 	switchTest(t, func(t *testing.T, e *env) {
 		e.withCredential(domain.AccountKindClaudeACP, "claude-work")
 		e.vms.polls = -1

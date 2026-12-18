@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/charmbracelet/log"
-
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
@@ -43,7 +41,7 @@ func (s *Service) checkCredential(ctx context.Context, vmID string, st *nexus.Dr
 	source, err := s.credentialSource(ctx, prof)
 	if err != nil {
 		// Unclassified: the ref may then be mounted either way.
-		log.Warn("credential preflight: classify credential_ref", "account_kind", prof.AccountKind, "err", err)
+		s.log().Warn("credential preflight: classify credential_ref", "account_kind", prof.AccountKind, "err", err)
 		source = ""
 	}
 	return CheckMountedCredential(vmID, st, source, prof.CredentialRef)

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"embed"
 	"fmt"
+	"sync"
 
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
@@ -13,6 +14,10 @@ import (
 
 //go:embed migrations/*.sql
 var embedMigrations embed.FS
+
+// migrateMu serializes migrations: goose keeps its file system and dialect in
+// package globals, so concurrent Opens would race on them.
+var migrateMu sync.Mutex
 
 // Store implements domain.Store using SQLite.
 type Store struct {
@@ -31,6 +36,8 @@ func Open(dsn string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 
+	migrateMu.Lock()
+	defer migrateMu.Unlock()
 	goose.SetBaseFS(embedMigrations)
 	if err := goose.SetDialect("sqlite3"); err != nil {
 		db.Close()

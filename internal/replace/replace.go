@@ -134,6 +134,8 @@ type Config struct {
 	// NewID generates replacement IDs.
 	NewID  func() string
 	Timing Timing
+	// Logger receives the service's logs. Nil: the default logger.
+	Logger *log.Logger
 }
 
 // Service queues replacements and works them off one at a time. Switches run
@@ -156,6 +158,14 @@ func New(cfg Config) *Service {
 		Config: cfg, kick: make(chan struct{}, 1),
 		switchKick: make(chan struct{}, 1), switching: map[string]chan struct{}{},
 	}
+}
+
+// log returns the logger of the service.
+func (s *Service) log() *log.Logger {
+	if s.Logger != nil {
+		return s.Logger
+	}
+	return log.Default()
 }
 
 // OnRollBack sets a hook that runs when a replacement starts rolling back,
@@ -214,7 +224,7 @@ func (s *Service) queue(ctx context.Context, want *domain.AgentReplacement) (*do
 	if err != nil {
 		return nil, err
 	}
-	audit("agent.replacement.request", r, "requested_by", want.Actor)
+	s.audit("agent.replacement.request", r, "requested_by", want.Actor)
 	wake(s.kick)
 	return r, nil
 }
@@ -264,7 +274,7 @@ func (s *Service) RunPending(ctx context.Context) {
 		open, err := s.Store.ListOpenReplacements(ctx)
 		if err != nil {
 			if ctx.Err() == nil {
-				log.Error("replacement: list open replacements", "err", err)
+				s.log().Error("replacement: list open replacements", "err", err)
 			}
 			return
 		}
@@ -279,7 +289,7 @@ func (s *Service) RunPending(ctx context.Context) {
 				return
 			}
 			// The row keeps its last state, so the next round continues there.
-			log.Error("replacement: interrupted, will continue", "replacement_id", r.ID, "agent_id", r.AgentID, "state", r.State, "err", err)
+			s.log().Error("replacement: interrupted, will continue", "replacement_id", r.ID, "agent_id", r.AgentID, "state", r.State, "err", err)
 		}
 	}
 }
@@ -325,7 +335,7 @@ func (s *Service) process(ctx context.Context, r *domain.AgentReplacement) error
 func (s *Service) preflight(ctx context.Context, r *domain.AgentReplacement) (bool, error) {
 	if err := s.lock(ctx, r); err != nil {
 		if errors.Is(err, domain.ErrReplacementLocked) {
-			log.Debug("replacement: waiting for the agent's lock", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
+			s.log().Debug("replacement: waiting for the agent's lock", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
 			return false, nil
 		}
 		return false, err
@@ -498,7 +508,7 @@ func (s *Service) drain(ctx context.Context, r *domain.AgentReplacement) error {
 			return s.finish(ctx, r, domain.ReplacementFailed, "The drain was cancelled from outside; the agent keeps working.")
 		}
 		if lastErr != nil {
-			log.Warn("replacement: drain", "replacement_id", r.ID, "agent_id", r.AgentID, "err", lastErr)
+			s.log().Warn("replacement: drain", "replacement_id", r.ID, "agent_id", r.AgentID, "err", lastErr)
 		}
 		if expired {
 			return s.abort(ctx, r, fmt.Sprintf("The agent did not become idle within %s.", s.Timing.DrainTimeout))
@@ -546,7 +556,7 @@ func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
 			attempts++
 			if err := s.VMs.Stop(ctx, r.NexusVMID, stopGraceSec); err != nil {
 				lastErr = err
-				log.Warn("replacement: hold stopped VM", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
+				s.log().Warn("replacement: hold stopped VM", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
 				break
 			}
 			held = true
@@ -579,7 +589,7 @@ func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
 			lastErr = errKeepsRunning
 			if err != nil {
 				lastErr = err
-				log.Warn("replacement: stop", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
+				s.log().Warn("replacement: stop", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
 			}
 		}
 		if err := sleep(ctx, s.Timing.Retry); err != nil {
@@ -659,7 +669,7 @@ func (s *Service) attempt(ctx context.Context, r *domain.AgentReplacement, chang
 		if err == nil || n >= maxAttempts || errors.Is(err, errImageGone) {
 			return err
 		}
-		log.Warn("replacement: retrying", "replacement_id", r.ID, "agent_id", r.AgentID, "state", r.State, "err", s.scrub(r, err.Error()))
+		s.log().Warn("replacement: retrying", "replacement_id", r.ID, "agent_id", r.AgentID, "state", r.State, "err", s.scrub(r, err.Error()))
 		if err := sleep(ctx, s.Timing.Retry); err != nil {
 			return err
 		}
@@ -798,7 +808,7 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 					keys = append(keys, k)
 				}
 				slices.Sort(keys)
-				log.Error("ALERT replacement: rollback failed, the agent may be stopped", "replacement_id", r.ID, "agent_id", r.AgentID, "nexus_vm_id", r.NexusVMID)
+				s.log().Error("ALERT replacement: rollback failed, the agent may be stopped", "replacement_id", r.ID, "agent_id", r.AgentID, "nexus_vm_id", r.NexusVMID)
 				return s.finish(ctx, r, domain.ReplacementFailed, fmt.Sprintf(
 					"Rollback failed and the VM may be stopped. An operator must check image %s and environment keys %v. %s Last error: %s", r.PrevImage, keys, r.Error, err))
 			}
@@ -834,7 +844,7 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 			}
 		}
 		if err != nil {
-			log.Warn("replacement: rollback", "replacement_id", r.ID, "agent_id", r.AgentID, "err", s.scrub(r, err.Error()))
+			s.log().Warn("replacement: rollback", "replacement_id", r.ID, "agent_id", r.AgentID, "err", s.scrub(r, err.Error()))
 			var ae *nexus.APIError
 			if errors.As(err, &ae) {
 				failures++
@@ -865,14 +875,14 @@ func (s *Service) restoreProfile(ctx context.Context, r *domain.AgentReplacement
 		if err = s.tryRestoreProfile(ctx, r); err == nil || ctx.Err() != nil {
 			return ctx.Err()
 		}
-		log.Warn("replacement: restore the previous profile", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
+		s.log().Warn("replacement: restore the previous profile", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
 		if n < maxAttempts {
 			if err := sleep(ctx, s.Timing.Retry); err != nil {
 				return err
 			}
 		}
 	}
-	log.Error("ALERT replacement: the previous profile could not be restored", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
+	s.log().Error("ALERT replacement: the previous profile could not be restored", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
 	r.Error = strings.TrimSpace(r.Error + " Its previous profile could not be restored, so an operator must fix the agent's profile: " + err.Error())
 	return nil
 }
@@ -890,14 +900,14 @@ func (s *Service) tryRestoreProfile(ctx context.Context, r *domain.AgentReplacem
 		return err
 	}
 	if rev := targetRevision(cur); rev != r.TargetRevision {
-		log.Info("replacement: profile not restored, its revision changed since the replacement started",
+		s.log().Info("replacement: profile not restored, its revision changed since the replacement started",
 			"replacement_id", r.ID, "agent_id", r.AgentID, "profile_revision", rev, "target_revision", r.TargetRevision)
 		return nil
 	}
 	if err := s.RestoreProfile(ctx, agent, r.PrevProfile); err != nil {
 		return err
 	}
-	audit("agent.replacement.profile_restored", r)
+	s.audit("agent.replacement.profile_restored", r)
 	return nil
 }
 
@@ -942,7 +952,7 @@ func (s *Service) quiesce(ctx context.Context, r *domain.AgentReplacement) (bool
 	for failures := 0; ; {
 		st, err := s.VMs.DrainStatus(ctx, r.NexusVMID)
 		if err != nil {
-			log.Warn("replacement: status before rollback", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
+			s.log().Warn("replacement: status before rollback", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
 			if failures++; failures >= maxStatusErrors {
 				return true, ctx.Err()
 			}
@@ -964,13 +974,13 @@ func (s *Service) quiesce(ctx context.Context, r *domain.AgentReplacement) (bool
 		}
 		if time.Now().After(deadline) {
 			if err := s.VMs.CancelDrain(ctx, r.NexusVMID); err != nil {
-				log.Error("ALERT replacement: cancel drain failed", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
+				s.log().Error("ALERT replacement: cancel drain failed", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
 			}
 			return false, ctx.Err()
 		}
 		if st.State == stateRunning {
 			if err := s.VMs.Drain(ctx, r.NexusVMID); err != nil {
-				log.Warn("replacement: drain before rollback", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
+				s.log().Warn("replacement: drain before rollback", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
 			}
 		}
 		if err := sleep(ctx, s.Timing.VerifyPoll); err != nil {
@@ -990,7 +1000,7 @@ func (s *Service) vm(ctx context.Context, r *domain.AgentReplacement) (*nexus.VM
 		if err == nil || errors.Is(err, nexus.ErrVMNotFound) {
 			return vm, err
 		}
-		log.Warn("replacement: waiting for Nexus", "replacement_id", r.ID, "agent_id", r.AgentID, "state", r.State, "err", err)
+		s.log().Warn("replacement: waiting for Nexus", "replacement_id", r.ID, "agent_id", r.AgentID, "state", r.State, "err", err)
 		if err := sleep(ctx, s.Timing.Retry); err != nil {
 			return nil, err
 		}
@@ -1005,7 +1015,7 @@ func (s *Service) vmGone(ctx context.Context, r *domain.AgentReplacement, err er
 	if !errors.Is(err, nexus.ErrVMNotFound) {
 		return err
 	}
-	log.Error("ALERT replacement: the VM disappeared", "replacement_id", r.ID, "agent_id", r.AgentID, "nexus_vm_id", r.NexusVMID)
+	s.log().Error("ALERT replacement: the VM disappeared", "replacement_id", r.ID, "agent_id", r.AgentID, "nexus_vm_id", r.NexusVMID)
 	return s.finish(ctx, r, domain.ReplacementFailed, strings.TrimSpace(fmt.Sprintf("%s VM %s no longer exists on Nexus.", r.Error, r.NexusVMID)))
 }
 
@@ -1022,7 +1032,7 @@ func (s *Service) abort(ctx context.Context, r *domain.AgentReplacement, reason 
 			}
 		}
 	}
-	log.Error("ALERT replacement: cancel drain failed, the agent may stay idle", "replacement_id", r.ID, "agent_id", r.AgentID, "nexus_vm_id", r.NexusVMID, "err", err)
+	s.log().Error("ALERT replacement: cancel drain failed, the agent may stay idle", "replacement_id", r.ID, "agent_id", r.AgentID, "nexus_vm_id", r.NexusVMID, "err", err)
 	return s.finish(ctx, r, domain.ReplacementFailed, reason+" Cancelling the drain failed too, so the agent may stay idle: "+err.Error())
 }
 
@@ -1051,7 +1061,7 @@ func (s *Service) awaitLock(ctx context.Context, r *domain.AgentReplacement) err
 		if !errors.Is(err, domain.ErrReplacementLocked) {
 			return err
 		}
-		log.Warn("replacement: waiting for the agent's lock", "replacement_id", r.ID, "agent_id", r.AgentID, "state", r.State, "err", err)
+		s.log().Warn("replacement: waiting for the agent's lock", "replacement_id", r.ID, "agent_id", r.AgentID, "state", r.State, "err", err)
 		if err := sleep(ctx, s.Timing.Retry); err != nil {
 			return err
 		}
@@ -1061,7 +1071,7 @@ func (s *Service) awaitLock(ctx context.Context, r *domain.AgentReplacement) err
 func (s *Service) unlock(ctx context.Context, r *domain.AgentReplacement) {
 	err := s.Store.ReleaseReplacementLock(ctx, r.AgentID, s.holder(r), false)
 	if err != nil && !errors.Is(err, domain.ErrReplacementLocked) {
-		log.Warn("replacement: release lock (it expires by itself)", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
+		s.log().Warn("replacement: release lock (it expires by itself)", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
 	}
 }
 
@@ -1073,7 +1083,7 @@ func (s *Service) advance(ctx context.Context, r *domain.AgentReplacement, next 
 		r.State = prev
 		return err
 	}
-	audit("agent.replacement."+string(next), r)
+	s.audit("agent.replacement."+string(next), r)
 	return nil
 }
 
@@ -1122,8 +1132,8 @@ func scrubValues(msg string, values []string) string {
 }
 
 // audit logs a replacement event. It never logs the environment.
-func audit(action string, r *domain.AgentReplacement, extra ...any) {
-	log.Info("audit", append([]any{
+func (s *Service) audit(action string, r *domain.AgentReplacement, extra ...any) {
+	s.log().Info("audit", append([]any{
 		"actor", r.Actor, "action", action, "replacement_id", r.ID, "agent_id", r.AgentID, "nexus_vm_id", r.NexusVMID,
 		"target_revision", r.TargetRevision, "target_image", r.TargetImage, "source", r.Source, "outcome", string(r.State), "error", r.Error,
 		"timestamp", time.Now().UTC().Format(time.RFC3339Nano),

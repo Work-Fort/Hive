@@ -8,8 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/charmbracelet/log"
-
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
@@ -59,7 +57,7 @@ func (s *Service) SetSwitch(ctx context.Context, agent *domain.Agent, enabled, n
 		err := s.Store.UpdateAgentSwitch(ctx, agent.ID, &next)
 		if err == nil {
 			agent.Switch = next
-			auditSwitch("agent.switch.request", agent)
+			s.auditSwitch("agent.switch.request", agent)
 			s.mu.Lock()
 			if ch := s.switching[agent.ID]; ch != nil {
 				wake(ch)
@@ -145,7 +143,7 @@ func (s *Service) runSwitches(ctx context.Context) {
 	for {
 		ids, err := s.Store.ListSwitchingAgents(ctx)
 		if err != nil && ctx.Err() == nil {
-			log.Error("switch: list switching agents", "err", err)
+			s.log().Error("switch: list switching agents", "err", err)
 		}
 		for _, id := range ids {
 			s.mu.Lock()
@@ -215,7 +213,7 @@ func (s *Service) workSwitch(ctx context.Context, agentID string, kick <-chan st
 		case errors.Is(err, domain.ErrSwitchConflict):
 			continue
 		case err != nil:
-			log.Error("switch: interrupted, will continue", "agent_id", agentID, "step", w.step, "err", err)
+			s.log().Error("switch: interrupted, will continue", "agent_id", agentID, "step", w.step, "err", err)
 			wait = s.Timing.Retry
 		}
 		t := time.NewTimer(wait)
@@ -426,7 +424,7 @@ func (s *Service) switchResume(ctx context.Context, w *switchWork) (time.Duratio
 		if w.failures++; w.failures < maxAttempts {
 			return s.Timing.Retry, nil
 		}
-		log.Error("ALERT switch: cancel drain failed, the agent may stay idle", "agent_id", w.ID, "nexus_vm_id", w.NexusVMID)
+		s.log().Error("ALERT switch: cancel drain failed, the agent may stay idle", "agent_id", w.ID, "nexus_vm_id", w.NexusVMID)
 		return 0, s.settle(ctx, w, domain.SwitchOn, "It runs, but may stay idle for a while, because cancelling the drain failed: "+err.Error())
 	case w.foreign, w.vm.Draining:
 		return s.Timing.Retry, nil
@@ -477,7 +475,7 @@ func (s *Service) switchUpdate(ctx context.Context, w *switchWork) (time.Duratio
 				// Nexus deletes the old container first, so without this the VM
 				// could not even start on its old image.
 				if err := s.VMs.SetImage(ctx, w.vm.ID, w.vm.Image); err != nil {
-					log.Warn("switch: restore image", "agent_id", w.ID, "err", s.scrubSwitch(w, err.Error()))
+					s.log().Warn("switch: restore image", "agent_id", w.ID, "err", s.scrubSwitch(w, err.Error()))
 				}
 			}
 			return s.retryOrGiveUp(ctx, w, "its image could not be changed", err)
@@ -550,7 +548,7 @@ func (s *Service) switchVerify(ctx context.Context, w *switchWork) (time.Duratio
 // retryOrGiveUp handles a failed request. Only answers from Nexus use up the
 // attempts: while it cannot be reached, Hive waits.
 func (s *Service) retryOrGiveUp(ctx context.Context, w *switchWork, what string, err error) (time.Duration, error) {
-	log.Warn("switch: request failed", "agent_id", w.ID, "step", w.step, "err", s.scrubSwitch(w, err.Error()))
+	s.log().Warn("switch: request failed", "agent_id", w.ID, "step", w.step, "err", s.scrubSwitch(w, err.Error()))
 	var ae *nexus.APIError
 	if errors.As(err, &ae) {
 		if w.failures++; w.failures >= maxAttempts {
@@ -577,7 +575,7 @@ func (s *Service) giveUp(ctx context.Context, w *switchWork, reason string) erro
 		step = domain.SwitchFailed
 	} else if w.vm != nil && w.step != domain.SwitchQueued && CheckVMAgent(w.vm, w.ID) == nil {
 		if err := s.VMs.CancelDrain(ctx, w.vm.ID); err != nil {
-			log.Error("ALERT switch: cancel drain failed, the agent may stay idle", "agent_id", w.ID, "nexus_vm_id", w.NexusVMID)
+			s.log().Error("ALERT switch: cancel drain failed, the agent may stay idle", "agent_id", w.ID, "nexus_vm_id", w.NexusVMID)
 			msg += ". Cancelling the drain failed too, so it may stay idle for a while"
 		}
 	}
@@ -612,7 +610,7 @@ func (s *Service) settle(ctx context.Context, w *switchWork, step domain.SwitchS
 	}
 	err := s.Store.ReleaseReplacementLock(ctx, w.ID, switchHolder, false)
 	if err != nil && !errors.Is(err, domain.ErrReplacementLocked) {
-		log.Warn("switch: release lock (it expires by itself)", "agent_id", w.ID, "err", err)
+		s.log().Warn("switch: release lock (it expires by itself)", "agent_id", w.ID, "err", err)
 	}
 	wake(s.kick) // a queued replacement may have waited for the lock
 	return nil
@@ -622,7 +620,7 @@ func (s *Service) saveSwitch(ctx context.Context, w *switchWork) error {
 	if err := s.Store.UpdateAgentSwitch(ctx, w.ID, &w.Switch); err != nil {
 		return err
 	}
-	auditSwitch("agent.switch."+string(w.Switch.Step), w.Agent)
+	s.auditSwitch("agent.switch."+string(w.Switch.Step), w.Agent)
 	return nil
 }
 
@@ -645,8 +643,8 @@ func (s *Service) scrubSwitch(w *switchWork, msg string) string {
 	return scrubValues(msg, values)
 }
 
-func auditSwitch(action string, a *domain.Agent) {
-	log.Info("audit", "actor", a.Switch.ChangedBy, "action", action, "agent_id", a.ID, "nexus_vm_id", a.NexusVMID,
+func (s *Service) auditSwitch(action string, a *domain.Agent) {
+	s.log().Info("audit", "actor", a.Switch.ChangedBy, "action", action, "agent_id", a.ID, "nexus_vm_id", a.NexusVMID,
 		"enabled", a.Switch.Enabled, "now", a.Switch.Now, "step", string(a.Switch.Step), "error", a.Switch.Error,
 		"timestamp", time.Now().UTC().Format(time.RFC3339Nano))
 }

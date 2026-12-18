@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/log"
-
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
@@ -233,7 +231,7 @@ func (s *Service) followUp(ctx context.Context, w *switchWork) error {
 	}
 	prof, err := s.Resolve(ctx, w.Agent)
 	if err != nil {
-		log.Warn("switch: the tool set's image was not checked", "agent_id", w.ID, "err", err)
+		s.log().Warn("switch: the tool set's image was not checked", "agent_id", w.ID, "err", err)
 		return nil
 	}
 	image, err := s.currentImage(ctx, w.ToolSet, s.runtime(w.Agent, prof), w.vm.NodeID)
@@ -252,9 +250,9 @@ func (s *Service) failImage(ctx context.Context, r *domain.AgentReplacement, rea
 	if err != nil {
 		return err
 	}
-	audit("tool_set.image_failed", r, "reason", reason)
+	s.audit("tool_set.image_failed", r, "reason", reason)
 	for _, p := range pending {
-		audit("agent.replacement.failed", p)
+		s.audit("agent.replacement.failed", p)
 	}
 	return nil
 }
