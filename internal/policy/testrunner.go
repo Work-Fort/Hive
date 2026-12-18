@@ -17,14 +17,17 @@ type TestSuite struct {
 
 // TestCase defines a single authorization check against a Policy.
 type TestCase struct {
-	Name       string   `json:"name"`
-	Subject    string   `json:"subject,omitempty"`
-	Username   string   `json:"username,omitempty"`
-	Groups     []string `json:"groups,omitempty"`
-	CallerTeam string   `json:"caller_team,omitempty"`
-	Team       string   `json:"team"`
-	Capability string   `json:"capability"`
-	Expect     string   `json:"expect"` // "allow" or "deny"
+	Name     string   `json:"name"`
+	Subject  string   `json:"subject,omitempty"`
+	Username string   `json:"username,omitempty"`
+	Groups   []string `json:"groups,omitempty"`
+	// AuthMethod is the caller's auth method ("oidc", "mtls", "api_key");
+	// typed principals ("user:x", "agent:x") match only with it set.
+	AuthMethod string `json:"auth_method,omitempty"`
+	CallerTeam string `json:"caller_team,omitempty"`
+	Team       string `json:"team"`
+	Capability string `json:"capability"`
+	Expect     string `json:"expect"` // "allow" or "deny"
 }
 
 // TestResult captures the outcome of running one TestCase.
@@ -69,7 +72,7 @@ func RunTests(pol *Policy, testData []byte) ([]TestResult, error) {
 		if tc.Expect != "allow" && tc.Expect != "deny" {
 			return nil, fmt.Errorf("test %d (%q): invalid expect %q (want allow or deny)", i, tc.Name, tc.Expect)
 		}
-		allowed := pol.Can(tc.Subject, tc.Username, tc.Groups, tc.Capability, tc.Team, tc.CallerTeam)
+		allowed := pol.CanWithAuthMethod(tc.Subject, tc.Username, tc.Groups, tc.AuthMethod, tc.Capability, tc.Team, tc.CallerTeam)
 		got := "deny"
 		if allowed {
 			got = "allow"

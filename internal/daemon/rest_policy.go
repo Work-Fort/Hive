@@ -30,7 +30,7 @@ type policyGroupResponse struct {
 type policyRuleResponse struct {
 	ID           string     `json:"id,omitempty" doc:"Rule ID (empty in file mode)"`
 	Team         string     `json:"team" doc:"Team pattern: *, self, or a path.Match glob"`
-	Principals   []string   `json:"principals" doc:"Principals: usernames, subjects, name prefixes such as worker-*, group:<name>, or *"`
+	Principals   []string   `json:"principals" doc:"Principals: usernames, subjects, name prefixes such as worker-*, group:<name>, user:<name> (OIDC humans only), agent:<name> (mTLS / API key agents only), or *"`
 	Capabilities []string   `json:"capabilities" doc:"Granted capabilities (or *)"`
 	Description  string     `json:"description" doc:"Free-form description"`
 	CreatedAt    *time.Time `json:"created_at,omitempty" doc:"Creation timestamp"`
@@ -54,6 +54,7 @@ type PolicyEvaluateInput struct {
 		Subject    string   `json:"subject,omitempty" doc:"Caller subject"`
 		Username   string   `json:"username" doc:"Caller username / principal"`
 		Groups     []string `json:"groups,omitempty" doc:"Token (OIDC) groups"`
+		AuthMethod string   `json:"auth_method,omitempty" doc:"Caller auth method: oidc, mtls, or api_key. Typed principals (user:<name>, agent:<name>) match only when it is set; bare principals match every method."`
 		Capability string   `json:"capability" doc:"Capability to check" minLength:"1"`
 		Team       string   `json:"team,omitempty" doc:"Target team name (empty = global)"`
 		CallerTeam string   `json:"caller_team,omitempty" doc:"Caller's own team name"`
@@ -213,7 +214,11 @@ func (p *policyAPI) guard(ctx context.Context) (*policy.Guard, error) {
 	if err != nil {
 		return nil, mapDomainErr(err)
 	}
-	return policy.NewGuard(snap, p.authz.BootstrapAdmins()), nil
+	guard, err := p.authz.PolicyGuard(ctx, snap)
+	if err != nil {
+		return nil, mapDomainErr(err)
+	}
+	return guard, nil
 }
 
 func (p *policyAPI) refresh(ctx context.Context) error {
@@ -360,7 +365,9 @@ func requireExplicitKeyScopes(ctx context.Context, authz *AuthzService, scopes [
 
 // authorizeAPIKeyPrincipal enforces the API key no-escalation rule: callers
 // without policy:admin may only manage keys for registered, non-privileged
-// agent principals with non-privileged scopes. Local workers need not be
+// agent principals with non-privileged scopes. Known humans (observed OIDC
+// subjects and usernames, reserved human names) are never such principals,
+// and OIDC-group-only admins count as privileged. Local workers need not be
 // registered yet: creating their first key registers them.
 //
 // The check runs against the policy snapshot at request time and is not in
@@ -383,20 +390,14 @@ func authorizeAPIKeyPrincipal(ctx context.Context, store domain.Store, authz *Au
 		}
 		return mapDomainErr(err)
 	}
-	var snap *domain.PolicySnapshot
-	switch prov := authz.Provider().(type) {
-	case *policy.DBProvider:
-		s, err := store.GetPolicySnapshot(ctx)
-		if err != nil {
-			return mapDomainErr(err)
-		}
-		snap = s
-	case nil:
-		snap = &domain.PolicySnapshot{}
-	default:
-		snap = SnapshotFromPolicy(prov.Current())
+	guard, err := authz.CurrentGuard(ctx)
+	if err != nil {
+		return mapDomainErr(err)
 	}
-	if policy.NewGuard(snap, authz.BootstrapAdmins()).IsPrivilegedPrincipal(principal) {
+	if guard.IsKnownHuman(principal) {
+		return huma.Error403Forbidden(fmt.Sprintf("principal %q is a human; API keys are for agents", principal))
+	}
+	if guard.IsPrivilegedPrincipal(principal) {
 		return forbiddenAdmin(fmt.Sprintf("principal %q is privileged", principal))
 	}
 	return nil
@@ -419,7 +420,10 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if err != nil {
 			return nil, err
 		}
-		guard := policy.NewGuard(snap, authz.BootstrapAdmins())
+		guard, err := authz.PolicyGuard(ctx, snap)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
 		resp := policyResponse{
 			Source:          p.source(),
 			Revision:        snap.Revision,
@@ -447,6 +451,11 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if _, ok := policy.KnownCapabilities[b.Capability]; !ok {
 			return nil, huma.Error400BadRequest("unknown capability: " + b.Capability)
 		}
+		switch b.AuthMethod {
+		case "", "oidc", "mtls", "api_key":
+		default:
+			return nil, huma.Error400BadRequest("unknown auth_method: " + b.AuthMethod + " (want oidc, mtls, or api_key)")
+		}
 		subject := b.Subject
 		if subject == "" {
 			subject = b.Username
@@ -461,7 +470,7 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if pol == nil {
 			return &PolicyEvaluateOutput{Body: policyEvaluateResponse{Allowed: false, Reason: "no active policy (default deny)"}}, nil
 		}
-		idx := pol.MatchRule(subject, b.Username, b.Groups, b.Capability, b.Team, b.CallerTeam)
+		idx := pol.MatchRuleWithAuthMethod(subject, b.Username, b.Groups, b.AuthMethod, b.Capability, b.Team, b.CallerTeam)
 		if idx < 0 {
 			return &PolicyEvaluateOutput{Body: policyEvaluateResponse{Allowed: false, Reason: "no matching rule (default deny)"}}, nil
 		}
@@ -485,7 +494,10 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if err != nil {
 			return nil, err
 		}
-		guard := policy.NewGuard(snap, authz.BootstrapAdmins())
+		guard, err := authz.PolicyGuard(ctx, snap)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
 		out := []policyGroupResponse{}
 		for _, g := range snap.Groups {
 			out = append(out, groupToResponse(g, guard))
@@ -504,7 +516,10 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if err != nil {
 			return nil, err
 		}
-		guard := policy.NewGuard(snap, authz.BootstrapAdmins())
+		guard, err := authz.PolicyGuard(ctx, snap)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
 		for _, g := range snap.Groups {
 			if g.Name == in.Name {
 				return &PolicyGroupOutput{Body: groupToResponse(g, guard)}, nil
@@ -541,6 +556,9 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		for _, m := range g.Members {
 			if err := policy.ValidateGroupMember(m); err != nil {
 				return nil, huma.Error400BadRequest(err.Error())
+			}
+			if !isAdmin && guard.IsProtectedPrincipal(m) {
+				return nil, forbiddenAdmin("principal " + m + " is protected")
 			}
 		}
 		if err := store.CreatePolicyGroup(ctx, g); err != nil {
@@ -641,6 +659,9 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		}
 		if !isAdmin && guard.IsProtectedGroup(in.Name) {
 			return nil, forbiddenAdmin("group " + in.Name + " is protected")
+		}
+		if !isAdmin && guard.IsProtectedPrincipal(principal) {
+			return nil, forbiddenAdmin("principal " + principal + " is protected")
 		}
 		if err := store.AddPolicyGroupMember(ctx, in.Name, principal); err != nil {
 			return nil, mapDomainErr(err)

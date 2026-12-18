@@ -156,7 +156,14 @@ func ValidateRule(rule Rule) error {
 		if strings.HasPrefix(pr, "group:") && strings.TrimSpace(strings.TrimPrefix(pr, "group:")) == "" {
 			return fmt.Errorf(".principals[%d]: group name must not be empty", j)
 		}
-		if _, isPrefix := principalPrefix(pr); pr != "*" && !isPrefix && strings.Contains(pr, "*") {
+		name := pr
+		if _, target, typed := splitTypedPrincipal(pr); typed {
+			if err := validateTypedTarget(target); err != nil {
+				return fmt.Errorf(".principals[%d]: %q: %w", j, pr, err)
+			}
+			name = target
+		}
+		if _, isPrefix := principalPrefix(name); name != "*" && !isPrefix && strings.Contains(name, "*") {
 			return fmt.Errorf(".principals[%d]: %q: '*' is only allowed alone or at the end of a name", j, pr)
 		}
 	}
@@ -183,14 +190,112 @@ func ValidateGroupMember(member string) error {
 	if strings.Contains(member, "*") {
 		return fmt.Errorf("member %q must not contain '*'", member)
 	}
+	if _, target, typed := splitTypedPrincipal(member); typed {
+		if err := validateTypedTarget(target); err != nil {
+			return fmt.Errorf("member %q: %w", member, err)
+		}
+	}
 	return nil
+}
+
+// Typed principal prefixes. A bare principal ("alice") matches callers of
+// every authentication method; "user:alice" matches only OIDC (human)
+// callers and "agent:alice" only mTLS or API key (agent) callers.
+const (
+	UserPrincipalPrefix  = "user:"
+	AgentPrincipalPrefix = "agent:"
+)
+
+// principalKind is the kind of caller a principal entry can match.
+type principalKind int
+
+const (
+	// kindNone: unknown auth method; typed entries never match it.
+	kindNone principalKind = iota
+	kindUser
+	kindAgent
+	// kindAny: either kind (used by the guard to judge names conservatively).
+	kindAny
+)
+
+// kindForAuthMethod maps an auth.Identity AuthMethod to a principal kind.
+func kindForAuthMethod(authMethod string) principalKind {
+	switch authMethod {
+	case "oidc":
+		return kindUser
+	case "mtls", "api_key":
+		return kindAgent
+	default:
+		return kindNone
+	}
+}
+
+// kindMatches reports whether an entry of kind entry applies to a caller of
+// kind caller.
+func kindMatches(entry, caller principalKind) bool {
+	return caller == kindAny || (caller != kindNone && entry == caller)
+}
+
+// splitTypedPrincipal splits "user:x" / "agent:x" into kind and target.
+func splitTypedPrincipal(p string) (principalKind, string, bool) {
+	if t, ok := strings.CutPrefix(p, UserPrincipalPrefix); ok {
+		return kindUser, t, true
+	}
+	if t, ok := strings.CutPrefix(p, AgentPrincipalPrefix); ok {
+		return kindAgent, t, true
+	}
+	return kindNone, p, false
+}
+
+// IsReservedPrincipalPrefix reports whether name starts with a prefix that
+// principal entries interpret (group:, user:, agent:, oidc:), so it cannot be
+// used as a plain agent or principal name.
+func IsReservedPrincipalPrefix(name string) bool {
+	for _, p := range []string{"group:", UserPrincipalPrefix, AgentPrincipalPrefix, "oidc:"} {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateTypedTarget(target string) error {
+	if strings.TrimSpace(target) == "" || strings.TrimSpace(target) != target {
+		return errors.New("typed principal name must not be empty or padded")
+	}
+	if IsReservedPrincipalPrefix(target) {
+		return errors.New("typed principal name must not carry another principal prefix")
+	}
+	return nil
+}
+
+// memberMatches reports whether group member m denotes the caller.
+func memberMatches(m, subject, username string, kind principalKind) bool {
+	if k, target, typed := splitTypedPrincipal(m); typed {
+		if !kindMatches(k, kind) {
+			return false
+		}
+		m = target
+	}
+	return (subject != "" && m == subject) || (username != "" && m == username)
+}
+
+// matchName matches a bare principal entry ("*", "prefix*", or exact name).
+func matchName(entry, subject, username string) bool {
+	if entry == "*" {
+		return true
+	}
+	if prefix, ok := principalPrefix(entry); ok {
+		return strings.HasPrefix(subject, prefix) || strings.HasPrefix(username, prefix)
+	}
+	return (subject != "" && entry == subject) || (username != "" && entry == username)
 }
 
 // principalPrefix returns the prefix of a rule principal such as
 // "local-worker-*", which covers every name that starts with "local-worker-".
 func principalPrefix(principal string) (string, bool) {
 	prefix, ok := strings.CutSuffix(principal, "*")
-	if !ok || prefix == "" || strings.Contains(prefix, "*") || strings.HasPrefix(prefix, "group:") {
+	if !ok || prefix == "" || strings.Contains(prefix, "*") || IsReservedPrincipalPrefix(prefix) {
 		return "", false
 	}
 	return prefix, true
@@ -224,6 +329,16 @@ func LoadFile(filePath string) (*Policy, error) {
 // EffectiveGroups returns the deduplicated, sorted union of tokenGroups and any
 // policy groups that list subject or username as a member.
 func (p *Policy) EffectiveGroups(subject, username string, tokenGroups []string) []string {
+	return p.effectiveGroups(subject, username, kindNone, tokenGroups)
+}
+
+// EffectiveGroupsWithAuthMethod is EffectiveGroups where typed members
+// ("user:x", "agent:x") count only for callers of the matching auth method.
+func (p *Policy) EffectiveGroupsWithAuthMethod(subject, username, authMethod string, tokenGroups []string) []string {
+	return p.effectiveGroups(subject, username, kindForAuthMethod(authMethod), tokenGroups)
+}
+
+func (p *Policy) effectiveGroups(subject, username string, kind principalKind, tokenGroups []string) []string {
 	set := make(map[string]struct{}, len(tokenGroups))
 	for _, g := range tokenGroups {
 		if g = strings.TrimSpace(g); g != "" {
@@ -233,7 +348,7 @@ func (p *Policy) EffectiveGroups(subject, username string, tokenGroups []string)
 	if p != nil {
 		for groupName, members := range p.Groups {
 			for _, m := range members {
-				if (subject != "" && m == subject) || (username != "" && m == username) {
+				if memberMatches(m, subject, username, kind) {
 					set[groupName] = struct{}{}
 					break
 				}
@@ -260,13 +375,33 @@ func (p *Policy) EffectiveGroups(subject, username string, tokenGroups []string)
 //   - "self" matches only when callerTeam != "" and targetTeam == callerTeam.
 //     Callers with no team (callerTeam == "") receive no rights from "self" rules.
 //   - Any other pattern matches targetTeam != "" via path.Match.
+//
+// Can does not know the caller's auth method, so typed principals ("user:x",
+// "agent:x") never match; use CanWithAuthMethod for authenticated callers.
 func (p *Policy) Can(subject, username string, tokenGroups []string, capability, targetTeam, callerTeam string) bool {
 	return p.MatchRule(subject, username, tokenGroups, capability, targetTeam, callerTeam) >= 0
+}
+
+// CanWithAuthMethod is Can for a caller authenticated with authMethod ("oidc",
+// "mtls", or "api_key"): "user:" principals match only OIDC callers and
+// "agent:" principals only mTLS and API key callers. Bare principals match
+// every auth method.
+func (p *Policy) CanWithAuthMethod(subject, username string, tokenGroups []string, authMethod, capability, targetTeam, callerTeam string) bool {
+	return p.MatchRuleWithAuthMethod(subject, username, tokenGroups, authMethod, capability, targetTeam, callerTeam) >= 0
 }
 
 // MatchRule returns the index of the first rule in p.Hive that grants the
 // request, or -1 when the request is denied (same semantics as Can).
 func (p *Policy) MatchRule(subject, username string, tokenGroups []string, capability, targetTeam, callerTeam string) int {
+	return p.matchRule(subject, username, tokenGroups, kindNone, capability, targetTeam, callerTeam)
+}
+
+// MatchRuleWithAuthMethod is MatchRule with CanWithAuthMethod semantics.
+func (p *Policy) MatchRuleWithAuthMethod(subject, username string, tokenGroups []string, authMethod, capability, targetTeam, callerTeam string) int {
+	return p.matchRule(subject, username, tokenGroups, kindForAuthMethod(authMethod), capability, targetTeam, callerTeam)
+}
+
+func (p *Policy) matchRule(subject, username string, tokenGroups []string, kind principalKind, capability, targetTeam, callerTeam string) int {
 	if p == nil {
 		return -1
 	}
@@ -274,7 +409,7 @@ func (p *Policy) MatchRule(subject, username string, tokenGroups []string, capab
 		return -1
 	}
 
-	groups := p.EffectiveGroups(subject, username, tokenGroups)
+	groups := p.effectiveGroups(subject, username, kind, tokenGroups)
 	groupSet := make(map[string]struct{}, len(groups))
 	for _, g := range groups {
 		groupSet[g] = struct{}{}
@@ -287,7 +422,7 @@ func (p *Policy) MatchRule(subject, username string, tokenGroups []string, capab
 		if !matchCapability(rule.Capabilities, capability) {
 			continue
 		}
-		if matchesPrincipal(rule.Principals, subject, username, groupSet) {
+		if matchesPrincipal(rule.Principals, subject, username, kind, groupSet) {
 			return i
 		}
 	}
@@ -318,24 +453,21 @@ func matchCapability(caps []string, want string) bool {
 	return false
 }
 
-func matchesPrincipal(principals []string, subject, username string, groupSet map[string]struct{}) bool {
+func matchesPrincipal(principals []string, subject, username string, kind principalKind, groupSet map[string]struct{}) bool {
 	for _, entry := range principals {
-		if entry == "*" {
-			return true
-		}
 		if strings.HasPrefix(entry, "group:") {
 			if _, ok := groupSet[strings.TrimPrefix(entry, "group:")]; ok {
 				return true
 			}
 			continue
 		}
-		if prefix, ok := principalPrefix(entry); ok {
-			if strings.HasPrefix(subject, prefix) || strings.HasPrefix(username, prefix) {
+		if k, target, typed := splitTypedPrincipal(entry); typed {
+			if kindMatches(k, kind) && matchName(target, subject, username) {
 				return true
 			}
 			continue
 		}
-		if (subject != "" && entry == subject) || (username != "" && entry == username) {
+		if matchName(entry, subject, username) {
 			return true
 		}
 	}

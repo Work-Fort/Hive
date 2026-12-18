@@ -2,6 +2,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -17,6 +18,10 @@ type MiddlewareOptions struct {
 	// carry. Policy rules match subjects and usernames alike, so any other
 	// identity with this name would get its rights.
 	ReservedSubject string
+	// OnOIDCAuthenticated, when set, is called with every identity that a
+	// bearer JWT authenticated (after the reserved-name check), before the
+	// request is served. It must not block for long; errors are its own.
+	OnOIDCAuthenticated func(ctx context.Context, id Identity)
 }
 
 func (o MiddlewareOptions) impersonatesReserved(id Identity) bool {
@@ -90,6 +95,9 @@ func NewMiddleware(opts MiddlewareOptions) func(http.Handler) http.Handler {
 			if opts.impersonatesReserved(id) {
 				writeAuthError(w, http.StatusUnauthorized, "identity name is reserved")
 				return
+			}
+			if opts.OnOIDCAuthenticated != nil {
+				opts.OnOIDCAuthenticated(r.Context(), id)
 			}
 			next.ServeHTTP(w, r.WithContext(ContextWithIdentity(r.Context(), id)))
 		})

@@ -55,9 +55,23 @@ All deployment-specific values (OIDC issuer, CA bundles, SAN suffix, policy file
       ],
     }
     ```
+  - Principals may be typed (2026-12-18): `"user:<name>"` matches only OIDC callers (humans) and `"agent:<name>"` only mTLS and `hvk_` callers (agents), by subject or username, with an optional trailing `*`. Bare principals keep matching every auth method, so existing policies are unchanged. Group members may be typed too (`"user:alice"`). `POST /v1/policy/evaluate` accepts an optional `auth_method`.
   - `team: "self"` matches the caller's own team when the caller is an assigned agent; unassigned callers (`team == ""`) receive **no** team rights from `"self"`.
   - Default deny when `--policy-file` is set; enforced across **both** REST (`/v1/*`) and MCP (`/mcp`), overriding DB RBAC tables.
   - Hot-reloaded via `fsnotify` on the parent directory (atomic renames) and `SIGHUP`.
   - Validated offline via `hive policy check <policy-file> [tests-file]`.
 - **Fallback Mode:** When `--policy-file` is not set, Hive preserves database-backed RBAC (`permissions` / `agent_permissions`) for MCP tools (still intersected with any `hvk_` key scopes).
 - **Hive Domain Data:** Teams, hierarchical provisioning roles (inheritance + priorities + Markdown role docs), memory docs, tasks, and Flow agent-pool leases remain in Hive's SQLite (WAL mode) or PostgreSQL store.
+
+---
+
+## 3. Separate Agent and Human Principal Namespaces (2026-12-18)
+
+Bare policy principals match subjects and usernames of every auth method, so agent IDs and OIDC usernames share one namespace. These additive rules keep them apart without changing existing policies, certificates, keys, or local mode:
+
+- **Observed OIDC principals.** After a bearer JWT is validated (and the reserved local-human check passes), the middleware hook `OnOIDCAuthenticated` records the caller's `sub`, username, and sorted token groups in `oidc_principals` (migration `028`). Writes are throttled in memory: unchanged principals are written at most once a minute, new or changed ones at once. Store errors are logged and never fail the request.
+- **OIDC-group-aware guard.** `policy.NewGuardWithContext(snapshot, bootstrapAdmins, oidcPrincipals, reservedHumans)` evaluates each observed principal with the union of its observed token groups, by sub and by username. Admins whose rights come only from an OIDC `groups` claim are therefore protected and privileged for rule, group, and API key guards, including prefix rules. `IsKnownHuman` covers observed subs and usernames, the local-mode human, and `user` team members; `IsReferencedPrincipal` covers names that rules or groups name exactly.
+- **Agent registration.** `POST /v1/agents` rejects IDs with `*` or a `group:`/`user:`/`agent:`/`oidc:` prefix (400), bootstrap admins and known humans for every caller (403), and, for callers without `policy:admin`, privileged or policy-referenced names (403).
+- **API keys.** Callers without `policy:admin` cannot manage keys for known humans, and OIDC-group-only admins count as privileged.
+- **Caller resolution.** OIDC callers are never looked up as agents: no caller team for `self` rules, no agent team membership, no agent-only memory access from a same-named agent row.
+- **Limits.** A human who has never signed in is known only through the DB policy, team memberships, and bootstrap admins. Guard checks and writes are still not one transaction (see Decision 0047).

@@ -262,9 +262,10 @@ func TestLocalMode_FirstStartAndRestart(t *testing.T) {
 	}
 	checkRuntime(second.Key, "openai")
 
-	// An agent and key named like the human's sub do not inherit their rights.
-	if _, err := human.CreateAgent(ctx(), localSub, "namesake", agent.TeamID, "", ""); err != nil {
-		t.Fatal(err)
+	// No agent can take the human's sub, and a key named like it does not
+	// inherit their rights.
+	if _, err := human.CreateAgent(ctx(), localSub, "namesake", agent.TeamID, "", ""); !errors.Is(err, client.ErrForbidden) {
+		t.Errorf("agent named like the human's sub: got %v, want ErrForbidden", err)
 	}
 	if _, err := flow.CreateAPIKey(ctx(), client.CreateAPIKeyInput{Name: "x", Principal: localSub, Scopes: scopes}); !errors.Is(err, client.ErrForbidden) {
 		t.Errorf("flow mints a key for the human's name: %v", err)

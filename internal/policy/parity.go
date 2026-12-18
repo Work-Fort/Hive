@@ -13,6 +13,7 @@ type ParityCase struct {
 	Subject    string   `json:"subject,omitempty"`
 	Username   string   `json:"username,omitempty"`
 	Groups     []string `json:"groups,omitempty"`
+	AuthMethod string   `json:"auth_method,omitempty"`
 	Capability string   `json:"capability"`
 	Team       string   `json:"team"`
 	CallerTeam string   `json:"caller_team,omitempty"`
@@ -27,8 +28,8 @@ type ParityMismatch struct {
 
 func (m ParityMismatch) String() string {
 	c := m.Case
-	return fmt.Sprintf("%s user=%q subject=%q groups=%v cap=%s team=%q caller_team=%q: want %v, got %v",
-		c.Name, c.Username, c.Subject, c.Groups, c.Capability, c.Team, c.CallerTeam, m.Want, m.Got)
+	return fmt.Sprintf("%s user=%q subject=%q groups=%v auth_method=%q cap=%s team=%q caller_team=%q: want %v, got %v",
+		c.Name, c.Username, c.Subject, c.Groups, c.AuthMethod, c.Capability, c.Team, c.CallerTeam, m.Want, m.Got)
 }
 
 const (
@@ -44,7 +45,7 @@ func ParityCasesFromSuite(suite *TestSuite) []ParityCase {
 	out := make([]ParityCase, 0, len(suite.Tests))
 	for _, tc := range suite.Tests {
 		out = append(out, ParityCase{
-			Name: tc.Name, Subject: tc.Subject, Username: tc.Username, Groups: tc.Groups,
+			Name: tc.Name, Subject: tc.Subject, Username: tc.Username, Groups: tc.Groups, AuthMethod: tc.AuthMethod,
 			Capability: tc.Capability, Team: tc.Team, CallerTeam: tc.CallerTeam,
 		})
 	}
@@ -56,6 +57,19 @@ func ParityCasesFromSuite(suite *TestSuite) []ParityCase {
 func SynthesizeParityCases(pols ...*Policy) []ParityCase {
 	principals := map[string]struct{}{parityNobody: {}}
 	groups := map[string]struct{}{}
+	typed := false
+	addName := func(pr string) {
+		if _, target, ok := splitTypedPrincipal(pr); ok {
+			typed = true
+			if pr = target; pr == "*" {
+				return
+			}
+		}
+		if prefix, ok := principalPrefix(pr); ok {
+			pr = prefix + parityNobody
+		}
+		principals[pr] = struct{}{}
+	}
 	teams := map[string]struct{}{parityOtherTeam: {}}
 	for _, p := range pols {
 		if p == nil {
@@ -64,7 +78,7 @@ func SynthesizeParityCases(pols ...*Policy) []ParityCase {
 		for g, members := range p.Groups {
 			groups[g] = struct{}{}
 			for _, m := range members {
-				principals[m] = struct{}{}
+				addName(m)
 			}
 		}
 		for _, r := range p.Hive {
@@ -74,10 +88,7 @@ func SynthesizeParityCases(pols ...*Policy) []ParityCase {
 				case strings.HasPrefix(pr, "group:"):
 					groups[strings.TrimPrefix(pr, "group:")] = struct{}{}
 				default:
-					if prefix, ok := principalPrefix(pr); ok {
-						pr = prefix + parityNobody
-					}
-					principals[pr] = struct{}{}
+					addName(pr)
 				}
 			}
 			if r.Team != "*" && r.Team != "self" {
@@ -103,15 +114,24 @@ func SynthesizeParityCases(pols ...*Policy) []ParityCase {
 		idents = append(idents, ident{user: parityNobody, groups: []string{g}})
 	}
 
-	out := make([]ParityCase, 0, len(idents)*len(caps)*len(teamList)*len(teamList))
-	for _, id := range idents {
-		for _, c := range caps {
-			for _, t := range teamList {
-				for _, ct := range teamList {
-					out = append(out, ParityCase{
-						Subject: id.user, Username: id.user, Groups: id.groups,
-						Capability: c, Team: t, CallerTeam: ct,
-					})
+	// Typed principals ("user:x", "agent:x") decide by auth method, so
+	// probe each kind of caller when any are present.
+	methods := []string{""}
+	if typed {
+		methods = append(methods, "oidc", "mtls")
+	}
+
+	out := make([]ParityCase, 0, len(methods)*len(idents)*len(caps)*len(teamList)*len(teamList))
+	for _, m := range methods {
+		for _, id := range idents {
+			for _, c := range caps {
+				for _, t := range teamList {
+					for _, ct := range teamList {
+						out = append(out, ParityCase{
+							Subject: id.user, Username: id.user, Groups: id.groups, AuthMethod: m,
+							Capability: c, Team: t, CallerTeam: ct,
+						})
+					}
 				}
 			}
 		}
@@ -139,8 +159,8 @@ func sortedKeys(m map[string]struct{}) []string {
 func CheckParity(want, got *Policy, cases []ParityCase, subsetOnly bool) []ParityMismatch {
 	var out []ParityMismatch
 	for _, c := range cases {
-		w := want.Can(c.Subject, c.Username, c.Groups, c.Capability, c.Team, c.CallerTeam)
-		g := got.Can(c.Subject, c.Username, c.Groups, c.Capability, c.Team, c.CallerTeam)
+		w := want.CanWithAuthMethod(c.Subject, c.Username, c.Groups, c.AuthMethod, c.Capability, c.Team, c.CallerTeam)
+		g := got.CanWithAuthMethod(c.Subject, c.Username, c.Groups, c.AuthMethod, c.Capability, c.Team, c.CallerTeam)
 		if w == g || (subsetOnly && !w) {
 			continue
 		}

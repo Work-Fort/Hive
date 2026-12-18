@@ -405,10 +405,15 @@ hive policy eval --user agent-eng-worker --cap task:write --team alpha --caller-
 hive policy group list|create|update|delete|add-member|remove-member ...
 hive policy rule create --team self --principal group:workers --cap task:read --cap task:write
 hive policy rule create --team self --principal 'local-worker-*' --cap task:read   # every name with this prefix
+hive policy rule create --team '*' --principal user:alice --cap team:read           # only alice's OIDC logins
+hive policy rule create --team '*' --principal agent:flow --cap agent:manage        # only flow's mTLS cert / API keys
+hive policy eval --user alice --auth-method oidc --cap team:read
 hive policy rule list|update|delete ...
 ```
 
 `*` is only allowed alone or at the end of a rule principal. Group members must be exact names. A rule whose prefix covers a protected principal needs `policy:admin`.
+
+Principals are bare (`alice`, `local-worker-*`), typed, or `group:<name>`. A bare principal matches every auth method, as before. `user:<name>` matches only OIDC callers (humans) and `agent:<name>` only mTLS and API key callers (agents), by subject or username; both allow a trailing `*` in rules (`user:*`, `agent:ops-*`) and can be group members without `*` (`user:alice`). `POST /v1/policy/evaluate` and `hive policy eval` take an optional `auth_method` / `--auth-method` (`oidc`, `mtls`, `api_key`); without it typed principals do not match.
 
 ### Two-tier admin boundary
 
@@ -416,14 +421,16 @@ hive policy rule list|update|delete ...
 |---|---|---|
 | `policy:read` | auditors | `GET /v1/policy*`, `POST /v1/policy/evaluate` |
 | `policy:manage` | delegated operators (`group:agent-operations`) | Manage non-protected groups and members, and rules without privileged capabilities that reference no protected principals or groups. Mint, list, or revoke keys only for registered, non-privileged agents. Keys they mint must list explicit, non-privileged scopes (`403 requires policy:admin: unscoped key` otherwise), so a key cannot gain power if its agent is promoted later. |
-| `policy:admin` (or `*`) | super-admins (`group:admin`, `--bootstrap-admin`) | Everything above plus protected groups, privileged rules, `POST /v1/policy/import`, and keys for any principal |
+| `policy:admin` (or `*`) | super-admins (`group:admin`, `--bootstrap-admin`) | Everything above plus protected groups, privileged rules, `POST /v1/policy/import`, keys for any principal, and agents named by the policy |
 
 - A protected principal is a bootstrap admin or anyone holding `policy:admin`.
 - A protected group is `admin`, any group with `protected: true`, or any group referenced by a rule that grants `*`, `policy:admin`, or `policy:manage`. The last case covers OIDC-only groups that have no DB row.
-- Callers without `policy:admin` get `403` when they try to change a protected group, remove a protected principal from any group, or create, edit, or delete a privileged rule or one that targets a protected principal or group.
-- Protection is computed from DB groups and rules only, not from OIDC token group claims. A human who is a super-admin only through an OIDC group claim (for example `groups: [admin]` in the token, with no DB membership) is therefore not a protected principal: a `policy:manage` caller can add or delete non-privileged rules that name them, and an `agent:manage` caller could register an agent with the same name and mint keys that inherit that name's direct grants. To avoid this:
-  - Set `--bootstrap-admin` and name super-admins in rules by their OIDC `sub` value, not by a reusable username.
-  - Never register an agent whose name collides with a human username.
+- Callers without `policy:admin` get `403` when they try to change a protected group, add a protected principal to or remove one from any group, or create, edit, or delete a privileged rule or one that targets a protected principal or group.
+- Hive records every human that authenticates with an OIDC token (sub, username, token groups; the `oidc_principals` table, refreshed at most once a minute unless they change). Protection counts those observed token groups, so a human who is a super-admin only through an OIDC group claim (for example `groups: [admin]`) is protected once they have signed in, by sub and by username, including through prefix rules such as `al*`. Someone who never signed in is only known by the DB policy; set `--bootstrap-admin` for super-admins who must be protected from the start.
+- Agents and humans have separate names:
+  - `POST /v1/agents` refuses IDs containing `*` or starting with `group:`, `user:`, `agent:` or `oidc:` (`400`), and IDs of a bootstrap admin or a known human (observed OIDC sub or username, the local-mode human, a `user` team member) for every caller (`403`). Without `policy:admin`, it also refuses privileged principals and names that a policy rule or group names exactly (`403 requires policy:admin`), so nobody can take over a human's direct grants by registering an agent with their name.
+  - Callers without `policy:admin` cannot mint, list, or revoke keys for a known human.
+  - An OIDC caller is never resolved as the agent with the same name: it gets no team (`self` rules), team membership, or agent-only access from such a row. User team memberships still apply.
 - The guard check and the policy or key write are not one transaction. A super-admin promoting a principal at the same moment as a delegated write can race it. The window is small and accepted for now.
 
 ### Local WorkFort mode

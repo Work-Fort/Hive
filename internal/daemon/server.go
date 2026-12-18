@@ -2,6 +2,7 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"net"
@@ -60,6 +61,7 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 		Provider:        cfg.Policy,
 		BootstrapAdmins: cfg.BootstrapAdmins,
 		LocalWorkers:    cfg.LocalWorkers,
+		ReservedHumans:  nonEmpty(cfg.LocalHumanSub),
 	})
 
 	// REST API routes via Huma
@@ -114,9 +116,10 @@ func NewServer(cfg ServerConfig) *http.Server {
 	var handler http.Handler = mux
 	if cfg.OIDCValidator != nil || cfg.APIKeyValidator != nil {
 		mw := hiveauth.NewMiddleware(hiveauth.MiddlewareOptions{
-			JWTValidator:    cfg.OIDCValidator,
-			APIKeyValidator: cfg.APIKeyValidator,
-			ReservedSubject: cfg.LocalHumanSub,
+			JWTValidator:        cfg.OIDCValidator,
+			APIKeyValidator:     cfg.APIKeyValidator,
+			ReservedSubject:     cfg.LocalHumanSub,
+			OnOIDCAuthenticated: oidcObserverFor(cfg.Store),
 		})
 		handler = publicPathSkip(mw(mux), mux)
 	}
@@ -139,9 +142,10 @@ func NewServers(cfg ServerConfig) (*http.Server, *http.Server, error) {
 	var mainHandler http.Handler = mux
 	if cfg.OIDCValidator != nil || cfg.APIKeyValidator != nil {
 		mw := hiveauth.NewMiddleware(hiveauth.MiddlewareOptions{
-			JWTValidator:    cfg.OIDCValidator,
-			APIKeyValidator: cfg.APIKeyValidator,
-			ReservedSubject: cfg.LocalHumanSub,
+			JWTValidator:        cfg.OIDCValidator,
+			APIKeyValidator:     cfg.APIKeyValidator,
+			ReservedSubject:     cfg.LocalHumanSub,
+			OnOIDCAuthenticated: oidcObserverFor(cfg.Store),
 		})
 		mainHandler = publicPathSkip(mw(mux), mux)
 	}
@@ -190,4 +194,23 @@ func ListenAndServe(srv *http.Server) error {
 	}
 	fmt.Printf("Hive daemon listening on %s\n", ln.Addr())
 	return srv.Serve(ln)
+}
+
+// oidcObserverFor returns the hook that records OIDC principals in store, or
+// nil without a store.
+func oidcObserverFor(store domain.Store) func(context.Context, hiveauth.Identity) {
+	if store == nil {
+		return nil
+	}
+	return newOIDCObserver(store).Observe
+}
+
+func nonEmpty(s ...string) []string {
+	out := []string{}
+	for _, x := range s {
+		if x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
 }

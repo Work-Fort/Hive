@@ -142,7 +142,7 @@ func PlanImport(doc *Policy, current *domain.PolicySnapshot, opts ImportOptions,
 	}
 	if suite != nil {
 		for _, tc := range suite.Tests {
-			allowed := result.Can(tc.Subject, tc.Username, tc.Groups, tc.Capability, tc.Team, tc.CallerTeam)
+			allowed := result.CanWithAuthMethod(tc.Subject, tc.Username, tc.Groups, tc.AuthMethod, tc.Capability, tc.Team, tc.CallerTeam)
 			got := "deny"
 			if allowed {
 				got = "allow"
