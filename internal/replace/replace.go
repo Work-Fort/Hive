@@ -751,11 +751,13 @@ func (s *Service) verify(ctx context.Context, r *domain.AgentReplacement) error 
 				return err
 			}
 			if *st.Ready && *st.ProfileRevision >= want {
+				// Record the verified state first, so whoever sees the
+				// replacement applied sees its new baseline too.
+				s.recordVerifiedReplacement(ctx, r, prof)
 				if err := s.finish(ctx, r, domain.ReplacementApplied, ""); err != nil {
 					return err
 				}
 				s.recordApplied(ctx, r.AgentID, *st.ProfileRevision, r.TargetRuntime, prof)
-				s.recordVerifiedReplacement(ctx, r, prof)
 				return nil
 			}
 			last = fmt.Sprintf("ready=%t, profile revision %d of %d", *st.Ready, *st.ProfileRevision, want)

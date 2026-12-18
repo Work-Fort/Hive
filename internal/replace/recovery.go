@@ -265,12 +265,15 @@ func (s *Service) Recover(ctx context.Context, agent *domain.Agent, actor string
 	if revertProfile {
 		want.PrevProfile, want.PrevProfileSaved = vs.VerifiedProfile, true
 	}
-	r, err := s.queue(ctx, want)
+	// Not s.queue: the attempt must be recorded before the worker is woken,
+	// or a quickly verified recovery's cleared key would be overwritten.
+	want.ID = s.NewID()
+	r, err := s.Store.CreateAgentReplacement(ctx, want)
 	if err != nil {
 		return nil, err
 	}
-	if r.Source != domain.ReplacementSourceRecovery {
-		// Another replacement was queued just now; it goes first.
+	if r.ID != want.ID {
+		// Another replacement (or a concurrent recovery) is open; it goes first.
 		res := skip(RecoveryReasonInProgress)
 		res.Replacement = r
 		return res, nil
@@ -278,10 +281,12 @@ func (s *Service) Recover(ctx context.Context, agent *domain.Agent, actor string
 	if err := s.Store.RecordAgentRecoveryAttempt(ctx, agent.ID, key, r.ID, time.Now().UTC()); err != nil {
 		return nil, err
 	}
+	s.audit("agent.replacement.request", r, "requested_by", want.Actor)
 	s.log().Warn("ALERT recovery: automatic agent recovery triggered", "agent_id", agent.ID, "nexus_vm_id", vm.ID,
 		"replacement_id", r.ID, "from_image", vm.Image, "to_image", r.TargetImage, "revert_profile", revertProfile)
 	s.audit("agent.recovery.triggered", r, "from_image", vm.Image, "to_image", r.TargetImage, "revert_image", revertImage,
 		"revert_profile", revertProfile, "unhealthy_reason", st.UnhealthyReason, "nexus_restarts", vm.Health.Restarts)
+	wake(s.kick)
 	return &RecoveryResult{
 		Action: RecoveryQueued, RevertImage: revertImage, RevertProfile: revertProfile,
 		TargetImage: r.TargetImage, UnhealthyReason: st.UnhealthyReason, Replacement: r,

@@ -486,3 +486,87 @@ func TestSwitch_RecordsVerifiedState(t *testing.T) {
 		}
 	})
 }
+
+// raceStore lets a test stage what a concurrent Recover call would have seen.
+type raceStore struct {
+	Store
+	hideOpen   bool // ListOpenReplacements misses the open recovery
+	staleState bool // GetAgentVerifiedState is read before the attempt was recorded
+	onRecord   func()
+}
+
+func (s *raceStore) ListOpenReplacements(ctx context.Context) ([]*domain.AgentReplacement, error) {
+	if s.hideOpen {
+		return nil, nil
+	}
+	return s.Store.ListOpenReplacements(ctx)
+}
+
+func (s *raceStore) GetAgentVerifiedState(ctx context.Context, agentID string) (*domain.AgentVerifiedState, error) {
+	vs, err := s.Store.GetAgentVerifiedState(ctx, agentID)
+	if err == nil && s.staleState {
+		vs.LastRecoveryKey, vs.LastRecoveryReplacementID = "", ""
+	}
+	return vs, err
+}
+
+func (s *raceStore) RecordAgentRecoveryAttempt(ctx context.Context, agentID, key, replacementID string, at time.Time) error {
+	if s.onRecord != nil {
+		s.onRecord()
+	}
+	return s.Store.RecordAgentRecoveryAttempt(ctx, agentID, key, replacementID, at)
+}
+
+// The attempt is recorded before the worker is woken, so a recovery verified
+// at once cannot have its cleared key overwritten.
+func TestRecover_RecordsAttemptBeforeWaking(t *testing.T) {
+	recoveryTest(t, openaiImage, func(t *testing.T, e *recEnv) {
+		e.baseline(acpImage, openaiImage, brokenOwn)
+		select {
+		case <-e.svc.kick:
+		default:
+		}
+		recorded := false
+		e.svc.Store = &raceStore{Store: e.svc.Store, onRecord: func() {
+			recorded = true
+			if len(e.svc.kick) != 0 {
+				t.Error("the worker was woken before the recovery attempt was recorded")
+			}
+		}}
+		e.expect(e.recover(), RecoveryQueued, "")
+		if !recorded {
+			t.Fatal("the recovery attempt was not recorded")
+		}
+		if len(e.svc.kick) != 1 {
+			t.Error("the worker was not woken")
+		}
+	})
+}
+
+// Two Recover calls racing past the open-replacement and attempt checks queue
+// one recovery; the loser reports it as in progress and raises no alert.
+func TestRecover_ConcurrentCallsQueueOnce(t *testing.T) {
+	recoveryTest(t, openaiImage, func(t *testing.T, e *recEnv) {
+		e.baseline(acpImage, openaiImage, brokenOwn)
+		first := e.recover()
+		e.expect(first, RecoveryQueued, "")
+		e.svc.Store = &raceStore{Store: e.svc.Store, hideOpen: true, staleState: true}
+		res := e.recover()
+		e.expect(res, RecoverySkipped, RecoveryReasonInProgress)
+		if res.Replacement == nil || res.Replacement.ID != first.Replacement.ID {
+			t.Errorf("replacement = %+v, want %s", res.Replacement, first.Replacement.ID)
+		}
+		if open, _ := e.store.ListOpenReplacements(context.Background()); len(open) != 1 {
+			t.Errorf("open replacements = %d, want 1", len(open))
+		}
+		if n := strings.Count(e.logs.String(), "agent.recovery.triggered"); n != 1 {
+			t.Errorf("agent.recovery.triggered logged %d times, want 1", n)
+		}
+		if n := strings.Count(e.logs.String(), "agent.replacement.request"); n != 1 {
+			t.Errorf("agent.replacement.request logged %d times, want 1", n)
+		}
+		if vs := e.verified(); vs.LastRecoveryReplacementID != first.Replacement.ID {
+			t.Errorf("last recovery = %q, want %s", vs.LastRecoveryReplacementID, first.Replacement.ID)
+		}
+	})
+}
