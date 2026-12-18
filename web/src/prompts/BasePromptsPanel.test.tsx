@@ -4,8 +4,8 @@ import { flush } from 'solid-js';
 import { mount, unmount } from '../index';
 import { sectionFromRoute } from '../App';
 import { busy, button, choose, click, closeModal, fakeHive, fieldAttr, modals, type } from '../testing';
-import { filterPrompts, sortPrompts } from './BasePromptsPanel';
-import type { BasePrompt } from '../api';
+import { filterPrompts, loadPrompts, sortPrompts } from './BasePromptsPanel';
+import { APIError, type BasePrompt, type HiveClient, type Team } from '../api';
 
 const prompt = (id: string, name: string, priority: number, extra: Partial<BasePrompt> = {}): BasePrompt => ({
   id, name, priority, enabled: true, content: `${name} content`,
@@ -50,6 +50,7 @@ describe('base prompts panel', () => {
       '/v1/health': { status: 'healthy', checks: [] },
       '/v1/teams': [{ ID: 't1', Name: 'Team One' }],
       '/v1/base-prompts': PROMPTS,
+      '/v1/base-prompts?team_id=t1': [PROMPTS[0]],
       'PATCH /v1/base-prompts/bp_a': (c: { body: Partial<BasePrompt> }) => ({ ...PROMPTS[2], ...c.body }),
     };
     hive = fakeHive(routes);
@@ -78,8 +79,10 @@ describe('base prompts panel', () => {
     expect(status()).toBe('Showing 3 of 3 base prompts');
   });
 
-  it('filters by scope and text', () => {
+  it('filters by scope and text', async () => {
     choose(el, 'Scope', 't1');
+    expect(names()).toEqual(['beta']);
+    await vi.waitFor(() => expect(hive.calls.map((c) => c.url)).toContain('/v1/base-prompts?team_id=t1'));
     expect(names()).toEqual(['beta']);
     choose(el, 'Scope', 'all');
     type(el, 'Search', 'gemini');
@@ -158,5 +161,56 @@ describe('base prompts panel', () => {
       'DELETE /v1/base-prompts/bp_b',
       'DELETE /v1/base-prompts/bp_a',
     ]);
+  });
+});
+
+describe('base prompts panel for a team-scoped caller', () => {
+  let el: HTMLElement;
+  let hive: ReturnType<typeof fakeHive>;
+
+  beforeEach(() => {
+    hive = fakeHive({
+      '/v1/health': { status: 'healthy', checks: [] },
+      '/v1/teams': [{ ID: 't1', Name: 'Team One' }, { ID: 't2', Name: 'Team Two' }],
+      '/v1/base-prompts': { $status: 403, detail: 'forbidden' },
+      '/v1/base-prompts?team_id=t1': [PROMPTS[0]],
+      '/v1/base-prompts?team_id=t2': { $status: 403, detail: 'forbidden' },
+    });
+    el = document.createElement('div');
+    document.body.append(el);
+    mount(el, { apiBase: '', route: '/hive/base-prompts' });
+  });
+
+  afterEach(() => {
+    unmount(el);
+    el.remove();
+  });
+
+  const names = () =>
+    [...(el.querySelector('void-table[aria-label="Base prompts"]')?.querySelectorAll('tbody strong') ?? [])].map((n) => n.textContent);
+
+  it('falls back to per-team reads when the full list is refused', async () => {
+    await vi.waitFor(() => expect(names()).toEqual(['beta']));
+    const urls = hive.calls.map((c) => c.url);
+    expect(urls).toContain('/v1/base-prompts?team_id=t1');
+    expect(urls).toContain('/v1/base-prompts?team_id=t2');
+    expect(el.textContent).not.toContain('Permission denied');
+  });
+
+  it('reads only the selected team', async () => {
+    await vi.waitFor(() => expect(names()).toEqual(['beta']));
+    hive.calls.length = 0;
+    choose(el, 'Scope', 't1');
+    await vi.waitFor(() => expect(hive.calls.map((c) => c.url)).toEqual(['/v1/base-prompts?team_id=t1']));
+    expect(names()).toEqual(['beta']);
+  });
+});
+
+describe('loadPrompts', () => {
+  it('surfaces the refusal when every team read fails too', async () => {
+    const refused = new APIError(403, 'forbidden');
+    const client = { listBasePrompts: vi.fn(async () => { throw refused; }) } as unknown as HiveClient;
+    await expect(loadPrompts(client, [{ ID: 't1', Name: 'One' } as Team], 'all')).rejects.toBe(refused);
+    await expect(loadPrompts(client, [], 'all')).rejects.toBe(refused);
   });
 });

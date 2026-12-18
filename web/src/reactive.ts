@@ -1,4 +1,4 @@
-import { StoreSetter, createEffect, createSignal, onCleanup, onSettled } from 'solid-js';
+import { StoreSetter, createEffect, createSignal, onCleanup, onSettled, untrack } from 'solid-js';
 
 /**
  * Sets one top-level field of a store, the 1.x `setStore(key, value)` form
@@ -74,7 +74,9 @@ export function createReload<T>(deps: () => unknown, read: () => Promise<T>, ini
     const gen = ++generation;
     setLoading(true);
     try {
-      const v = await read();
+      // deps already tracks what the read depends on; reading the same
+      // props again here must not count as an untracked reactive read.
+      const v = await untrack(read);
       if (alive && gen === generation) {
         setValue(() => v);
         setError(undefined);

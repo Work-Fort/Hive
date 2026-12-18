@@ -1,7 +1,7 @@
 import { For, Show, createMemo, createSignal, createStore } from 'solid-js';
 import { toast } from '@voidable/ui';
 import { on } from '../events';
-import type { BasePrompt, CreateBasePromptInput, HiveClient, Team } from '../api';
+import { APIError, type BasePrompt, type CreateBasePromptInput, type HiveClient, type Team } from '../api';
 import { createReload, fieldSetter } from '../reactive';
 import { Choice, ConfirmDialog, ErrorAlert, FormDrawer, Text, TextArea } from '../profiles/shared';
 import { errorText } from '../profiles/store';
@@ -34,13 +34,33 @@ function preview(content: string, max = 120): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
+/**
+ * Reads the prompts a scope needs. A team scope asks for that team only, so
+ * callers allowed to read just their own team's prompts still see them; when
+ * the unscoped list is refused, `all` falls back to one read per team.
+ */
+export async function loadPrompts(client: HiveClient, teams: Team[], scope: PromptScopeFilter): Promise<BasePrompt[]> {
+  if (scope !== 'all' && scope !== 'global') return sortPrompts((await client.listBasePrompts(scope)) ?? []);
+  try {
+    return sortPrompts((await client.listBasePrompts()) ?? []);
+  } catch (err) {
+    if (scope !== 'all' || !(err instanceof APIError) || err.status !== 403 || teams.length === 0) throw err;
+    const results = await Promise.allSettled(teams.map((t) => client.listBasePrompts(t.ID)));
+    const found = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value ?? []] : []));
+    if (found.length === 0) throw err;
+    const byID = new Map<string, BasePrompt>();
+    for (const p of found.flat()) byID.set(p.id, p);
+    return sortPrompts([...byID.values()]);
+  }
+}
+
 export function BasePromptsPanel(props: { client: HiveClient; teams: Team[]; refresh: number }) {
+  const [scope, setScope] = createSignal<PromptScopeFilter>('all');
   const prompts = createReload(
-    () => [props.client, props.refresh],
-    async () => sortPrompts((await props.client.listBasePrompts()) ?? []),
+    () => [props.client, props.refresh, props.teams, scope()],
+    () => loadPrompts(props.client, props.teams, scope()),
     [] as BasePrompt[],
   );
-  const [scope, setScope] = createSignal<PromptScopeFilter>('all');
   const [search, setSearch] = createSignal('');
   const [viewing, setViewing] = createSignal('');
   const [editing, setEditing] = createSignal<{ prompt?: BasePrompt }>();
@@ -141,9 +161,11 @@ export function BasePromptsPanel(props: { client: HiveClient; teams: Team[]; ref
                       </div>
                     </td>
                     <td>
-                      <PatternBadge label="provider" pattern={p.provider_pattern} />
-                      <PatternBadge label="runtime" pattern={p.runtime_pattern} />
-                      <PatternBadge label="model" pattern={p.model_pattern} />
+                      <div style={{ display: 'flex', gap: '0.25rem', 'flex-wrap': 'wrap' }}>
+                        <PatternBadge label="provider" pattern={p.provider_pattern} />
+                        <PatternBadge label="runtime" pattern={p.runtime_pattern} />
+                        <PatternBadge label="model" pattern={p.model_pattern} />
+                      </div>
                     </td>
                     <td data-numeric>{p.priority}</td>
                     <td>
