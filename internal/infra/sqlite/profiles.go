@@ -28,12 +28,14 @@ func nullIfEmpty(s string) any {
 
 // --- provider accounts ---
 
-const providerAccountCols = "name, kind, base_url, credential_ref, runtime, harness, provider, description, created_at, updated_at"
+const providerAccountCols = "name, kind, base_url, credential_ref, runtime, harness, provider, description, " +
+	"tier, routable, allot_provider, allot_account, created_at, updated_at"
 
 func scanProviderAccount(row rowScanner) (*domain.ProviderAccount, error) {
 	var a domain.ProviderAccount
 	if err := row.Scan(&a.Name, &a.Kind, &a.BaseURL, &a.CredentialRef, &a.Runtime, &a.Harness, &a.Provider,
-		&a.Description, profileTime{&a.CreatedAt}, profileTime{&a.UpdatedAt}); err != nil {
+		&a.Description, &a.Tier, &a.Routable, &a.AllotProvider, &a.AllotAccount,
+		profileTime{&a.CreatedAt}, profileTime{&a.UpdatedAt}); err != nil {
 		return nil, err
 	}
 	return &a, nil
@@ -43,8 +45,9 @@ func (s *Store) CreateProviderAccount(ctx context.Context, a *domain.ProviderAcc
 	now := time.Now().UTC()
 	a.CreatedAt, a.UpdatedAt = now, now
 	_, err := s.db.ExecContext(ctx, profileQ(
-		"INSERT INTO provider_accounts ("+providerAccountCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+		"INSERT INTO provider_accounts ("+providerAccountCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
 		a.Name, a.Kind, a.BaseURL, a.CredentialRef, a.Runtime, a.Harness, a.Provider, a.Description,
+		domain.NormalizeAccountTier(a.Tier), a.Routable, a.AllotProvider, a.AllotAccount,
 		profileTS(now), profileTS(now))
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -88,8 +91,10 @@ func (s *Store) UpdateProviderAccount(ctx context.Context, a *domain.ProviderAcc
 	a.UpdatedAt = time.Now().UTC()
 	res, err := s.db.ExecContext(ctx, profileQ(
 		`UPDATE provider_accounts SET kind = ?, base_url = ?, credential_ref = ?, runtime = ?, harness = ?,
-		 provider = ?, description = ?, updated_at = ? WHERE name = ?`),
+		 provider = ?, description = ?, tier = ?, routable = ?, allot_provider = ?, allot_account = ?,
+		 updated_at = ? WHERE name = ?`),
 		a.Kind, a.BaseURL, a.CredentialRef, a.Runtime, a.Harness, a.Provider, a.Description,
+		domain.NormalizeAccountTier(a.Tier), a.Routable, a.AllotProvider, a.AllotAccount,
 		profileTS(a.UpdatedAt), a.Name)
 	if err != nil {
 		return fmt.Errorf("update provider account: %w", err)
@@ -280,15 +285,18 @@ func (s *Store) AddDiscoveredModels(ctx context.Context, account string, models 
 			return 0, fmt.Errorf("encode features: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, profileQ(
-			`INSERT INTO discovered_models (account, model_id, display_name, context_window, default_settings, features, discovered_at, last_seen_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO discovered_models (account, model_id, display_name, context_window, default_settings, features,
+			   canonical_model, allot_group, discovered_at, last_seen_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT (account, model_id) DO UPDATE SET
 			   display_name = excluded.display_name,
 			   context_window = excluded.context_window,
 			   default_settings = excluded.default_settings,
 			   features = excluded.features,
+			   canonical_model = CASE WHEN excluded.canonical_model = '' THEN discovered_models.canonical_model ELSE excluded.canonical_model END,
+			   allot_group = CASE WHEN excluded.allot_group = '' THEN discovered_models.allot_group ELSE excluded.allot_group END,
 			   last_seen_at = excluded.last_seen_at`),
-			account, m.ModelID, m.DisplayName, m.ContextWindow, settings, features, now, now); err != nil {
+			account, m.ModelID, m.DisplayName, m.ContextWindow, settings, features, m.CanonicalModel, m.AllotGroup, now, now); err != nil {
 			return 0, fmt.Errorf("upsert discovered model: %w", err)
 		}
 	}
@@ -300,7 +308,8 @@ func (s *Store) AddDiscoveredModels(ctx context.Context, account string, models 
 
 func (s *Store) ListDiscoveredModels(ctx context.Context, account string) ([]*domain.DiscoveredModel, error) {
 	rows, err := s.db.QueryContext(ctx, profileQ(
-		`SELECT account, model_id, display_name, context_window, default_settings, features, discovered_at, last_seen_at
+		`SELECT account, model_id, display_name, context_window, default_settings, features, canonical_model, allot_group,
+		   discovered_at, last_seen_at
 		 FROM discovered_models WHERE account = ? ORDER BY model_id`), account)
 	if err != nil {
 		return nil, fmt.Errorf("list discovered models: %w", err)
@@ -311,7 +320,7 @@ func (s *Store) ListDiscoveredModels(ctx context.Context, account string) ([]*do
 		var m domain.DiscoveredModel
 		var settings, features string
 		if err := rows.Scan(&m.Account, &m.ModelID, &m.DisplayName, &m.ContextWindow, &settings, &features,
-			profileTime{&m.DiscoveredAt}, profileTime{&m.LastSeenAt}); err != nil {
+			&m.CanonicalModel, &m.AllotGroup, profileTime{&m.DiscoveredAt}, profileTime{&m.LastSeenAt}); err != nil {
 			return nil, fmt.Errorf("scan discovered model: %w", err)
 		}
 		if m.DefaultSettings, err = domain.DecodeSettings(settings); err != nil {
@@ -403,8 +412,8 @@ func (s *Store) ListCredentialInventory(ctx context.Context, source string) ([]*
 func scanProfileSpec(row rowScanner, ownerID *string) (*domain.ProfileSpec, error) {
 	var spec domain.ProfileSpec
 	var account, preset sql.NullString
-	var settings string
-	if err := row.Scan(ownerID, &account, &preset, &spec.Model, &settings, &spec.UpdatedBy,
+	var settings, routing string
+	if err := row.Scan(ownerID, &account, &preset, &spec.Model, &settings, &routing, &spec.UpdatedBy,
 		profileTime{&spec.UpdatedAt}); err != nil {
 		return nil, err
 	}
@@ -414,13 +423,16 @@ func scanProfileSpec(row rowScanner, ownerID *string) (*domain.ProfileSpec, erro
 		return nil, fmt.Errorf("decode profile settings: %w", err)
 	}
 	spec.Settings = m
+	if spec.Routing, err = domain.DecodeRouting(routing); err != nil {
+		return nil, fmt.Errorf("decode profile routing: %w", err)
+	}
 	return &spec, nil
 }
 
 func (s *Store) getProfile(ctx context.Context, table, keyCol, id string) (string, *domain.ProfileSpec, error) {
 	var owner string
 	spec, err := scanProfileSpec(s.db.QueryRowContext(ctx, profileQ(
-		"SELECT "+keyCol+", account, preset, model, settings, updated_by, updated_at FROM "+table+" WHERE "+keyCol+" = ?"), id), &owner)
+		"SELECT "+keyCol+", account, preset, model, settings, routing, updated_by, updated_at FROM "+table+" WHERE "+keyCol+" = ?"), id), &owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil, fmt.Errorf("%w: profile for %q", domain.ErrNotFound, id)
 	}
@@ -435,14 +447,18 @@ func (s *Store) putProfile(ctx context.Context, table, keyCol, id string, spec *
 	if err != nil {
 		return fmt.Errorf("encode profile settings: %w", err)
 	}
+	routing, err := domain.EncodeRouting(spec.Routing)
+	if err != nil {
+		return fmt.Errorf("encode profile routing: %w", err)
+	}
 	spec.UpdatedAt = time.Now().UTC()
 	_, err = s.db.ExecContext(ctx, profileQ(
-		"INSERT INTO "+table+" ("+keyCol+`, account, preset, model, settings, updated_by, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)
+		"INSERT INTO "+table+" ("+keyCol+`, account, preset, model, settings, routing, updated_by, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (`+keyCol+`) DO UPDATE SET account = excluded.account, preset = excluded.preset,
-		   model = excluded.model, settings = excluded.settings, updated_by = excluded.updated_by,
-		   updated_at = excluded.updated_at`),
-		id, nullIfEmpty(spec.Account), nullIfEmpty(spec.Preset), spec.Model, settings, spec.UpdatedBy,
+		   model = excluded.model, settings = excluded.settings, routing = excluded.routing,
+		   updated_by = excluded.updated_by, updated_at = excluded.updated_at`),
+		id, nullIfEmpty(spec.Account), nullIfEmpty(spec.Preset), spec.Model, settings, routing, spec.UpdatedBy,
 		profileTS(spec.UpdatedAt))
 	if err != nil {
 		if isForeignKeyViolation(err) {

@@ -30,6 +30,9 @@ var KnownCapabilities = map[string]struct{}{
 	// agent:configure lets Team Leads select accounts/presets and adjust
 	// worker profiles of agents whose lead_id is the caller.
 	"agent:configure": {},
+	// profile:resolve lets dispatchers (Flow) read an agent's routing
+	// candidates, including credential refs, without managing agents.
+	"profile:resolve": {},
 	// team:read covers teams, their members and /v1/directory/teams.
 	// team:manage implies it on every endpoint.
 	"team:read":   {},

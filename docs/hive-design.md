@@ -225,6 +225,7 @@ Seeded permissions:
 | `agent:read` | List and look up agents (`GET /v1/agents`, `/v1/agents/{id}`, `/v1/agents/me`); read-only |
 | `agent:manage` | Create, update, and delete agents; assign roles; pool claims; mint API keys; manage provider accounts, curated presets, team default profiles and all agent profiles |
 | `agent:configure` | Team Leads: set worker profiles (select existing accounts/presets, adjust settings, apply immediately) of agents whose `lead_id` is the caller; read the catalog without `base_url`/`credential_ref` |
+| `profile:resolve` | Dispatchers (Flow's service identity): `POST /v1/profiles/resolve-candidates`, the routing candidates of an agent including `credential_ref` and `base_url`; read-only, grants no agent management |
 | `team:read` | Read teams, team members and the team directory |
 | `team:memory:write` | Create, change and delete the shared memory of target teams (implied by `team:manage`). Members need no permission to read it |
 | `team:manage` | Everything in `team:read`, plus manage target teams, their members, memory and base prompts. Also needed, on top of `agent:manage`, to create an agent, change its `team_id` (on both teams) or rename it, since these change team membership |
@@ -389,6 +390,31 @@ Enforced in two places:
   profile (team default, account or preset edits) bumps `profile_revision` (lazily, via a stored hash).
   With Nexus configured, `apply_immediately` also queues a replacement of every affected agent that has a
   `nexus_vm_id`.
+- **Multi-account routing** (migration 026). Hive stays quota-blind: it filters and orders candidates by
+  policy, and Allot picks among them.
+  - Accounts carry `tier` (`subscription`, the default, or `overflow`; input `api` is an alias of `overflow`),
+    `routable` (default `true`; `false` excludes the account from dynamic routing, while profiles that pin it
+    still work), `allot_provider` (default derived from the kind: `claude-acp` → `claude`, `agy-acp` → `agy`,
+    otherwise the kind without a trailing `-acp`) and `allot_account` (default: the account name). Responses
+    show the effective values.
+  - Discovered models carry `canonical_model` (the logical model a native ID serves; empty means the native ID
+    is canonical, and responses show the effective value) and `allot_group` (Allot quota group, e.g. `3p`,
+    `gemini`). Unlike the other metadata, both are kept when a refresh omits them.
+  - Profiles (agent over team, unset fields inherit) take an optional routing policy: `canonical_model`,
+    `strategy` (`drain_soonest_reset` default, `sequential`, `balance`), `avoid_cold_start` (passed to Allot
+    verbatim; omitted when unset so Allot applies its default), `allowed_accounts` (ordered allowlist, also the
+    preference order), `denied_accounts` and `allow_overflow` (default `false`). The policy does not change the
+    resolved (pinned) profile, its revisions or provisioning.
+  - `POST /v1/profiles/resolve-candidates {"agent": "<id or name>", "model": "<canonical override>"}`
+    (`profile:resolve` or `agent:manage` on the agent's team) returns `agent_id`, `canonical_model`, `strategy`,
+    `avoid_cold_start` and `candidates[]`: every discovered model whose effective canonical model matches, on
+    accounts that are routable, not denied, allowed (when an allowlist is set) and not overflow unless
+    `allow_overflow`. Order: subscription before overflow, then `allowed_accounts` order, then account name.
+    Each candidate has `id` (`<account>:<native model id>`), `tier`, `credential_source` (`auth_share`,
+    `secret` or empty), `allot` (`provider`, `account`, `group`) and `profile` (the provisioning profile shape
+    without revisions, settings merged as for the pinned profile; an explicit preset applies only to the
+    pinned account and model). Without a canonical model the pinned profile is the only candidate (none
+    when no profile resolves), also when its account is not routable.
 - Provisioning carries the resolved `profile` block (absent when none resolves).
   `GET /v1/agents/me/provisioning?project=<p>&work_item=<wi>`: `project` must match the caller's lead
   (`<p>-lead`), else 403; `work_item` is logged only.

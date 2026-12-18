@@ -30,17 +30,30 @@ type ResolvedProfile struct {
 // ProviderAccount is a keyless provider account. BaseURL and CredentialRef
 // are only returned to agent:manage holders.
 type ProviderAccount struct {
-	Name          string    `json:"name"`
-	Kind          string    `json:"kind"`
-	BaseURL       string    `json:"base_url,omitempty"`
-	CredentialRef string    `json:"credential_ref,omitempty"`
-	Runtime       string    `json:"runtime"`
-	Harness       string    `json:"harness"`
-	Provider      string    `json:"provider"`
-	Description   string    `json:"description,omitempty"`
+	Name          string `json:"name"`
+	Kind          string `json:"kind"`
+	BaseURL       string `json:"base_url,omitempty"`
+	CredentialRef string `json:"credential_ref,omitempty"`
+	Runtime       string `json:"runtime"`
+	Harness       string `json:"harness"`
+	Provider      string `json:"provider"`
+	Description   string `json:"description,omitempty"`
+	// Tier is "subscription" or "overflow".
+	Tier string `json:"tier"`
+	// Routable reports whether the account is a dynamic routing candidate.
+	Routable bool `json:"routable"`
+	// AllotProvider and AllotAccount are the effective Allot identity.
+	AllotProvider string    `json:"allot_provider"`
+	AllotAccount  string    `json:"allot_account"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
+
+// Account tiers.
+const (
+	AccountTierSubscription = "subscription"
+	AccountTierOverflow     = "overflow"
+)
 
 // CreateProviderAccountRequest is the body for CreateProviderAccount.
 // Runtime/Harness/Provider are required only for custom kinds.
@@ -53,6 +66,12 @@ type CreateProviderAccountRequest struct {
 	Harness       string `json:"harness,omitempty"`
 	Provider      string `json:"provider,omitempty"`
 	Description   string `json:"description,omitempty"`
+	// Tier is "subscription" (default) or "overflow" ("api" is an alias).
+	Tier string `json:"tier,omitempty"`
+	// Routable defaults to true when nil.
+	Routable      *bool  `json:"routable,omitempty"`
+	AllotProvider string `json:"allot_provider,omitempty"`
+	AllotAccount  string `json:"allot_account,omitempty"`
 }
 
 // UpdateProviderAccountRequest is the PATCH body; nil fields are unchanged.
@@ -64,6 +83,10 @@ type UpdateProviderAccountRequest struct {
 	Harness       *string `json:"harness,omitempty"`
 	Provider      *string `json:"provider,omitempty"`
 	Description   *string `json:"description,omitempty"`
+	Tier          *string `json:"tier,omitempty"`
+	Routable      *bool   `json:"routable,omitempty"`
+	AllotProvider *string `json:"allot_provider,omitempty"`
+	AllotAccount  *string `json:"allot_account,omitempty"`
 }
 
 // ModelPreset is a curated settings bundle matched by provider/model globs.
@@ -105,20 +128,27 @@ type DiscoveredModel struct {
 	ContextWindow   int64          `json:"context_window,omitempty"`
 	DefaultSettings map[string]any `json:"default_settings,omitempty"`
 	Features        []string       `json:"features,omitempty"`
-	Preset          string         `json:"preset,omitempty"`
-	Settings        map[string]any `json:"settings"`
-	DiscoveredAt    time.Time      `json:"discovered_at"`
-	LastSeenAt      time.Time      `json:"last_seen_at"`
+	// CanonicalModel is the effective canonical model ID (the native ID when
+	// no mapping is set).
+	CanonicalModel string         `json:"canonical_model,omitempty"`
+	AllotGroup     string         `json:"allot_group,omitempty"`
+	Preset         string         `json:"preset,omitempty"`
+	Settings       map[string]any `json:"settings"`
+	DiscoveredAt   time.Time      `json:"discovered_at"`
+	LastSeenAt     time.Time      `json:"last_seen_at"`
 }
 
 // DiscoveredModelInput is one model reported to PutCatalogModels. It replaces
-// the metadata of an already known ID: omitted fields are reset.
+// the metadata of an already known ID: omitted fields are reset, except
+// CanonicalModel and AllotGroup, which are kept when empty.
 type DiscoveredModelInput struct {
 	ID              string         `json:"id"`
 	DisplayName     string         `json:"display_name,omitempty"`
 	ContextWindow   int64          `json:"context_window,omitempty"`
 	DefaultSettings map[string]any `json:"default_settings,omitempty"`
 	Features        []string       `json:"features,omitempty"`
+	CanonicalModel  string         `json:"canonical_model,omitempty"`
+	AllotGroup      string         `json:"allot_group,omitempty"`
 }
 
 // CatalogModels lists an account's discovered models.
@@ -142,14 +172,27 @@ type CredentialInventory struct {
 	Credentials []CredentialRef `json:"credentials"`
 }
 
+// RoutingPolicy is the optional multi-account routing policy of a profile.
+// Unset fields inherit from the team default.
+type RoutingPolicy struct {
+	CanonicalModel string `json:"canonical_model,omitempty"`
+	// Strategy is drain_soonest_reset (default), sequential or balance.
+	Strategy        string   `json:"strategy,omitempty"`
+	AvoidColdStart  *bool    `json:"avoid_cold_start,omitempty"`
+	AllowedAccounts []string `json:"allowed_accounts,omitempty"`
+	DeniedAccounts  []string `json:"denied_accounts,omitempty"`
+	AllowOverflow   *bool    `json:"allow_overflow,omitempty"`
+}
+
 // ProfileSpec is a stored agent or team profile.
 type ProfileSpec struct {
-	Account   string         `json:"account,omitempty"`
-	Preset    string         `json:"preset,omitempty"`
-	Model     string         `json:"model,omitempty"`
-	Settings  map[string]any `json:"settings"`
-	UpdatedBy string         `json:"updated_by,omitempty"`
-	UpdatedAt time.Time      `json:"updated_at"`
+	Account  string         `json:"account,omitempty"`
+	Preset   string         `json:"preset,omitempty"`
+	Model    string         `json:"model,omitempty"`
+	Settings map[string]any `json:"settings"`
+	RoutingPolicy
+	UpdatedBy string    `json:"updated_by,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // EffectiveProfile is the resolved profile as shown by the profile API.
@@ -176,11 +219,61 @@ type TeamProfile struct {
 
 // SetProfileRequest is the PUT body for agent and team profiles.
 type SetProfileRequest struct {
-	Account          string         `json:"account,omitempty"`
-	Preset           string         `json:"preset,omitempty"`
-	Model            string         `json:"model,omitempty"`
-	Settings         map[string]any `json:"settings,omitempty"`
-	ApplyImmediately bool           `json:"apply_immediately,omitempty"`
+	Account  string         `json:"account,omitempty"`
+	Preset   string         `json:"preset,omitempty"`
+	Model    string         `json:"model,omitempty"`
+	Settings map[string]any `json:"settings,omitempty"`
+	RoutingPolicy
+	ApplyImmediately bool `json:"apply_immediately,omitempty"`
+}
+
+// ResolveCandidatesRequest is the body of ResolveCandidates.
+type ResolveCandidatesRequest struct {
+	// Agent is an agent ID or identity handle.
+	Agent string `json:"agent"`
+	// Model optionally overrides the profile's canonical model.
+	Model string `json:"model,omitempty"`
+}
+
+// CandidateAllot identifies a candidate's Allot account and quota group.
+type CandidateAllot struct {
+	Provider string `json:"provider"`
+	Account  string `json:"account"`
+	Group    string `json:"group"`
+}
+
+// CandidateProfile is the dispatch profile of a candidate (ResolvedProfile
+// without revisions).
+type CandidateProfile struct {
+	Account       string         `json:"account"`
+	AccountKind   string         `json:"account_kind"`
+	Runtime       string         `json:"runtime"`
+	Harness       string         `json:"harness"`
+	Provider      string         `json:"provider"`
+	Model         string         `json:"model"`
+	BaseURL       string         `json:"base_url"`
+	CredentialRef string         `json:"credential_ref"`
+	Settings      map[string]any `json:"settings"`
+}
+
+// RoutingCandidate is one account/model the agent's work may run on.
+type RoutingCandidate struct {
+	// ID is "<account>:<native model id>".
+	ID               string           `json:"id"`
+	Tier             string           `json:"tier"`
+	CredentialSource string           `json:"credential_source"`
+	Allot            CandidateAllot   `json:"allot"`
+	Profile          CandidateProfile `json:"profile"`
+}
+
+// RoutingCandidates is the result of ResolveCandidates. AvoidColdStart is
+// nil when the profile leaves it to Allot's default.
+type RoutingCandidates struct {
+	AgentID        string             `json:"agent_id"`
+	CanonicalModel string             `json:"canonical_model"`
+	Strategy       string             `json:"strategy"`
+	AvoidColdStart *bool              `json:"avoid_cold_start,omitempty"`
+	Candidates     []RoutingCandidate `json:"candidates"`
 }
 
 // AgentCardProfile is the public subset of a resolved profile.
@@ -352,6 +445,13 @@ func (c *Client) DeleteTeamProfile(ctx context.Context, teamID string, applyImme
 	var out TeamProfile
 	path := "/v1/teams/" + url.PathEscape(teamID) + "/profile?apply_immediately=" + strconv.FormatBool(applyImmediately)
 	return &out, c.do(ctx, http.MethodDelete, path, nil, &out)
+}
+
+// ResolveCandidates returns the policy-filtered, ordered routing candidates
+// of an agent (profile:resolve or agent:manage).
+func (c *Client) ResolveCandidates(ctx context.Context, req ResolveCandidatesRequest) (*RoutingCandidates, error) {
+	var out RoutingCandidates
+	return &out, c.do(ctx, http.MethodPost, "/v1/profiles/resolve-candidates", req, &out)
 }
 
 // GetAgentCard returns the public card of the agent with the given ID or name.

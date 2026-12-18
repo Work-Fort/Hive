@@ -95,8 +95,18 @@ type ProviderAccount struct {
 	Harness     string
 	Provider    string
 	Description string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// Tier is AccountTierSubscription or AccountTierOverflow ("" =
+	// subscription).
+	Tier string
+	// Routable false excludes the account from dynamic candidate resolution;
+	// profiles that pin it still work.
+	Routable bool
+	// AllotProvider overrides the Allot provider slug derived from Kind.
+	AllotProvider string
+	// AllotAccount overrides the Allot fleet account slug (default: Name).
+	AllotAccount string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 // Effective returns the runtime, harness and provider for the account.
@@ -173,7 +183,12 @@ type DiscoveredModel struct {
 	// settings layer (max_output_tokens lives here, context_window does not).
 	DefaultSettings map[string]any
 	// Features are provider-reported capability slugs (e.g. "vision").
-	Features     []string
+	Features []string
+	// CanonicalModel is the logical model ID this native ID serves (e.g.
+	// claude-opus-5-5); "" means the native ID is canonical.
+	CanonicalModel string
+	// AllotGroup is the Allot quota group / model family filter ("" = none).
+	AllotGroup   string
 	DiscoveredAt time.Time
 	LastSeenAt   time.Time
 }
@@ -256,10 +271,13 @@ type CredentialRefEntry struct {
 // ProfileSpec is the stored (unresolved) worker profile attached to an
 // agent or a team. Empty fields inherit from the next layer.
 type ProfileSpec struct {
-	Account   string
-	Preset    string // explicit preset; empty = auto-match
-	Model     string
-	Settings  map[string]any
+	Account  string
+	Preset   string // explicit preset; empty = auto-match
+	Model    string
+	Settings map[string]any
+	// Routing is the optional multi-account routing policy. It does not
+	// affect the resolved (pinned) profile.
+	Routing   RoutingPolicy
 	UpdatedBy string
 	UpdatedAt time.Time
 }
@@ -543,6 +561,16 @@ func ValidateDiscoveredModel(m *DiscoveredModel) error {
 	if err := ValidateSettings(m.DefaultSettings); err != nil {
 		return fmt.Errorf("model %q default_settings: %w", m.ModelID, err)
 	}
+	if m.CanonicalModel != "" {
+		if err := ValidateModelID(m.CanonicalModel); err != nil {
+			return fmt.Errorf("model %q canonical_model: %w", m.ModelID, err)
+		}
+	}
+	if m.AllotGroup != "" {
+		if err := ValidateSlug("allot_group", m.AllotGroup, 64); err != nil {
+			return fmt.Errorf("model %q: %w", m.ModelID, err)
+		}
+	}
 	if len(m.Features) > MaxModelFeatures {
 		return invalid("model %q: at most %d features", m.ModelID, MaxModelFeatures)
 	}
@@ -554,7 +582,8 @@ func ValidateDiscoveredModel(m *DiscoveredModel) error {
 	return nil
 }
 
-// ValidateProviderAccount validates an account (kind rules included).
+// ValidateProviderAccount validates an account (kind rules included) and
+// normalizes its tier.
 func ValidateProviderAccount(a *ProviderAccount) error {
 	if err := ValidateSlug("name", a.Name, 64); err != nil {
 		return err
@@ -596,6 +625,17 @@ func ValidateProviderAccount(a *ProviderAccount) error {
 	if len(a.Description) > 1024 {
 		return invalid("description must be at most 1024 characters")
 	}
+	a.Tier = NormalizeAccountTier(a.Tier)
+	if a.Tier != AccountTierSubscription && a.Tier != AccountTierOverflow {
+		return invalid("tier must be %q or %q (or the alias %q)", AccountTierSubscription, AccountTierOverflow, accountTierAPIAlias)
+	}
+	for field, v := range map[string]string{"allot_provider": a.AllotProvider, "allot_account": a.AllotAccount} {
+		if v != "" {
+			if err := ValidateSlug(field, v, 64); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
@@ -632,6 +672,9 @@ func ValidateProfileSpec(s *ProfileSpec) error {
 		if err := ValidateModelID(s.Model); err != nil {
 			return err
 		}
+	}
+	if err := ValidateRoutingPolicy(&s.Routing); err != nil {
+		return err
 	}
 	return ValidateSettings(s.Settings)
 }

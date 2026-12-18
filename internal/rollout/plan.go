@@ -371,6 +371,7 @@ func targetSpec(own *domain.ProfileSpec, acct *domain.ProviderAccount, model, pr
 	if own != nil {
 		spec.Preset = own.Preset
 		spec.Settings = maps.Clone(own.Settings)
+		spec.Routing = own.Routing.Clone()
 	}
 	if preset != "" {
 		spec.Preset = preset
