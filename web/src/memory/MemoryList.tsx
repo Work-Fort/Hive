@@ -17,6 +17,14 @@ export interface MemoryScope {
   label: string;
 }
 
+/** A document to open, such as the target of a deep link. */
+export interface MemoryFocus {
+  level: MemoryLevel;
+  /** The team, project or agent ID; unused for the organization. */
+  ownerID: string;
+  docID: string;
+}
+
 interface MemoryOps {
   list: () => Promise<Document[]>;
   create: (body: MemoryInput) => Promise<Document>;
@@ -71,14 +79,20 @@ const LEVEL_NAMES: Record<MemoryLevel, string> = {
 };
 
 /** The memory documents of one scope, with create, view, edit and delete. */
-export function MemoryList(props: { client: HiveClient; scope: MemoryScope; refresh: number }) {
+export function MemoryList(props: {
+  client: HiveClient;
+  scope: MemoryScope;
+  refresh: number;
+  /** Opens this document in view mode whenever it changes. */
+  open?: MemoryFocus;
+}) {
   const ops = () => memoryOps(props.client, props.scope);
   const docs = createReload(
     () => [props.client, props.scope.level, props.scope.id, props.refresh],
     async () => sortDocuments((await ops().list()) ?? []),
     [] as Document[],
   );
-  const [viewing, setViewing] = createSignal<string>('');
+  const [viewing, setViewing] = createSignal<string>((prev) => props.open?.docID ?? prev ?? '');
   const [editing, setEditing] = createSignal<{ doc?: Document }>();
   const [removing, setRemoving] = createSignal<Document>();
   const shown = () => docs.value().find((d) => d.ID === viewing());
@@ -162,7 +176,13 @@ export function MemoryList(props: { client: HiveClient; scope: MemoryScope; refr
       </Show>
       <Show when={shown()} keyed>
         {(doc) => (
-          <void-card variant="bordered" aria-label="Document content">
+          <void-card
+            variant="bordered"
+            aria-label="Document content"
+            ref={(el: HTMLElement) => {
+              if (props.open?.docID === doc.ID) queueMicrotask(() => el.scrollIntoView?.({ block: 'nearest' }));
+            }}
+          >
             <void-card-header>
               <void-card-title>{doc.Title}</void-card-title>
               <void-card-description>

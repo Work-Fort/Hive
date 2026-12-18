@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
@@ -62,6 +63,41 @@ func (s *Store) GetDocument(ctx context.Context, id string) (*domain.Document, e
 		return nil, fmt.Errorf("get document: %w", err)
 	}
 	return d, nil
+}
+
+// documentMetaCols are the document columns without the content body.
+const documentMetaCols = "id, kind, title, role_id, agent_id, team_id, project_id, author_id, updated_by, created_at, updated_at"
+
+// GetDocumentsMetaByIDs returns the documents among ids in a single query,
+// without their content. Unknown ids are skipped; the order is unspecified.
+func (s *Store) GetDocumentsMetaByIDs(ctx context.Context, ids []string) ([]*domain.Document, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(ids)), ", ")
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := s.db.QueryContext(ctx,
+		policySQL("SELECT "+documentMetaCols+" FROM documents WHERE id IN ("+placeholders+")"), args...)
+	if err != nil {
+		return nil, fmt.Errorf("get documents: %w", err)
+	}
+	defer rows.Close()
+
+	var docs []*domain.Document
+	for rows.Next() {
+		var d domain.Document
+		var roleID, agentID, teamID, projectID sql.NullString
+		if err := rows.Scan(&d.ID, &d.Kind, &d.Title, &roleID, &agentID, &teamID, &projectID,
+			&d.AuthorID, &d.UpdatedBy, &d.CreatedAt, &d.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("scan document: %w", err)
+		}
+		d.RoleID, d.AgentID, d.TeamID, d.ProjectID = roleID.String, agentID.String, teamID.String, projectID.String
+		docs = append(docs, &d)
+	}
+	return docs, rows.Err()
 }
 
 // execDocument runs a statement that must affect document id.

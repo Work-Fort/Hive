@@ -516,6 +516,11 @@ export class HiveClient {
     return this.request<Document>('POST', `/v1/agents/${encodeURIComponent(agentID)}/memory`, body);
   }
 
+  /** Reads any document the caller may read, such as a deep-linked one. */
+  getDocument(docID: string): Promise<Document> {
+    return this.get<Document>(documentPath(docID));
+  }
+
   /** Updates any document, such as an agent's memory. */
   updateDocument(docID: string, body: MemoryInput): Promise<Document> {
     return this.request<Document>('PUT', documentPath(docID), body);

@@ -20,7 +20,7 @@ export function fakeHive(routes: Record<string, unknown>) {
     const call = { method, url, body };
     calls.push(call);
     let answer = routes[`${method} ${url}`] ?? (method === 'GET' ? routes[url] : undefined);
-    if (typeof answer === 'function') answer = answer(call);
+    if (typeof answer === 'function') answer = await answer(call);
     if (answer && typeof answer === 'object' && '$status' in answer) {
       const { $status, ...rest } = answer as { $status: number };
       return new Response(JSON.stringify(rest), { status: $status });
