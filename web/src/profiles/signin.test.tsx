@@ -15,8 +15,8 @@ const base: Record<string, unknown> = {
   '/v1/teams': [],
   '/v1/agents': [],
   '/v1/catalog/accounts': [
-    { name: 'gpt', kind: 'openai-chatgpt', credential_ref: 'login', keeper: 'keeper-1', runtime: 'adjutant-openai', harness: 'responses-loop', provider: 'openai-chatgpt' },
-    { name: 'api', kind: 'openai-compatible', base_url: 'http://h/v1', runtime: 'adjutant-openai', harness: 'openai-loop', provider: 'openai-compatible' },
+    { name: 'gpt', kind: 'openai-chatgpt', credential_ref: 'login', keeper: 'keeper-1', runtime: 'adjutant-native', harness: 'responses-loop', provider: 'openai-chatgpt' },
+    { name: 'api', kind: 'openai-compatible', base_url: 'http://h/v1', runtime: 'adjutant-native', harness: 'openai-loop', provider: 'openai-compatible' },
   ],
   '/v1/catalog/credentials': { credentials: [] },
 };

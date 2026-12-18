@@ -16,10 +16,10 @@ func TestComputeProfile_KindMapping(t *testing.T) {
 		{AccountKindClaudeACP, "adjutant-acp", "claude-agent-acp", "anthropic"},
 		{AccountKindAgyACP, "adjutant-acp", "agy", "google"},
 		{AccountKindGitHubCopilot, "adjutant-acp", "copilot", "github-copilot"},
-		{AccountKindAnthropicAPI, "adjutant-openai", "anthropic-loop", "anthropic"},
-		{AccountKindGoogleAPI, "adjutant-openai", "openai-loop", "google"},
-		{AccountKindOpenAICompatible, "adjutant-openai", "openai-loop", "openai-compatible"},
-		{AccountKindOpenAIChatGPT, "adjutant-openai", "responses-loop", "openai-chatgpt"},
+		{AccountKindAnthropicAPI, "adjutant-native", "anthropic-loop", "anthropic"},
+		{AccountKindGoogleAPI, "adjutant-native", "openai-loop", "google"},
+		{AccountKindOpenAICompatible, "adjutant-native", "openai-loop", "openai-compatible"},
+		{AccountKindOpenAIChatGPT, "adjutant-native", "responses-loop", "openai-chatgpt"},
 	}
 	for _, c := range cases {
 		acct := &ProviderAccount{Name: "a", Kind: c.kind, CredentialRef: "a"}
@@ -30,6 +30,25 @@ func TestComputeProfile_KindMapping(t *testing.T) {
 		if r.Runtime != c.runtime || r.Harness != c.harness || r.Provider != c.provider || r.AccountKind != c.kind {
 			t.Errorf("%s: got %s/%s/%s", c.kind, r.Runtime, r.Harness, r.Provider)
 		}
+	}
+}
+
+// An account that still names the legacy adjutant-openai runtime keeps it, and
+// it remains interchangeable with the adjutant-native default.
+func TestComputeProfile_LegacyOpenAIRuntimeOverride(t *testing.T) {
+	acct := &ProviderAccount{Name: "a", Kind: AccountKindAnthropicAPI, CredentialRef: "a", Runtime: "adjutant-openai"}
+	if err := ValidateProviderAccount(acct); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	r, err := ComputeProfile(&ProfileSpec{Account: "a", Model: "m"}, nil, acct, nil, nil)
+	if err != nil || r == nil {
+		t.Fatalf("r=%v err=%v", r, err)
+	}
+	if r.Runtime != "adjutant-openai" || r.Harness != "anthropic-loop" || r.Provider != "anthropic" {
+		t.Errorf("got %s/%s/%s", r.Runtime, r.Harness, r.Provider)
+	}
+	if !RuntimesEquivalent(r.Runtime, KnownAccountKinds[AccountKindAnthropicAPI].Runtime) {
+		t.Errorf("%s is not equivalent to the default %s", r.Runtime, KnownAccountKinds[AccountKindAnthropicAPI].Runtime)
 	}
 }
 

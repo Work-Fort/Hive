@@ -406,7 +406,7 @@ func TestChatGPTAccount_REST(t *testing.T) {
 	delete(got, "profile_revision")
 	delete(got, "restart_requested_revision")
 	want := map[string]any{
-		"account": "chatgpt", "account_kind": "openai-chatgpt", "runtime": "adjutant-openai", "harness": "responses-loop",
+		"account": "chatgpt", "account_kind": "openai-chatgpt", "runtime": "adjutant-native", "harness": "responses-loop",
 		"provider": "openai-chatgpt", "model": "gpt", "credential_ref": "chatgpt-login",
 		"settings": map[string]any{"context_window": float64(1000), "reasoning_effort": "high"},
 	}

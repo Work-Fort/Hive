@@ -74,10 +74,10 @@ var KnownAccountKinds = map[string]AccountKindDefaults{
 	AccountKindClaudeACP:        {Runtime: "adjutant-acp", Harness: "claude-agent-acp", Provider: "anthropic", CredentialRequired: true},
 	AccountKindAgyACP:           {Runtime: "adjutant-acp", Harness: "agy", Provider: "google"},
 	AccountKindGitHubCopilot:    {Runtime: "adjutant-acp", Harness: "copilot", Provider: "github-copilot"},
-	AccountKindAnthropicAPI:     {Runtime: "adjutant-openai", Harness: "anthropic-loop", Provider: "anthropic", CredentialRequired: true},
-	AccountKindGoogleAPI:        {Runtime: "adjutant-openai", Harness: "openai-loop", Provider: "google", CredentialRequired: true},
-	AccountKindOpenAICompatible: {Runtime: "adjutant-openai", Harness: "openai-loop", Provider: "openai-compatible", BaseURLRequired: true},
-	AccountKindOpenAIChatGPT: {Runtime: "adjutant-openai", Harness: "responses-loop", Provider: "openai-chatgpt", CredentialRequired: true, Fixed: true,
+	AccountKindAnthropicAPI:     {Runtime: "adjutant-native", Harness: "anthropic-loop", Provider: "anthropic", CredentialRequired: true},
+	AccountKindGoogleAPI:        {Runtime: "adjutant-native", Harness: "openai-loop", Provider: "google", CredentialRequired: true},
+	AccountKindOpenAICompatible: {Runtime: "adjutant-native", Harness: "openai-loop", Provider: "openai-compatible", BaseURLRequired: true},
+	AccountKindOpenAIChatGPT: {Runtime: "adjutant-native", Harness: "responses-loop", Provider: "openai-chatgpt", CredentialRequired: true, Fixed: true,
 		UnsupportedSettings: []string{"temperature", "top_p", "max_output_tokens", "echo_reasoning_content", "extra_body"}},
 }
 

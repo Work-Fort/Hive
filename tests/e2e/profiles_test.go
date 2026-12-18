@@ -72,7 +72,7 @@ func TestProfiles_CatalogProfileAndProvisioning(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := prov.Profile
-	if p == nil || p.Runtime != "adjutant-openai" || p.Harness != "openai-loop" || p.Provider != "openai-compatible" ||
+	if p == nil || p.Runtime != "adjutant-native" || p.Harness != "openai-loop" || p.Provider != "openai-compatible" ||
 		p.BaseURL != "http://127.0.0.1:8000/v1" || p.CredentialRef != "" || p.Settings["echo_reasoning_content"] != true ||
 		p.Settings["context_window"] != float64(262144) || p.Settings["max_output_tokens"] != float64(8192) || p.ProfileRevision != 1 || p.RestartRequestedRevision != 1 {
 		t.Fatalf("provisioning profile = %+v", p)

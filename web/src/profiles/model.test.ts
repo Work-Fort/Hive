@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent, AgentProfile, Credential, ModelPreset, ProviderAccount, ProviderAccountInput, Settings } from '../api';
 import {
+  ACCOUNT_KINDS,
   API_ONLY_SETTINGS,
   AgentFilters,
   AgentRow,
@@ -43,7 +44,7 @@ import {
 } from './model';
 
 const agent = (ID: string, LeadID = ''): Agent => ({ ID, Name: ID, TeamID: 't', LeadID, CreatedAt: '', UpdatedAt: '' });
-const account = (name: string, kind: string, provider: string, runtime = 'adjutant-openai'): ProviderAccount => ({
+const account = (name: string, kind: string, provider: string, runtime = 'adjutant-native'): ProviderAccount => ({
   name, kind, provider, runtime, harness: 'h', created_at: '', updated_at: '',
 });
 const preset = (name: string, provider_pattern: string, model_pattern: string, priority = 100): ModelPreset => ({
@@ -223,6 +224,14 @@ describe('settings', () => {
     expect(isACP(claude)).toBe(true);
     expect(isACP(local)).toBe(false);
     expect(formToSettings(settingsToForm(everySetting), claude).settings).toEqual({ context_window: 1000, custom: 'kept' });
+  });
+
+  it('defaults the API kinds to adjutant-native and keeps a legacy adjutant-openai override', () => {
+    const api = ['anthropic-api', 'google-api', 'openai-compatible', 'openai-chatgpt'];
+    expect(ACCOUNT_KINDS.filter((k) => api.includes(k.kind)).map((k) => k.runtime)).toEqual(api.map(() => 'adjutant-native'));
+    const legacy = account('legacy', 'openai-compatible', 'openai-compatible', 'adjutant-openai');
+    expect(isACP(legacy)).toBe(false);
+    expect(unsupportedSettings(legacy)).toEqual(unsupportedSettings(local));
   });
 
   it('treats GitHub Copilot as an ACP account without a runtime', () => {

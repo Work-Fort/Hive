@@ -352,9 +352,11 @@ Enforced in two places:
   and never calls providers. `kind` is open-ended; well-known kinds map to provisioning:
   `claude-acp` → `adjutant-acp`/`claude-agent-acp`/`anthropic`, `agy-acp` → `adjutant-acp`/`agy`/`google`,
   `github-copilot` → `adjutant-acp`/`copilot`/`github-copilot` (optional `credential_ref`: a PAT secret or a shared login),
-  `anthropic-api` → `adjutant-openai`/`anthropic-loop`/`anthropic`, `google-api` →
-  `adjutant-openai`/`openai-loop`/`google`, `openai-compatible` → `adjutant-openai`/`openai-loop`/`openai-compatible`,
-  `openai-chatgpt` (a ChatGPT subscription) → `adjutant-openai`/`responses-loop`/`openai-chatgpt`.
+  `anthropic-api` → `adjutant-native`/`anthropic-loop`/`anthropic`, `google-api` →
+  `adjutant-native`/`openai-loop`/`google`, `openai-compatible` → `adjutant-native`/`openai-loop`/`openai-compatible`,
+  `openai-chatgpt` (a ChatGPT subscription) → `adjutant-native`/`responses-loop`/`openai-chatgpt`.
+  `adjutant-native` is the newer name of `adjutant-openai`; accounts that still name `adjutant-openai` keep it,
+  and the two are aliases both ways.
   Custom kinds supply `runtime`, `harness` and `provider`. `base_url` is any http(s) URL (no allowlist,
   no embedded credentials); required for `openai-compatible`.
   `openai-chatgpt` requires `credential_ref` and refuses `base_url`, `runtime`, `harness` and `provider` (422).
@@ -547,9 +549,9 @@ stopped. A failure before the stop leaves the agent running as it was.
   image. An image may be listed only once. Runtime and variant names are case-insensitive.
 - **Runtime names**: a profile's runtime is used as it is. Without a profile Hive uses the agent record's `Runtime`,
   which has Adjutant's own names, and looks up images and environment under `adjutant-acp` for `acp`, `claude`,
-  `claude-agent-acp`, `agy` and `antigravity`, and under `adjutant-openai` for `openai`. If `--runtime-images` or
-  `--runtime-env` lists the record's own name, that one is used for both. Any other name is used as it is. The record
-  never changes, because Adjutant refuses to start on a name it does not know.
+  `claude-agent-acp`, `agy` and `antigravity`, under `adjutant-openai` for `openai`, and under `adjutant-native` for
+  `native` (the two are aliases both ways). If `--runtime-images` or `--runtime-env` lists the record's own name,
+  that one is used for both. Any other name is used as it is. The record never changes, because Adjutant refuses to start on a name it does not know.
 - **Lock**: whoever drains, stops or updates an agent's VM, Hive or a rollout tool, holds its expiring lock in
   `agent_replacement_locks`. Hive waits while someone else holds it.
 - **Audit**: requests, final outcomes, lock changes and mapping changes are written to the log as `audit` entries.
