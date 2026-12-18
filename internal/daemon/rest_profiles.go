@@ -246,6 +246,14 @@ type AgentProfileOutput struct {
 	Body agentProfileResponse
 }
 
+type ListAgentProfilesInput struct {
+	TeamID string `query:"team_id" doc:"Only the agents of this team"`
+}
+
+type AgentProfileListOutput struct {
+	Body []agentProfileResponse
+}
+
 type teamProfileResponse struct {
 	TeamID  string               `json:"team_id"`
 	Profile *profileSpecResponse `json:"profile,omitempty"`
@@ -999,6 +1007,84 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 			return nil, mapDomainErr(err)
 		}
 		return agentProfileView(ctx, agent, nil, false)
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "list-agent-profiles",
+		Method:      http.MethodGet,
+		Path:        "/v1/agent-profiles",
+		Summary:     "List worker profiles of every readable agent",
+		Description: "Returns the profile view of GET /v1/agents/{id}/profile for every agent the caller may read (agent:manage, agent:configure or agent:read on its team), in one request. " +
+			"team_id narrows it to one team. base_url and credential_ref are shown to agent:manage holders of the agent's team only.",
+		Tags: tags,
+	}, func(ctx context.Context, input *ListAgentProfilesInput) (*AgentProfileListOutput, error) {
+		agents, err := store.ListAgents(ctx, input.TeamID)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		readable := map[string]bool{}
+		canRead := func(teamID string) bool {
+			ok, seen := readable[teamID]
+			if !seen {
+				ok = authz.AuthorizeRESTAny(ctx, teamID, "agent:manage", "agent:configure", "agent:read") == nil
+				readable[teamID] = ok
+			}
+			return ok
+		}
+		// Team defaults are shared by every agent of a team: read each once.
+		teamDefaults := map[string]*profileSpecResponse{}
+		teamDefault := func(teamID string) (*profileSpecResponse, error) {
+			if spec, ok := teamDefaults[teamID]; ok || teamID == "" {
+				return spec, nil
+			}
+			tp, err := store.GetTeamProfile(ctx, teamID)
+			if err != nil && !errors.Is(err, domain.ErrNotFound) {
+				return nil, err
+			}
+			var spec *profileSpecResponse
+			if err == nil {
+				spec = specToResponse(&tp.ProfileSpec)
+			}
+			teamDefaults[teamID] = spec
+			return spec, nil
+		}
+		admin := map[string]bool{}
+		reveal := func(teamID string) bool {
+			ok, seen := admin[teamID]
+			if !seen {
+				ok = isProfileAdmin(ctx, authz, teamID)
+				admin[teamID] = ok
+			}
+			return ok
+		}
+		out := make([]agentProfileResponse, 0, len(agents))
+		for _, agent := range agents {
+			if !canRead(agent.TeamID) {
+				continue
+			}
+			resp := agentProfileResponse{AgentID: agent.ID, TeamID: agent.TeamID}
+			if ap, err := store.GetAgentProfile(ctx, agent.ID); err == nil {
+				resp.Profile = specToResponse(&ap.ProfileSpec)
+			} else if !errors.Is(err, domain.ErrNotFound) {
+				return nil, mapDomainErr(err)
+			}
+			if resp.TeamDefault, err = teamDefault(agent.TeamID); err != nil {
+				return nil, mapDomainErr(err)
+			}
+			effective, err := profiles.Resolve(ctx, agent)
+			if err != nil {
+				return nil, mapDomainErr(err)
+			}
+			resp.Effective = effectiveToResponse(effective, reveal(agent.TeamID))
+			out = append(out, resp)
+		}
+		// A caller who may read no team's agents is refused, as by GET /v1/agents.
+		if len(out) == 0 {
+			if err := authorizeAnyTeam(ctx, store, authz, "agent:manage", "agent:configure", "agent:read"); err != nil && !canRead(input.TeamID) {
+				return nil, mapDomainErr(err)
+			}
+		}
+		return &AgentProfileListOutput{Body: out}, nil
 	})
 
 	huma.Register(api, huma.Operation{

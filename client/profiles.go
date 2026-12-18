@@ -420,6 +420,17 @@ func (c *Client) GetAgentProfile(ctx context.Context, agentID string) (*AgentPro
 	return &out, c.do(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(agentID)+"/profile", nil, &out)
 }
 
+// ListAgentProfiles returns the profile of every agent the caller may read,
+// optionally only those of teamID, in one request.
+func (c *Client) ListAgentProfiles(ctx context.Context, teamID string) ([]AgentProfile, error) {
+	params := url.Values{}
+	if teamID != "" {
+		params.Set("team_id", teamID)
+	}
+	var out []AgentProfile
+	return out, c.doWithQuery(ctx, http.MethodGet, "/v1/agent-profiles", params, &out)
+}
+
 // SetAgentProfile replaces an agent's own profile.
 func (c *Client) SetAgentProfile(ctx context.Context, agentID string, req SetProfileRequest) (*AgentProfile, error) {
 	var out AgentProfile

@@ -5,6 +5,7 @@ import type { Document, HiveClient, MemoryInput } from '../api';
 import { createReload } from '../reactive';
 import { ConfirmDialog, ErrorAlert, FormDrawer, Text, TextArea, formatTime } from '../profiles/shared';
 import { errorText } from '../profiles/store';
+import { DocumentBody, RowMenu } from '../ui';
 
 export type MemoryLevel = 'org' | 'team' | 'project' | 'agent';
 
@@ -25,7 +26,7 @@ export interface MemoryFocus {
   docID: string;
 }
 
-interface MemoryOps {
+export interface MemoryOps {
   list: () => Promise<Document[]>;
   create: (body: MemoryInput) => Promise<Document>;
   update: (docID: string, body: MemoryInput) => Promise<Document>;
@@ -85,47 +86,86 @@ export function MemoryList(props: {
   refresh: number;
   /** Opens this document in view mode whenever it changes. */
   open?: MemoryFocus;
+  /** Where a document opens: a drawer (default) or a pane under the list. */
+  viewIn?: 'drawer' | 'pane';
 }) {
-  const ops = () => memoryOps(props.client, props.scope);
-  const docs = createReload(
-    () => [props.client, props.scope.level, props.scope.id, props.refresh],
-    async () => sortDocuments((await ops().list()) ?? []),
-    [] as Document[],
+  const name = () => `${LEVEL_NAMES[props.scope.level]} memory${props.scope.label ? `: ${props.scope.label}` : ''}`;
+  return (
+    <DocumentList
+      ops={memoryOps(props.client, props.scope)}
+      deps={() => [props.client, props.scope.level, props.scope.id, props.refresh]}
+      name={name()}
+      description="Markdown documents, most recently updated first."
+      deleteWarning="The document is removed for every agent that reads this memory. This cannot be undone."
+      open={props.open?.docID}
+      viewIn={props.viewIn}
+    />
   );
-  const [viewing, setViewing] = createSignal<string>((prev) => props.open?.docID ?? prev ?? '');
+}
+
+/** Markdown documents with create, view (rendered or as source), edit and delete. */
+export function DocumentList(props: {
+  ops: MemoryOps;
+  /** Reloads whenever this changes. */
+  deps: () => unknown;
+  name: string;
+  description: string;
+  deleteWarning: string;
+  /** Opens this document whenever it changes. */
+  open?: string;
+  /** Marks this document in the list, such as the target of a deep link. */
+  highlight?: string;
+  viewIn?: 'drawer' | 'pane';
+  /** Hides create, edit and delete. */
+  readOnly?: boolean;
+}) {
+  const docs = createReload(props.deps, async () => sortDocuments((await props.ops.list()) ?? []), [] as Document[]);
+  const [viewing, setViewing] = createSignal<string>((prev) => props.open ?? prev ?? '');
   const [editing, setEditing] = createSignal<{ doc?: Document }>();
   const [removing, setRemoving] = createSignal<Document>();
   const shown = () => docs.value().find((d) => d.ID === viewing());
-  const name = () => `${LEVEL_NAMES[props.scope.level]} memory${props.scope.label ? `: ${props.scope.label}` : ''}`;
 
   const remove = async (doc: Document) => {
-    await ops().remove(doc.ID);
+    await props.ops.remove(doc.ID);
     toast({ color: 'success', description: `Deleted ${doc.Title}.` });
     if (viewing() === doc.ID) setViewing('');
     void docs.reload();
   };
 
+  const detail = (doc: Document) => (
+    <void-stack gap="inside">
+      <p data-void-type="caption">
+        <span data-void-type="code">{doc.ID}</span>
+        {doc.AuthorID ? ` · created by ${doc.AuthorID}` : ''}
+        {doc.UpdatedBy ? ` · updated by ${doc.UpdatedBy}` : ''} · {formatTime(doc.UpdatedAt)}
+      </p>
+      <DocumentBody source={doc.Content} label={doc.Title} />
+    </void-stack>
+  );
+
   return (
-    <void-section aria-label={name()}>
+    <void-section aria-label={props.name}>
       <void-section-head>
-        <h2>{name()}</h2>
-        <p>Markdown documents, most recently updated first.</p>
-        <void-actions>
-          <void-button size="sm" variant="filled" ref={on('void-button', { 'void-click': () => setEditing({}) })}>
-            Add document
-          </void-button>
-        </void-actions>
+        <h2>{props.name}</h2>
+        <p>{props.description}</p>
+        <Show when={!props.readOnly}>
+          <void-actions>
+            <void-button size="sm" variant="filled" ref={on('void-button', { 'void-click': () => setEditing({}) })}>
+              Add document
+            </void-button>
+          </void-actions>
+        </Show>
       </void-section-head>
-      <ErrorAlert title="Memory could not be loaded" message={docs.error() ? errorText(docs.error()) : ''} />
+      <ErrorAlert title="Documents could not be loaded" message={docs.error() ? errorText(docs.error()) : ''} />
       <Show
         when={docs.value().length > 0}
         fallback={
-          <void-empty bordered size="sm">
+          <void-empty size="sm">
             <h3>{docs.loading() ? 'Loading...' : 'No documents'}</h3>
           </void-empty>
         }
       >
-        <void-table stack="" hoverable aria-label="Memory documents">
+        <void-table stack="40rem" hoverable aria-label="Memory documents">
           <table>
             <thead>
               <tr>
@@ -139,7 +179,18 @@ export function MemoryList(props: {
             <tbody>
               <For each={docs.value()}>
                 {(doc) => (
-                  <tr>
+                  <tr
+                    data-doc-id={doc.ID}
+                    data-inspectable=""
+                    aria-current={viewing() === doc.ID || props.highlight === doc.ID ? 'true' : undefined}
+                    ref={(el: HTMLElement) => {
+                      if (props.highlight === doc.ID || props.open === doc.ID) queueMicrotask(() => el.scrollIntoView?.({ block: 'nearest' }));
+                    }}
+                    onClick={(ev) => {
+                      if ((ev.target as Element).closest('void-button, void-dropdown-menu')) return;
+                      setViewing(doc.ID);
+                    }}
+                  >
                     <td>
                       <strong>{doc.Title}</strong>
                       <div data-void-type="caption">
@@ -159,12 +210,18 @@ export function MemoryList(props: {
                         >
                           {viewing() === doc.ID ? 'Hide' : 'View'}
                         </void-button>
-                        <void-button variant="ghost" size="sm" aria-label={`Edit ${doc.Title}`} ref={on('void-button', { 'void-click': () => setEditing({ doc }) })}>
-                          Edit
-                        </void-button>
-                        <void-button variant="ghost" size="sm" aria-label={`Delete ${doc.Title}`} ref={on('void-button', { 'void-click': () => setRemoving(doc) })}>
-                          Delete
-                        </void-button>
+                        <RowMenu
+                          label={`More actions for ${doc.Title}`}
+                          items={
+                            props.readOnly
+                              ? []
+                              : [
+                                  { value: 'edit', label: 'Edit' },
+                                  { value: 'delete', label: 'Delete', destructive: true, separated: true },
+                                ]
+                          }
+                          onSelect={(v) => (v === 'edit' ? setEditing({ doc }) : setRemoving(doc))}
+                        />
                       </void-actions>
                     </td>
                   </tr>
@@ -176,34 +233,52 @@ export function MemoryList(props: {
       </Show>
       <Show when={shown()} keyed>
         {(doc) => (
-          <void-card
-            variant="bordered"
-            aria-label="Document content"
-            ref={(el: HTMLElement) => {
-              if (props.open?.docID === doc.ID) queueMicrotask(() => el.scrollIntoView?.({ block: 'nearest' }));
-            }}
+          <Show
+            when={props.viewIn === 'pane'}
+            fallback={
+              <void-drawer
+                open
+                size="lg"
+                aria-label="Document content"
+                ref={on('void-drawer', { 'void-close': () => setViewing('') })}
+              >
+                <void-drawer-title>{doc.Title}</void-drawer-title>
+                <void-drawer-description>{props.name}</void-drawer-description>
+                <void-drawer-body>{detail(doc)}</void-drawer-body>
+                <Show when={!props.readOnly}>
+                  <void-drawer-actions>
+                    <void-button variant="ghost" ref={on('void-button', { 'void-click': () => setRemoving(doc) })}>
+                      Delete
+                    </void-button>
+                    <void-button variant="filled" ref={on('void-button', { 'void-click': () => setEditing({ doc }) })}>
+                      Edit
+                    </void-button>
+                  </void-drawer-actions>
+                </Show>
+              </void-drawer>
+            }
           >
-            <void-card-header>
-              <void-card-title>{doc.Title}</void-card-title>
-              <void-card-description>
-                {doc.ID}
-                {doc.AuthorID ? ` · created by ${doc.AuthorID}` : ''}
-                {doc.UpdatedBy ? ` · updated by ${doc.UpdatedBy}` : ''} · {formatTime(doc.UpdatedAt)}
-              </void-card-description>
-            </void-card-header>
-            <void-card-body>
-              <pre style={{ 'white-space': 'pre-wrap', margin: '0' }}>{doc.Content}</pre>
-            </void-card-body>
-          </void-card>
+            <void-section
+              aria-label="Document content"
+              ref={(el: HTMLElement) => {
+                if (props.open === doc.ID) queueMicrotask(() => el.scrollIntoView?.({ block: 'nearest' }));
+              }}
+            >
+              <void-section-head>
+                <h3>{doc.Title}</h3>
+              </void-section-head>
+              {detail(doc)}
+            </void-section>
+          </Show>
         )}
       </Show>
       <Show when={editing()} keyed>
         {(e) => (
           <MemoryEditor
-            title={e.doc ? `Edit ${e.doc.Title}` : `Add to ${name()}`}
+            title={e.doc ? `Edit ${e.doc.Title}` : `Add to ${props.name}`}
             doc={e.doc}
             save={async (body) => {
-              const saved = e.doc ? await ops().update(e.doc.ID, body) : await ops().create(body);
+              const saved = e.doc ? await props.ops.update(e.doc.ID, body) : await props.ops.create(body);
               toast({ color: 'success', description: `Saved ${saved?.Title ?? body.title}.` });
               void docs.reload();
             }}
@@ -215,7 +290,7 @@ export function MemoryList(props: {
         {(doc) => (
           <ConfirmDialog
             title={`Delete ${doc.Title}?`}
-            description="The document is removed for every agent that reads this memory. This cannot be undone."
+            description={props.deleteWarning}
             action="Delete document"
             onConfirm={() => remove(doc)}
             onClose={() => setRemoving(undefined)}

@@ -1,22 +1,23 @@
-import { For, Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, onSettled, untrack } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { on } from './events';
-import {
-  APIError,
-  Agent,
-  Document,
-  HealthReport,
-  HiveClient,
-  Role,
-  Task,
-  Team,
-} from './api';
-import { ProfilesPanel, ProfilesTab, profilesTabFromRoute } from './profiles/ProfilesPanel';
-import { BasePromptsPanel } from './prompts/BasePromptsPanel';
-import { MemoryFocus, MemoryLevel, MemoryList } from './memory/MemoryList';
+import { APIError, Agent, Document, HealthReport, HiveClient, Role, Team } from './api';
+import { AccountsView } from './profiles/AccountsView';
+import { AgentsView } from './profiles/AgentsView';
+import { PresetsView } from './profiles/PresetsView';
+import { ErrorAlert } from './profiles/shared';
+import { ROLLOUT_POLL_MS } from './profiles/rollout';
+import { createProfilesStore } from './profiles/store';
+import { MemoryFocus, MemoryLevel } from './memory/MemoryList';
 import { MemoryPanel } from './memory/MemoryPanel';
-import { AgentProjectDialog, ProjectsCard } from './projects/ProjectsCard';
+import { RolesDomain, RolesView } from './roles/RolesDomain';
+import { TeamsDomain } from './teams/TeamsDomain';
+import { HIVE_CSS, plural } from './ui';
 
-export type HiveSection = 'teams' | 'roles' | 'agents' | 'tasks' | 'profiles' | 'prompts' | 'memory';
+/** The five domains of the sidebar. */
+export type HiveSection = 'agents' | 'teams' | 'roles' | 'memory' | 'accounts';
+
+export type AccountsTab = 'accounts' | 'presets';
 
 export interface DeepLinkDetail {
   rawRoute?: string;
@@ -33,16 +34,38 @@ export interface HiveAppProps {
   route?: string;
 }
 
+/** How often the status of running replacements is read. */
+export const REPLACEMENT_POLL_MS = 10_000;
+
+const segmentsOf = (route?: string) => (route ?? '').toLowerCase().split(/[/?#]/);
+
+/**
+ * The domain a service route points at. Every route of the earlier tabbed UI
+ * still lands on the domain that took its place; /hive/tasks, retired from
+ * the navigation, shows the agents.
+ */
 export function sectionFromRoute(route?: string): HiveSection {
-  const clean = (route ?? '').toLowerCase();
-  if (profilesTabFromRoute(route)) return 'profiles';
-  const segments = clean.split(/[/?#]/);
-  if (segments.includes('base-prompts') || segments.includes('prompts')) return 'prompts';
-  if (segments.includes('memory')) return 'memory';
-  if (clean.includes('/roles') || clean.includes('/docs')) return 'roles';
-  if (clean.includes('/agents') || clean.includes('/pool')) return 'agents';
-  if (clean.includes('/tasks')) return 'tasks';
-  return 'teams';
+  const s = segmentsOf(route);
+  if (s.includes('accounts') || s.includes('presets')) return 'accounts';
+  if (s.includes('base-prompts') || s.includes('prompts') || s.includes('roles') || s.includes('docs')) return 'roles';
+  if (s.includes('memory')) return 'memory';
+  if (s.includes('teams') || s.includes('team-defaults')) return 'teams';
+  return 'agents';
+}
+
+/** Roles or base prompts, for a route of the Roles & Prompts domain. */
+export function rolesViewFromRoute(route?: string): RolesView | undefined {
+  const s = segmentsOf(route);
+  if (s.includes('base-prompts') || s.includes('prompts')) return 'prompts';
+  if (s.includes('roles') || s.includes('docs')) return 'roles';
+  return undefined;
+}
+
+export function accountsTabFromRoute(route?: string): AccountsTab | undefined {
+  const s = segmentsOf(route);
+  if (s.includes('presets')) return 'presets';
+  if (s.includes('accounts')) return 'accounts';
+  return undefined;
 }
 
 const DOC_ID = /^doc_[0-9a-f]{16}$/;
@@ -90,33 +113,34 @@ function linkErrorFor(id: string, err: unknown): { title: string; message: strin
   return { title: 'Document could not be opened', message: `${id}: ${detail}` };
 }
 
-function taskStatusColor(status: string): 'default' | 'notice' | 'success' {
-  switch (status) {
-    case 'completed':
-      return 'success';
-    case 'in_progress':
-      return 'notice';
-    default:
-      return 'default';
-  }
-}
+const NAV: { section: HiveSection; label: string; path: string; group: 'fleet' | 'providers' }[] = [
+  { section: 'agents', label: 'Agents', path: 'agents', group: 'fleet' },
+  { section: 'teams', label: 'Teams', path: 'teams', group: 'fleet' },
+  { section: 'roles', label: 'Roles & Prompts', path: 'roles', group: 'fleet' },
+  { section: 'memory', label: 'Memory', path: 'memory', group: 'fleet' },
+  { section: 'accounts', label: 'Accounts & Models', path: 'accounts', group: 'providers' },
+];
 
 export function App(props: HiveAppProps) {
   const client = createMemo(() => new HiveClient(props.apiBase || ''));
+  const store = createProfilesStore(client);
 
   // Follow the route the host passes; navigation inside the app overrides it
   // until the route changes again.
   const [section, setSection] = createSignal<HiveSection>((prev) =>
-    props.route ? sectionFromRoute(props.route) : (prev ?? 'teams'),
+    props.route ? sectionFromRoute(props.route) : (prev ?? 'agents'),
   );
-  const [profilesTab, setProfilesTab] = createSignal<ProfilesTab>(
-    (prev) => profilesTabFromRoute(props.route) ?? prev ?? 'profiles',
-  );
-  // The panel reads every agent's profile, so it loads on first visit only.
-  const profilesOpened = createMemo<boolean>((opened) => !!opened || section() === 'profiles');
-  const promptsOpened = createMemo<boolean>((opened) => !!opened || section() === 'prompts');
-  const memoryOpened = createMemo<boolean>((opened) => !!opened || section() === 'memory');
-  const [projectFor, setProjectFor] = createSignal<Agent>();
+  const [rolesView, setRolesView] = createSignal<RolesView>((prev) => rolesViewFromRoute(props.route) ?? prev ?? 'roles');
+  const [accountsTab, setAccountsTab] = createSignal<AccountsTab>((prev) => accountsTabFromRoute(props.route) ?? prev ?? 'accounts');
+  const [accountFilter, setAccountFilter] = createSignal('');
+  const [teamFilter, setTeamFilter] = createSignal('');
+  // Domains load on first visit and keep their state afterwards.
+  const opened = (s: HiveSection) => createMemo<boolean>((was) => !!was || section() === s);
+  const teamsOpened = opened('teams');
+  const rolesOpened = opened('roles');
+  const memoryOpened = opened('memory');
+  const accountsOpened = opened('accounts');
+
   const [refreshCount, setRefreshCount] = createSignal(0);
   const [loading, setLoading] = createSignal(false);
   const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
@@ -125,18 +149,15 @@ export function App(props: HiveAppProps) {
   const [roles, setRoles] = createSignal<Role[]>([]);
   const [agents, setAgents] = createSignal<Agent[]>([]);
 
-  const [selectedRoleID, setSelectedRoleID] = createSignal<string>('');
-  const [roleDocs, setRoleDocs] = createSignal<Document[]>([]);
-  // The deep-linked role document, highlighted in the role's list.
-  const [highlightDocID, setHighlightDocID] = createSignal<string>('');
-  // The deep-linked memory document, opened in the memory panel.
+  const [openRole, setOpenRole] = createSignal('');
+  // The deep-linked role document, opened in its role's drawer.
+  const [highlightDocID, setHighlightDocID] = createSignal('');
+  // The deep-linked memory document, opened in the memory domain.
   const [memoryFocus, setMemoryFocus] = createSignal<MemoryFocus>();
   const [linkError, setLinkError] = createSignal<{ title: string; message: string } | null>(null);
 
-  const [selectedAgentID, setSelectedAgentID] = createSignal<string>('');
-
-  const [selectedTeamID, setSelectedTeamID] = createSignal<string>('');
-  const [tasks, setTasks] = createSignal<Task[]>([]);
+  // Accounts and presets are admin views; a deep link to them falls back to the agents.
+  const shown = (): HiveSection => (section() === 'accounts' && store.state.loaded && !store.state.catalogAdmin ? 'agents' : section());
 
   // Only the newest deep link may apply its document: older answers are stale.
   let linkSeq = 0;
@@ -156,8 +177,9 @@ export function App(props: HiveAppProps) {
   const showDocument = (doc: Document) => {
     if (doc.Kind === 'role') {
       setSection('roles');
+      setRolesView('roles');
       setHighlightDocID(doc.ID);
-      void loadRoleDocs(doc.RoleID);
+      setOpenRole(doc.RoleID);
       return;
     }
     const where = MEMORY_LEVELS[doc.Kind];
@@ -178,14 +200,16 @@ export function App(props: HiveAppProps) {
     linkSeq++;
     setLinkError(null);
     setSection(sectionFromRoute(route));
-    const tab = profilesTabFromRoute(route);
-    if (tab) setProfilesTab(tab);
+    const view = rolesViewFromRoute(route);
+    if (view) setRolesView(view);
+    const tab = accountsTabFromRoute(route);
+    if (tab) setAccountsTab(tab);
   };
 
   createEffect(
     () => documentIDFromRoute(props.route),
     (docID) => {
-      if (docID) void openDocument(docID);
+      if (docID) untrack(() => void openDocument(docID));
     },
   );
 
@@ -196,7 +220,14 @@ export function App(props: HiveAppProps) {
   };
   onSettled(() => {
     window.addEventListener('workfort:deep-link', onDeepLink);
-    return () => window.removeEventListener('workfort:deep-link', onDeepLink);
+    const poll = setInterval(() => void store.refreshReplacements(), REPLACEMENT_POLL_MS);
+    // Follows the shown rollout, or looks for one started elsewhere.
+    const rolloutPoll = setInterval(() => void store.refreshRollout(), ROLLOUT_POLL_MS);
+    return () => {
+      window.removeEventListener('workfort:deep-link', onDeepLink);
+      clearInterval(poll);
+      clearInterval(rolloutPoll);
+    };
   });
 
   const formatErr = (err: unknown): string => {
@@ -207,39 +238,6 @@ export function App(props: HiveAppProps) {
     return err instanceof Error ? err.message : 'Request failed';
   };
 
-  // Only the newest role's documents are shown, so a slow answer for a role
-  // chosen earlier (such as by refreshAll) cannot replace a deep-linked one.
-  let roleDocsSeq = 0;
-  const loadRoleDocs = async (roleID: string) => {
-    const seq = ++roleDocsSeq;
-    setSelectedRoleID(roleID);
-    if (!roleID) {
-      setRoleDocs([]);
-      return;
-    }
-    try {
-      const docs = await client().listRoleDocuments(roleID);
-      if (seq === roleDocsSeq) setRoleDocs(docs);
-    } catch (err) {
-      if (seq === roleDocsSeq) setErrorMsg(formatErr(err));
-    }
-  };
-
-  const selectedAgent = () => agents().find((a) => a.ID === selectedAgentID());
-
-  const loadTasks = async (teamID: string) => {
-    setSelectedTeamID(teamID);
-    if (!teamID) {
-      setTasks([]);
-      return;
-    }
-    try {
-      setTasks(await client().listTeamTasks(teamID));
-    } catch (err) {
-      setErrorMsg(formatErr(err));
-    }
-  };
-
   const refreshAll = async () => {
     setLoading(true);
     setErrorMsg(null);
@@ -247,32 +245,18 @@ export function App(props: HiveAppProps) {
     try {
       const [h, ts, rs, ags] = await Promise.all([
         c.health().catch(() => null),
-        c.listTeams(),
-        c.listRoles(),
+        c.listTeams().catch((err: unknown) => {
+          // Team Leads may read agents without team:manage.
+          if (err instanceof APIError && err.status === 403) return [] as Team[];
+          throw err;
+        }),
+        c.listRoles().catch(() => [] as Role[]),
         c.listAgents(),
       ]);
       setHealth(h);
       setTeams(ts);
       setRoles(rs);
       setAgents(ags);
-
-      if (ts.length > 0) {
-        const nextTeam = ts.some((t) => t.ID === selectedTeamID()) ? selectedTeamID() : ts[0].ID;
-        await loadTasks(nextTeam);
-      } else {
-        setSelectedTeamID('');
-        setTasks([]);
-      }
-
-      if (rs.length > 0) {
-        const nextRole = rs.some((r) => r.ID === selectedRoleID()) ? selectedRoleID() : rs[0].ID;
-        await loadRoleDocs(nextRole);
-      } else {
-        setSelectedRoleID('');
-        setRoleDocs([]);
-      }
-
-      setSelectedAgentID(ags.some((a) => a.ID === selectedAgentID()) ? selectedAgentID() : (ags[0]?.ID ?? ''));
     } catch (err) {
       setErrorMsg(formatErr(err));
     } finally {
@@ -281,34 +265,34 @@ export function App(props: HiveAppProps) {
   };
 
   createEffect(
-    () => client(),
-    () => void refreshAll(),
+    () => [client(), refreshCount()],
+    () =>
+      untrack(() => {
+        void refreshAll();
+        void store.load();
+        void store.refreshRollout(true);
+      }),
   );
 
-  return (
-    <section style={{ padding: '1rem', display: 'grid', gap: '1rem' }}>
-      <header style={{ display: 'flex', 'align-items': 'center', 'justify-content': 'space-between', gap: '0.75rem', 'flex-wrap': 'wrap' }}>
-        <div style={{ display: 'flex', 'align-items': 'center', gap: '0.75rem' }}>
-          <h1 style={{ margin: '0', 'font-size': '1.25rem' }}>Hive</h1>
-          <void-badge color={healthColor(health()?.status)}>
-            {health()?.status ?? 'unknown'}
-          </void-badge>
-          <Show when={props.fort}>
-            <void-badge variant="outline">{props.fort}</void-badge>
-          </Show>
-        </div>
-        <void-button
-          variant="outline"
-          disabled={loading()}
-          onClick={() => {
-            setRefreshCount((n) => n + 1);
-            void refreshAll();
-          }}
-        >
-          {loading() ? 'Refreshing...' : 'Refresh'}
-        </void-button>
-      </header>
+  /** The route of a domain, under the fort the host passed. */
+  const hrefFor = (path: string) => `${props.fort ? `/forts/${encodeURIComponent(props.fort)}` : ''}/hive/${path}`;
+  const navLink = (item: (typeof NAV)[number]) => (
+    <a
+      href={hrefFor(item.path)}
+      aria-current={shown() === item.section ? 'page' : undefined}
+      onClick={(ev) => {
+        ev.preventDefault();
+        linkSeq++;
+        setLinkError(null);
+        setSection(item.section);
+      }}
+    >
+      {item.label}
+    </a>
+  );
 
+  const alerts = (): JSX.Element => (
+    <>
       <Show when={linkError()} keyed>
         {(e) => (
           <void-alert
@@ -331,277 +315,139 @@ export function App(props: HiveAppProps) {
           </void-alert>
         )}
       </Show>
-
-      {/* These panels load, and report errors, on their own. */}
-      <Show when={!['profiles', 'prompts', 'memory'].includes(section()) && errorMsg()}>
+      <Show when={errorMsg()}>
         <void-alert color="warning">
           <void-alert-title>Unable to load full workspace data</void-alert-title>
           <void-alert-description>{errorMsg()}</void-alert-description>
         </void-alert>
       </Show>
+    </>
+  );
 
-      <void-tabs
-        value={section()}
-        ref={on('void-tabs', {
-          'void-change': (ev) => {
-            // Controls inside the panels bubble their own void-change.
-            if (ev.target !== ev.currentTarget) return;
-            const v = ev.detail?.value as HiveSection | undefined;
-            if (v) setSection(v);
-          },
-        })}
-      >
-        <void-tabs-list>
-          <void-tabs-trigger value="teams">Teams ({teams().length})</void-tabs-trigger>
-          <void-tabs-trigger value="roles">Roles & Docs ({roles().length})</void-tabs-trigger>
-          <void-tabs-trigger value="agents">Agents & Pool ({agents().length})</void-tabs-trigger>
-          <void-tabs-trigger value="tasks">Tasks ({tasks().length})</void-tabs-trigger>
-          <void-tabs-trigger value="prompts">Base Prompts</void-tabs-trigger>
-          <void-tabs-trigger value="memory">Memory</void-tabs-trigger>
-          <void-tabs-trigger value="profiles">Accounts & Models</void-tabs-trigger>
-        </void-tabs-list>
+  /** One domain's page; kept in the DOM once opened so it keeps its state. */
+  const Page = (p: { section: HiveSection; children: JSX.Element }) => (
+    <void-page width="full" data-domain={p.section} hidden={shown() !== p.section}>
+      <Show when={shown() === p.section}>{alerts()}</Show>
+      {p.children}
+    </void-page>
+  );
 
-        <void-tabs-content value="teams">
-          <void-card variant="bordered">
-            <void-card-header>
-              <void-card-title>Teams</void-card-title>
-              <void-card-description>Configured Hive teams and IDs</void-card-description>
-            </void-card-header>
-            <void-card-body>
-              <Show when={teams().length > 0} fallback={<p>No teams found.</p>}>
-                <div style={{ display: 'grid', gap: '0.5rem' }}>
-                  <For each={teams()}>
-                    {(team) => (
-                      <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center', padding: '0.5rem 0', 'border-bottom': '1px solid var(--void-border, #333)' }}>
-                        <strong>{team.Name}</strong>
-                        <code>{team.ID}</code>
-                      </div>
-                    )}
-                  </For>
-                </div>
-              </Show>
-            </void-card-body>
-          </void-card>
-          <div style={{ 'margin-top': '1rem' }}>
-            <ProjectsCard client={client()} teams={teams()} refresh={refreshCount()} />
-          </div>
-        </void-tabs-content>
-
-        <void-tabs-content value="roles">
-          <div style={{ display: 'grid', gap: '1rem', 'grid-template-columns': 'repeat(auto-fit, minmax(280px, 1fr))' }}>
-            <void-card variant="bordered">
-              <void-card-header>
-                <void-card-title>Roles</void-card-title>
-                <void-card-description>Select a role to view inherited documents</void-card-description>
-              </void-card-header>
-              <void-card-body>
-                <Show when={roles().length > 0} fallback={<p>No roles defined.</p>}>
-                  <div style={{ display: 'grid', gap: '0.5rem' }}>
-                    <For each={roles()}>
-                      {(role) => (
-                        <void-button
-                          variant={selectedRoleID() === role.ID ? 'filled' : 'ghost'}
-                          onClick={() => {
-                            setHighlightDocID('');
-                            void loadRoleDocs(role.ID);
-                          }}
-                        >
-                          {role.Name}{role.ParentID ? ` (parent: ${role.ParentID})` : ''}
-                        </void-button>
-                      )}
-                    </For>
-                  </div>
-                </Show>
-              </void-card-body>
-            </void-card>
-
-            <void-card variant="bordered">
-              <void-card-header>
-                <void-card-title>Role Documents</void-card-title>
-                <void-card-description>{selectedRoleID() || 'None selected'}</void-card-description>
-              </void-card-header>
-              <void-card-body>
-                <Show when={roleDocs().length > 0} fallback={<p>No documents attached.</p>}>
-                  <div style={{ display: 'grid', gap: '0.75rem' }}>
-                    <For each={roleDocs()}>
-                      {(doc) => (
-                        <article
-                          data-doc-id={doc.ID}
-                          aria-current={highlightDocID() === doc.ID ? 'true' : undefined}
-                          ref={(el: HTMLElement) => {
-                            if (highlightDocID() === doc.ID) queueMicrotask(() => el.scrollIntoView?.({ block: 'nearest' }));
-                          }}
-                          style={{
-                            padding: '0.5rem',
-                            'border-bottom': '1px solid var(--void-border, #333)',
-                            ...(highlightDocID() === doc.ID
-                              ? {
-                                  background: 'var(--void-color-highlight-subtle)',
-                                  outline: '2px solid var(--void-color-highlight)',
-                                  'border-radius': '0.25rem',
-                                }
-                              : {}),
-                          }}
-                        >
-                          <strong>{doc.Title}</strong>
-                          <pre style={{ 'white-space': 'pre-wrap', margin: '0.5rem 0 0' }}>{doc.Content}</pre>
-                        </article>
-                      )}
-                    </For>
-                  </div>
-                </Show>
-              </void-card-body>
-            </void-card>
-          </div>
-        </void-tabs-content>
-
-        <void-tabs-content value="agents">
-          <div style={{ display: 'grid', gap: '1rem', 'grid-template-columns': 'repeat(auto-fit, minmax(300px, 1fr))' }}>
-            <void-card variant="bordered">
-              <void-card-header>
-                <void-card-title>Agents & Pool Leases</void-card-title>
-                <void-card-description>Select an agent to manage its memory documents</void-card-description>
-              </void-card-header>
-              <void-card-body>
-                <Show when={agents().length > 0} fallback={<p>No agents registered.</p>}>
-                  <div style={{ display: 'grid', gap: '0.5rem' }}>
-                    <For each={agents()}>
-                      {(ag) => (
-                        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center', gap: '0.5rem', padding: '0.5rem 0', 'border-bottom': '1px solid var(--void-border, #333)' }}>
-                          <div>
-                            <void-button
-                              variant={selectedAgentID() === ag.ID ? 'filled' : 'ghost'}
-                              onClick={() => setSelectedAgentID(ag.ID)}
-                            >
-                              {ag.ID}
-                            </void-button>
-                            <div style={{ 'font-size': '0.85rem', opacity: '0.8' }}>
-                              team={ag.TeamID}{ag.Model ? ` model=${ag.Model}` : ''}{ag.Runtime ? ` runtime=${ag.Runtime}` : ''}
-                            </div>
-                            <div style={{ display: 'flex', gap: '0.5rem', 'align-items': 'center', 'margin-top': '0.25rem' }}>
-                              <Show when={ag.Project} fallback={<span data-void-type="caption">No project</span>}>
-                                <void-badge size="sm" variant="outline" color="info">project: {ag.Project}</void-badge>
-                              </Show>
-                              <void-button
-                                size="sm"
-                                variant="ghost"
-                                aria-label={`Set project of ${ag.Name || ag.ID}`}
-                                ref={on('void-button', { 'void-click': () => setProjectFor(ag) })}
-                              >
-                                {ag.Project ? 'Change project' : 'Set project'}
-                              </void-button>
-                            </div>
-                          </div>
-                          <Show
-                            when={ag.CurrentWorkflowID}
-                            fallback={<void-badge color="success" variant="outline">free</void-badge>}
-                          >
-                            <void-badge color="notice">
-                              {ag.AssignedRole}: {ag.CurrentWorkflowID}
-                            </void-badge>
-                          </Show>
-                        </div>
-                      )}
-                    </For>
-                  </div>
-                </Show>
-              </void-card-body>
-            </void-card>
-
-            <void-card variant="bordered">
-              <void-card-body>
-                <Show when={selectedAgent()} keyed fallback={<p>No agent selected.</p>}>
-                  {(ag) => (
-                    <MemoryList
-                      client={client()}
-                      scope={{ level: 'agent', id: ag.ID, label: ag.Name || ag.ID }}
-                      refresh={refreshCount()}
-                    />
-                  )}
-                </Show>
-              </void-card-body>
-            </void-card>
-          </div>
-          <Show when={projectFor()} keyed>
-            {(ag) => (
-              <AgentProjectDialog
-                client={client()}
-                agent={ag}
-                teams={teams()}
-                onSaved={(updated) => setAgents((list) => list.map((a) => (a.ID === updated.ID ? updated : a)))}
-                onClose={() => setProjectFor(undefined)}
-              />
-            )}
+  return (
+    <div data-hive-app="">
+      <style>{HIVE_CSS}</style>
+      <void-shell nav="side">
+        <void-sidebar aria-label="Hive">
+          <void-brand>
+            <span>Hive</span>
+          </void-brand>
+          <span data-void-type="label">Fleet</span>
+          <void-nav-links aria-label="Fleet">
+            <For each={NAV.filter((n) => n.group === 'fleet')}>{navLink}</For>
+          </void-nav-links>
+          <Show when={store.state.catalogAdmin}>
+            <span data-void-type="label">Providers</span>
+            <void-nav-links aria-label="Providers">
+              <For each={NAV.filter((n) => n.group === 'providers')}>{navLink}</For>
+            </void-nav-links>
           </Show>
-        </void-tabs-content>
-
-        <void-tabs-content value="tasks">
-          <void-card variant="bordered">
-            <void-card-header>
-              <void-card-title>Team Tasks</void-card-title>
-              <void-card-description>
-                <Show when={teams().length > 0}>
-                  <div style={{ display: 'flex', gap: '0.5rem', 'flex-wrap': 'wrap', 'margin-top': '0.25rem' }}>
-                    <For each={teams()}>
-                      {(t) => (
-                        <void-button
-                          size="sm"
-                          variant={selectedTeamID() === t.ID ? 'filled' : 'outline'}
-                          onClick={() => void loadTasks(t.ID)}
-                        >
-                          {t.Name}
-                        </void-button>
-                      )}
-                    </For>
-                  </div>
-                </Show>
-              </void-card-description>
-            </void-card-header>
-            <void-card-body>
-              <Show when={tasks().length > 0} fallback={<p>No tasks for selected team.</p>}>
-                <div style={{ display: 'grid', gap: '0.5rem' }}>
-                  <For each={tasks()}>
-                    {(tk) => (
-                      <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center', gap: '0.5rem', padding: '0.5rem 0', 'border-bottom': '1px solid var(--void-border, #333)' }}>
-                        <div>
-                          <strong>{tk.Title}</strong>
-                          <Show when={tk.Description}>
-                            <div style={{ 'font-size': '0.85rem', opacity: '0.8' }}>{tk.Description}</div>
-                          </Show>
-                        </div>
-                        <void-badge color={taskStatusColor(tk.Status)}>{tk.Status}</void-badge>
-                      </div>
-                    )}
-                  </For>
-                </div>
-              </Show>
-            </void-card-body>
-          </void-card>
-        </void-tabs-content>
-
-        <void-tabs-content value="prompts">
-          <Show when={promptsOpened()}>
-            <BasePromptsPanel client={client()} teams={teams()} refresh={refreshCount()} />
-          </Show>
-        </void-tabs-content>
-
-        <void-tabs-content value="memory">
-          <Show when={memoryOpened()}>
-            <MemoryPanel client={client()} teams={teams()} agents={agents()} refresh={refreshCount()} focus={memoryFocus()} />
-          </Show>
-        </void-tabs-content>
-
-        <void-tabs-content value="profiles">
-          <Show when={profilesOpened()}>
-            <ProfilesPanel
-              client={client()}
-              tab={profilesTab()}
-              onTab={setProfilesTab}
+          <void-spacer />
+          <void-stack gap="tight" aria-label="Hive status">
+            <void-state color={healthColor(health()?.status)}>Hive {health()?.status ?? 'unknown'}</void-state>
+            <span data-void-type="caption">
+              {props.fort ? `${props.fort} · ` : ''}
+              {plural(agents().length, 'agent')} · {plural(teams().length, 'team')}
+            </span>
+            <void-button
+              variant="ghost"
+              size="sm"
+              disabled={loading()}
+              ref={on('void-button', { 'void-click': () => setRefreshCount((n) => n + 1) })}
+            >
+              {loading() ? 'Refreshing...' : 'Refresh'}
+            </void-button>
+          </void-stack>
+        </void-sidebar>
+        <main>
+          <Page section="agents">
+            <ErrorAlert title="Profiles could not be loaded" message={store.state.error} />
+            <AgentsView
+              store={store}
+              teams={teams()}
+              accountFilter={accountFilter()}
+              onAccountFilter={setAccountFilter}
+              teamFilter={teamFilter()}
+              onTeamFilter={setTeamFilter}
               refresh={refreshCount()}
             />
-          </Show>
-        </void-tabs-content>
-      </void-tabs>
-    </section>
+          </Page>
+          <Page section="teams">
+            <Show when={teamsOpened()}>
+              <TeamsDomain
+                client={client()}
+                store={store}
+                teams={teams()}
+                agents={agents()}
+                refresh={refreshCount()}
+                onShowAgents={(teamID) => {
+                  setTeamFilter(teamID);
+                  setSection('agents');
+                }}
+              />
+            </Show>
+          </Page>
+          <Page section="roles">
+            <Show when={rolesOpened()}>
+              <RolesDomain
+                client={client()}
+                teams={teams()}
+                roles={roles()}
+                refresh={refreshCount()}
+                view={rolesView()}
+                onView={setRolesView}
+                openRole={openRole()}
+                onOpenRole={(id) => {
+                  setOpenRole(id);
+                  if (!id) setHighlightDocID('');
+                }}
+                highlightDocID={highlightDocID()}
+              />
+            </Show>
+          </Page>
+          <Page section="memory">
+            <Show when={memoryOpened()}>
+              <MemoryPanel client={client()} teams={teams()} agents={agents()} refresh={refreshCount()} focus={memoryFocus()} />
+            </Show>
+          </Page>
+          <Page section="accounts">
+            <Show when={accountsOpened() && store.state.catalogAdmin}>
+              <void-page-head>
+                <span data-void-type="label">Providers</span>
+                <h1>Accounts & Models</h1>
+                <p>Provider accounts agents run on, and the presets that tune their models.</p>
+              </void-page-head>
+              <void-toolbar>
+                <void-segmented-control
+                  aria-label="Accounts or presets"
+                  value={accountsTab()}
+                  ref={on('void-segmented-control', { 'void-change': (ev) => setAccountsTab(ev.detail.value as AccountsTab) })}
+                >
+                  <void-segmented-control-item value="accounts">Provider accounts</void-segmented-control-item>
+                  <void-segmented-control-item value="presets">Model presets</void-segmented-control-item>
+                </void-segmented-control>
+              </void-toolbar>
+              <Show when={accountsTab() === 'accounts'} fallback={<PresetsView store={store} />}>
+                <AccountsView
+                  store={store}
+                  onShowAgents={(account) => {
+                    setAccountFilter(account);
+                    setSection('agents');
+                  }}
+                />
+              </Show>
+            </Show>
+          </Page>
+        </main>
+      </void-shell>
+    </div>
   );
 }

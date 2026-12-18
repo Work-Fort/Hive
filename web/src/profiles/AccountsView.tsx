@@ -7,6 +7,7 @@ import { ACCOUNT_KINDS, Errors, credentialChoices, isACP, isEmpty, knownKind, us
 import { Choice, ConfirmDialog, ErrorAlert, FormDrawer, Text } from './shared';
 import { ProfilesStore, errorText } from './store';
 import { SIGN_IN_PROVIDER, SignInDrawer } from './SignIn';
+import { RowMenu } from '../ui';
 
 export function AccountsView(props: { store: ProfilesStore; onShowAgents: (account: string) => void }) {
   const { store } = props;
@@ -25,7 +26,7 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
   };
 
   return (
-    <void-section>
+    <void-section aria-label="Provider accounts">
       <void-section-head>
         <h2>Provider accounts</h2>
         <p>Hive stores the name of each credential, never the key itself.</p>
@@ -38,13 +39,13 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
       <Show
         when={store.state.accounts.length > 0}
         fallback={
-          <void-empty bordered size="sm">
+          <void-empty size="sm">
             <h3>No provider accounts</h3>
             <p>Add one before choosing a model for an agent.</p>
           </void-empty>
         }
       >
-        <void-table stack="" hoverable aria-label="Provider accounts">
+        <void-table stack="48rem" hoverable aria-label="Provider accounts">
           <table>
             <thead>
               <tr>
@@ -53,7 +54,7 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
                 <th>Runtime</th>
                 <th>Endpoint</th>
                 <th>Credential name</th>
-                <th>Agents</th>
+                <th data-align="end">Agents</th>
                 <th data-stack="actions">Actions</th>
               </tr>
             </thead>
@@ -72,34 +73,37 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
                     </td>
                     <td>{a.base_url || '-'}</td>
                     <td>{a.credential_ref || '-'}</td>
-                    <td>
-                      <Show when={users(a.name) > 0} fallback="0">
-                        <void-button
-                          variant="ghost"
-                          size="sm"
-                          aria-label={`Show agents on ${a.name}`}
-                          ref={on('void-button', { 'void-click': () => props.onShowAgents(a.name) })}
-                        >
-                          {users(a.name)}
-                        </void-button>
-                      </Show>
+                    <td data-align="end">
+                      <void-button
+                        variant="ghost"
+                        size="sm"
+                        disabled={users(a.name) === 0}
+                        aria-label={`Show agents on ${a.name}`}
+                        ref={on('void-button', { 'void-click': () => props.onShowAgents(a.name) })}
+                      >
+                        {users(a.name)}
+                      </void-button>
                     </td>
                     <td>
                       <void-actions>
-                        <Show when={a.kind === SIGN_IN_PROVIDER}>
-                          <void-button variant="ghost" size="sm" aria-label={`Sign in to ${a.name}`} ref={on('void-button', { 'void-click': () => setSigningIn(a) })}>
-                            Sign in
-                          </void-button>
-                        </Show>
-                        <void-button variant="ghost" size="sm" aria-label={`Models on ${a.name}`} ref={on('void-button', { 'void-click': () => setModels(a) })}>
-                          Models
-                        </void-button>
                         <void-button variant="ghost" size="sm" aria-label={`Edit ${a.name}`} ref={on('void-button', { 'void-click': () => setEditing({ account: a }) })}>
                           Edit
                         </void-button>
-                        <void-button variant="ghost" size="sm" aria-label={`Delete ${a.name}`} ref={on('void-button', { 'void-click': () => setRemoving(a) })}>
-                          Delete
-                        </void-button>
+                        <RowMenu
+                          label={`More actions for ${a.name}`}
+                          items={[
+                            { value: 'agents', label: 'View agents', disabled: users(a.name) === 0 },
+                            ...(a.kind === SIGN_IN_PROVIDER ? [{ value: 'signin', label: 'Sign in' }] : []),
+                            { value: 'models', label: 'Models' },
+                            { value: 'delete', label: 'Delete', destructive: true, separated: true },
+                          ]}
+                          onSelect={(v) => {
+                            if (v === 'agents') props.onShowAgents(a.name);
+                            else if (v === 'signin') setSigningIn(a);
+                            else if (v === 'models') setModels(a);
+                            else if (v === 'delete') setRemoving(a);
+                          }}
+                        />
                       </void-actions>
                     </td>
                   </tr>

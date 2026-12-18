@@ -72,24 +72,55 @@ describe('mounted app', () => {
   };
   const modals = () => [...el.querySelectorAll('void-drawer, void-dialog')];
 
-  it.each([
-    'Edit Agent One',
-    'Reset Agent One',
-    'Edit Team One default',
-    'Remove Team One default',
-    'Add account',
-    'Edit acct',
-    'Models on acct',
-    'Delete acct',
-    'Add preset',
-    'Edit kimi',
-    'Delete kimi',
-  ])('is busy while "%s" is open', (name) => {
-    expect(busy(el)).toBeNull();
-    click(button(name));
+  /** Opens a domain as the host's deep link would. */
+  const go = (path: string) => {
+    window.dispatchEvent(new CustomEvent('workfort:deep-link', { detail: { path } }));
+    flush();
+  };
+  /** Chooses an item of the row menu with this trigger label. */
+  const menu = (label: string, value: string) => {
+    const trigger = button(label);
+    trigger
+      .closest('void-dropdown-menu')!
+      .querySelector(`void-dropdown-menu-item[value="${value}"]`)!
+      .dispatchEvent(new CustomEvent('void-select', { bubbles: true, detail: { value } }));
+    flush();
+  };
+
+  const CASES: [string, string, () => void][] = [
+    ['Reset Agent One', '/hive/agents', () => menu('More actions for Agent One', 'reset')],
+    ['Edit Team One default', '/hive/teams', () => click(button('Edit Team One default'))],
+    ['Remove Team One default', '/hive/teams', () => menu('More actions for Team One', 'remove')],
+    ['Add account', '/hive/accounts', () => click(button('Add account'))],
+    ['Edit acct', '/hive/accounts', () => click(button('Edit acct'))],
+    ['Models on acct', '/hive/accounts', () => menu('More actions for acct', 'models')],
+    ['Delete acct', '/hive/accounts', () => menu('More actions for acct', 'delete')],
+    ['Add preset', '/hive/presets', () => click(button('Add preset'))],
+    ['Edit kimi', '/hive/presets', () => click(button('Edit kimi'))],
+    ['Delete kimi', '/hive/presets', () => menu('More actions for kimi', 'delete')],
+  ];
+
+  it.each(CASES)('is busy while "%s" is open', async (_name, path, open) => {
+    go(path);
+    await vi.waitFor(open);
     expect(modals()).toHaveLength(1);
     expect(busy(el)).toBe('true');
     modals()[0].dispatchEvent(new CustomEvent('void-close', { cancelable: true }));
+    flush();
+    expect(modals()).toHaveLength(0);
+    expect(busy(el)).toBeNull();
+  });
+
+  it('is busy while the inspector has unsaved changes only', async () => {
+    click(button('Edit Agent One'));
+    const inspector = modals()[0];
+    expect(busy(el)).toBeNull();
+    await vi.waitFor(() => expect(inspector.querySelector('form[aria-label="Profile of Agent One"]')).not.toBeNull());
+    const preset = [...inspector.querySelectorAll('void-field')].find((f) => f.getAttribute('label') === 'Model preset')!;
+    preset.querySelector('void-select')!.dispatchEvent(new CustomEvent('void-change', { detail: { value: 'kimi' } }));
+    flush();
+    expect(busy(el)).toBe('true');
+    inspector.dispatchEvent(new CustomEvent('void-close', { cancelable: true }));
     flush();
     expect(modals()).toHaveLength(0);
     expect(busy(el)).toBeNull();
@@ -100,15 +131,16 @@ describe('mounted app', () => {
       new CustomEvent('void-change', { detail: { value: ['a1'] } }),
     );
     flush();
-    click(button('Switch account or model'));
+    click(button('Edit selected'));
     expect(busy(el)).toBe('true');
     click(button('Cancel', modals()[0]));
     expect(busy(el)).toBeNull();
   });
 
-  it('stays busy until the last of several modals closes', () => {
-    click(button('Edit acct'));
-    click(button('Delete kimi'));
+  it('stays busy until the last of several modals closes', async () => {
+    go('/hive/accounts');
+    await vi.waitFor(() => click(button('Edit acct')));
+    menu('More actions for acct', 'delete');
     expect(modals()).toHaveLength(2);
     click(button('Cancel', modals()[0]));
     expect(busy(el)).toBe('true');
@@ -118,7 +150,8 @@ describe('mounted app', () => {
 
   it('stays busy after a failed save and clears after a successful one', async () => {
     failWrites = true;
-    click(button('Edit kimi'));
+    go('/hive/presets');
+    await vi.waitFor(() => click(button('Edit kimi')));
     click(button('Save', modals()[0]));
     await vi.waitFor(() => expect(modals()[0].textContent).toContain('HTTP 500'));
     expect(busy(el)).toBe('true');
@@ -128,8 +161,9 @@ describe('mounted app', () => {
     expect(busy(el)).toBeNull();
   });
 
-  it('is cleared by unmount and by a new mount', () => {
-    click(button('Edit acct'));
+  it('is cleared by unmount and by a new mount', async () => {
+    go('/hive/accounts');
+    await vi.waitFor(() => click(button('Edit acct')));
     mount(el, { apiBase: '' });
     expect(busy(el)).toBeNull();
     el.setAttribute('data-wf-busy', 'true');
@@ -137,8 +171,9 @@ describe('mounted app', () => {
     expect(busy(el)).toBeNull();
   });
 
-  it('is cleared by unmount while an editor is open', () => {
-    click(button('Edit acct'));
+  it('is cleared by unmount while an editor is open', async () => {
+    go('/hive/accounts');
+    await vi.waitFor(() => click(button('Edit acct')));
     expect(busy(el)).toBe('true');
     unmount(el);
     expect(busy(el)).toBeNull();

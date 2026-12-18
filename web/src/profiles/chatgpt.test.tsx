@@ -55,7 +55,8 @@ describe('ChatGPT accounts', () => {
     flush();
   };
   const save = async () => {
-    click('Save');
+    // An agent's profile is saved from its inspector's footer.
+    click(button('Save changes') ? 'Save changes' : 'Save');
     await vi.waitFor(() => expect(saved).toHaveLength(1));
     return saved[0];
   };
@@ -82,9 +83,9 @@ describe('ChatGPT accounts', () => {
     expect(labels()).toContain('Temperature');
     expect(labels()).not.toContain('Reasoning effort');
 
-    emit(control('Account', 'void-select'), 'void-change', { value: 'gpt' });
+    emit(control('Provider account', 'void-select'), 'void-change', { value: 'gpt' });
     expect(labels()).toEqual([
-      'Account', 'Model', 'Preset', 'Context window', 'Compact threshold', 'Reasoning effort', 'Compaction reasoning effort',
+      'Model preset', 'Provider account', 'Model', 'Context window', 'Compact threshold', 'Reasoning effort', 'Compaction reasoning effort',
     ]);
     expect(el.querySelector('void-drawer')!.textContent).not.toContain('Other settings');
     emit(control('Reasoning effort', 'void-input'), 'void-input', { value: '' });

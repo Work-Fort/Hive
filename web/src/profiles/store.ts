@@ -101,22 +101,8 @@ export function createProfilesStore(client: () => HiveClient) {
       const leadIDs = new Set(agents.map((a) => a.LeadID).filter((id): id is string => !!id));
       const teamNames = new Map(teams.map((t) => [t.ID, t.Name]));
 
-      const [agentRows, teamRows] = await Promise.all([
-        mapLimit(agents, CONCURRENCY, async (agent): Promise<AgentRow> => {
-          const row = {
-            agent,
-            teamName: teamNames.get(agent.TeamID) ?? agent.TeamID,
-            category: categorize(agent, leadIDs),
-            editable: canManage(agent.TeamID) || (!!me && agent.LeadID === me.ID),
-          };
-          // The status is an extra: a failure to read it must not hide the profile.
-          const replacements = agent.NexusVMID ? await c.getReplacements(agent.ID).catch(() => undefined) : undefined;
-          try {
-            return { ...row, replacements, profile: await c.getAgentProfile(agent.ID) };
-          } catch (err) {
-            return { ...row, replacements, error: errorText(err) };
-          }
-        }),
+      const [profiles, teamRows] = await Promise.all([
+        loadAgentProfiles(c, agents),
         mapLimit(teams, CONCURRENCY, async (team): Promise<TeamRow> => {
           const row = { team, editable: canManage(team.ID) };
           try {
@@ -126,6 +112,20 @@ export function createProfilesStore(client: () => HiveClient) {
           }
         }),
       ]);
+      // Replacement status is read later, for the rows in view: never block
+      // the list on one read per agent.
+      const known = new Map(state.agents.map((r) => [r.agent.ID, r.replacements]));
+      const agentRows = agents.map((agent): AgentRow => {
+        const p = profiles.get(agent.ID);
+        return {
+          agent,
+          teamName: teamNames.get(agent.TeamID) ?? agent.TeamID,
+          category: categorize(agent, leadIDs),
+          editable: canManage(agent.TeamID) || (!!me && agent.LeadID === me.ID),
+          replacements: known.get(agent.ID),
+          ...(p?.error ? { error: p.error } : p?.profile ? { profile: p.profile } : {}),
+        };
+      });
       if (gen !== generation) return;
       setState((s) => {
         reconcile(accounts, 'name')(s.accounts);
@@ -135,6 +135,7 @@ export function createProfilesStore(client: () => HiveClient) {
         s.teams = teamRows;
         s.loaded = true;
       });
+      hydrated.clear();
     } catch (err) {
       if (gen === generation) {
         const error = errorText(err);
@@ -149,6 +150,30 @@ export function createProfilesStore(client: () => HiveClient) {
         });
       }
     }
+  }
+
+  /** Agents whose replacement status was read since the last load. */
+  const hydrated = new Set<string>();
+
+  /**
+   * Reads the replacement status of the given agents that run in a VM of
+   * their own, once per load: the rows in view and the open inspector.
+   */
+  async function hydrateReplacements(ids: string[]): Promise<void> {
+    const c = client();
+    const wanted = ids.filter((id) => {
+      if (hydrated.has(id)) return false;
+      const row = state.agents.find((r) => r.agent.ID === id);
+      return !!row?.agent.NexusVMID;
+    });
+    wanted.forEach((id) => hydrated.add(id));
+    await mapLimit(wanted, CONCURRENCY, async (id) => {
+      const replacements = await c.getReplacements(id).catch(() => undefined);
+      if (c !== client() || !replacements) return;
+      updateAgent(id, (r) => {
+        r.replacements = replacements;
+      });
+    });
   }
 
   /** Replaces one agent's profile after a save, without a full reload. */
@@ -179,6 +204,13 @@ export function createProfilesStore(client: () => HiveClient) {
         // The user may have used the switch during the read.
         if (agent?.Switch && r.agent.Switch?.changed_at === changedAt) r.agent = { ...r.agent, Switch: agent.Switch };
       });
+    });
+  }
+
+  /** Replaces an agent's record after a change, such as its project. */
+  function patchAgent(agent: Agent): void {
+    updateAgent(agent.ID, (r) => {
+      r.agent = { ...agent, Switch: agent.Switch ?? r.agent.Switch };
     });
   }
 
@@ -267,16 +299,42 @@ export function createProfilesStore(client: () => HiveClient) {
     state,
     client,
     load,
+    hydrateReplacements,
     applyAgentProfile,
     refreshReplacements,
     replaceAgent,
     switchAgent,
+    patchAgent,
     account,
     modelsInUse,
     setRollout,
     refreshRollout,
     dismissRollout,
   };
+}
+
+/**
+ * Every agent's profile in one request. Agents the list leaves out (created
+ * since, or a server without GET /v1/agent-profiles) are read one by one.
+ */
+async function loadAgentProfiles(
+  c: HiveClient,
+  agents: Agent[],
+): Promise<Map<string, { profile?: AgentProfile; error?: string }>> {
+  const listed = await c.listAgentProfiles().catch((err: unknown) => {
+    if (denied(err)) return undefined;
+    throw err;
+  });
+  const out = new Map<string, { profile?: AgentProfile; error?: string }>((listed ?? []).map((p) => [p.agent_id, { profile: p }]));
+  const missing = agents.filter((a) => !out.has(a.ID));
+  await mapLimit(missing, CONCURRENCY, async (a) => {
+    try {
+      out.set(a.ID, { profile: await c.getAgentProfile(a.ID) });
+    } catch (err) {
+      out.set(a.ID, { error: errorText(err) });
+    }
+  });
+  return out;
 }
 
 /** Team IDs the caller manages, found by probing one agent in each team. */

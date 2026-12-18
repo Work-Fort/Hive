@@ -457,6 +457,39 @@ export interface RolloutStart {
   rollout?: Rollout;
 }
 
+/** One link of a role's inheritance chain, leaf first. */
+export interface ProvisioningChainEntry {
+  role: string;
+  documents: Document[];
+}
+
+export interface ProvisioningRoleGroup {
+  priority: number;
+  chain: ProvisioningChainEntry[];
+}
+
+export interface ProvisioningBasePrompt {
+  id: string;
+  name: string;
+  priority: number;
+  content: string;
+}
+
+/** What Hive composes for an agent at the start of its turn. */
+export interface Provisioning {
+  agent: { id: string; name: string; team_id: string; model?: string; runtime?: string; provider?: string; lead_id?: string; project?: string };
+  current_assignment?: { role: string; project: string; workflow_id: string; lease_expires_at: string };
+  base_prompts: ProvisioningBasePrompt[] | null;
+  roles: ProvisioningRoleGroup[] | null;
+  org_memory?: Document[] | null;
+  team_memory?: Document[] | null;
+  project_memory?: Document[] | null;
+  memory: Document[] | null;
+  profile?: Record<string, unknown>;
+  handoff?: { content: string; updated_at: string };
+  shutdown_handoff_prompt?: string;
+}
+
 export class APIError extends Error {
   constructor(
     public readonly status: number,
@@ -523,6 +556,10 @@ export class HiveClient {
 
   listRoleDocuments(roleID: string): Promise<Document[]> {
     return this.get<Document[]>(`/v1/roles/${encodeURIComponent(roleID)}/documents`);
+  }
+
+  createRoleDocument(roleID: string, body: MemoryInput): Promise<Document> {
+    return this.request<Document>('POST', `/v1/roles/${encodeURIComponent(roleID)}/documents`, body);
   }
 
   listAgents(): Promise<Agent[]> {
@@ -727,6 +764,24 @@ export class HiveClient {
 
   deletePreset(name: string): Promise<void> {
     return this.request<void>('DELETE', presetPath(name));
+  }
+
+  /**
+   * Every readable agent's profile in one request. Undefined when the server
+   * predates the endpoint, so the caller can read them one by one.
+   */
+  async listAgentProfiles(): Promise<AgentProfile[] | undefined> {
+    try {
+      return (await this.get<AgentProfile[]>('/v1/agent-profiles')) ?? [];
+    } catch (err) {
+      if (err instanceof APIError && (err.status === 404 || err.status === 405)) return undefined;
+      throw err;
+    }
+  }
+
+  /** The prompts, roles, memory and profile Hive composes for the agent. */
+  getProvisioning(agentID: string): Promise<Provisioning> {
+    return this.get<Provisioning>(`/v1/agents/${encodeURIComponent(agentID)}/provisioning`);
   }
 
   getAgentProfile(agentID: string): Promise<AgentProfile> {

@@ -2,9 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flush } from 'solid-js';
 import { mount, unmount } from '../index';
-import { sectionFromRoute } from '../App';
-import { busy, button, choose, click, closeModal, fakeHive, fieldAttr, modals, type } from '../testing';
-import { filterPrompts, loadPrompts, sortPrompts } from './BasePromptsPanel';
+import { rolesViewFromRoute, sectionFromRoute } from '../App';
+import { busy, button, choose, click, closeModal, domain, fakeHive, fieldAttr, menu, modals, type } from '../testing';
+import { filterPrompts, loadPrompts, matchers, preview, sortPrompts } from './BasePromptsPanel';
 import { APIError, type BasePrompt, type HiveClient, type Team } from '../api';
 
 const prompt = (id: string, name: string, priority: number, extra: Partial<BasePrompt> = {}): BasePrompt => ({
@@ -32,11 +32,29 @@ describe('base prompt helpers', () => {
     expect(filterPrompts(PROMPTS, 'global', 'opus')).toEqual([]);
   });
 
-  it('routes /base-prompts and /prompts to the tab', () => {
-    expect(sectionFromRoute('/hive/base-prompts')).toBe('prompts');
-    expect(sectionFromRoute('/prompts')).toBe('prompts');
+  it('routes /base-prompts and /prompts to Roles & Prompts, showing the prompts', () => {
+    expect(sectionFromRoute('/hive/base-prompts')).toBe('roles');
+    expect(sectionFromRoute('/prompts')).toBe('roles');
+    expect(rolesViewFromRoute('/hive/base-prompts')).toBe('prompts');
+    expect(rolesViewFromRoute('/hive/prompts')).toBe('prompts');
+    expect(rolesViewFromRoute('/hive/roles')).toBe('roles');
     expect(sectionFromRoute('/hive/memory')).toBe('memory');
     expect(sectionFromRoute('/hive/agents')).toBe('agents');
+  });
+});
+
+describe('preview', () => {
+  it('shows the prompt as plain text on one line', () => {
+    expect(preview('# Title\n\nUse **bold** and `code`.\n\n- one\n> quote\n[link](https://x)')).toBe('Title Use bold and code. one quote link');
+    expect(preview('x'.repeat(200), 10)).toBe('xxxxxxxxx…');
+  });
+});
+
+describe('matchers', () => {
+  it('lists the patterns in force, leaving out wildcards', () => {
+    expect(matchers({ provider_pattern: 'google', runtime_pattern: '*', model_pattern: '' })).toBe('provider=google');
+    expect(matchers({ provider_pattern: '', runtime_pattern: 'claude*', model_pattern: '*opus*' })).toBe('runtime=claude*  model=*opus*');
+    expect(matchers({ provider_pattern: '', runtime_pattern: '', model_pattern: '' })).toBe('');
   });
 });
 
@@ -67,15 +85,22 @@ describe('base prompts panel', () => {
 
   const table = () => el.querySelector('void-table[aria-label="Base prompts"]');
   const names = () => [...(table()?.querySelectorAll('tbody strong') ?? [])].map((n) => n.textContent);
-  const status = () => el.querySelector('p[role="status"]')?.textContent?.trim();
+  const status = () => domain(el, 'roles').querySelector('p[role="status"]')?.textContent?.trim();
+  /** A row action: Edit and Delete are in the row's menu. */
+  const act = (name: string) => {
+    const m = /^(Edit|Delete) (.*)$/.exec(name);
+    if (m) menu(el, `More actions for ${m[2]}`, m[1].toLowerCase());
+    else click(button(name, el));
+  };
 
   it('lists prompts in order with scope, patterns and priority', () => {
     expect(names()).toEqual(['shutdown-handoff', 'alpha', 'beta']);
     const rows = [...table()!.querySelectorAll('tbody tr')].map((r) => r.textContent);
     expect(rows[1]).toContain('Global');
-    expect(rows[1]).toContain('provider: google');
+    expect(rows[1]).toContain('provider=google');
     expect(rows[2]).toContain('Team One');
-    expect(rows[2]).toContain('model: *opus*');
+    expect(rows[2]).toContain('model=*opus*');
+    expect(rows[0]).toContain('Every agent');
     expect(status()).toBe('Showing 3 of 3 base prompts');
   });
 
@@ -92,7 +117,9 @@ describe('base prompts panel', () => {
 
   it('shows the full content', () => {
     click(button('View alpha', el));
-    expect(el.querySelector('void-card[aria-label="Base prompt content"]')?.textContent).toContain('Use gemini tools');
+    const drawer = el.querySelector('void-drawer[aria-label="Base prompt content"]')!;
+    expect(drawer.querySelector('void-prose')?.textContent).toContain('Use gemini tools');
+    expect(drawer.textContent).toContain('provider=google');
   });
 
   it('toggles enabled with a partial update', async () => {
@@ -104,7 +131,7 @@ describe('base prompts panel', () => {
 
   it.each(['Add base prompt', 'Edit alpha', 'Delete alpha'])('is busy while "%s" is open', (name) => {
     expect(busy(el)).toBeNull();
-    click(button(name, el));
+    act(name);
     expect(modals(el)).toHaveLength(1);
     expect(busy(el)).toBe('true');
     closeModal(modals(el)[0]);
@@ -138,7 +165,7 @@ describe('base prompts panel', () => {
 
   it('keeps the shutdown handoff prompt global and shows refusals', async () => {
     routes['PATCH /v1/base-prompts/bp_shutdown_handoff'] = { $status: 422, detail: 'the shutdown handoff prompt cannot belong to a team' };
-    click(button('Edit shutdown-handoff', el));
+    act('Edit shutdown-handoff');
     const drawer = modals(el)[0];
     expect(fieldAttr(drawer, 'Scope', 'helper')).toContain('stays global');
     choose(drawer, 'Scope', 't1');
@@ -150,11 +177,11 @@ describe('base prompts panel', () => {
 
   it('deletes after confirmation and reports permission errors', async () => {
     routes['DELETE /v1/base-prompts/bp_b'] = { $status: 403, detail: 'forbidden' };
-    click(button('Delete beta', el));
+    act('Delete beta');
     click(button('Delete base prompt', modals(el)[0]));
     await vi.waitFor(() => expect(modals(el)[0].textContent).toContain('Permission denied: forbidden'));
     closeModal(modals(el)[0]);
-    click(button('Delete alpha', el));
+    act('Delete alpha');
     click(button('Delete base prompt', modals(el)[0]));
     await vi.waitFor(() => expect(modals(el)).toHaveLength(0));
     expect(hive.writes().map((w) => `${w.method} ${w.url}`)).toEqual([

@@ -190,38 +190,177 @@ export function rowCredential(row: AgentRow, accounts: ProviderAccount[]): strin
   return accounts.find((a) => a.name === eff.account)?.credential_ref || eff.credential_ref || undefined;
 }
 
+/** The Lifecycle switcher of the agent list. */
+export type Lifecycle = 'all' | 'active' | AgentCategory | 'ondemand';
+
+export const LIFECYCLES: { value: Lifecycle; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'active', label: 'Active' },
+  { value: 'lead', label: 'Leads' },
+  { value: 'project', label: 'Project defaults' },
+  { value: 'ondemand', label: 'On-demand' },
+];
+
+/** An agent with a registered Nexus VM is persistent; the others start on demand. */
+export const isPersistent = (row: AgentRow): boolean => !!row.agent.NexusVMID;
+
+/** A worker without a VM of its own, started for a lease and gone after it. */
+export const isOnDemand = (row: AgentRow): boolean => row.category === 'other' && !isPersistent(row);
+
+/** Holding a lease: working on a Flow workflow right now. */
+export const isLeased = (row: AgentRow): boolean => !!row.agent.CurrentWorkflowID;
+
+export function matchesLifecycle(row: AgentRow, lifecycle: Lifecycle): boolean {
+  switch (lifecycle) {
+    case 'all':
+      return true;
+    case 'active':
+      return isLeased(row) || isSwitching(row) || isReplacing(row);
+    case 'ondemand':
+      return isOnDemand(row);
+    default:
+      return row.category === lifecycle;
+  }
+}
+
+export type SwitchFilter = '' | 'on' | 'off' | 'changing' | 'failed';
+
+export const SWITCH_FILTERS: { value: SwitchFilter; label: string }[] = [
+  { value: '', label: 'Any state' },
+  { value: 'on', label: 'Enabled' },
+  { value: 'off', label: 'Disabled' },
+  { value: 'changing', label: 'Switching or replacing' },
+  { value: 'failed', label: 'Failed' },
+];
+
+function matchesSwitch(row: AgentRow, f: SwitchFilter): boolean {
+  const sw = row.agent.Switch;
+  const replacement = row.replacements?.replacements[0]?.state;
+  switch (f) {
+    case '':
+      return true;
+    case 'on':
+      return sw?.enabled !== false && !isSwitching(row);
+    case 'off':
+      return sw?.step === 'off';
+    case 'changing':
+      return isSwitching(row) || isReplacing(row);
+    case 'failed':
+      return sw?.step === 'failed' || !!sw?.error || replacement === 'failed';
+  }
+}
+
+export type Persistence = '' | 'persistent' | 'ondemand';
+
 /** Filters combine with AND; an empty value does not filter. */
 export interface AgentFilters {
   /** Space-separated words that must all appear in the row. */
   search: string;
-  category: AgentCategory | 'all';
+  category: Lifecycle;
+  team: string;
   account: string;
   provider: string;
   credential: string;
+  switchState: SwitchFilter;
+  /** A ProfileState, or empty. */
+  source: '' | ProfileState;
+  persistence: Persistence;
 }
 
-export const NO_FILTERS: AgentFilters = { search: '', category: 'all', account: '', provider: '', credential: '' };
+export const NO_FILTERS: AgentFilters = {
+  search: '',
+  category: 'all',
+  team: '',
+  account: '',
+  provider: '',
+  credential: '',
+  switchState: '',
+  source: '',
+  persistence: '',
+};
+
+/** The filters behind the Filters popover, counted on its button. */
+export const POPOVER_FILTERS = ['provider', 'credential', 'switchState', 'source', 'persistence'] as const;
+
+export const popoverFilterCount = (f: AgentFilters): number => POPOVER_FILTERS.filter((k) => f[k] !== '').length;
 
 export const hasFilters = (f: AgentFilters): boolean =>
-  f.search.trim() !== '' || f.category !== 'all' || !!(f.account || f.provider || f.credential);
+  f.search.trim() !== '' ||
+  f.category !== 'all' ||
+  !!(f.team || f.account || f.provider || f.credential || f.switchState || f.source || f.persistence);
+
+/** The words a search matches for a row. */
+function searchText(r: AgentRow, provider: string | undefined, credential: string | undefined): string {
+  const eff = r.profile?.effective;
+  return [
+    r.agent.ID, r.agent.Name, r.teamName, r.agent.Project, r.agent.AssignedRole, roleOf(r),
+    eff?.account, eff?.account_kind, eff?.model ?? r.agent.Model, eff?.runtime ?? r.agent.Runtime, provider, credential,
+  ]
+    .join(' ')
+    .toLowerCase();
+}
 
 export function filterRows(rows: AgentRow[], accounts: ProviderAccount[], f: AgentFilters): AgentRow[] {
   const words = f.search.toLowerCase().split(/\s+/).filter(Boolean);
   return rows.filter((r) => {
     const eff = r.profile?.effective;
-    const provider = rowProvider(r);
-    const credential = rowCredential(r, accounts);
-    if (f.category !== 'all' && r.category !== f.category) return false;
+    if (!matchesLifecycle(r, f.category)) return false;
+    if (f.team && r.agent.TeamID !== f.team) return false;
     if (f.account && eff?.account !== f.account) return false;
+    const provider = rowProvider(r);
     if (f.provider && provider !== f.provider) return false;
+    const credential = rowCredential(r, accounts);
     if (f.credential && credential !== f.credential) return false;
-    const text = [
-      r.agent.ID, r.agent.Name, r.teamName, eff?.account, eff?.account_kind, eff?.model, eff?.runtime, provider, credential,
-    ]
-      .join(' ')
-      .toLowerCase();
-    return words.every((w) => text.includes(w));
+    if (!matchesSwitch(r, f.switchState)) return false;
+    if (f.source && (r.error ? 'unresolved' : profileState(r.profile)) !== f.source) return false;
+    if (f.persistence === 'persistent' && !isPersistent(r)) return false;
+    if (f.persistence === 'ondemand' && isPersistent(r)) return false;
+    return words.length === 0 || words.every((w) => searchText(r, provider, credential).includes(w));
   });
+}
+
+/** The role an agent fills: its lease's role, else what its name says it is. */
+export function roleOf(row: AgentRow): string {
+  if (row.agent.AssignedRole) return row.agent.AssignedRole;
+  return row.category === 'other' ? (isPersistent(row) ? 'Agent' : 'Worker') : CATEGORY_LABEL[row.category];
+}
+
+export interface Page<T> {
+  items: T[];
+  /** 1-based, clamped to the pages there are. */
+  page: number;
+  pages: number;
+  /** 1-based index of the first item shown; 0 when there is none. */
+  first: number;
+  last: number;
+  total: number;
+}
+
+export const PAGE_SIZES = [25, 50, 100] as const;
+
+/** One page of a list; a page past the end shows the last one. */
+export function paginate<T>(items: T[], page: number, size: number): Page<T> {
+  const pages = Math.max(1, Math.ceil(items.length / size));
+  const p = Math.min(Math.max(1, Math.floor(page) || 1), pages);
+  const start = (p - 1) * size;
+  const shown = items.slice(start, start + size);
+  return { items: shown, page: p, pages, first: shown.length ? start + 1 : 0, last: start + shown.length, total: items.length };
+}
+
+/** What the State column says about an agent, most pressing first. */
+export function agentState(row: AgentRow): { label: string; color: 'default' | 'success' | 'info' | 'notice' | 'error' } {
+  if (row.error) return { label: 'Profile unreadable', color: 'error' };
+  const sw = row.agent.Switch;
+  if (sw) {
+    const view = switchView(sw);
+    if (view) return view;
+  }
+  const latest = row.replacements?.replacements[0];
+  if (latest && (isReplacing(row) || latest.state === 'failed')) return REPLACEMENT_VIEW[latest.state];
+  if (isLeased(row)) return { label: 'Leased', color: 'info' };
+  if (profileState(row.profile) === 'unresolved') return { label: 'No profile', color: 'error' };
+  if (isPersistent(row)) return { label: 'Online', color: 'success' };
+  return { label: 'Idle', color: 'default' };
 }
 
 export interface FilterChoices {

@@ -41,23 +41,24 @@ export function MemoryPanel(props: {
   const teamName = (id: string) => props.teams.find((t) => t.ID === id)?.Name ?? id;
 
   return (
-    <void-stack gap="stack">
-      <void-tabs
-        size="sm"
-        value={level()}
-        ref={on('void-tabs', {
-          'void-change': (ev) => {
-            if (ev.target === ev.currentTarget) setLevel(ev.detail.value as MemoryLevel);
-          },
-        })}
-      >
-        <void-tabs-list>
-          <void-tabs-trigger value="org">Organization</void-tabs-trigger>
-          <void-tabs-trigger value="team">Team</void-tabs-trigger>
-          <void-tabs-trigger value="project">Project</void-tabs-trigger>
-          <void-tabs-trigger value="agent">Agent</void-tabs-trigger>
-        </void-tabs-list>
-      </void-tabs>
+    <>
+      <void-page-head>
+        <span data-void-type="label">Fleet</span>
+        <h1>Memory</h1>
+        <p>Shared Markdown memory, from the whole organization down to one agent. Agents read every level that applies to them.</p>
+      </void-page-head>
+      <void-toolbar>
+        <void-segmented-control
+          aria-label="Memory level"
+          value={level()}
+          ref={on('void-segmented-control', { 'void-change': (ev) => setLevel(ev.detail.value as MemoryLevel) })}
+        >
+          <void-segmented-control-item value="org">Org</void-segmented-control-item>
+          <void-segmented-control-item value="team">Team</void-segmented-control-item>
+          <void-segmented-control-item value="project">Project</void-segmented-control-item>
+          <void-segmented-control-item value="agent">Agent</void-segmented-control-item>
+        </void-segmented-control>
+      </void-toolbar>
       <Switch>
         <Match when={level() === 'org'}>
           <MemoryList client={props.client} scope={{ level: 'org', id: '', label: '' }} refresh={props.refresh} open={openIn('org', '')} />
@@ -65,13 +66,15 @@ export function MemoryPanel(props: {
         <Match when={level() === 'team'}>
           <Show when={team()} keyed fallback={<p>No teams found.</p>}>
             {(t) => (
-              <void-stack gap="stack">
+              <void-stack gap="section">
+                <void-toolbar>
                 <Choice
                   label="Team"
                   value={t.ID}
                   groups={[{ options: props.teams.map((x) => ({ value: x.ID, label: x.Name })) }]}
                   onChange={setTeamID}
                 />
+                </void-toolbar>
                 <MemoryList
                   client={props.client}
                   scope={{ level: 'team', id: t.ID, label: t.Name }}
@@ -86,7 +89,8 @@ export function MemoryPanel(props: {
           <ErrorAlert title="Projects could not be loaded" message={projects.error() ? errorText(projects.error()) : ''} />
           <Show when={project()} keyed fallback={<p>{projects.loading() ? 'Loading projects...' : 'No projects found.'}</p>}>
             {(p) => (
-              <void-stack gap="stack">
+              <void-stack gap="section">
+                <void-toolbar>
                 <Choice
                   label="Project"
                   value={p.ID}
@@ -98,6 +102,7 @@ export function MemoryPanel(props: {
                   ]}
                   onChange={setProjectID}
                 />
+                </void-toolbar>
                 <MemoryList
                   client={props.client}
                   scope={{ level: 'project', id: p.ID, label: `${p.Name} (${teamName(p.TeamID)})` }}
@@ -111,7 +116,8 @@ export function MemoryPanel(props: {
         <Match when={level() === 'agent'}>
           <Show when={agent()} keyed fallback={<p>No agents registered.</p>}>
             {(a) => (
-              <void-stack gap="stack">
+              <void-stack gap="section">
+                <void-toolbar>
                 <Choice
                   label="Agent"
                   value={a.ID}
@@ -119,6 +125,7 @@ export function MemoryPanel(props: {
                   groups={[{ options: props.agents.map((x) => ({ value: x.ID, label: x.Name || x.ID })) }]}
                   onChange={setAgentID}
                 />
+                </void-toolbar>
                 <MemoryList
                   client={props.client}
                   scope={{ level: 'agent', id: a.ID, label: a.Name || a.ID }}
@@ -130,6 +137,6 @@ export function MemoryPanel(props: {
           </Show>
         </Match>
       </Switch>
-    </void-stack>
+    </>
   );
 }

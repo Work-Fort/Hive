@@ -6,6 +6,7 @@ import type { Agent, HiveClient, Project, Team } from '../api';
 import { createReload } from '../reactive';
 import { Choice, ConfirmDialog, ErrorAlert, FormDrawer, Text, formatTime } from '../profiles/shared';
 import { errorText } from '../profiles/store';
+import { RowMenu } from '../ui';
 
 /** Lowercase letters, digits and inner hyphens, as Hive accepts. */
 const PROJECT_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -17,8 +18,16 @@ export function validateProjectName(name: string): string {
   return '';
 }
 
-/** Projects of every team, with create and delete. */
-export function ProjectsCard(props: { client: HiveClient; teams: Team[]; refresh: number }) {
+/** Projects of every team, or of one, with create and delete. */
+export function ProjectsCard(props: {
+  client: HiveClient;
+  teams: Team[];
+  refresh: number;
+  /** Shows only this team's projects; empty shows all. */
+  teamID?: string;
+  /** Agents, to count those working on each project. */
+  agents?: Agent[];
+}) {
   const projects = createReload(
     () => [props.client, props.refresh],
     async () => ((await props.client.listProjects()) ?? []).sort((a, b) => a.Name.localeCompare(b.Name)),
@@ -27,6 +36,8 @@ export function ProjectsCard(props: { client: HiveClient; teams: Team[]; refresh
   const [adding, setAdding] = createSignal(false);
   const [removing, setRemoving] = createSignal<Project>();
   const teamName = (id: string) => props.teams.find((t) => t.ID === id)?.Name ?? id;
+  const shown = () => projects.value().filter((p) => !props.teamID || p.TeamID === props.teamID);
+  const workers = (p: Project) => (props.agents ?? []).filter((a) => a.Project === p.Name).length;
 
   const remove = async (p: Project) => {
     await props.client.deleteProject(p.ID);
@@ -35,60 +46,65 @@ export function ProjectsCard(props: { client: HiveClient; teams: Team[]; refresh
   };
 
   return (
-    <void-card variant="bordered" aria-label="Projects">
-      <void-card-header>
-        <void-card-title>Projects</void-card-title>
-        <void-card-description>Projects agents work on, each owned by one team</void-card-description>
-      </void-card-header>
-      <void-card-body>
-        <void-stack gap="inside">
-          <ErrorAlert title="Projects could not be loaded" message={projects.error() ? errorText(projects.error()) : ''} />
-          <void-actions>
-            <void-button size="sm" variant="filled" disabled={props.teams.length === 0} ref={on('void-button', { 'void-click': () => setAdding(true) })}>
-              Add project
-            </void-button>
-          </void-actions>
-          <Show when={projects.value().length > 0} fallback={<p>{projects.loading() ? 'Loading projects...' : 'No projects found.'}</p>}>
-            <void-table stack="" hoverable aria-label="Projects">
-              <table>
-                <thead>
+    <void-section aria-label="Projects">
+      <void-section-head>
+        <h2>Projects{props.teamID ? ` of ${teamName(props.teamID)}` : ''}</h2>
+        <p>Projects agents work on, each owned by one team. An agent's project scopes the project memory it reads.</p>
+        <void-actions>
+          <void-button size="sm" variant="filled" disabled={props.teams.length === 0} ref={on('void-button', { 'void-click': () => setAdding(true) })}>
+            Add project
+          </void-button>
+        </void-actions>
+      </void-section-head>
+      <ErrorAlert title="Projects could not be loaded" message={projects.error() ? errorText(projects.error()) : ''} />
+      <Show when={shown().length > 0} fallback={<p data-void-type="caption">{projects.loading() ? 'Loading projects...' : 'No projects found.'}</p>}>
+        <void-table stack="40rem" hoverable aria-label="Projects">
+          <table>
+            <thead>
+              <tr>
+                <th data-stack="title">Project</th>
+                <th>Team</th>
+                <Show when={props.agents}>
+                  <th data-align="end">Agents</th>
+                </Show>
+                <th>Created</th>
+                <th data-stack="actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <For each={shown()}>
+                {(p) => (
                   <tr>
-                    <th data-stack="title">Project</th>
-                    <th>Team</th>
-                    <th>Created</th>
-                    <th data-stack="actions">Actions</th>
+                    <td>
+                      <strong>{p.Name}</strong>
+                      <div data-void-type="caption">
+                        <span data-void-type="code">{p.ID}</span>
+                      </div>
+                    </td>
+                    <td>{teamName(p.TeamID)}</td>
+                    <Show when={props.agents}>
+                      <td data-align="end">{workers(p)}</td>
+                    </Show>
+                    <td>{formatTime(p.CreatedAt)}</td>
+                    <td>
+                      <RowMenu
+                        label={`Actions for ${p.Name}`}
+                        items={[{ value: 'delete', label: 'Delete project', destructive: true }]}
+                        onSelect={() => setRemoving(p)}
+                      />
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  <For each={projects.value()}>
-                    {(p) => (
-                      <tr>
-                        <td>
-                          <strong>{p.Name}</strong>
-                          <div data-void-type="caption">
-                            <span data-void-type="code">{p.ID}</span>
-                          </div>
-                        </td>
-                        <td>{teamName(p.TeamID)}</td>
-                        <td>{formatTime(p.CreatedAt)}</td>
-                        <td>
-                          <void-button variant="ghost" size="sm" aria-label={`Delete ${p.Name}`} ref={on('void-button', { 'void-click': () => setRemoving(p) })}>
-                            Delete
-                          </void-button>
-                        </td>
-                      </tr>
-                    )}
-                  </For>
-                </tbody>
-              </table>
-            </void-table>
-          </Show>
-        </void-stack>
-      </void-card-body>
+                )}
+              </For>
+            </tbody>
+          </table>
+        </void-table>
+      </Show>
       <Show when={adding()}>
         <ProjectEditor
           client={props.client}
           teams={props.teams}
+          defaultTeam={props.teamID}
           onSaved={() => void projects.reload()}
           onClose={() => setAdding(false)}
         />
@@ -104,13 +120,13 @@ export function ProjectsCard(props: { client: HiveClient; teams: Team[]; refresh
           />
         )}
       </Show>
-    </void-card>
+    </void-section>
   );
 }
 
-function ProjectEditor(props: { client: HiveClient; teams: Team[]; onSaved: () => void; onClose: () => void }) {
+function ProjectEditor(props: { client: HiveClient; teams: Team[]; defaultTeam?: string; onSaved: () => void; onClose: () => void }) {
   const [name, setName] = createSignal('');
-  const [teamID, setTeamID] = createSignal(props.teams[0]?.ID ?? '');
+  const [teamID, setTeamID] = createSignal(props.defaultTeam || props.teams[0]?.ID || '');
   const [submitted, setSubmitted] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [failure, setFailure] = createSignal('');

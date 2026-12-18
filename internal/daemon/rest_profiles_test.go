@@ -4,6 +4,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -443,4 +444,83 @@ func TestGitHubCopilotAccount_REST(t *testing.T) {
 			t.Errorf("%s: credential_ref = %q, want %q", tc.account, cred, tc.credential)
 		}
 	}
+}
+
+func TestProfiles_ListAgentProfiles(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	ctx := context.Background()
+
+	teamB := &domain.Team{ID: NewID("tm"), Name: "team-b"}
+	if err := e.store.CreateTeam(ctx, teamB); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []*domain.Agent{
+		{ID: "hive-dev", Name: "hive-dev", TeamID: e.teamA.ID},
+		{ID: "flow-dev", Name: "flow-dev", TeamID: teamB.ID},
+	} {
+		if err := e.store.CreateAgent(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := "root-tok"
+	e.grant("rita", e.teamA.Name, "agent:read")
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/catalog/accounts", root,
+		map[string]any{"name": "local", "kind": "openai-compatible", "base_url": "http://10.1.2.3:8000/v1", "credential_ref": "local-key"})
+	e.expect(http.StatusOK, http.MethodPut, "/v1/teams/"+e.teamA.ID+"/profile", root,
+		map[string]any{"account": "local", "model": "kimi"})
+	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/hive-dev/profile", root,
+		map[string]any{"model": "deepseek"})
+
+	byID := func(list []agentProfileResponse) map[string]agentProfileResponse {
+		m := map[string]agentProfileResponse{}
+		for _, p := range list {
+			m[p.AgentID] = p
+		}
+		return m
+	}
+
+	// An admin reads every agent in one request, with the secrets-adjacent fields.
+	all := byID(decodeJSON[[]agentProfileResponse](t, e.expect(http.StatusOK, http.MethodGet, "/v1/agent-profiles", root, nil)))
+	if len(all) != 4 {
+		t.Fatalf("admin sees %d profiles, want 4: %v", len(all), all)
+	}
+	dev := all["hive-dev"]
+	if dev.Profile == nil || dev.Profile.Model != "deepseek" || dev.TeamDefault == nil || dev.TeamDefault.Model != "kimi" {
+		t.Errorf("hive-dev layers = %+v / %+v", dev.Profile, dev.TeamDefault)
+	}
+	if dev.Effective == nil || dev.Effective.Model != "deepseek" || dev.Effective.Account != "local" ||
+		dev.Effective.CredentialRef != "local-key" || dev.Effective.BaseURL == "" {
+		t.Errorf("hive-dev effective = %+v", dev.Effective)
+	}
+	if all["flow-dev"].Effective != nil || all["flow-dev"].TeamDefault != nil {
+		t.Errorf("flow-dev should not resolve: %+v", all["flow-dev"])
+	}
+	// The list matches the single-agent view.
+	single := decodeJSON[agentProfileResponse](t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/hive-dev/profile", root, nil))
+	if !reflect.DeepEqual(single, dev) {
+		t.Errorf("list view %+v differs from single view %+v", dev, single)
+	}
+
+	// team_id narrows the list.
+	onlyB := decodeJSON[[]agentProfileResponse](t, e.expect(http.StatusOK, http.MethodGet, "/v1/agent-profiles?team_id="+teamB.ID, root, nil))
+	if len(onlyB) != 1 || onlyB[0].AgentID != "flow-dev" {
+		t.Errorf("team_id filter = %+v", onlyB)
+	}
+
+	// A reader of team A sees only team A, redacted.
+	raw := e.expect(http.StatusOK, http.MethodGet, "/v1/agent-profiles", "reader-tok", nil)
+	if strings.Contains(string(raw), "credential_ref") || strings.Contains(string(raw), "base_url") {
+		t.Errorf("reader list leaks fields: %s", raw)
+	}
+	reader := byID(decodeJSON[[]agentProfileResponse](t, raw))
+	if _, ok := reader["flow-dev"]; ok || len(reader) != 3 {
+		t.Errorf("reader sees %v, want team A only", slices.Collect(maps.Keys(reader)))
+	}
+	if reader["hive-dev"].Effective == nil || reader["hive-dev"].Effective.Model != "deepseek" {
+		t.Errorf("reader effective = %+v", reader["hive-dev"].Effective)
+	}
+
+	// A caller who may read no agents is refused.
+	e.expect(http.StatusForbidden, http.MethodGet, "/v1/agent-profiles", "agent-tok", nil)
+	e.expect(http.StatusForbidden, http.MethodGet, "/v1/agent-profiles?team_id="+teamB.ID, "reader-tok", nil)
 }

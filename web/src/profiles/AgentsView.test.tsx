@@ -29,7 +29,7 @@ describe('agent filters', () => {
     el = document.createElement('div');
     document.body.append(el);
     mount(el, { apiBase: '', route: '/hive/profiles' });
-    await vi.waitFor(() => expect(status()).toBe('Showing 2 of 2 agents'));
+    await vi.waitFor(() => expect(status()).toBe('Showing 1–2 of 2 agents'));
   }
 
   afterEach(() => {
@@ -38,7 +38,7 @@ describe('agent filters', () => {
   });
 
   const table = () => el.querySelector('void-table[aria-label="Agent profiles"]');
-  const status = () => el.querySelector('p[role="status"]')?.textContent?.trim();
+  const status = () => el.querySelector('void-page[data-domain="agents"] p[role="status"]')?.textContent?.trim();
   const names = () => [...(table()?.querySelectorAll('tbody strong') ?? [])].map((n) => n.textContent);
   /** Found by first option: the upgraded element does not keep its aria-label attribute. */
   const select = (first: string) =>
@@ -47,21 +47,27 @@ describe('agent filters', () => {
     select(label)!.dispatchEvent(new CustomEvent('void-change', { detail: { value } }));
     flush();
   };
-  const clear = () => [...el.querySelectorAll('void-button')].find((b) => b.textContent?.trim() === 'Clear filters');
+  const clear = () => [...el.querySelectorAll('void-button')].find((b) => b.textContent?.trim() === 'Clear all');
+  const advanced = () => {
+    [...el.querySelectorAll('void-button')].find((b) => b.textContent?.trim() === 'Advanced columns')!.dispatchEvent(new CustomEvent('void-click'));
+    flush();
+  };
 
   it('filters by provider and credential, and clears in one click', async () => {
     await open(true);
-    expect(table()!.textContent).toContain('Credential name');
+    expect(table()!.textContent).not.toContain('key-a');
+    advanced();
+    expect(table()!.textContent).toContain('Credential');
     expect(table()!.textContent).toContain('key-a');
     expect(clear()).toBeUndefined();
 
     choose('All credentials', 'key-a');
     expect(names()).toEqual(['One']);
-    expect(status()).toBe('Showing 1 of 2 agents');
+    expect(status()).toBe('Showing 1–1 of 1 agent (filtered from 2)');
 
     choose('All providers', 'google');
     expect(names()).toEqual([]);
-    expect(status()).toBe('Showing 0 of 2 agents');
+    expect(status()).toBe('No agents match (filtered from 2)');
 
     clear()!.dispatchEvent(new CustomEvent('void-click'));
     flush();
@@ -69,10 +75,11 @@ describe('agent filters', () => {
     expect(clear()).toBeUndefined();
   });
 
-  it('omits the credential filter and column when credentials are redacted', async () => {
+  it('omits the credential filter when credentials are redacted', async () => {
     await open(false);
     expect(select('All credentials')).toBeUndefined();
-    expect(table()!.textContent).not.toContain('Credential name');
+    advanced();
+    expect(table()!.textContent).not.toContain('key-a');
     choose('All providers', 'google');
     expect(names()).toEqual(['Two']);
   });
@@ -112,19 +119,24 @@ describe('agent replacement', () => {
     mount(el, { apiBase: '', route: '/hive/profiles' });
 
     const buttons = (label: string) =>
-      [...document.querySelectorAll('void-button')].filter((b) => b.textContent?.trim() === label);
+      [...document.querySelectorAll('void-button')].filter((b) => b.textContent?.trim() === label || b.getAttribute('aria-label') === label);
     const click = (label: string) => {
       buttons(label)[0].dispatchEvent(new CustomEvent('void-click'));
       flush();
     };
     const reads = () => calls.filter((c) => c === 'GET /v1/agents/a1/replacements?limit=1').length;
-    // Only the agent with a VM can be replaced.
-    await vi.waitFor(() => expect(buttons('Replace')).toHaveLength(1));
+    // Only the agent with a VM can be replaced: its menu offers it, after its status was read.
+    const items = (id: string) => [...el.querySelectorAll(`tr[data-value="${id}"] void-dropdown-menu-item`)].map((i) => i.getAttribute('value'));
+    await vi.waitFor(() => expect(items('a1')).toContain('replace'));
+    expect(items('a2')).not.toContain('replace');
     expect(calls.some((c) => c.includes('/a2/replacements'))).toBe(false);
 
     vi.advanceTimersByTime(60_000);
     expect(reads()).toBe(1);
 
+    // The inspector offers it too, without reading the status again.
+    click('Edit One');
+    expect(reads()).toBe(1);
     click('Replace');
     await vi.waitFor(() => expect(buttons('Replace agent')).toHaveLength(1));
     expect(calls).not.toContain('POST /v1/agents/a1/replace');
@@ -180,14 +192,24 @@ describe('agent switch', () => {
     el = document.createElement('div');
     document.body.append(el);
     mount(el, { apiBase: '', route: '/hive/profiles' });
-    await vi.waitFor(() => expect(el.querySelectorAll('void-switch')).toHaveLength(3));
+    await vi.waitFor(() => expect(el.querySelector('tr[data-value="a3"]')).not.toBeNull());
+    // The switch is in the agent's inspector.
+    inspect('a1');
+    await vi.waitFor(() => expect(toggle('a1')).not.toBeNull());
     return server;
   }
 
-  const row = (id: string) => el.querySelector(`tr[data-value="${id}"]`)!;
-  const toggle = (id: string) => row(id).querySelector('void-switch')! as HTMLElement & { checked: boolean; disabled: boolean };
+  const NAMES: Record<string, string> = { a1: 'One', a2: 'Two', a3: 'Three' };
+  const inspect = (id: string) => {
+    el.querySelector<HTMLElement>(`tr[data-value="${id}"] td:nth-child(2)`)!.click();
+    flush();
+  };
+  /** The open inspector. */
+  const row = (_id: string) => el.querySelector('void-drawer')!;
+  const toggle = (id: string) =>
+    el.querySelector(`void-drawer void-switch[aria-label="${NAMES[id]} enabled"]`)! as HTMLElement & { checked: boolean; disabled: boolean };
   const button = (label: string) =>
-    [...document.querySelectorAll('void-button')].find((b) => b.textContent?.trim() === label) as
+    [...document.querySelectorAll('void-button')].find((b) => b.textContent?.trim() === label && !b.closest('[hidden]')) as
       | (HTMLElement & { disabled: boolean })
       | undefined;
   const click = (label: string) => {
@@ -199,9 +221,14 @@ describe('agent switch', () => {
 
   it('says why an agent cannot be switched', async () => {
     await open();
-    expect([toggle('a1').disabled, toggle('a2').disabled, toggle('a3').disabled]).toEqual([false, true, true]);
-    expect(row('a2').textContent).toContain('No registered VM');
-    expect(row('a3').textContent).toContain('No Nexus access');
+    expect(toggle('a1').disabled).toBe(false);
+    for (const [id, reason] of [['a2', 'No registered VM'], ['a3', 'No Nexus access']]) {
+      el.querySelector('void-drawer')!.dispatchEvent(new CustomEvent('void-close', { cancelable: true }));
+      flush();
+      inspect(id);
+      await vi.waitFor(() => expect(row(id).textContent).toContain(reason));
+      expect(toggle(id).disabled).toBe(true);
+    }
   });
 
   it('asks before it disables, and cancelling leaves the switch on', async () => {

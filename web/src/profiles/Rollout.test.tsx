@@ -125,7 +125,7 @@ describe('account rollout', () => {
       new CustomEvent('void-change', { detail: { value: ['a1', 'a2', 'a3'] } }),
     );
     flush();
-    click('Switch account one at a time');
+    click('Move / Rollout');
     await vi.waitFor(() => expect(dialog()).toBeTruthy());
     dialog().querySelector('void-select')!.dispatchEvent(new CustomEvent('void-change', { detail: { value: 'new' } }));
     flush();
@@ -240,13 +240,19 @@ describe('account rollout', () => {
     expect(el.textContent).not.toContain('Permission denied');
   });
 
-  it('selects the agents of a team', async () => {
+  it('selects every agent of a team that the filters match', async () => {
     await open();
-    const pick = [...el.querySelectorAll('void-select')].find((s) => s.querySelector('option')?.textContent === 'Select team')!;
-    pick.dispatchEvent(new CustomEvent('void-change', { detail: { value: 't1' } }));
+    const team = [...el.querySelectorAll('void-select')].find((s) => s.querySelector('option')?.textContent === 'All teams')!;
+    team.dispatchEvent(new CustomEvent('void-change', { detail: { value: 't1' } }));
     flush();
-    await vi.waitFor(() => expect(el.querySelector('void-table-selection [data-count]')?.textContent).toBe('2'));
-    click('Switch account one at a time');
+    el.querySelector('void-table[aria-label="Agent profiles"]')!.dispatchEvent(
+      new CustomEvent('void-change', { detail: { value: ['a1'] } }),
+    );
+    flush();
+    click('Select all 2 matching');
+    const bar = el.querySelector('void-toolbar[aria-label="Selected agents"]')!;
+    await vi.waitFor(() => expect(bar.querySelector('strong')?.textContent).toBe('2'));
+    click('Move / Rollout');
     await vi.waitFor(() => expect(dialog()?.textContent).toContain('Switch 2 agents to another account'));
   });
 });

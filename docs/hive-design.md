@@ -392,7 +392,8 @@ Enforced in two places:
   it). Hive never receives secret values, and errors name a rejected ref by index, not by value.
   The inventory is informational: accounts may reference names that are not listed.
 - **Profiles**: `/v1/agents/{id}/profile` (the `<project>-dev` agent's profile is the project's default
-  worker profile) layered over the optional `/v1/teams/{id}/profile` default. Settings merge
+  worker profile) layered over the optional `/v1/teams/{id}/profile` default. `GET /v1/agent-profiles` (optional
+  `?team_id=`) returns the same view for every agent the caller may read in one request. Settings merge
   discovered `default_settings` and `context_window` < preset < team < agent; `extra_body` merges per key
   and may not set `model`, `messages` or `tools`; JSON `null` clears an inherited key, a key inside
   `extra_body`, or the whole `extra_body`. Every layer is validated: `context_window` and
@@ -435,12 +436,23 @@ Enforced in two places:
 - Provisioning carries the resolved `profile` block (absent when none resolves).
   `GET /v1/agents/me/provisioning?project=<p>&work_item=<wi>`: `project` must match the caller's lead
   (`<p>-lead`), else 403; `work_item` is logged only.
-- **Web UI** (`web/src/profiles`, the "Accounts & Models" section): agents with bulk switching, team
-  defaults, and for `agent:manage` holders provider accounts and presets. Tabs deep-link as `/profiles`,
-  `/team-defaults`, `/accounts` and `/presets`. It finds out what the caller may edit by probing reads
-  guarded by `agent:manage` and by comparing `lead_id` with `/v1/agents/me`; the server authorizes every write.
-  The agent list filters in the browser by type, account, provider and credential name; the credential filter and
-  column are left out when the server redacts every `credential_ref`.
+- **Web UI** (`web/src`, on Voidable 0.37): a left sidebar with five domains and no top bar of its own (Scope owns it).
+  *Fleet*: **Agents** (the default), **Teams** (team default profiles and projects), **Roles & Prompts** (role
+  documents along each inheritance chain, and base prompts) and **Memory** (org, team, project and agent);
+  *Providers*: **Accounts & Models** (accounts and presets), shown to `agent:manage` holders only. Every earlier
+  route still lands in its domain: `/agents`, `/pool`, `/profiles` and `/tasks` (retired) show the agents;
+  `/teams` and `/team-defaults` the teams; `/roles`, `/docs`, `/base-prompts` and `/prompts` roles and prompts;
+  `/accounts` and `/presets` the providers; `/documents/<id>` and `/memory/<id>` open that document in its domain.
+  The agent list reads every profile with one `GET /v1/agent-profiles` (agents it leaves out, or a server without it,
+  are read one by one), reads replacement status only for persistent agents in view, and pages in the browser
+  (25, 50 or 100 rows) with search, team, account and lifecycle filters (All, Active, Leads, Project defaults,
+  On-demand) and a Filters popover (provider, credential, switch state, profile source, persistence). A row opens a
+  wide inspector with the effective model, prompt layers and hydrated memory from `GET /v1/agents/{id}/provisioning`,
+  and edits the profile, project, override, switch and replacement there. Markdown is rendered escaped first, so no
+  HTML from a document reaches the page.
+  It finds out what the caller may edit by probing reads guarded by `agent:manage` and by comparing `lead_id` with
+  `/v1/agents/me`; the server authorizes every write. The credential filter is left out when the server redacts
+  every `credential_ref`.
   The account form offers names from `GET /v1/catalog/credentials` (shared logins first for ACP kinds and
   `openai-chatgpt`, secrets first for API kinds) and takes any other name as free text, which is all it shows when that list is empty or 404.
   Accounts of kind `openai-chatgpt` have a "Sign in" drawer: it shows the state and reason, reads the state every

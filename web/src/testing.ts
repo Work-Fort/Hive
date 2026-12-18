@@ -26,6 +26,8 @@ export function fakeHive(routes: Record<string, unknown>) {
       return new Response(JSON.stringify(rest), { status: $status });
     }
     if (answer === undefined && method === 'DELETE') return new Response(null, { status: 204 });
+    // Without a list of every profile, the UI reads them one by one, as from an older Hive.
+    if (answer === undefined && url === '/v1/agent-profiles') return new Response('{}', { status: 404 });
     return new Response(JSON.stringify(answer ?? (method === 'GET' ? [] : {})));
   });
   return {
@@ -81,4 +83,32 @@ export function closeModal(modal: Element) {
 export function fieldAttr(root: ParentNode, label: string, attr: string): string | null | undefined {
   const field = [...root.querySelectorAll('void-field')].find((f) => f.getAttribute('label') === label);
   return field?.getAttribute(attr);
+}
+
+/** The page of one domain: agents, teams, roles, memory or accounts. */
+export function domain(root: ParentNode, name: string): HTMLElement {
+  const page = root.querySelector<HTMLElement>(`void-page[data-domain="${name}"]`);
+  if (!page) throw new Error(`no domain ${name}`);
+  return page;
+}
+
+/** Chooses an item of the row menu whose button has this label. */
+export function menu(root: ParentNode, label: string, value: string) {
+  const trigger = [...root.querySelectorAll('void-dropdown-menu-trigger void-button')].find(
+    (b) => b.getAttribute('aria-label') === label,
+  );
+  if (!trigger) throw new Error(`no menu ${label}`);
+  const item = trigger.closest('void-dropdown-menu')?.querySelector(`void-dropdown-menu-item[value="${value}"]`);
+  if (!item) throw new Error(`no item ${value} in menu ${label}`);
+  if (item.hasAttribute('disabled')) throw new Error(`item ${value} in menu ${label} is disabled`);
+  item.dispatchEvent(new CustomEvent('void-select', { bubbles: true, detail: { item, value } }));
+  flush();
+}
+
+/** Picks a segment of the segmented control with this aria-label. */
+export function segment(root: ParentNode, label: string, value: string) {
+  const control = [...root.querySelectorAll('void-segmented-control')].find((c) => c.getAttribute('aria-label') === label);
+  if (!control) throw new Error(`no segmented control ${label}`);
+  control.dispatchEvent(new CustomEvent('void-change', { detail: { value } }));
+  flush();
 }

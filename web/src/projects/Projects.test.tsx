@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flush } from 'solid-js';
 import { mount, unmount } from '../index';
-import { busy, button, choose, click, closeModal, fakeHive, fieldAttr, modals, type } from '../testing';
+import { busy, button, choose, click, closeModal, domain, fakeHive, fieldAttr, menu, modals } from '../testing';
+import { type } from '../testing';
 import { validateProjectName } from './ProjectsCard';
 
 describe('validateProjectName', () => {
@@ -76,36 +78,37 @@ describe('projects and agent projects', () => {
   it('deletes a project after confirmation and shows a conflict', async () => {
     routes['DELETE /v1/projects/pr1'] = { $status: 409, detail: '1 agent(s) belong to project' };
     await open('/hive/teams', () => expect(projectNames()).toHaveLength(2));
-    click(button('Delete flow', el));
+    menu(el, 'Actions for flow', 'delete');
     expect(busy(el)).toBe('true');
     click(button('Delete project', modals(el)[0]));
     await vi.waitFor(() => expect(modals(el)[0].textContent).toContain('belong to project'));
     closeModal(modals(el)[0]);
     expect(busy(el)).toBeNull();
-    click(button('Delete sharkfin', el));
+    menu(el, 'Actions for sharkfin', 'delete');
     click(button('Delete project', modals(el)[0]));
     await vi.waitFor(() => expect(modals(el)).toHaveLength(0));
     expect(hive.writes().map((w) => `${w.method} ${w.url}`)).toEqual(['DELETE /v1/projects/pr1', 'DELETE /v1/projects/pr2']);
   });
 
-  const agentsPanel = () => el.querySelector('void-tabs-content[value="agents"]')!;
+  const agentsPanel = () => domain(el, 'agents');
+  const row = (id: string) => agentsPanel().querySelector(`tr[data-value="${id}"]`)?.textContent ?? '';
 
   it('shows, sets and clears an agent project', async () => {
-    await open('/hive/agents', () => expect(agentsPanel().textContent).toContain('project: flow'));
-    click(button('Set project of Agent One', el));
+    await open('/hive/agents', () => expect(row('a2')).toContain('/ flow'));
+    menu(el, 'More actions for Agent One', 'project');
     expect(busy(el)).toBe('true');
     await vi.waitFor(() => expect(modals(el)[0].querySelectorAll('option')).toHaveLength(3));
     choose(modals(el)[0], 'Project', 'sharkfin');
     click(button('Save', modals(el)[0]));
     await vi.waitFor(() => expect(modals(el)).toHaveLength(0));
     expect(busy(el)).toBeNull();
-    expect(agentsPanel().textContent).toContain('project: sharkfin');
+    expect(row('a1')).toContain('/ sharkfin');
 
-    click(button('Set project of Agent Two', el));
+    menu(el, 'More actions for Agent Two', 'project');
     choose(modals(el)[0], 'Project', '');
     click(button('Save', modals(el)[0]));
     await vi.waitFor(() => expect(modals(el)).toHaveLength(0));
-    expect(agentsPanel().textContent).not.toContain('project: flow');
+    expect(row('a2')).not.toContain('/ flow');
 
     expect(hive.writes()).toEqual([
       { method: 'PUT', url: '/v1/agents/a1', body: { name: 'Agent One', team_id: 't1', model: 'opus', runtime: 'claude', project: 'sharkfin' } },
@@ -113,13 +116,18 @@ describe('projects and agent projects', () => {
     ]);
   });
 
-  it('manages agent memory from the Agents tab', async () => {
+  it('manages agent memory from the agent inspector', async () => {
     routes['/v1/agents/a1/memory'] = [{ ID: 'ad1', Title: 'Agent doc', Content: 'x', UpdatedAt: '2026-01-01T00:00:00Z' }];
-    await open('/hive/agents', () => expect(agentsPanel().textContent).toContain('Agent doc'));
-    click(button('Edit Agent doc', agentsPanel()));
+    await open('/hive/agents', () => expect(row('a1')).toContain('Agent One'));
+    click(button('Edit Agent One', el));
+    const inspector = modals(el)[0];
+    inspector.querySelector('void-tabs')!.dispatchEvent(new CustomEvent('void-change', { detail: { value: 'memory' } }));
+    flush();
+    await vi.waitFor(() => expect(inspector.textContent).toContain('Agent doc'));
+    menu(inspector, 'More actions for Agent doc', 'edit');
     expect(busy(el)).toBe('true');
-    click(button('Save', modals(el)[0]));
-    await vi.waitFor(() => expect(modals(el)).toHaveLength(0));
+    click(button('Save', modals(el)[1]));
+    await vi.waitFor(() => expect(modals(el)).toHaveLength(1));
     expect(hive.writes()).toEqual([{ method: 'PUT', url: '/v1/documents/ad1', body: { title: 'Agent doc', content: 'x' } }]);
   });
 });
