@@ -127,6 +127,9 @@ type Config struct {
 	Images Images
 	// Env maps a runtime to the VM environment variables it needs.
 	Env map[string]map[string]string
+	// CredentialSource classifies the credential_ref of account kinds that
+	// Hive does not know. Nil: such a ref may be mounted either way.
+	CredentialSource CredentialSourceFunc
 	// NewID generates replacement IDs.
 	NewID  func() string
 	Timing Timing
@@ -343,7 +346,7 @@ func (s *Service) preflight(ctx context.Context, r *domain.AgentReplacement) (bo
 	r.TargetRevision = targetRevision(prof)
 	r.TargetRuntime = s.runtime(agent, prof)
 
-	satisfied, err := s.check(ctx, r, agent)
+	satisfied, err := s.check(ctx, r, agent, prof)
 	if errors.Is(err, errReports) {
 		return false, err
 	}
@@ -365,7 +368,7 @@ func (s *Service) preflight(ctx context.Context, r *domain.AgentReplacement) (bo
 
 // check validates the agent's VM and sets r.TargetImage when the image has to
 // change. satisfied means that the agent already runs the wanted profile.
-func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *domain.Agent) (satisfied bool, err error) {
+func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *domain.Agent, prof *domain.ResolvedProfile) (satisfied bool, err error) {
 	if agent.NexusVMID == "" {
 		return false, ErrNoVM
 	}
@@ -414,8 +417,15 @@ func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *
 	// A profile saved during an earlier replacement may have been applied by it.
 	// An explicit request always restarts the agent.
 	upToDate := *st.Ready && *st.ProfileRevision >= r.TargetRevision && (r.TargetRevision > 0 || *st.ProfileRevision == 0)
-	return r.Source == domain.ReplacementSourceProfile && upToDate &&
-		r.TargetImage == "" && len(s.changedEnv(r.TargetRuntime, vm.Env)) == 0, nil
+	if r.Source == domain.ReplacementSourceProfile && upToDate &&
+		r.TargetImage == "" && len(s.changedEnv(r.TargetRuntime, vm.Env)) == 0 {
+		return true, nil
+	}
+	// The restarted agent could not start without its credential.
+	if err := s.checkCredential(ctx, vm.ID, st, prof); err != nil {
+		return false, err
+	}
+	return false, nil
 }
 
 // CheckVMAgent returns an error unless vm's saved environment says that the

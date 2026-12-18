@@ -26,6 +26,14 @@ func (s *stillVM) GetVM(_ context.Context, id string) (*nexus.VM, error) {
 	return &vm, nil
 }
 
+// DrainStatus reports an older Adjutant: no profile and no mounted refs.
+func (s *stillVM) DrainStatus(_ context.Context, id string) (*nexus.DrainStatus, error) {
+	if id != s.vm.ID {
+		return nil, nexus.ErrVMNotFound
+	}
+	return &nexus.DrainStatus{State: "running"}, nil
+}
+
 func TestREST_SwitchAgent(t *testing.T) {
 	e := newReplaceEnv(t)
 	base := "/v1/agents/" + e.agentA.ID

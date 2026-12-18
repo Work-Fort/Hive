@@ -496,3 +496,71 @@ func TestRolloutKeepsDeletedAgents(t *testing.T) {
 		t.Errorf("done: %s %s %q", got.State, e.status(r), got.Agents[1].Reason)
 	}
 }
+
+// fakeCredentials reports the refs that are not mounted.
+type fakeCredentials struct {
+	missing map[string]bool
+	checked []string
+}
+
+func (f *fakeCredentials) PreflightCredential(_ context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) error {
+	f.checked = append(f.checked, agent.ID+":"+prof.CredentialRef)
+	if f.missing[prof.CredentialRef] {
+		return fmt.Errorf("%w: credential_ref %q is not mounted in VM %s (expected /run/workfort-auth/%s)",
+			domain.ErrCredentialNotMounted, prof.CredentialRef, agent.NexusVMID, prof.CredentialRef)
+	}
+	return nil
+}
+
+// A missing credential leaves the agent's profile alone, queues nothing and
+// pauses the rollout.
+func TestRolloutCredentialPreflight(t *testing.T) {
+	e := newEnv(t)
+	creds := &fakeCredentials{missing: map[string]bool{"two": true}}
+	e.svc.Credentials = creds
+	if err := e.store.CreateProviderAccount(e.ctx, &domain.ProviderAccount{Name: "claude-two", Kind: domain.AccountKindClaudeACP, CredentialRef: "two"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.AddDiscoveredModels(e.ctx, "claude-two", []domain.DiscoveredModel{{ModelID: "opus"}}, 100); err != nil {
+		t.Fatal(err)
+	}
+	before, err := e.store.GetProfileRevision(e.ctx, "a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, r, err := e.svc.Create(e.ctx, rollout.Request{AgentIDs: []string{"a1", "a4"}, Account: "claude-two", Model: "opus", Actor: "kaz"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.step()
+	got := e.get(r.ID)
+	if got.State != domain.RolloutPaused || e.status(r) != "a1=failed a4=waiting" {
+		t.Fatalf("after preflight: %s %s", got.State, e.status(r))
+	}
+	if reason := got.Agents[0].Reason; !strings.Contains(reason, `"two"`) || !strings.Contains(reason, "/run/workfort-auth/two") || !strings.Contains(reason, "vm1") {
+		t.Errorf("reason = %q", reason)
+	}
+	if e.account("a1") != "claude-work/opus" || e.repl.n != 0 {
+		t.Errorf("profile %s, replacements %d", e.account("a1"), e.repl.n)
+	}
+	if after, _ := e.store.GetProfileRevision(e.ctx, "a1"); *after != *before {
+		t.Errorf("revision changed: %+v -> %+v", before, after)
+	}
+
+	// Mounted now: resuming switches it. The switched-off a4 is not checked.
+	creds.missing = nil
+	if _, err := e.svc.Resume(e.ctx, r.ID, "kaz"); err != nil {
+		t.Fatal(err)
+	}
+	for e.step() {
+	}
+	if e.status(r) != "a1=draining a4=waiting" || e.account("a1") != "claude-two/opus" || e.repl.n != 1 {
+		t.Errorf("after resume: %s %s %d", e.status(r), e.account("a1"), e.repl.n)
+	}
+	e.finish("a1", domain.ReplacementApplied, "")
+	for e.step() {
+	}
+	if e.status(r) != "a1=switched a4=updated" || strings.Join(creds.checked, ",") != "a1:two,a1:two" {
+		t.Errorf("end: %s, checked %v", e.status(r), creds.checked)
+	}
+}

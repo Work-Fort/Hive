@@ -339,6 +339,7 @@ func NewRollouts(store domain.Store, profiles *ProfileService, svc *replace.Serv
 	cfg := rollout.Config{Store: store, Profiles: profiles, NewID: func() string { return NewID("ro") }}
 	if svc != nil {
 		cfg.Replace = svc
+		cfg.Credentials = svc
 		cfg.Images = svc.Images
 	}
 	return rollout.New(cfg)

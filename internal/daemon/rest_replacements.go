@@ -325,3 +325,29 @@ func ReplaceOnRestart(store domain.Store, svc *replace.Service) RestartHook {
 		return err
 	}
 }
+
+// CredentialSourceFromInventory classifies the credential_ref of an unknown
+// account kind by the credential inventory: a ref reported by exactly one
+// source belongs to it; otherwise the source stays unknown ("").
+func CredentialSourceFromInventory(store domain.Store) replace.CredentialSourceFunc {
+	return func(ctx context.Context, _, ref string) (string, error) {
+		found := ""
+		for _, source := range []string{domain.CredentialSourceAuthShare, domain.CredentialSourceSecret} {
+			entries, err := store.ListCredentialInventory(ctx, source)
+			if err != nil {
+				return "", err
+			}
+			for _, e := range entries {
+				if e.Ref != ref {
+					continue
+				}
+				if found != "" {
+					return "", nil
+				}
+				found = source
+				break
+			}
+		}
+		return found, nil
+	}
+}

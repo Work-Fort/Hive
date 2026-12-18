@@ -81,6 +81,13 @@ type DrainStatus struct {
 	ProfileRevision *int64 `json:"profile_revision"`
 	// Error says why the agent could not start with its profile.
 	Error string `json:"error"`
+	// AuthRefs are the credential directories mounted under
+	// ADJUTANT_AUTH_SHARE_DIR (default /run/workfort-auth) and SecretRefs the
+	// secret files under ADJUTANT_SECRETS_DIR (default /run/secrets). Nil
+	// means an older Adjutant that does not report them; an empty non-nil
+	// slice means that none is mounted.
+	AuthRefs   []string `json:"auth_refs"`
+	SecretRefs []string `json:"secret_refs"`
 }
 
 // APIError is a non-2xx answer from Nexus. Transport failures are not.

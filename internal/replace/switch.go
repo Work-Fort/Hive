@@ -49,6 +49,12 @@ func (s *Service) SetSwitch(ctx context.Context, agent *domain.Agent, enabled, n
 			}
 			checked = true
 		}
+		if enabled && !checked {
+			if err := s.checkSwitchOn(ctx, agent); err != nil {
+				return nil, err
+			}
+			checked = true
+		}
 		next.ChangedBy, next.ChangedAt = actor, time.Now().UTC()
 		err := s.Store.UpdateAgentSwitch(ctx, agent.ID, &next)
 		if err == nil {
@@ -106,6 +112,16 @@ func (s *Service) checkSwitchOff(ctx context.Context, agent *domain.Agent) error
 		return fmt.Errorf("%w: %w", ErrSwitchRefused, err)
 	}
 	return nil
+}
+
+// checkSwitchOn refuses early to switch on an agent whose running VM lacks the
+// credential of its profile. A stopped VM cannot tell, so it passes.
+func (s *Service) checkSwitchOn(ctx context.Context, agent *domain.Agent) error {
+	prof, err := s.Resolve(ctx, agent)
+	if err != nil {
+		return nil // the worker reports a profile that does not resolve
+	}
+	return s.preflightCredential(ctx, agent, prof)
 }
 
 // checkStop returns an error unless Hive may stop vm and keep it stopped.
