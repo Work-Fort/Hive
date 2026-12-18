@@ -98,6 +98,29 @@ export function agentIDFromRoute(route?: string): string | undefined {
   }
 }
 
+/**
+ * The canonical shallow route of a domain and its sub-view, relative to the
+ * Hive prefix.
+ */
+export function routeForState(section: HiveSection, rolesView: RolesView, accountsTab: AccountsTab): string {
+  switch (section) {
+    case 'roles':
+      return rolesView === 'prompts' ? 'base-prompts' : 'roles';
+    case 'accounts':
+      return accountsTab === 'presets' ? 'presets' : 'accounts';
+    default:
+      return section;
+  }
+}
+
+const HIVE_ROUTE = /^(?:\/forts\/[^/]+)?\/hive(?:\/|$)/i;
+const FORT_PREFIX = /^(\/forts\/[^/]+)\/hive(?:\/|$)/i;
+
+/** Whether a pathname belongs to Hive, standalone or under a fort. */
+export function isHiveRoute(pathname: string): boolean {
+  return HIVE_ROUTE.test(pathname);
+}
+
 /** Where memory documents of each kind are shown. */
 const MEMORY_LEVELS: Record<string, { level: MemoryLevel; owner: (d: Document) => string }> = {
   org_memory: { level: 'org', owner: () => '' },
@@ -282,6 +305,53 @@ export function App(props: HiveAppProps) {
     },
   );
 
+  /**
+   * The route of a domain: under the fort the host passed, else under the fort
+   * already in the location, else standalone.
+   */
+  const hrefFor = (path: string) => {
+    if (props.fort) return `/forts/${encodeURIComponent(props.fort)}/hive/${path}`;
+    const m = FORT_PREFIX.exec(window.location.pathname);
+    return `${m ? m[1] : ''}/hive/${path}`;
+  };
+
+  /**
+   * Reflects the shown view in the location (Scope's shallow route-sync
+   * contract), without duplicate entries and dropping one-shot jump params.
+   */
+  const syncHistory = (path: string, mode: 'push' | 'replace' = 'push') => {
+    const target = hrefFor(path);
+    const loc = window.location;
+    if (loc.pathname === target && !loc.search && !loc.hash) return;
+    if (mode === 'replace') window.history.replaceState(null, '', target);
+    else window.history.pushState(null, '', target);
+  };
+
+  // Non-admins may not stay on the accounts route: normalize it to the agents.
+  createEffect(
+    () => section() === 'accounts' && store.state.loaded && !store.state.catalogAdmin,
+    (denied) => {
+      if (!denied) return;
+      untrack(() => {
+        const path = window.location.pathname;
+        if (isHiveRoute(path) && accountsTabFromRoute(path)) syncHistory('agents', 'replace');
+      });
+    },
+  );
+
+  const showAgents = () => {
+    cancelLinks();
+    setSection('agents');
+    syncHistory('agents', 'push');
+  };
+
+  const onPopState = () => {
+    const path = window.location.pathname;
+    // Back may leave Hive before the host unmounts it.
+    if (!isHiveRoute(path)) return;
+    navigate(path);
+  };
+
   const onDeepLink = (ev: Event) => {
     const ce = ev as CustomEvent<DeepLinkDetail>;
     const target = ce.detail?.path ?? ce.detail?.serviceRoute ?? ce.detail?.rawRoute;
@@ -289,11 +359,13 @@ export function App(props: HiveAppProps) {
   };
   onSettled(() => {
     window.addEventListener('workfort:deep-link', onDeepLink);
+    window.addEventListener('popstate', onPopState);
     const poll = setInterval(() => void store.refreshReplacements(), REPLACEMENT_POLL_MS);
     // Follows the shown rollout, or looks for one started elsewhere.
     const rolloutPoll = setInterval(() => void store.refreshRollout(), ROLLOUT_POLL_MS);
     return () => {
       window.removeEventListener('workfort:deep-link', onDeepLink);
+      window.removeEventListener('popstate', onPopState);
       clearInterval(poll);
       clearInterval(rolloutPoll);
     };
@@ -343,21 +415,23 @@ export function App(props: HiveAppProps) {
       }),
   );
 
-  /** The route of a domain, under the fort the host passed. */
-  const hrefFor = (path: string) => `${props.fort ? `/forts/${encodeURIComponent(props.fort)}` : ''}/hive/${path}`;
-  const navLink = (item: (typeof NAV)[number]) => (
-    <a
-      href={hrefFor(item.path)}
-      aria-current={shown() === item.section ? 'page' : undefined}
-      onClick={(ev) => {
-        ev.preventDefault();
-        cancelLinks();
-        setSection(item.section);
-      }}
-    >
-      {item.label}
-    </a>
-  );
+  const navLink = (item: (typeof NAV)[number]) => {
+    const path = () => routeForState(item.section, rolesView(), accountsTab());
+    return (
+      <a
+        href={hrefFor(path())}
+        aria-current={shown() === item.section ? 'page' : undefined}
+        onClick={(ev) => {
+          ev.preventDefault();
+          cancelLinks();
+          setSection(item.section);
+          syncHistory(path(), 'push');
+        }}
+      >
+        {item.label}
+      </a>
+    );
+  };
 
   const alerts = (): JSX.Element => (
     <>
@@ -460,7 +534,7 @@ export function App(props: HiveAppProps) {
                 refresh={refreshCount()}
                 onShowAgents={(teamID) => {
                   setTeamFilter(teamID);
-                  setSection('agents');
+                  showAgents();
                 }}
               />
             </Show>
@@ -473,7 +547,10 @@ export function App(props: HiveAppProps) {
                 roles={roles()}
                 refresh={refreshCount()}
                 view={rolesView()}
-                onView={setRolesView}
+                onView={(view) => {
+                  setRolesView(view);
+                  if (shown() === 'roles') syncHistory(routeForState('roles', view, accountsTab()), 'push');
+                }}
                 openRole={openRole()}
                 onOpenRole={(id) => {
                   setOpenRole(id);
@@ -499,7 +576,13 @@ export function App(props: HiveAppProps) {
                 <void-segmented-control
                   aria-label="Accounts or presets"
                   value={accountsTab()}
-                  ref={on('void-segmented-control', { 'void-change': (ev) => setAccountsTab(ev.detail.value as AccountsTab) })}
+                  ref={on('void-segmented-control', {
+                    'void-change': (ev) => {
+                      const tab = ev.detail.value as AccountsTab;
+                      setAccountsTab(tab);
+                      if (shown() === 'accounts') syncHistory(routeForState('accounts', rolesView(), tab), 'push');
+                    },
+                  })}
                 >
                   <void-segmented-control-item value="accounts">Provider accounts</void-segmented-control-item>
                   <void-segmented-control-item value="presets">Model presets</void-segmented-control-item>
@@ -510,7 +593,7 @@ export function App(props: HiveAppProps) {
                   store={store}
                   onShowAgents={(account) => {
                     setAccountFilter(account);
-                    setSection('agents');
+                    showAgents();
                   }}
                 />
               </Show>
