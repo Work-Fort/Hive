@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountsTabFromRoute, agentIDFromRoute, rolesViewFromRoute, sectionFromRoute } from './App';
+import { accountsTabFromRoute, agentIDFromRoute, isHiveRoute, rolesViewFromRoute, routeForState, sectionFromRoute } from './App';
 
 describe('routes of the five domains', () => {
   it.each([
@@ -50,5 +50,44 @@ describe('agentIDFromRoute', () => {
     [undefined, undefined],
   ])('%s -> %s', (route, want) => {
     expect(agentIDFromRoute(route)).toBe(want);
+  });
+});
+
+describe('routeForState', () => {
+  it.each([
+    ['agents', 'roles', 'accounts', 'agents'],
+    ['teams', 'prompts', 'presets', 'teams'],
+    ['roles', 'roles', 'presets', 'roles'],
+    ['roles', 'prompts', 'accounts', 'base-prompts'],
+    ['memory', 'prompts', 'presets', 'memory'],
+    ['accounts', 'prompts', 'accounts', 'accounts'],
+    ['accounts', 'roles', 'presets', 'presets'],
+  ] as const)('%s / %s / %s -> %s', (section, view, tab, want) => {
+    expect(routeForState(section, view, tab)).toBe(want);
+  });
+
+  it('round-trips through the route parsers', () => {
+    expect(sectionFromRoute(`/hive/${routeForState('roles', 'prompts', 'accounts')}`)).toBe('roles');
+    expect(rolesViewFromRoute(`/hive/${routeForState('roles', 'prompts', 'accounts')}`)).toBe('prompts');
+    expect(accountsTabFromRoute(`/hive/${routeForState('accounts', 'roles', 'presets')}`)).toBe('presets');
+  });
+});
+
+describe('isHiveRoute', () => {
+  it.each([
+    ['/hive', true],
+    ['/hive/', true],
+    ['/hive/agents', true],
+    ['/HIVE/teams', true],
+    ['/forts/kaz/hive', true],
+    ['/forts/kaz/hive/agents/a1', true],
+    ['/', false],
+    ['/hivemind', false],
+    ['/forts/kaz/chat', false],
+    ['/forts/kaz/hivemind', false],
+    ['/forts/kaz/flow/hive', false],
+    ['/forts/hive', false],
+  ])('%s -> %s', (path, want) => {
+    expect(isHiveRoute(path)).toBe(want);
   });
 });
