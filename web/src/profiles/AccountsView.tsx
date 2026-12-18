@@ -227,7 +227,7 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
         }}
       />
       <Show when={customKind()}>
-        <Text label="Custom kind" required value={form.kind} error={errors().kind} placeholder="github-copilot" onChange={(v) => setField('kind', v)} />
+        <Text label="Custom kind" required value={form.kind} error={errors().kind} placeholder="mistral-api" onChange={(v) => setField('kind', v)} />
       </Show>
       <Show when={!hidesBaseURL()}>
         <Text

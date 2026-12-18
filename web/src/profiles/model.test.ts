@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent, AgentProfile, Credential, ModelPreset, ProviderAccount, ProviderAccountInput, Settings } from '../api';
 import {
+  API_ONLY_SETTINGS,
   AgentFilters,
   AgentRow,
   NO_FILTERS,
@@ -28,6 +29,8 @@ import {
   rowProvider,
   settingsToForm,
   specToForm,
+  unsupportedSettings,
+  usesSharedLogin,
   validateAccount,
   validateBaseURL,
   validateModelID,
@@ -216,6 +219,13 @@ describe('settings', () => {
     expect(formToSettings(settingsToForm(everySetting), claude).settings).toEqual({ context_window: 1000, custom: 'kept' });
   });
 
+  it('treats GitHub Copilot as an ACP account without a runtime', () => {
+    const copilot = { kind: 'github-copilot' };
+    expect(isACP(copilot)).toBe(true);
+    expect(usesSharedLogin(copilot)).toBe(true);
+    expect(unsupportedSettings(copilot)).toEqual(API_ONLY_SETTINGS);
+  });
+
   it('drops what a ChatGPT account does not support, valid or not', () => {
     const supported = { context_window: 1000, compact_threshold: 0.6, reasoning_effort: 'high', compact_reasoning_effort: null };
     const form = settingsToForm({ ...everySetting, ...supported, temperature: 9, max_output_tokens: 5 });
@@ -362,7 +372,9 @@ describe('provider accounts', () => {
     expect(validateAccount('a', input({ kind: 'agy-acp' }))).toEqual({});
     expect(validateAccount('a', input({ kind: 'openai-compatible' })).base_url).toBeTruthy();
     expect(validateAccount('a', input({ kind: 'openai-compatible', base_url: 'http://10.0.0.5:8000' }))).toEqual({});
-    expect(Object.keys(validateAccount('a', input({ kind: 'github-copilot' }))).sort()).toEqual(['harness', 'provider', 'runtime']);
+    expect(Object.keys(validateAccount('a', input({ kind: 'mistral-api' }))).sort()).toEqual(['harness', 'provider', 'runtime']);
+    expect(validateAccount('a', input({ kind: 'github-copilot' }))).toEqual({});
+    expect(validateAccount('a', input({ kind: 'github-copilot', credential_ref: 'copilot-token' }))).toEqual({});
     expect(validateAccount('Bad Name', input({ kind: 'agy-acp' })).name).toBeTruthy();
   });
 

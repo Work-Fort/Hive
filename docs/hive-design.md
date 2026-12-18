@@ -350,6 +350,7 @@ Enforced in two places:
   name (`^[a-z0-9][a-z0-9._-]*$`) of a secret the runtime resolves; Hive never stores raw keys
   and never calls providers. `kind` is open-ended; well-known kinds map to provisioning:
   `claude-acp` → `adjutant-acp`/`claude-agent-acp`/`anthropic`, `agy-acp` → `adjutant-acp`/`agy`/`google`,
+  `github-copilot` → `adjutant-acp`/`copilot`/`github-copilot` (optional `credential_ref`: a PAT secret or a shared login),
   `anthropic-api` → `adjutant-openai`/`anthropic-loop`/`anthropic`, `google-api` →
   `adjutant-openai`/`openai-loop`/`google`, `openai-compatible` → `adjutant-openai`/`openai-loop`/`openai-compatible`,
   `openai-chatgpt` (a ChatGPT subscription) → `adjutant-openai`/`responses-loop`/`openai-chatgpt`.

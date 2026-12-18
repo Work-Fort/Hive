@@ -25,7 +25,7 @@ var ErrInvalidProfile = errors.New("invalid profile")
 
 // Well-known provider account kinds. Kind is an open-ended string: unknown
 // kinds are accepted as long as the account supplies explicit runtime,
-// harness and provider values, so new kinds (e.g. github-copilot) need no
+// harness and provider values, so new kinds (e.g. mistral-api) need no
 // schema migration.
 const (
 	AccountKindClaudeACP        = "claude-acp"
@@ -35,6 +35,10 @@ const (
 	AccountKindOpenAICompatible = "openai-compatible"
 	// AccountKindOpenAIChatGPT is a ChatGPT subscription.
 	AccountKindOpenAIChatGPT = "openai-chatgpt"
+	// AccountKindGitHubCopilot drives the GitHub Copilot CLI over ACP. Its
+	// credential_ref is optional: a PAT secret (/run/secrets/<ref>), a shared
+	// device-flow login (/run/workfort-auth/<ref>), or none.
+	AccountKindGitHubCopilot = "github-copilot"
 )
 
 // AccountKindDefaults is the provisioning mapping for a well-known kind.
@@ -69,6 +73,7 @@ func (d AccountKindDefaults) SupportedSettings(settings map[string]any) map[stri
 var KnownAccountKinds = map[string]AccountKindDefaults{
 	AccountKindClaudeACP:        {Runtime: "adjutant-acp", Harness: "claude-agent-acp", Provider: "anthropic", CredentialRequired: true},
 	AccountKindAgyACP:           {Runtime: "adjutant-acp", Harness: "agy", Provider: "google"},
+	AccountKindGitHubCopilot:    {Runtime: "adjutant-acp", Harness: "copilot", Provider: "github-copilot"},
 	AccountKindAnthropicAPI:     {Runtime: "adjutant-openai", Harness: "anthropic-loop", Provider: "anthropic", CredentialRequired: true},
 	AccountKindGoogleAPI:        {Runtime: "adjutant-openai", Harness: "openai-loop", Provider: "google", CredentialRequired: true},
 	AccountKindOpenAICompatible: {Runtime: "adjutant-openai", Harness: "openai-loop", Provider: "openai-compatible", BaseURLRequired: true},

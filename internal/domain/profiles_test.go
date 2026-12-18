@@ -15,6 +15,7 @@ func TestComputeProfile_KindMapping(t *testing.T) {
 	}{
 		{AccountKindClaudeACP, "adjutant-acp", "claude-agent-acp", "anthropic"},
 		{AccountKindAgyACP, "adjutant-acp", "agy", "google"},
+		{AccountKindGitHubCopilot, "adjutant-acp", "copilot", "github-copilot"},
 		{AccountKindAnthropicAPI, "adjutant-openai", "anthropic-loop", "anthropic"},
 		{AccountKindGoogleAPI, "adjutant-openai", "openai-loop", "google"},
 		{AccountKindOpenAICompatible, "adjutant-openai", "openai-loop", "openai-compatible"},
@@ -88,7 +89,10 @@ func TestValidateProviderAccount(t *testing.T) {
 		{Name: "agy", Kind: AccountKindAgyACP},
 		{Name: "local", Kind: AccountKindOpenAICompatible, BaseURL: "http://127.0.0.1:11434/v1"},
 		{Name: "gemini-alt1", Kind: AccountKindGoogleAPI, CredentialRef: "gemini-api-key-alt1", BaseURL: "https://example.com"},
-		{Name: "copilot", Kind: "github-copilot", Runtime: "adjutant-openai", Harness: "openai-loop", Provider: "github"},
+		{Name: "mistral", Kind: "mistral-api", Runtime: "adjutant-openai", Harness: "openai-loop", Provider: "mistral"},
+		{Name: "copilot", Kind: AccountKindGitHubCopilot},
+		{Name: "copilot-pat", Kind: AccountKindGitHubCopilot, CredentialRef: "copilot-token"},
+		{Name: "copilot-login", Kind: AccountKindGitHubCopilot, CredentialRef: "copilot-shared"},
 		{Name: "claude-alt", Kind: AccountKindAnthropicAPI, CredentialRef: "k", Runtime: "r", Harness: "h", Provider: "p"},
 		{Name: "chatgpt", Kind: AccountKindOpenAIChatGPT, CredentialRef: "chatgpt"},
 	}
@@ -104,7 +108,7 @@ func TestValidateProviderAccount(t *testing.T) {
 		{Name: "l", Kind: AccountKindOpenAICompatible},                                 // missing base_url
 		{Name: "l", Kind: AccountKindOpenAICompatible, BaseURL: "ftp://x"},             // scheme
 		{Name: "l", Kind: AccountKindOpenAICompatible, BaseURL: "https://u:p@host/v1"}, // creds in URL
-		{Name: "x", Kind: "github-copilot"},                                            // custom kind needs mapping
+		{Name: "x", Kind: "mistral-api"},                                               // custom kind needs mapping
 	}
 	for i, a := range bad {
 		if err := ValidateProviderAccount(a); !errors.Is(err, ErrInvalidProfile) {

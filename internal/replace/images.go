@@ -56,6 +56,7 @@ var adjutantRuntimes = map[string]string{
 	"claude-agent-acp": "adjutant-acp",
 	"agy":              "adjutant-acp",
 	"antigravity":      "adjutant-acp",
+	"copilot":          "adjutant-acp",
 	"openai":           "adjutant-openai",
 }
 

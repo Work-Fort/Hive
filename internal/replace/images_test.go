@@ -82,6 +82,8 @@ func TestServiceRuntime(t *testing.T) {
 		{"Claude-Agent-ACP", "", "adjutant-acp"},
 		{"antigravity", "", "adjutant-acp"},
 		{"claude", "", "adjutant-acp"},
+		{"copilot", "", "adjutant-acp"},
+		{"Copilot", "", "adjutant-acp"},
 		{"Claude", "", "Claude"}, // its own name is configured
 		{"AGY", "", "agy"},
 		{"OpenAI", "", "openai"},
