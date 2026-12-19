@@ -139,7 +139,7 @@ func auditLock(ctx context.Context, action, agentID, holder string, extra ...any
 // registerReplacementRoutes exposes agent replacements, the agent switch and the
 // replacement lock that Hive shares with rollout tools. Changes need the same
 // rights as changing the agent's profile with apply_immediately.
-func registerReplacementRoutes(api huma.API, store domain.Store, svc *replace.Service, profiles *ProfileService, authz *AuthzService) {
+func registerReplacementRoutes(api huma.API, store domain.Store, svc, wake *replace.Service, profiles *ProfileService, authz *AuthzService) {
 	tags := []string{"Replacements"}
 
 	// target loads the agent and authorizes the caller to replace it.
@@ -258,7 +258,10 @@ func registerReplacementRoutes(api huma.API, store domain.Store, svc *replace.Se
 	})
 
 	registerRecoveryRoutes(api, store, svc, profiles, authz, target)
-	registerWakeRoutes(api, store, svc, authz)
+	if wake == nil {
+		wake = svc
+	}
+	registerWakeRoutes(api, store, wake, authz)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "acquire-agent-replacement-lock",

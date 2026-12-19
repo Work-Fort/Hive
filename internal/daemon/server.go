@@ -43,6 +43,9 @@ type ServerConfig struct {
 	UIAssets     fs.FS
 	// Replacements replaces agents through Nexus; nil disables it.
 	Replacements *replace.Service
+	// Wake wakes persistent agents. Nil: Replacements, which wakes them
+	// through Nexus.
+	Wake *replace.Service
 	// Rollouts runs account rollouts. When nil, one is created that plans and
 	// records rollouts but does not work them off.
 	Rollouts *rollout.Service
@@ -87,7 +90,7 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 		profiles = cfg.Provisioning.Profiles()
 	}
 	registerProfileRoutes(api, cfg.Store, profiles, authz)
-	registerReplacementRoutes(api, cfg.Store, cfg.Replacements, profiles, authz)
+	registerReplacementRoutes(api, cfg.Store, cfg.Replacements, cfg.Wake, profiles, authz)
 	registerToolSetRoutes(api, cfg.Store, cfg.Replacements, authz)
 	rollouts := cfg.Rollouts
 	if rollouts == nil {

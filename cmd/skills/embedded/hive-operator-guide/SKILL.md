@@ -366,6 +366,25 @@ needs the same setup and rights as a replacement.
 - `switch=failed`: the agent did not become ready. Fix the reason, then run `enable` again.
 - "Still waiting, because the agent does not answer": Hive never forces this stop. Use `--now` if it is stuck.
 
+#### Waking persistent agents
+
+```bash
+hive agents wake hive-dev --reason "mention"   # returns at once; exits non-zero unless waking or already_running
+```
+
+On a cluster Nexus runs the agent: Hive starts its stopped VM, or recreates a reaped one from its wake spec (set with
+`PUT /v1/agents/{id}/wake-spec`). In local mode Flow's local agent runtime runs it instead. The daemon picks the
+backend with `--wake-backend` / `HIVE_WAKE_BACKEND` (`flow` with `--local-mode`, else `nexus`). The `flow` backend
+needs `--flow-runtime-url` / `HIVE_FLOW_RUNTIME_URL` and Hive's service identity for Flow
+(`--flow-runtime-client-cert` and `--flow-runtime-client-key`, or `--flow-runtime-token-file`;
+`--flow-runtime-ca-cert` to verify Flow).
+
+- `runtime_unavailable` with "not configured": local mode has no `--flow-runtime-url`; set it and restart Hive.
+- `runtime_unavailable`: Hive could not reach Flow's agent runtime, or Flow answered something unexpected. A 404 means
+  Flow is not in local mode; a 401 or 403 means Hive's identity lacks `runtime:agents:write` in Flow's policy.
+- `capacity_exceeded`: Nexus or Flow is full; try again after `retry_after_seconds`.
+- `not_wakeable`: the runtime cannot run the agent (for Nexus: no VM and no wake spec, or its image is unknown).
+
 #### Credential inventory
 
 `hive catalog credentials` (`agent:manage`) tracks which names can be used as
@@ -494,6 +513,7 @@ Principals are bare (`alice`, `local-worker-*`), typed, or `group:<name>`. A bar
 - `POST /v1/api-keys` for a new `local-worker-…` principal also registers the agent, in the `local-workers` team. An optional `runtime` (for example `acp`) is saved on the agent; it is refused with `400` for other principals and outside local mode.
 - `--oidc-jwks-url` / `HIVE_OIDC_JWKS_URL` fetches signing keys without contacting the issuer. It also works without local mode.
 - No API key or client certificate works under the human's `sub`.
+- Persistent agents wake through Flow's local agent runtime (`--wake-backend flow`, the default here), which needs `--flow-runtime-url` / `HIVE_FLOW_RUNTIME_URL`. See *Waking persistent agents*.
 
 ### Zero-downtime cutover from `--policy-file`
 

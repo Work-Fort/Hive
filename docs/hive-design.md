@@ -669,6 +669,43 @@ back on.
   be changed then either (409).
 - **Audit**: every request and step is an `audit` log entry (`agent.switch.*`).
 
+### Waking Persistent Agents
+
+`POST /v1/agents/{id}/wake` brings a persistent agent back after it went idle (Flow's wake controller, Scope bootstrap,
+the onboarding agent, Leads). It returns at once and never waits for the agent to be ready. Hive takes the agent's
+replacement lock (`hive:wake`), refuses an agent that is switched off (`disabled`) or being switched (`locked`), reads
+its wake spec (`PUT /v1/agents/{id}/wake-spec`; env holds only non-secret values; `node_url` is required only by the
+`nexus` backend, which answers `not_wakeable` for a spec without one, while the `flow` backend ignores it) and hands the rest to the
+**agent runtime** (`replace.AgentRuntime`, #workfort-product#204):
+
+| Backend | Used | What it does |
+|---|---|---|
+| `nexus` | Default without `--local-mode` | Starts the agent's stopped VM after applying image and environment changes, or recreates the VM that Nexus reaped from the wake spec on the spec's node, attaches its drives and starts it |
+| `flow` | Default with `--local-mode` | Flow's local agent runtime plays Nexus's part: `POST {flow}/v1/runtime/agents/{id}/start` with `{agent_id, wake_spec}` (`wake_spec` is the stored spec, `null` without one); `.../stop` with `{agent_id}`. Hive never sends a secret value |
+
+Flow answers a start with a `status`, which maps to wake statuses:
+
+| Flow | Wake | HTTP |
+|---|---|---|
+| `started` (2xx) | `waking` | 202 |
+| `already_running` (2xx) | `already_running` | 200 |
+| `capacity_exceeded` | `capacity_exceeded`, with Flow's `retry_after_seconds` (else its `Retry-After`, else 60) | 503 |
+| `not_wakeable` | `not_wakeable` | 422 |
+| anything else, a transport error, or 404 (Flow in cluster mode) | `runtime_unavailable` | 502 |
+
+`runtime_unavailable` sits beside `nexus_unavailable` (an additive enum value). Flow serves the endpoint only in local
+mode and requires `runtime:agents:write` on Hive's service identity (#workfort-product#217). Hive authenticates to
+Flow like to Nexus: an mTLS client certificate or a Bearer token file.
+
+| Flag / environment | Meaning |
+|---|---|
+| `--wake-backend` / `HIVE_WAKE_BACKEND` | `nexus` or `flow`; default `flow` with `--local-mode`, else `nexus` |
+| `--flow-runtime-url` / `HIVE_FLOW_RUNTIME_URL` | Flow base URL for the `flow` backend. Hive does not start with `--wake-backend flow` and no URL; when only `--local-mode` chose `flow`, it starts, logs a warning and answers every wake `runtime_unavailable` |
+| `--flow-runtime-client-cert`, `--flow-runtime-client-key`, `--flow-runtime-ca-cert` | mTLS identity and CA for Flow |
+| `--flow-runtime-token-file` | Bearer token file, as an alternative to mTLS |
+
+Every wake is an `audit` log entry (`agent.wake`) with its outcome; it never logs environment values.
+
 ### Tool Sets (migration 021)
 
 ```sql

@@ -23,7 +23,7 @@ type WakeRequest struct {
 
 // Wake is any answer of POST /v1/agents/{id}/wake. Status is waking,
 // already_running, disabled, locked, not_wakeable, capacity_exceeded,
-// drive_attached or nexus_unavailable.
+// drive_attached, nexus_unavailable or runtime_unavailable.
 type Wake struct {
 	Status            string `json:"status"`
 	AgentID           string `json:"agent_id,omitempty"`
@@ -79,7 +79,7 @@ func (c *Client) WakeAgent(ctx context.Context, agentID string, req WakeRequest)
 // reaped. Env holds only non-secret values.
 type AgentWakeSpec struct {
 	AgentID              string            `json:"agent_id,omitempty"`
-	NodeURL              string            `json:"node_url"`
+	NodeURL              string            `json:"node_url,omitempty"`
 	NodeID               string            `json:"node_id,omitempty"`
 	VMName               string            `json:"vm_name,omitempty"`
 	StateDrive           string            `json:"state_drive,omitempty"`

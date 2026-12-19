@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0
+package daemon
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/charmbracelet/log"
+	"github.com/spf13/pflag"
+	"github.com/spf13/viper"
+
+	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/infra/flowruntime"
+	"github.com/Work-Fort/Hive/internal/replace"
+)
+
+// Wake backends: the agent runtime that wakes persistent agents.
+const (
+	wakeBackendNexus = "nexus"
+	wakeBackendFlow  = "flow"
+)
+
+var wakeKeys = []string{
+	"wake-backend", "flow-runtime-url", "flow-runtime-client-cert", "flow-runtime-client-key", "flow-runtime-ca-cert",
+	"flow-runtime-token-file",
+}
+
+func addWakeFlags(flags *pflag.FlagSet) {
+	flags.String("wake-backend", "", "Agent runtime that wakes persistent agents: nexus or flow (default flow with --local-mode, else nexus)")
+	flags.String("flow-runtime-url", "", "Flow base URL for its local agent runtime; required with --wake-backend flow")
+	flags.String("flow-runtime-client-cert", "", "Path to Hive's client certificate PEM for Flow mTLS")
+	flags.String("flow-runtime-client-key", "", "Path to Hive's client private key PEM for Flow mTLS")
+	flags.String("flow-runtime-ca-cert", "", "Path to CA bundle PEM for verifying Flow")
+	flags.String("flow-runtime-token-file", "", "Path to a file with Hive's Bearer token for Flow")
+}
+
+// wakeBackend returns the configured wake backend: --wake-backend, else flow
+// in local mode and nexus otherwise. explicit reports whether
+// --wake-backend chose it.
+func wakeBackend(localMode bool) (backend string, explicit bool, err error) {
+	switch b := strings.ToLower(strings.TrimSpace(viper.GetString("wake-backend"))); b {
+	case "":
+		if localMode {
+			return wakeBackendFlow, false, nil
+		}
+		return wakeBackendNexus, false, nil
+	case wakeBackendNexus, wakeBackendFlow:
+		return b, true, nil
+	default:
+		return "", false, fmt.Errorf("--wake-backend must be %s or %s, not %q", wakeBackendNexus, wakeBackendFlow, b)
+	}
+}
+
+// newWake returns the service that wakes persistent agents. With the nexus
+// backend that is the replacement service (nil without --nexus-url); with
+// the flow backend a service that only wakes agents through Flow's local
+// agent runtime. --wake-backend flow requires --flow-runtime-url; when only
+// --local-mode chose flow, Hive starts without it (so that existing local
+// forts keep starting) and answers every wake with runtime_unavailable.
+func newWake(store domain.Store, replacements *replace.Service, localMode bool) (*replace.Service, error) {
+	backend, explicit, err := wakeBackend(localMode)
+	if err != nil {
+		return nil, err
+	}
+	if backend == wakeBackendNexus {
+		return replacements, nil
+	}
+	url := strings.TrimSpace(viper.GetString("flow-runtime-url"))
+	if url == "" && explicit {
+		return nil, errors.New("--wake-backend flow requires --flow-runtime-url (HIVE_FLOW_RUNTIME_URL)")
+	}
+	if url == "" {
+		log.Warn("local mode wakes persistent agents through Flow's local agent runtime, but no --flow-runtime-url (HIVE_FLOW_RUNTIME_URL) is configured; every wake answers runtime_unavailable")
+		return replace.New(replace.Config{Store: store, Runtime: replace.FlowRuntime{}, Timing: replace.DefaultTiming()}), nil
+	}
+	client, err := flowruntime.New(flowruntime.Config{
+		URL:        url,
+		ClientCert: strings.TrimSpace(viper.GetString("flow-runtime-client-cert")),
+		ClientKey:  strings.TrimSpace(viper.GetString("flow-runtime-client-key")),
+		CACert:     strings.TrimSpace(viper.GetString("flow-runtime-ca-cert")),
+		TokenFile:  strings.TrimSpace(viper.GetString("flow-runtime-token-file")),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init flow runtime client: %w", err)
+	}
+	log.Info("persistent agents wake through Flow's local agent runtime")
+	return replace.New(replace.Config{
+		Store: store, Runtime: replace.FlowRuntime{Client: client}, Timing: replace.DefaultTiming(),
+	}), nil
+}

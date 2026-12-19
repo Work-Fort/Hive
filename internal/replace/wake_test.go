@@ -205,11 +205,14 @@ func (e *wakeEnv) vmID() string {
 	return a.NexusVMID
 }
 
-func (e *wakeEnv) spec() *domain.AgentWakeSpec {
+func (e *wakeEnv) spec(change ...func(*domain.AgentWakeSpec)) *domain.AgentWakeSpec {
 	e.t.Helper()
 	w := &domain.AgentWakeSpec{
 		AgentID: "dev", NodeURL: "https://node-1:8377", NodeID: "node-1", StateDrive: "dev-state", SecretsDrive: "dev-secrets",
 		SecretsDriveReadOnly: true, Cores: 2, MemoryGiB: 4, Tags: []string{"agent"}, Env: map[string]string{"LOG_LEVEL": "info", "TOKEN": "spec-value"},
+	}
+	for _, c := range change {
+		c(w)
 	}
 	if err := w.Normalize(); err != nil {
 		e.t.Fatal(err)
@@ -378,6 +381,20 @@ func TestWake_RecreatesWithoutVMID(t *testing.T) {
 	if err != nil || !res.Recreated || e.node.created[0].Image != openaiImage {
 		t.Fatalf("wake = %+v, %v", res, err)
 	}
+}
+
+// A spec without node_url (accepted for local mode) cannot be woken through
+// Nexus: Hive does not know which node has the drives.
+func TestWake_NexusSpecWithoutNodeURL(t *testing.T) {
+	e := newWakeEnv(t)
+	delete(e.node.vms, "vm1")
+	e.spec(func(w *domain.AgentWakeSpec) { w.NodeURL = "" })
+	e.verified(openaiImage)
+	_, err := e.wake()
+	if we := e.refused(err, WakeNotWakeable); !strings.Contains(we.Error(), "no node_url") {
+		t.Errorf("error = %v", we)
+	}
+	e.calls()
 }
 
 func TestWake_RecreatedImageMustBeOnNode(t *testing.T) {

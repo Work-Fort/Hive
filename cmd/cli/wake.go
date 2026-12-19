@@ -24,7 +24,7 @@ func newWakeCmds(opts *cliclient.Options, jsonOut *bool) []*cobra.Command {
 		Short: "Start a persistent agent's VM, or recreate it from its wake spec",
 		Long: "Starts the agent's stopped VM, or recreates the VM that Nexus reaped from the agent's wake spec\n" +
 			"(see 'hive agents wake-spec'). Returns at once with a status: waking, already_running, disabled,\n" +
-			"locked, not_wakeable, capacity_exceeded, drive_attached or nexus_unavailable. Exits non-zero unless\n" +
+			"locked, not_wakeable, capacity_exceeded, drive_attached, nexus_unavailable or runtime_unavailable. Exits non-zero unless\n" +
 			"the agent is waking or running.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -177,9 +177,6 @@ func newWakeCmds(opts *cliclient.Options, jsonOut *bool) []*cobra.Command {
 					s.Env[k] = v
 				}
 			}
-			if s.NodeURL == "" {
-				return errors.New("--node-url (or node_url in --file) is required")
-			}
 			c, err := newClient(cmd, opts)
 			if err != nil {
 				return err
@@ -193,7 +190,7 @@ func newWakeCmds(opts *cliclient.Options, jsonOut *bool) []*cobra.Command {
 	}
 	fl := setCmd.Flags()
 	fl.StringVar(&file, "file", "", "JSON wake spec to start from (- reads stdin)")
-	fl.StringVar(&spec.NodeURL, "node-url", "", "Nexus node with the agent's drives; Hive calls it directly")
+	fl.StringVar(&spec.NodeURL, "node-url", "", "Nexus node with the agent's drives; Hive calls it directly (required only by the nexus wake backend)")
 	fl.StringVar(&spec.NodeID, "node-id", "", "Cluster ID of that node")
 	fl.StringVar(&spec.VMName, "vm-name", "", "Name of the recreated VM (default the agent ID)")
 	fl.StringVar(&spec.StateDrive, "state-drive", "", "Drive attached writable")
