@@ -1,7 +1,7 @@
 import { For, Show, StoreSetter, createSignal } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { on } from '../events';
-import type { Settings } from '../api';
+import { APIError, type Settings } from '../api';
 import { useBusy } from '../busy';
 import {
   AccountRef,
@@ -137,6 +137,37 @@ export function ErrorAlert(props: { title: string; message: string }) {
         <void-alert-description>{props.message}</void-alert-description>
       </void-alert>
     </Show>
+  );
+}
+
+/** Whether err is Hive refusing the caller (403). */
+export const isDenied = (err: unknown): err is APIError => err instanceof APIError && err.status === 403;
+
+/**
+ * Says that something is hidden because the caller lacks a capability, rather
+ * than showing an empty list as if there were nothing.
+ */
+export function PermissionNotice(props: {
+  /** What could not be read, such as "the team list". */
+  what: string;
+  /** The capability that grants it, such as "team:read". */
+  capability: string;
+  /** What is shown instead, if anything. */
+  instead?: string;
+  /** The reason Hive gave. */
+  detail?: string;
+}) {
+  return (
+    <void-alert color="warning" aria-label="Permission denied" data-capability={props.capability}>
+      <void-alert-title>Permission denied</void-alert-title>
+      <void-alert-description>
+        You may not read {props.what}: it needs <span data-void-type="code">{props.capability}</span>.
+        {props.instead ? ` ${props.instead}` : ''}
+        <Show when={props.detail}>
+          <span data-void-type="caption"> Hive said: {props.detail}</span>
+        </Show>
+      </void-alert-description>
+    </void-alert>
   );
 }
 

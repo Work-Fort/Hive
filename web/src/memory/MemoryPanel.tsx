@@ -2,14 +2,16 @@ import { Match, Show, Switch, createSignal } from 'solid-js';
 import { on } from '../events';
 import type { Agent, HiveClient, Project, Team } from '../api';
 import { createReload } from '../reactive';
-import { Choice, ErrorAlert } from '../profiles/shared';
+import { Choice, ErrorAlert, PermissionNotice } from '../profiles/shared';
 import { errorText } from '../profiles/store';
-import { MemoryFocus, MemoryLevel, MemoryList } from './MemoryList';
+import { MEMORY_READ, MemoryFocus, MemoryLevel, MemoryList } from './MemoryList';
 
 /** Memory of the organization, a team, a project or an agent. */
 export function MemoryPanel(props: {
   client: HiveClient;
   teams: Team[];
+  /** Why Hive refused the team list, or '' when it was listed. */
+  teamsDenied?: string;
   agents: Agent[];
   /** Reloads whenever this changes. */
   refresh: number;
@@ -35,7 +37,12 @@ export function MemoryPanel(props: {
 
   // A chosen ID that no longer exists falls back to the first one.
   const pick = <T extends { ID: string }>(items: T[], id: string) => items.find((i) => i.ID === id) ?? items[0];
-  const team = () => pick(props.teams, teamID());
+  /** Listed teams or, when listing is refused, the teams of the agents shown (a Team Lead's own team), by ID. */
+  const teams = (): Pick<Team, 'ID' | 'Name'>[] =>
+    props.teams.length > 0 || !props.teamsDenied
+      ? props.teams
+      : [...new Set(props.agents.map((a) => a.TeamID).filter(Boolean))].map((id) => ({ ID: id, Name: id }));
+  const team = () => pick(teams(), teamID());
   const project = () => pick(projects.value(), projectID());
   const agent = () => pick(props.agents, agentID());
   const teamName = (id: string) => props.teams.find((t) => t.ID === id)?.Name ?? id;
@@ -64,14 +71,26 @@ export function MemoryPanel(props: {
           <MemoryList client={props.client} scope={{ level: 'org', id: '', label: '' }} refresh={props.refresh} open={openIn('org', '')} />
         </Match>
         <Match when={level() === 'team'}>
-          <Show when={team()} keyed fallback={<p>No teams found.</p>}>
+          <Show when={props.teamsDenied}>
+            <PermissionNotice
+              what="the team list"
+              capability="team:read"
+              instead={
+                teams().length > 0
+                  ? 'Only the teams of the agents you can read are offered, by ID.'
+                  : 'No team can be offered.'
+              }
+              detail={props.teamsDenied}
+            />
+          </Show>
+          <Show when={team()} keyed fallback={<Show when={!props.teamsDenied}><p>No teams found.</p></Show>}>
             {(t) => (
               <void-stack gap="section">
                 <void-toolbar>
                 <Choice
                   label="Team"
                   value={t.ID}
-                  groups={[{ options: props.teams.map((x) => ({ value: x.ID, label: x.Name })) }]}
+                  groups={[{ options: teams().map((x) => ({ value: x.ID, label: x.Name })) }]}
                   onChange={setTeamID}
                 />
                 </void-toolbar>
@@ -87,7 +106,17 @@ export function MemoryPanel(props: {
         </Match>
         <Match when={level() === 'project'}>
           <ErrorAlert title="Projects could not be loaded" message={projects.error() ? errorText(projects.error()) : ''} />
-          <Show when={project()} keyed fallback={<p>{projects.loading() ? 'Loading projects...' : 'No projects found.'}</p>}>
+          <Show
+            when={project()}
+            keyed
+            fallback={
+              <p>
+                {projects.loading()
+                  ? 'Loading projects...'
+                  : `No projects found. Only projects of teams whose memory you may read are listed: that needs ${MEMORY_READ.project}.`}
+              </p>
+            }
+          >
             {(p) => (
               <void-stack gap="section">
                 <void-toolbar>

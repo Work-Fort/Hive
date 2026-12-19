@@ -3,7 +3,7 @@ import { toast } from '@voidable/ui';
 import { on } from '../events';
 import type { Document, HiveClient, MemoryInput } from '../api';
 import { createReload } from '../reactive';
-import { ConfirmDialog, ErrorAlert, FormDrawer, Text, TextArea, formatTime } from '../profiles/shared';
+import { ConfirmDialog, ErrorAlert, FormDrawer, PermissionNotice, Text, TextArea, formatTime, isDenied } from '../profiles/shared';
 import { errorText } from '../profiles/store';
 import { DocumentBody, RowMenu } from '../ui';
 
@@ -79,6 +79,14 @@ const LEVEL_NAMES: Record<MemoryLevel, string> = {
   agent: 'Agent',
 };
 
+/** What grants reading the memory of each level (see internal/daemon/authz.go). */
+export const MEMORY_READ: Record<MemoryLevel, string> = {
+  org: 'memory:read',
+  team: 'memory:read on the team (or team:read)',
+  project: 'memory:read on its team (or team:read)',
+  agent: 'memory:read',
+};
+
 /** The memory documents of one scope, with create, view, edit and delete. */
 export function MemoryList(props: {
   client: HiveClient;
@@ -99,6 +107,7 @@ export function MemoryList(props: {
       deleteWarning="The document is removed for every agent that reads this memory. This cannot be undone."
       open={props.open?.docID}
       viewIn={props.viewIn}
+      denied={{ what: `${LEVEL_NAMES[props.scope.level].toLowerCase()} memory`, capability: MEMORY_READ[props.scope.level] }}
     />
   );
 }
@@ -118,6 +127,8 @@ export function DocumentList(props: {
   viewIn?: 'drawer' | 'pane';
   /** Hides create, edit and delete. */
   readOnly?: boolean;
+  /** Named when Hive refuses the list: what it is and the capability that grants it. */
+  denied?: { what: string; capability: string };
 }) {
   const docs = createReload(props.deps, async () => sortDocuments((await props.ops.list()) ?? []), [] as Document[]);
   const [viewing, setViewing] = createSignal<string>((prev) => props.open ?? prev ?? '');
@@ -156,13 +167,21 @@ export function DocumentList(props: {
           </void-actions>
         </Show>
       </void-section-head>
-      <ErrorAlert title="Documents could not be loaded" message={docs.error() ? errorText(docs.error()) : ''} />
+      <Show
+        when={props.denied && isDenied(docs.error()) ? (docs.error() as Error) : undefined}
+        keyed
+        fallback={<ErrorAlert title="Documents could not be loaded" message={docs.error() ? errorText(docs.error()) : ''} />}
+      >
+        {(err) => <PermissionNotice what={`this ${props.denied!.what}`} capability={props.denied!.capability} detail={err.message} />}
+      </Show>
       <Show
         when={docs.value().length > 0}
         fallback={
-          <void-empty size="sm">
-            <h3>{docs.loading() ? 'Loading...' : 'No documents'}</h3>
-          </void-empty>
+          <Show when={!docs.error()}>
+            <void-empty size="sm">
+              <h3>{docs.loading() ? 'Loading...' : 'No documents'}</h3>
+            </void-empty>
+          </Show>
         }
       >
         <void-table stack="40rem" hoverable aria-label="Memory documents">

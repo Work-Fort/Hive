@@ -4,7 +4,7 @@ import { on } from '../events';
 import type { Agent, HiveClient, Team } from '../api';
 import { ProjectsCard } from '../projects/ProjectsCard';
 import { EditorTarget, ProfileEditor } from '../profiles/ProfileEditor';
-import { ConfirmDialog } from '../profiles/shared';
+import { ConfirmDialog, PermissionNotice } from '../profiles/shared';
 import type { ProfilesStore, TeamRow } from '../profiles/store';
 import { SettingsSummary } from '../profiles/TeamsView';
 import { RowMenu } from '../ui';
@@ -14,6 +14,8 @@ export function TeamsDomain(props: {
   client: HiveClient;
   store: ProfilesStore;
   teams: Team[];
+  /** Why Hive refused the team list, or '' when it was listed. */
+  teamsDenied?: string;
   agents: Agent[];
   refresh: number;
   onShowAgents: (teamID: string) => void;
@@ -54,12 +56,20 @@ export function TeamsDomain(props: {
           <h2>Teams</h2>
           <p>Select a team to show only its projects.</p>
         </void-section-head>
+        <Show when={props.teamsDenied}>
+          <PermissionNotice
+            what="the team list"
+            capability="team:read"
+            instead="Only the teams of the agents you can read are shown, by ID."
+            detail={props.teamsDenied}
+          />
+        </Show>
         <Show
           when={rows().length > 0}
           fallback={
             <void-empty size="sm">
               <h3>No teams</h3>
-              <p>Teams appear here once one exists.</p>
+              <p>{props.teamsDenied ? 'None of the agents you can read belong to a team.' : 'Teams appear here once one exists.'}</p>
             </void-empty>
           }
         >
