@@ -30,6 +30,7 @@ type AgentWakeSpec struct {
 	AgentID string
 	// NodeURL is the Nexus node that has the agent's drives. Hive talks to it
 	// directly, because Nexus does not forward VM changes of scoped callers.
+	// Only the Nexus backend needs it; it may be empty in local mode.
 	NodeURL string
 	NodeID  string
 	// VMName is the name of the new VM; empty: the agent's ID.
@@ -97,11 +98,12 @@ func checkRef(field, v string, required bool) error {
 // environment value.
 func (s *AgentWakeSpec) Normalize() error {
 	s.NodeURL = strings.TrimRight(strings.TrimSpace(s.NodeURL), "/")
-	if s.NodeURL == "" {
-		return fmt.Errorf("%w: node_url is required", ErrInvalidWakeSpec)
-	}
-	if err := ValidNodeURL(s.NodeURL); err != nil {
-		return err
+	// node_url is optional: only the Nexus backend needs it. Flow's local
+	// runtime ignores it, and a local fort has no Nexus node.
+	if s.NodeURL != "" {
+		if err := ValidNodeURL(s.NodeURL); err != nil {
+			return err
+		}
 	}
 	for _, f := range []struct {
 		name string

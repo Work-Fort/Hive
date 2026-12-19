@@ -25,8 +25,14 @@ func TestAgentWakeSpecNormalize(t *testing.T) {
 		t.Errorf("name = %q", s.Name("dev"))
 	}
 
+	// node_url is optional: only the Nexus backend needs it.
+	local := validWakeSpec()
+	local.NodeURL = "  "
+	if err := local.Normalize(); err != nil || local.NodeURL != "" {
+		t.Errorf("spec without node_url: %v, %q", err, local.NodeURL)
+	}
+
 	for name, change := range map[string]func(*AgentWakeSpec){
-		"no node url":   func(s *AgentWakeSpec) { s.NodeURL = "" },
 		"bad scheme":    func(s *AgentWakeSpec) { s.NodeURL = "ftp://node" },
 		"credentials":   func(s *AgentWakeSpec) { s.NodeURL = "https://u:p@node" },
 		"no cores":      func(s *AgentWakeSpec) { s.Cores = 0 },

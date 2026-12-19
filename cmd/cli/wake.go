@@ -177,9 +177,6 @@ func newWakeCmds(opts *cliclient.Options, jsonOut *bool) []*cobra.Command {
 					s.Env[k] = v
 				}
 			}
-			if s.NodeURL == "" {
-				return errors.New("--node-url (or node_url in --file) is required")
-			}
 			c, err := newClient(cmd, opts)
 			if err != nil {
 				return err
@@ -193,7 +190,7 @@ func newWakeCmds(opts *cliclient.Options, jsonOut *bool) []*cobra.Command {
 	}
 	fl := setCmd.Flags()
 	fl.StringVar(&file, "file", "", "JSON wake spec to start from (- reads stdin)")
-	fl.StringVar(&spec.NodeURL, "node-url", "", "Nexus node with the agent's drives; Hive calls it directly")
+	fl.StringVar(&spec.NodeURL, "node-url", "", "Nexus node with the agent's drives; Hive calls it directly (required only by the nexus wake backend)")
 	fl.StringVar(&spec.NodeID, "node-id", "", "Cluster ID of that node")
 	fl.StringVar(&spec.VMName, "vm-name", "", "Name of the recreated VM (default the agent ID)")
 	fl.StringVar(&spec.StateDrive, "state-drive", "", "Drive attached writable")

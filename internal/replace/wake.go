@@ -207,6 +207,9 @@ func (r nexusRuntime) Start(ctx context.Context, agent *domain.Agent, spec *doma
 	s := r.s
 	var node WakeVMs
 	if spec != nil {
+		if spec.NodeURL == "" {
+			return nil, "", &WakeError{Status: WakeNotWakeable, Err: errors.New("the wake spec has no node_url")}
+		}
 		if s.Node == nil {
 			return nil, "", &WakeError{Status: WakeNexusUnavailable, Err: errors.New("Hive cannot reach Nexus nodes directly")}
 		}

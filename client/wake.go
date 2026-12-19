@@ -79,7 +79,7 @@ func (c *Client) WakeAgent(ctx context.Context, agentID string, req WakeRequest)
 // reaped. Env holds only non-secret values.
 type AgentWakeSpec struct {
 	AgentID              string            `json:"agent_id,omitempty"`
-	NodeURL              string            `json:"node_url"`
+	NodeURL              string            `json:"node_url,omitempty"`
 	NodeID               string            `json:"node_id,omitempty"`
 	VMName               string            `json:"vm_name,omitempty"`
 	StateDrive           string            `json:"state_drive,omitempty"`

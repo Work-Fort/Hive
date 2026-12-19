@@ -143,6 +143,23 @@ func TestFlowRuntime_SendsWakeSpecWithoutSecrets(t *testing.T) {
 	}
 }
 
+// Local mode has no Nexus node: a spec without node_url goes to Flow as is.
+func TestFlowRuntime_SendsWakeSpecWithoutNodeURL(t *testing.T) {
+	f := &fakeFlow{code: 200, body: `{"status":"started"}`}
+	e := flowEnv(t, f)
+	e.spec(func(w *domain.AgentWakeSpec) { w.NodeURL, w.NodeID = "", "" })
+	if _, err := e.wake(); err != nil {
+		t.Fatal(err)
+	}
+	spec, ok := f.starts[0]["wake_spec"].(map[string]any)
+	if !ok || spec["state_drive"] != "dev-state" || spec["cores"] != float64(2) {
+		t.Fatalf("wake_spec = %v", f.starts[0]["wake_spec"])
+	}
+	if v, ok := spec["node_url"]; ok {
+		t.Errorf("node_url = %v, want absent", v)
+	}
+}
+
 func TestFlowRuntime_NoWakeSpecSendsNull(t *testing.T) {
 	f := &fakeFlow{code: 202, body: `{"status":"started"}`}
 	e := flowEnv(t, f)

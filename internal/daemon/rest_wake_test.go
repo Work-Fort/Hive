@@ -184,6 +184,13 @@ func TestREST_WakeSpecAndRecreate(t *testing.T) {
 		}
 	}
 
+	// Local mode has no Nexus node: a spec without node_url is accepted.
+	local := decodeJSON[wakeSpecResponse](t, e.expect(http.StatusOK, http.MethodPut, base+"/wake-spec", "carol-tok",
+		map[string]any{"cores": 1, "memory_gib": 2}))
+	if local.NodeURL != "" || local.Cores != 1 {
+		t.Errorf("spec without node_url = %+v", local)
+	}
+
 	got := decodeJSON[wakeSpecResponse](t, e.expect(http.StatusOK, http.MethodPut, base+"/wake-spec", "carol-tok", spec))
 	if got.NodeURL != "https://node-1:8377" || !got.SecretsDriveReadOnly || !slices.Equal(got.Tags, []string{"agent"}) ||
 		got.StoppedTTLSec != 600 || got.UpdatedBy != "carol" || got.Env["LOG_LEVEL"] != "info" {

@@ -20,7 +20,8 @@ In local mode Flow's local runtime runs persistent agents and plays Nexus's
 part: `POST /v1/agents/{id}/wake` asks Flow to start the agent (see *Waking
 Persistent Agents* in `hive-design.md`). Without `--flow-runtime-url` Hive
 still starts, logs a warning and answers every wake `runtime_unavailable`; with
-an explicit `--wake-backend flow` it refuses to start.
+an explicit `--wake-backend flow` it refuses to start. A wake spec needs no
+`node_url` in local mode: there is no Nexus node, and Flow ignores the field.
 
 `--local-mode` cannot be combined with `--policy-file` or `--bootstrap-admin`,
 which would override the seeded policy.

@@ -81,8 +81,9 @@ func TestAgentsWakeSpec(t *testing.T) {
 		"--secrets-drive-writable"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runAgents(t, srv.URL, "wake-spec", "set", "dev", "--cores", "1"); err == nil {
-		t.Error("set without node url accepted")
+	// node_url is optional: local mode has no Nexus node.
+	if _, err := runAgents(t, srv.URL, "wake-spec", "set", "dev", "--cores", "1", "--memory", "2"); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := runAgents(t, srv.URL, "wake-spec", "set", "dev", "--node-url", "https://n", "--env", "hunter22"); err == nil || strings.Contains(err.Error(), "hunter22") {
 		t.Errorf("bad --env err = %v", err)
@@ -94,6 +95,7 @@ func TestAgentsWakeSpec(t *testing.T) {
 		"GET /v1/agents/dev/wake-spec",
 		`PUT /v1/agents/dev/wake-spec {"node_url":"https://node-1","state_drive":"dev-state","secrets_drive":"dev-secrets","shares":["models"],"cores":2,"memory_gib":2,"tags":["agent"],"env":{"LOG_LEVEL":"info"}}`,
 		`PUT /v1/agents/dev/wake-spec {"node_url":"https://node-1","secrets_drive_read_only":false,"cores":1,"memory_gib":1}`,
+		`PUT /v1/agents/dev/wake-spec {"cores":1,"memory_gib":2}`,
 		"DELETE /v1/agents/dev/wake-spec",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

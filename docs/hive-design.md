@@ -640,7 +640,8 @@ back on.
 `POST /v1/agents/{id}/wake` brings a persistent agent back after it went idle (Flow's wake controller, Scope bootstrap,
 the onboarding agent, Leads). It returns at once and never waits for the agent to be ready. Hive takes the agent's
 replacement lock (`hive:wake`), refuses an agent that is switched off (`disabled`) or being switched (`locked`), reads
-its wake spec (`PUT /v1/agents/{id}/wake-spec`; env holds only non-secret values) and hands the rest to the
+its wake spec (`PUT /v1/agents/{id}/wake-spec`; env holds only non-secret values; `node_url` is required only by the
+`nexus` backend, which answers `not_wakeable` for a spec without one, while the `flow` backend ignores it) and hands the rest to the
 **agent runtime** (`replace.AgentRuntime`, #workfort-product#204):
 
 | Backend | Used | What it does |

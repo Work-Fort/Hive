@@ -123,7 +123,7 @@ type WakeSpecOutput struct {
 type PutWakeSpecInput struct {
 	ID   string `path:"id" doc:"Agent ID"`
 	Body struct {
-		NodeURL              string            `json:"node_url" maxLength:"512" doc:"Nexus node that has the agent's drives; Hive calls it directly"`
+		NodeURL              string            `json:"node_url,omitempty" maxLength:"512" doc:"Nexus node that has the agent's drives; Hive calls it directly. Required only by the nexus wake backend; Flow's local runtime ignores it"`
 		NodeID               string            `json:"node_id,omitempty" maxLength:"128" doc:"Cluster ID of that node, for tool set images"`
 		VMName               string            `json:"vm_name,omitempty" maxLength:"128" doc:"Name of the recreated VM (default the agent ID)"`
 		StateDrive           string            `json:"state_drive,omitempty" maxLength:"128" doc:"Drive attached writable"`
@@ -228,6 +228,7 @@ func registerWakeRoutes(api huma.API, store domain.Store, svc *replace.Service, 
 		Path:        "/v1/agents/{id}/wake-spec",
 		Summary:     "Set how Hive recreates an agent's VM",
 		Description: "POST /v1/agents/{id}/wake recreates a reaped VM from this spec on node_url, with the agent's tool set, verified or --runtime-images image. " +
+			"node_url is required only by the nexus wake backend; in local mode Flow's runtime ignores it, so a spec without it is accepted. " +
 			"Env must hold only non-secret values; secrets come from the drives. Needs agent:manage.",
 		Tags: tags,
 	}, func(ctx context.Context, input *PutWakeSpecInput) (*WakeSpecOutput, error) {
