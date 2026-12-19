@@ -24,7 +24,15 @@ func TestProfilesClient(t *testing.T) {
 			_, _ = w.Write([]byte(`{"agent":{"id":"hive-dev","name":"hive-dev","team_id":"t"},"base_prompts":[],"roles":[],"memory":[],
 				"profile":{"account":"claude-work","account_kind":"claude-acp","runtime":"adjutant-acp","harness":"claude-agent-acp",
 				"provider":"anthropic","model":"claude-opus-5-5","credential_ref":"claude-work","settings":{"context_window":200000},
-				"profile_revision":7,"restart_requested_revision":5}}`))
+				"profile_revision":7,"restart_requested_revision":5,"allot_provider":"claude-max","allot_account":"work-fleet"}}`))
+		case "/v1/agents/hive-dev/profile":
+			if r.Method == http.MethodGet {
+				_, _ = w.Write([]byte(`{"agent_id":"hive-dev","team_id":"t","effective":{"account":"claude-work","account_kind":"claude-acp",
+					"runtime":"adjutant-acp","harness":"claude-agent-acp","provider":"anthropic","model":"m","settings":{},
+					"profile_revision":3,"restart_requested_revision":1,"allot_provider":"claude","allot_account":"claude-work"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{}`))
 		default:
 			_, _ = w.Write([]byte(`{}`))
 		}
@@ -41,8 +49,16 @@ func TestProfilesClient(t *testing.T) {
 		t.Errorf("query = %q", gotQuery)
 	}
 	if p.Profile == nil || p.Profile.ProfileRevision != 7 || p.Profile.RestartRequestedRevision != 5 ||
-		p.Profile.Harness != "claude-agent-acp" || p.Profile.Settings["context_window"] != float64(200000) {
+		p.Profile.Harness != "claude-agent-acp" || p.Profile.Settings["context_window"] != float64(200000) ||
+		p.Profile.AllotProvider != "claude-max" || p.Profile.AllotAccount != "work-fleet" {
 		t.Errorf("profile = %+v", p.Profile)
+	}
+	ap, err := c.GetAgentProfile(ctx, "hive-dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ap.Effective == nil || ap.Effective.AllotProvider != "claude" || ap.Effective.AllotAccount != "claude-work" {
+		t.Errorf("effective = %+v", ap.Effective)
 	}
 
 	if _, err := c.SetAgentProfile(ctx, "hive-dev", SetProfileRequest{Account: "claude-work", Model: "m", ApplyImmediately: true}); err != nil {

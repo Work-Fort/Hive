@@ -332,6 +332,10 @@ type ResolvedProfile struct {
 	Settings                 map[string]any `json:"settings"`
 	ProfileRevision          int64          `json:"profile_revision"`
 	RestartRequestedRevision int64          `json:"restart_requested_revision"`
+	// AllotProvider and AllotAccount are the account's effective Allot
+	// provider and fleet account slugs (additive, #workfort#1582).
+	AllotProvider string `json:"allot_provider,omitempty"`
+	AllotAccount  string `json:"allot_account,omitempty"`
 
 	// Preset is the applied preset name (not part of the provisioning
 	// contract; surfaced by the profile API only).
@@ -410,6 +414,8 @@ func ComputeProfile(agent, team *ProfileSpec, acct *ProviderAccount, presets []*
 		BaseURL:       acct.BaseURL,
 		CredentialRef: acct.CredentialRef,
 		Settings:      settings,
+		AllotProvider: acct.EffectiveAllotProvider(),
+		AllotAccount:  acct.EffectiveAllotAccount(),
 	}
 	if preset != nil {
 		r.Preset = preset.Name

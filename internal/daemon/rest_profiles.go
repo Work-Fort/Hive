@@ -223,6 +223,8 @@ type effectiveProfileResponse struct {
 	Settings                 map[string]any `json:"settings"`
 	ProfileRevision          int64          `json:"profile_revision"`
 	RestartRequestedRevision int64          `json:"restart_requested_revision"`
+	AllotProvider            string         `json:"allot_provider,omitempty" doc:"Effective Allot provider slug of the account"`
+	AllotAccount             string         `json:"allot_account,omitempty" doc:"Effective Allot fleet account slug of the account"`
 	AppliedProfileRevision   *int64         `json:"applied_profile_revision,omitempty" doc:"Profile revision the agent's runtime last reported (or Hive last verified) running; absent when unknown. Below profile_revision the agent has not picked up the latest change yet"`
 	AppliedRuntime           string         `json:"applied_runtime,omitempty" doc:"Runtime the agent last reported running"`
 	AppliedHarness           string         `json:"applied_harness,omitempty" doc:"ACP harness the agent last reported running"`
@@ -399,6 +401,8 @@ type candidateProfileResponse struct {
 	BaseURL       string         `json:"base_url"`
 	CredentialRef string         `json:"credential_ref"`
 	Settings      map[string]any `json:"settings"`
+	AllotProvider string         `json:"allot_provider,omitempty" doc:"Effective Allot provider slug of the account"`
+	AllotAccount  string         `json:"allot_account,omitempty" doc:"Effective Allot fleet account slug of the account"`
 }
 
 type routingCandidateResponse struct {
@@ -478,6 +482,7 @@ func effectiveToResponse(r *domain.ResolvedProfile, reveal bool) *effectiveProfi
 		Account: r.Account, AccountKind: r.AccountKind, Runtime: r.Runtime, Harness: r.Harness,
 		Provider: r.Provider, Model: r.Model, Preset: r.Preset, Settings: r.Settings,
 		ProfileRevision: r.ProfileRevision, RestartRequestedRevision: r.RestartRequestedRevision,
+		AllotProvider: r.AllotProvider, AllotAccount: r.AllotAccount,
 	}
 	if reveal {
 		out.BaseURL, out.CredentialRef = r.BaseURL, r.CredentialRef
@@ -1402,7 +1407,7 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 				Profile: candidateProfileResponse{
 					Account: p.Account, AccountKind: p.AccountKind, Runtime: p.Runtime, Harness: p.Harness,
 					Provider: p.Provider, Model: p.Model, BaseURL: p.BaseURL, CredentialRef: p.CredentialRef,
-					Settings: settings,
+					Settings: settings, AllotProvider: p.AllotProvider, AllotAccount: p.AllotAccount,
 				},
 			}
 		}

@@ -112,7 +112,8 @@ func TestResolveCandidates_REST(t *testing.T) {
 		c.Allot != (candidateAllotResponse{Provider: "claude", Account: "work", Group: ""}) ||
 		c.Profile.Account != "claude-work" || c.Profile.AccountKind != "claude-acp" || c.Profile.Runtime != "adjutant-acp" ||
 		c.Profile.Harness != "claude-agent-acp" || c.Profile.Provider != "anthropic" || c.Profile.CredentialRef != "claude-work" ||
-		c.Profile.Settings["temperature"] != 0.5 {
+		c.Profile.Settings["temperature"] != 0.5 ||
+		c.Profile.AllotProvider != "claude" || c.Profile.AllotAccount != "work" {
 		t.Errorf("pinned candidate = %+v", c)
 	}
 	// By agent ID too; the pinned account is used even when not routable.
@@ -134,7 +135,8 @@ func TestResolveCandidates_REST(t *testing.T) {
 	agy := res.Candidates[0]
 	if agy.Allot != (candidateAllotResponse{Provider: "agy", Account: "agy", Group: "3p"}) || agy.Profile.Model != "agy-opus-native" ||
 		agy.Profile.Harness != "agy" || agy.CredentialSource != "auth_share" || agy.Profile.Settings["context_window"] != float64(1000000) ||
-		agy.Profile.Settings["temperature"] != 0.5 {
+		agy.Profile.Settings["temperature"] != 0.5 ||
+		agy.Profile.AllotProvider != "agy" || agy.Profile.AllotAccount != "agy" {
 		t.Errorf("agy candidate = %+v", agy)
 	}
 

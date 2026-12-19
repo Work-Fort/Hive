@@ -45,3 +45,18 @@ func TestHandoffSet_RejectsMissingContent(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintProvisioningMarkdown_AllotSlugs(t *testing.T) {
+	p := &client.ProvisioningResponse{Profile: &client.ResolvedProfile{Account: "claude-work", AccountKind: "claude-acp", Model: "m"}}
+	var buf bytes.Buffer
+	printProvisioningMarkdown(&buf, p)
+	if strings.Contains(buf.String(), "- Allot:") {
+		t.Fatalf("allot rendered when unset:\n%s", buf.String())
+	}
+	p.Profile.AllotProvider, p.Profile.AllotAccount = "claude-max", "work-fleet"
+	buf.Reset()
+	printProvisioningMarkdown(&buf, p)
+	if !strings.Contains(buf.String(), "(restart requested: 0)\n- Allot: claude-max / work-fleet\n") {
+		t.Fatalf("allot line missing:\n%s", buf.String())
+	}
+}

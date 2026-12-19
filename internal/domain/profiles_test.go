@@ -315,3 +315,35 @@ func TestComputeProfile_DropsUnsupportedSettings(t *testing.T) {
 		t.Errorf("settings = %v, err = %v", r.Settings, err)
 	}
 }
+
+func TestComputeProfile_AllotSlugs(t *testing.T) {
+	spec := &ProfileSpec{Account: "claude-work", Model: "m"}
+	acct := &ProviderAccount{Name: "claude-work", Kind: AccountKindClaudeACP, CredentialRef: "claude-work"}
+	r, err := ComputeProfile(spec, nil, acct, nil, nil)
+	if err != nil || r == nil {
+		t.Fatalf("r=%v err=%v", r, err)
+	}
+	if r.AllotProvider != "claude" || r.AllotAccount != "claude-work" {
+		t.Errorf("defaults = %q / %q", r.AllotProvider, r.AllotAccount)
+	}
+	base := r.Hash()
+
+	acct.AllotAccount = "work-fleet"
+	r2, _ := ComputeProfile(spec, nil, acct, nil, nil)
+	if r2.AllotAccount != "work-fleet" || r2.AllotProvider != "claude" {
+		t.Errorf("account override = %q / %q", r2.AllotProvider, r2.AllotAccount)
+	}
+	if r2.Hash() == base {
+		t.Error("allot_account change must change the hash")
+	}
+
+	acct.AllotAccount = ""
+	acct.AllotProvider = "claude-max"
+	r3, _ := ComputeProfile(spec, nil, acct, nil, nil)
+	if r3.AllotProvider != "claude-max" || r3.AllotAccount != "claude-work" {
+		t.Errorf("provider override = %q / %q", r3.AllotProvider, r3.AllotAccount)
+	}
+	if h := r3.Hash(); h == base || h == r2.Hash() {
+		t.Error("allot_provider change must change the hash")
+	}
+}

@@ -127,6 +127,7 @@ func TestProfiles_AuthzAndProvisioning(t *testing.T) {
 		"account": "claude-work", "account_kind": "claude-acp", "runtime": "adjutant-acp", "harness": "claude-agent-acp",
 		"provider": "anthropic", "model": "claude-opus-5-5", "credential_ref": "claude-work",
 		"profile_revision": float64(2), "restart_requested_revision": float64(2),
+		"allot_provider": "claude", "allot_account": "claude-work",
 	}
 	for k, v := range want {
 		if pr.Profile[k] != v {
@@ -158,9 +159,25 @@ func TestProfiles_AuthzAndProvisioning(t *testing.T) {
 		t.Errorf("unchanged profile must not bump: %v", pr.Profile)
 	}
 
+	// Allot slug overrides flow into the profile and bump lazily (no restart).
+	e.expect(http.StatusOK, http.MethodPatch, "/v1/catalog/accounts/claude-work", root,
+		map[string]any{"allot_account": "work-fleet", "allot_provider": "claude-max"})
+	pr = decodeJSON[struct {
+		Profile map[string]any `json:"profile"`
+	}](t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/me/provisioning", d, nil))
+	if pr.Profile["profile_revision"] != float64(4) || pr.Profile["restart_requested_revision"] != float64(2) ||
+		pr.Profile["allot_account"] != "work-fleet" || pr.Profile["allot_provider"] != "claude-max" {
+		t.Errorf("after allot override = %v", pr.Profile)
+	}
+	ep := decodeJSON[agentProfileResponse](t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/hive-dev/profile", l, nil))
+	if ep.Effective == nil || ep.Effective.AllotAccount != "work-fleet" || ep.Effective.AllotProvider != "claude-max" ||
+		ep.Effective.ProfileRevision != 4 || ep.Effective.RestartRequestedRevision != 2 {
+		t.Errorf("effective after allot override = %+v", ep.Effective)
+	}
+
 	// Card never exposes account, base_url, credential_ref or extra_body.
 	raw = e.expect(http.StatusOK, http.MethodGet, "/v1/agents/by-identity/hive-dev/card", "reader-tok", nil)
-	for _, leak := range []string{"base_url", "credential_ref", "claude-work", "gateway.example"} {
+	for _, leak := range []string{"base_url", "credential_ref", "claude-work", "gateway.example", "allot_", "work-fleet"} {
 		if strings.Contains(string(raw), leak) {
 			t.Errorf("card leaks %q: %s", leak, raw)
 		}
@@ -183,7 +200,7 @@ func TestProfiles_AuthzAndProvisioning(t *testing.T) {
 	// Removing the agent's own profile falls back to the team default.
 	prof = decodeJSON[agentProfileResponse](t, e.expect(http.StatusOK, http.MethodDelete, "/v1/agents/hive-dev/profile?apply_immediately=true", l, nil))
 	if prof.Profile != nil || prof.Effective == nil || prof.Effective.Account != "local" ||
-		prof.Effective.ProfileRevision != 4 || prof.Effective.RestartRequestedRevision != 4 {
+		prof.Effective.ProfileRevision != 5 || prof.Effective.RestartRequestedRevision != 5 {
 		t.Errorf("after delete = %+v", prof)
 	}
 
@@ -408,6 +425,7 @@ func TestChatGPTAccount_REST(t *testing.T) {
 	want := map[string]any{
 		"account": "chatgpt", "account_kind": "openai-chatgpt", "runtime": "adjutant-native", "harness": "responses-loop",
 		"provider": "openai-chatgpt", "model": "gpt", "credential_ref": "chatgpt-login",
+		"allot_provider": "openai-chatgpt", "allot_account": "chatgpt",
 		"settings": map[string]any{"context_window": float64(1000), "reasoning_effort": "high"},
 	}
 	if !reflect.DeepEqual(got, want) {
