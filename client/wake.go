@@ -23,7 +23,7 @@ type WakeRequest struct {
 
 // Wake is any answer of POST /v1/agents/{id}/wake. Status is waking,
 // already_running, disabled, locked, not_wakeable, capacity_exceeded,
-// drive_attached or nexus_unavailable.
+// drive_attached, nexus_unavailable or runtime_unavailable.
 type Wake struct {
 	Status            string `json:"status"`
 	AgentID           string `json:"agent_id,omitempty"`

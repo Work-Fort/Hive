@@ -13,6 +13,14 @@ hive daemon --local-mode --seed-file /seed/seed.json
 | `--local-mode` | `HIVE_LOCAL_MODE` | `false` | Import the seed on the first start, and refuse to run without a policy |
 | `--seed-file` | `HIVE_SEED_FILE` | `/seed/seed.json` | Seed to import. An error without `--local-mode` |
 | `--oidc-jwks-url` | `HIVE_OIDC_JWKS_URL` | none | Fetch signing keys from here instead of through discovery |
+| `--wake-backend` | `HIVE_WAKE_BACKEND` | `flow` with `--local-mode`, else `nexus` | Agent runtime that wakes persistent agents |
+| `--flow-runtime-url` | `HIVE_FLOW_RUNTIME_URL` | none | Flow's local agent runtime; required with the `flow` backend |
+
+In local mode Flow's local runtime runs persistent agents and plays Nexus's
+part: `POST /v1/agents/{id}/wake` asks Flow to start the agent (see *Waking
+Persistent Agents* in `hive-design.md`). Without `--flow-runtime-url` Hive
+still starts, logs a warning and answers every wake `runtime_unavailable`; with
+an explicit `--wake-backend flow` it refuses to start.
 
 `--local-mode` cannot be combined with `--policy-file` or `--bootstrap-admin`,
 which would override the seeded policy.

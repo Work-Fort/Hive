@@ -132,6 +132,8 @@ type Config struct {
 	// Node returns the Nexus API of one node, for waking agents (see Wake).
 	// Nil: agents with a wake spec cannot be woken.
 	Node NodeFunc
+	// Runtime wakes agents. Nil: Nexus, through VMs and Node.
+	Runtime AgentRuntime
 	// Images lists the images of each runtime. Empty: never change an image.
 	Images Images
 	// Env maps a runtime to the VM environment variables it needs.

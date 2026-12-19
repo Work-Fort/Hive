@@ -25,6 +25,9 @@ const (
 	WakeCapacityExceeded = "capacity_exceeded"
 	WakeDriveAttached    = "drive_attached"
 	WakeNexusUnavailable = "nexus_unavailable"
+	// WakeRuntimeUnavailable is a wake whose agent runtime other than Nexus
+	// (Flow's local runtime) could not be reached.
+	WakeRuntimeUnavailable = "runtime_unavailable"
 )
 
 const (
@@ -50,6 +53,20 @@ type WakeVMs interface {
 // node directly: Nexus does not forward VM changes of a caller with a
 // vm_scope to its peers.
 type NodeFunc func(nodeURL string) (WakeVMs, error)
+
+// AgentRuntime runs persistent agents. On a cluster Nexus runs them (the
+// default, see nexusRuntime); in local mode Flow's local runtime plays
+// Nexus's part (see FlowRuntime). Service.Wake takes the agent's replacement
+// lock and checks its switch before it calls Start.
+type AgentRuntime interface {
+	// Start makes sure the agent runs. spec is the agent's stored wake
+	// spec, nil without one. It returns the image the agent runs, if known,
+	// for the audit log. Errors other than *WakeError are Hive's own
+	// failures.
+	Start(ctx context.Context, agent *domain.Agent, spec *domain.AgentWakeSpec) (*WakeResult, string, error)
+	// Stop stops the agent. An agent that does not run is stopped.
+	Stop(ctx context.Context, agent *domain.Agent) error
+}
 
 // WakeRequest says who asked to wake an agent and why. It is only logged.
 type WakeRequest struct {
@@ -114,10 +131,13 @@ func driveAttached(err error) bool {
 	return errors.As(err, &ae) && (ae.Status == http.StatusConflict || strings.Contains(strings.ToLower(ae.Detail), "drive is attached"))
 }
 
-// Wake makes sure the persistent agent's VM runs: it starts a stopped VM, or
-// recreates one that Nexus reaped from the agent's wake spec, on the agent's
-// last image and with its current profile. It never waits for the agent to
-// be ready. Errors other than *WakeError are Hive's own failures.
+// Wake makes sure the persistent agent runs. Under the agent's replacement
+// lock it checks the agent's switch, reads its wake spec and hands both to
+// the agent runtime (see AgentRuntime): Nexus starts a stopped VM, or
+// recreates one that it reaped from the wake spec, on the agent's last image
+// and with its current profile; in local mode Flow's local runtime starts
+// it. It never waits for the agent to be ready. Errors other than *WakeError
+// are Hive's own failures.
 func (s *Service) Wake(ctx context.Context, agentID, actor string, req WakeRequest) (res *WakeResult, err error) {
 	if s == nil {
 		return nil, &WakeError{Status: WakeNexusUnavailable, Err: ErrDisabled}
@@ -165,13 +185,33 @@ func (s *Service) Wake(ctx context.Context, agentID, actor string, req WakeReque
 	if err != nil {
 		return nil, err
 	}
+	res, image, err = s.agentRuntime().Start(ctx, agent, spec)
+	return res, err
+}
+
+// agentRuntime returns the agent runtime that wakes agents: Config.Runtime, else
+// Nexus.
+func (s *Service) agentRuntime() AgentRuntime {
+	if s.Runtime != nil {
+		return s.Runtime
+	}
+	return nexusRuntime{s}
+}
+
+// nexusRuntime wakes agents through Nexus: it starts the agent's stopped VM,
+// or recreates the VM that Nexus reaped from the wake spec.
+type nexusRuntime struct{ s *Service }
+
+// Start implements AgentRuntime.
+func (r nexusRuntime) Start(ctx context.Context, agent *domain.Agent, spec *domain.AgentWakeSpec) (res *WakeResult, image string, err error) {
+	s := r.s
 	var node WakeVMs
 	if spec != nil {
 		if s.Node == nil {
-			return nil, &WakeError{Status: WakeNexusUnavailable, Err: errors.New("Hive cannot reach Nexus nodes directly")}
+			return nil, "", &WakeError{Status: WakeNexusUnavailable, Err: errors.New("Hive cannot reach Nexus nodes directly")}
 		}
 		if node, err = s.Node(spec.NodeURL); err != nil {
-			return nil, wakeErr(WakeNotWakeable, "the wake spec's node_url cannot be used: %w", err)
+			return nil, "", wakeErr(WakeNotWakeable, "the wake spec's node_url cannot be used: %w", err)
 		}
 	}
 
@@ -191,21 +231,36 @@ func (s *Service) Wake(ctx context.Context, agentID, actor string, req WakeReque
 		case errors.Is(err, nexus.ErrVMNotFound):
 			// Reaped: recreate it below.
 		case err != nil:
-			return nil, nexusWakeErr("read the agent's VM", err)
+			return nil, "", nexusWakeErr("read the agent's VM", err)
 		default:
-			image = vm.Image
-			return s.wakeExisting(ctx, vms, agent, vm)
+			res, err := s.wakeExisting(ctx, vms, agent, vm)
+			return res, vm.Image, err
 		}
 	}
 
 	if spec == nil {
 		if agent.NexusVMID == "" {
-			return nil, wakeErr(WakeNotWakeable, "the agent has no VM and no wake spec; an operator must set one with PUT /v1/agents/%s/wake-spec", agent.ID)
+			return nil, "", wakeErr(WakeNotWakeable, "the agent has no VM and no wake spec; an operator must set one with PUT /v1/agents/%s/wake-spec", agent.ID)
 		}
-		return nil, wakeErr(WakeNotWakeable, "VM %s of the agent no longer exists and the agent has no wake spec; an operator must set one with PUT /v1/agents/%s/wake-spec", agent.NexusVMID, agent.ID)
+		return nil, "", wakeErr(WakeNotWakeable, "VM %s of the agent no longer exists and the agent has no wake spec; an operator must set one with PUT /v1/agents/%s/wake-spec", agent.NexusVMID, agent.ID)
 	}
-	res, image, err = s.recreate(ctx, node, agent, spec)
-	return res, err
+	return s.recreate(ctx, node, agent, spec)
+}
+
+// Stop implements AgentRuntime: it stops the agent's VM. An agent without a
+// VM, or whose VM Nexus already reaped, is stopped.
+func (r nexusRuntime) Stop(ctx context.Context, agent *domain.Agent) error {
+	if agent.NexusVMID == "" {
+		return nil
+	}
+	err := r.s.VMs.Stop(ctx, agent.NexusVMID, stopGraceSec)
+	if errors.Is(err, nexus.ErrVMNotFound) {
+		return nil
+	}
+	if err != nil {
+		return nexusWakeErr("stop the agent's VM", err)
+	}
+	return nil
 }
 
 // wakeExisting starts the agent's stopped VM after applying what changed

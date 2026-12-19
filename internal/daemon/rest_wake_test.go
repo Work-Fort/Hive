@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -261,4 +262,16 @@ func mustFloat(s string) float64 {
 	var f float64
 	_ = json.Unmarshal([]byte(s), &f)
 	return f
+}
+
+func TestWakeErrorOut_RuntimeUnavailable(t *testing.T) {
+	out := wakeErrorOut(&replace.WakeError{Status: replace.WakeRuntimeUnavailable, Err: errors.New("Flow's agent runtime cannot be reached")})
+	if out.Status != http.StatusBadGateway || out.Body.Status != "runtime_unavailable" || out.RetryAfter != "" {
+		t.Errorf("runtime_unavailable = %d %+v", out.Status, out.Body)
+	}
+	// Unknown statuses stay nexus_unavailable, as before.
+	out = wakeErrorOut(&replace.WakeError{Status: "something", Err: errors.New("x")})
+	if out.Status != http.StatusBadGateway || out.Body.Status != "nexus_unavailable" {
+		t.Errorf("unknown = %d %+v", out.Status, out.Body)
+	}
 }

@@ -72,6 +72,7 @@ func NewCmd(version string) *cobra.Command {
 	flags.String("mtls-san-suffix", "", "Expected DNS SAN suffix on agent/service client certs")
 
 	addNexusFlags(flags)
+	addWakeFlags(flags)
 
 	bindKeys := append([]string{
 		"bind", "port", "db", "sweeper-interval",
@@ -79,7 +80,7 @@ func NewCmd(version string) *cobra.Command {
 		"policy-file", "bootstrap-admin", "policy-poll-interval",
 		"local-mode", "seed-file",
 		"mtls-addr", "mtls-cert", "mtls-key", "mtls-client-ca", "mtls-san-suffix",
-	}, nexusKeys...)
+	}, append(nexusKeys, wakeKeys...)...)
 	for _, k := range bindKeys {
 		viper.BindPFlag(k, flags.Lookup(k)) //nolint:errcheck
 	}
@@ -274,6 +275,10 @@ func run(version string) error {
 	if err != nil {
 		return err
 	}
+	wake, err := newWake(store, replacements, localMode)
+	if err != nil {
+		return err
+	}
 	rollouts := hiveDaemon.NewRollouts(store, provisioning.Profiles(), replacements)
 	if replacements != nil {
 		replacements.OnRollBack(rollouts.RolledBack)
@@ -295,6 +300,7 @@ func run(version string) error {
 		Provisioning:    provisioning,
 		UIAssets:        web.Assets(),
 		Replacements:    replacements,
+		Wake:            wake,
 		Rollouts:        rollouts,
 	})
 	if err != nil {

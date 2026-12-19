@@ -25,7 +25,7 @@ const wakeStatusForbidden = "forbidden"
 // wakeResponse is every answer of POST /v1/agents/{id}/wake: it always has a
 // status (locked contract, #workfort#1396).
 type wakeResponse struct {
-	Status            string `json:"status" enum:"waking,already_running,disabled,locked,not_wakeable,capacity_exceeded,drive_attached,nexus_unavailable,forbidden,internal_error"`
+	Status            string `json:"status" enum:"waking,already_running,disabled,locked,not_wakeable,capacity_exceeded,drive_attached,nexus_unavailable,runtime_unavailable,forbidden,internal_error"`
 	AgentID           string `json:"agent_id,omitempty"`
 	NexusVMID         string `json:"nexus_vm_id,omitempty"`
 	Recreated         *bool  `json:"recreated,omitempty" doc:"Set on success: Hive created a new VM from the wake spec"`
@@ -73,6 +73,8 @@ func wakeErrorOut(err error) *WakeAgentOutput {
 		return out
 	case replace.WakeDriveAttached:
 		return wakeOut(http.StatusServiceUnavailable, body)
+	case replace.WakeRuntimeUnavailable:
+		return wakeOut(http.StatusBadGateway, body)
 	}
 	body.Status = replace.WakeNexusUnavailable
 	return wakeOut(http.StatusBadGateway, body)
@@ -171,8 +173,9 @@ func registerWakeRoutes(api huma.API, store domain.Store, svc *replace.Service, 
 		Path:        "/v1/agents/{id}/wake",
 		Summary:     "Wake a persistent agent",
 		Description: "Starts the agent's stopped VM, or recreates the VM that Nexus reaped from the agent's wake spec, on its last image and with its current profile. " +
+			"In local mode Flow's local agent runtime starts the agent instead (--wake-backend flow). " +
 			"Returns at once. Every answer has a status: 202 waking, 200 already_running, 409 disabled or locked, 404 or 422 not_wakeable, " +
-			"503 capacity_exceeded (with Retry-After) or drive_attached, 502 nexus_unavailable. Needs agent:wake or agent:manage.",
+			"503 capacity_exceeded (with Retry-After) or drive_attached, 502 nexus_unavailable or runtime_unavailable (Flow's agent runtime cannot be reached). Needs agent:wake or agent:manage.",
 		Tags: tags,
 	}, func(ctx context.Context, input *WakeAgentInput) (*WakeAgentOutput, error) {
 		agent, err := load(ctx, input.ID, "agent:wake", "agent:manage")
