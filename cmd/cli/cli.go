@@ -23,6 +23,7 @@ func Commands() []*cobra.Command {
 		newHealthCmd(),
 		newTeamsCmd(),
 		newDirectoryCmd(),
+		newPrefsCmd(),
 		newRolesCmd(),
 		newBasePromptsCmd(),
 		newCatalogCmd(),

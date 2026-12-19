@@ -29,6 +29,13 @@ var (
 	// is still current.
 	ErrNotModified = errors.New("not modified")
 
+	// ErrPreconditionFailed is returned when the server responds with 412
+	// (a stale If-Match).
+	ErrPreconditionFailed = errors.New("precondition failed")
+
+	// ErrTooLarge is returned when the server responds with 413.
+	ErrTooLarge = errors.New("request entity too large")
+
 	// ErrUnprocessable is returned when the server responds with 422.
 	ErrUnprocessable = errors.New("unprocessable entity")
 )
@@ -86,6 +93,10 @@ func decodeAPIError(resp *http.Response) *APIError {
 		ae.sentinel = ErrNotFound
 	case http.StatusConflict:
 		ae.sentinel = ErrConflict
+	case http.StatusPreconditionFailed:
+		ae.sentinel = ErrPreconditionFailed
+	case http.StatusRequestEntityTooLarge:
+		ae.sentinel = ErrTooLarge
 	case http.StatusUnprocessableEntity:
 		ae.sentinel = ErrUnprocessable
 	}

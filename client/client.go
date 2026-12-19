@@ -111,23 +111,30 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 
 // doWithHeader is like do but adds extra request headers.
 func (c *Client) doWithHeader(ctx context.Context, method, path string, header http.Header, body, out any) error {
+	_, err := c.doWithHeaders(ctx, method, path, header, body, out)
+	return err
+}
+
+// doWithHeaders is like doWithHeader but also returns the response headers
+// of a successful response.
+func (c *Client) doWithHeaders(ctx context.Context, method, path string, header http.Header, body, out any) (http.Header, error) {
 	var bodyReader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return fmt.Errorf("marshal request: %w", err)
+			return nil, fmt.Errorf("marshal request: %w", err)
 		}
 		bodyReader = bytes.NewReader(b)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bodyReader)
 	if err != nil {
-		return fmt.Errorf("build request: %w", err)
+		return nil, fmt.Errorf("build request: %w", err)
 	}
 	for k, v := range header {
 		req.Header[k] = v
 	}
-	if body != nil {
+	if body != nil && req.Header.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json")
@@ -137,20 +144,20 @@ func (c *Client) doWithHeader(ctx context.Context, method, path string, header h
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("execute request: %w", err)
+		return nil, fmt.Errorf("execute request: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return decodeAPIError(resp)
+		return nil, decodeAPIError(resp)
 	}
 
 	if out != nil && resp.StatusCode != http.StatusNoContent {
 		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-			return fmt.Errorf("decode response: %w", err)
+			return nil, fmt.Errorf("decode response: %w", err)
 		}
 	}
-	return nil
+	return resp.Header, nil
 }
 
 // doWithQuery is like do but appends query parameters to the path.
