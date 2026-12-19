@@ -3,6 +3,7 @@ package builtinroles_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -130,5 +131,66 @@ func TestEnsure_LeavesOperatorRoleWithSameName(t *testing.T) {
 	}
 	if docs := roleDocs(t, store, "rl_op"); len(docs) != 0 {
 		t.Errorf("operator role got docs: %+v", docs)
+	}
+}
+
+// failDocs fails CreateDocument while fail is set.
+type failDocs struct {
+	domain.Store
+	fail bool
+}
+
+func (f *failDocs) CreateDocument(ctx context.Context, d *domain.Document) error {
+	if f.fail {
+		return errors.New("disk full")
+	}
+	return f.Store.CreateDocument(ctx, d)
+}
+
+func TestEnsure_RetriesAFailedFirstSync(t *testing.T) {
+	ctx := context.Background()
+	store := &failDocs{Store: newStore(t), fail: true}
+	if err := builtinroles.Ensure(ctx, store, builtinroles.All()); err == nil {
+		t.Fatal("ensure succeeded although documents could not be created")
+	}
+	r, err := store.LookupRoleByName(ctx, builtinroles.OnboardingRole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.BuiltinVersion != 0 {
+		t.Fatalf("version recorded before the documents were in: %+v", r)
+	}
+	store.fail = false
+	if err := builtinroles.Ensure(ctx, store, builtinroles.All()); err != nil {
+		t.Fatalf("second ensure: %v", err)
+	}
+	if docs := roleDocs(t, store, r.ID); docs["Onboarding instructions"] == nil {
+		t.Errorf("documents not synced on retry: %+v", docs)
+	}
+}
+
+// raceStore reports the role missing once, as if another daemon created it
+// between the lookup and the create.
+type raceStore struct {
+	domain.Store
+	missed bool
+}
+
+func (r *raceStore) LookupRoleByName(ctx context.Context, name string) (*domain.Role, error) {
+	if !r.missed {
+		r.missed = true
+		return nil, domain.ErrNotFound
+	}
+	return r.Store.LookupRoleByName(ctx, name)
+}
+
+func TestEnsure_ToleratesConcurrentCreate(t *testing.T) {
+	ctx := context.Background()
+	base := newStore(t)
+	if err := builtinroles.Ensure(ctx, base, builtinroles.All()); err != nil {
+		t.Fatal(err)
+	}
+	if err := builtinroles.Ensure(ctx, &raceStore{Store: base}, builtinroles.All()); err != nil {
+		t.Fatalf("ensure after a concurrent create: %v", err)
 	}
 }

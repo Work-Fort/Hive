@@ -96,11 +96,24 @@ func ensureRole(ctx context.Context, store Store, br Role) error {
 	existing, err := store.LookupRoleByName(ctx, br.Name)
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
-		r := &domain.Role{ID: newID("rl"), Name: br.Name, Builtin: true, BuiltinVersion: br.Version}
-		if err := store.CreateRole(ctx, r); err != nil {
+		// Created at version 0: the version is recorded only once the
+		// documents are in, so a failed sync is retried on the next start.
+		r := &domain.Role{ID: newID("rl"), Name: br.Name, Builtin: true}
+		err = store.CreateRole(ctx, r)
+		if errors.Is(err, domain.ErrAlreadyExists) {
+			// Another daemon starting at the same time created it first.
+			if existing, err = store.LookupRoleByName(ctx, br.Name); err != nil {
+				return err
+			}
+			break
+		}
+		if err != nil {
 			return err
 		}
 		if err := syncDocuments(ctx, store, r.ID, br.Documents); err != nil {
+			return err
+		}
+		if err := store.MarkRoleBuiltin(ctx, r.ID, br.Version); err != nil {
 			return err
 		}
 		log.Info("created built-in role", "role", br.Name, "version", br.Version)
