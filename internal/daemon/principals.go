@@ -34,7 +34,7 @@ type oidcObserver struct {
 }
 
 type oidcObservation struct {
-	key string // username + sorted groups
+	key string // username + display name + sorted groups
 	at  time.Time
 }
 
@@ -64,7 +64,7 @@ func (o *oidcObserver) Observe(ctx context.Context, id hiveauth.Identity) {
 		return
 	}
 	groups := sortedUnique(id.Groups)
-	key := id.Username + "\x00" + strings.Join(groups, "\x00")
+	key := id.Username + "\x00" + id.Name + "\x00" + strings.Join(groups, "\x00")
 	now := o.now()
 
 	o.mu.Lock()
@@ -78,7 +78,7 @@ func (o *oidcObserver) Observe(ctx context.Context, id hiveauth.Identity) {
 	o.mu.Unlock()
 
 	err := o.store.UpsertOIDCPrincipal(context.WithoutCancel(ctx), &domain.OIDCPrincipal{
-		Subject: id.Subject, Username: id.Username, Groups: groups, LastSeenAt: now,
+		Subject: id.Subject, Username: id.Username, DisplayName: id.Name, Groups: groups, LastSeenAt: now,
 	})
 	if err != nil {
 		log.Warn("record oidc principal", "subject", id.Subject, "err", err)
