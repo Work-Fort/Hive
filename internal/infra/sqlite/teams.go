@@ -244,6 +244,7 @@ func (s *Store) DeleteTeam(ctx context.Context, id string) error {
 			"DELETE FROM team_profiles WHERE team_id = ?",
 			"DELETE FROM agent_permissions WHERE scope_team_id = ?",
 			"DELETE FROM base_prompts WHERE team_id = ?",
+			"DELETE FROM device_grants WHERE team_id = ?",
 			"DELETE FROM documents WHERE team_id = ?",
 			// Project memory goes with its project.
 			"DELETE FROM projects WHERE team_id = ?",

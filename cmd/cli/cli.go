@@ -24,6 +24,7 @@ func Commands() []*cobra.Command {
 		newTeamsCmd(),
 		newDirectoryCmd(),
 		newPrefsCmd(),
+		newDevicesCmd(),
 		newRolesCmd(),
 		newBasePromptsCmd(),
 		newCatalogCmd(),

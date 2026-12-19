@@ -412,6 +412,7 @@ type Store interface {
 	RolloutStore
 	OIDCPrincipalStore
 	UserPreferenceStore
+	DeviceGrantStore
 	// Ping verifies that the underlying storage is reachable.
 	Ping(ctx context.Context) error
 	io.Closer

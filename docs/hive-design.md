@@ -231,6 +231,8 @@ Seeded permissions:
 | `team:read` | Read teams, team members and the team directory |
 | `team:memory:write` | Create, change and delete the shared memory of target teams (implied by `team:manage`). Members need no permission to read it |
 | `team:manage` | Everything in `team:read`, plus manage target teams, their members, memory and base prompts. Also needed, on top of `agent:manage`, to create an agent, change its `team_id` (on both teams) or rename it, since these change team membership |
+| `device:use` | Use the devices of other owners (Scope Device Bridge) whose allow-list names the principal or one of its teams. Team-scoped: evaluated on the principal's own team, so `team: "self"` and team globs apply. No default grant; owners always use their own devices without it |
+| `authz:check` | Services (Nexus's service identity): `POST /v1/authz/check` with a `principal`, i.e. on behalf of someone else. Checking oneself needs no capability |
 
 ```sql
 agent_permissions (
@@ -756,6 +758,37 @@ separates directories that share an epoch and revision after a restore.
 Every team and membership change, including agent create, reassign, rename and
 delete, writes an `audit` log entry with `actor`, `action`, `team_id`, `principal`
 (the agent ID for agents) and `timestamp`.
+
+### Device grants and authorization checks
+
+Scope Device Bridge (#workfort#1746): Nexus holds the device list and leases;
+Hive only authorizes. Devices are keyed on (owner OIDC subject, kind, serial),
+never on Nexus's device ID, which is new on every tunnel connect.
+
+- `GET|PUT|DELETE /v1/me/devices/{kind}/{serial}/grants` — the owner's
+  allow-list of one device. Self only: the owner is the calling OIDC user;
+  agents and API keys get 403. `PUT` replaces the list with
+  `{"grants":[{"kind":"agent","id":"<agent ID>"},{"kind":"team","id":"<team ID or name>"}]}`
+  (stored by team ID; `[]` empties it); unknown agents or teams are 404.
+  `DELETE` removes the list (404 when empty). Grants disappear with their
+  agent or team. CLI: `hive devices grants list|set|add|remove|clear <kind> <serial>`.
+- `POST /v1/authz/check` — body
+  `{"capability":"device:use","principal":"<optional>","resource":{"type":"device","kind":"android","serial":"R58M123","owner":"<owner sub>"}}`,
+  answer `{"allowed":bool,"reason":string}` (a denial is 200). Without
+  `principal` the caller is checked; with one (an agent ID or OIDC subject,
+  optionally prefixed `agent:` or `user:`) the caller needs `authz:check`
+  (403 otherwise). Device resources take `device:use` only and allow the
+  owner (`owner`), or a principal that holds `device:use` and is on the
+  owner's allow-list by agent ID (`granted_agent`) or by one of its teams
+  (`granted_team`). Otherwise `missing_capability` (no `device:use`, checked
+  first) or `not_granted` (not on the list). Other capabilities use the policy
+  evaluator, globally or on `{"type":"team","team":"<ID or name>"}`:
+  `policy_allows` or `missing_capability`. An unknown `agent:` principal is
+  `unknown_principal`; an unknown capability or malformed resource is 422.
+
+Flow sends the worker agent as the VM-level principal on Nexus VM/job create
+(#workfort#1756); Nexus passes it as `principal` with the serial and owner of
+the resolved device (#workfort#1753).
 
 ### Principal directory
 

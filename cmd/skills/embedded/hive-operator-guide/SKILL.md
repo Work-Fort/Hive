@@ -171,6 +171,18 @@ hive profiles resolve-candidates flow-dev --model claude-opus-5-5
 hive policy rule create --team '*' --principal <flow-identity> --cap profile:resolve
 ```
 
+#### Device access (Scope Device Bridge)
+
+Owners manage who may use their devices with `hive devices grants` (signed in with OIDC); grantees also need
+`device:use`, which nobody has by default. Nexus asks `POST /v1/authz/check` on behalf of the agent and needs
+`authz:check`. Deploy a Hive build that knows both before granting them.
+
+```bash
+hive policy rule create --team self --principal group:device-users --cap device:use
+hive policy rule create --team '*' --principal <nexus-identity> --cap authz:check
+hive devices grants add android R58M123 --agent dev-claude --team mobile
+```
+
 #### Replacing agents through Nexus
 
 With `--nexus-url` set on the daemon, `--apply-now` also replaces the agent: it finishes its turn, then its VM is
