@@ -40,6 +40,12 @@ func newDBPolicyEnv(t *testing.T, bootstrap []string) *dbPolicyEnv {
 		t.Fatalf("open test store: %v", err)
 	}
 	t.Cleanup(func() { store.Close() })
+	return newDBPolicyEnvOn(t, store, bootstrap)
+}
+
+// newDBPolicyEnvOn is newDBPolicyEnv on an open, empty store.
+func newDBPolicyEnvOn(t *testing.T, store domain.Store, bootstrap []string) *dbPolicyEnv {
+	t.Helper()
 	ctx := context.Background()
 
 	teamA := &domain.Team{ID: NewID("tm"), Name: "team-a"}

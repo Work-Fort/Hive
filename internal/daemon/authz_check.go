@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: Apache-2.0
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	hiveauth "github.com/Work-Fort/Hive/internal/auth"
+	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/policy"
+)
+
+// Capabilities of the Scope Device Bridge (#workfort#1746).
+const (
+	// CapDeviceUse lets a principal use devices of other owners that put it,
+	// or one of its teams, on their allow-list.
+	CapDeviceUse = "device:use"
+	// CapAuthzCheck lets a service ask POST /v1/authz/check on behalf of
+	// another principal.
+	CapAuthzCheck = "authz:check"
+)
+
+// Reasons returned by POST /v1/authz/check. They are stable values that
+// callers may match on.
+const (
+	// ReasonOwner: the principal owns the device.
+	ReasonOwner = "owner"
+	// ReasonGrantedAgent: the principal holds device:use and the owner's
+	// allow-list names it.
+	ReasonGrantedAgent = "granted_agent"
+	// ReasonGrantedTeam: the principal holds device:use and the owner's
+	// allow-list names one of its teams.
+	ReasonGrantedTeam = "granted_team"
+	// ReasonNotGranted: the principal holds device:use, but the owner's
+	// allow-list names neither it nor any of its teams.
+	ReasonNotGranted = "not_granted"
+	// ReasonPolicyAllows: the policy grants the capability.
+	ReasonPolicyAllows = "policy_allows"
+	// ReasonMissingCapability: the principal lacks the capability.
+	ReasonMissingCapability = "missing_capability"
+	// ReasonUnknownPrincipal: the principal names no known agent or user.
+	ReasonUnknownPrincipal = "unknown_principal"
+)
+
+// Resource types of POST /v1/authz/check.
+const (
+	AuthzResourceDevice = "device"
+	AuthzResourceTeam   = "team"
+)
+
+// AuthzCheckResource is what a check is about. Without one, a capability is
+// checked globally.
+type AuthzCheckResource struct {
+	Type string
+	// Device resources.
+	Kind, Serial, Owner string
+	// Team resources: team ID or name.
+	Team string
+}
+
+// AuthzCheckRequest is a request of POST /v1/authz/check.
+type AuthzCheckRequest struct {
+	Capability string
+	// Principal is "" for the caller itself, else an agent ID, an OIDC
+	// subject, or either with an "agent:" / "user:" prefix.
+	Principal string
+	Resource  *AuthzCheckResource
+}
+
+// AuthzDecision is the answer of a check.
+type AuthzDecision struct {
+	Allowed bool
+	Reason  string
+}
+
+// checkPrincipal is a principal resolved for a check.
+type checkPrincipal struct {
+	subject, username string
+	groups            []string
+	authMethod        string
+	// scopes limit an API key caller checking itself (nil: unscoped).
+	scopes []string
+	// agent is set for agent principals.
+	agent *domain.Agent
+}
+
+// memberKind is the kind of team membership the principal can have.
+func (p *checkPrincipal) member() (domain.MemberKind, string) {
+	if p.agent != nil {
+		return domain.MemberKindAgent, p.agent.ID
+	}
+	return domain.MemberKindUser, p.subject
+}
+
+// CheckAuthz answers POST /v1/authz/check. It returns ErrPermissionDenied
+// when the caller asks for another principal without authz:check, and
+// ErrInvalidAuthzCheck for a malformed request.
+func (a *AuthzService) CheckAuthz(ctx context.Context, req AuthzCheckRequest) (AuthzDecision, error) {
+	if _, ok := policy.KnownCapabilities[req.Capability]; !ok {
+		return AuthzDecision{}, fmt.Errorf("%w: unknown capability %q", ErrInvalidAuthzCheck, req.Capability)
+	}
+	if err := validateCheckResource(req); err != nil {
+		return AuthzDecision{}, err
+	}
+
+	var p *checkPrincipal
+	if req.Principal == "" {
+		var err error
+		if p, err = a.callerPrincipal(ctx); err != nil {
+			return AuthzDecision{}, err
+		}
+	} else {
+		if err := a.AuthorizeREST(ctx, CapAuthzCheck, ""); err != nil {
+			return AuthzDecision{}, err
+		}
+		var err error
+		if p, err = a.namedPrincipal(ctx, req.Principal); err != nil {
+			return AuthzDecision{}, err
+		}
+		if p == nil {
+			return AuthzDecision{Reason: ReasonUnknownPrincipal}, nil
+		}
+	}
+
+	if req.Resource != nil && req.Resource.Type == AuthzResourceDevice {
+		return a.checkDevice(ctx, p, req.Resource)
+	}
+
+	targetTeamID := ""
+	if req.Resource != nil && req.Resource.Type == AuthzResourceTeam {
+		team, err := lookupTeamRef(ctx, a.store, req.Resource.Team)
+		if err != nil {
+			return AuthzDecision{}, err
+		}
+		targetTeamID = team.ID
+	}
+	ok, err := a.principalHolds(ctx, p, req.Capability, targetTeamID, false)
+	if err != nil {
+		return AuthzDecision{}, err
+	}
+	if !ok {
+		return AuthzDecision{Reason: ReasonMissingCapability}, nil
+	}
+	return AuthzDecision{Allowed: true, Reason: ReasonPolicyAllows}, nil
+}
+
+// ErrInvalidAuthzCheck is returned for a malformed authz check.
+var ErrInvalidAuthzCheck = errors.New("invalid authz check")
+
+func validateCheckResource(req AuthzCheckRequest) error {
+	r := req.Resource
+	if r == nil {
+		return nil
+	}
+	switch r.Type {
+	case AuthzResourceDevice:
+		if req.Capability != CapDeviceUse {
+			return fmt.Errorf("%w: device resources take capability %s", ErrInvalidAuthzCheck, CapDeviceUse)
+		}
+		if err := (domain.DeviceRef{Owner: r.Owner, Kind: r.Kind, Serial: r.Serial}).Validate(); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidAuthzCheck, err)
+		}
+	case AuthzResourceTeam:
+		if strings.TrimSpace(r.Team) == "" {
+			return fmt.Errorf("%w: team resources need team", ErrInvalidAuthzCheck)
+		}
+	default:
+		return fmt.Errorf("%w: unknown resource type %q", ErrInvalidAuthzCheck, r.Type)
+	}
+	return nil
+}
+
+// checkDevice allows the owner, and principals that hold device:use and are
+// on the owner's allow-list (by agent ID or by one of their teams).
+func (a *AuthzService) checkDevice(ctx context.Context, p *checkPrincipal, r *AuthzCheckResource) (AuthzDecision, error) {
+	if p.subject != "" && p.subject == r.Owner {
+		return AuthzDecision{Allowed: true, Reason: ReasonOwner}, nil
+	}
+	ok, err := a.principalHolds(ctx, p, CapDeviceUse, "", true)
+	if err != nil {
+		return AuthzDecision{}, err
+	}
+	if !ok {
+		return AuthzDecision{Reason: ReasonMissingCapability}, nil
+	}
+	grants, err := a.store.ListDeviceGrants(ctx, domain.DeviceRef{Owner: r.Owner, Kind: r.Kind, Serial: r.Serial})
+	if err != nil {
+		return AuthzDecision{}, fmt.Errorf("list device grants: %w", err)
+	}
+	if p.agent != nil && slices.ContainsFunc(grants, func(g domain.DeviceGrant) bool { return g.AgentID == p.agent.ID }) {
+		return AuthzDecision{Allowed: true, Reason: ReasonGrantedAgent}, nil
+	}
+	kind, principal := p.member()
+	if principal == "" {
+		return AuthzDecision{Reason: ReasonNotGranted}, nil
+	}
+	teams, err := a.store.ListTeamMemberships(ctx, kind, principal)
+	if err != nil {
+		return AuthzDecision{}, fmt.Errorf("list team memberships: %w", err)
+	}
+	for _, g := range grants {
+		if g.TeamID != "" && slices.ContainsFunc(teams, func(m domain.TeamMember) bool { return m.TeamID == g.TeamID }) {
+			return AuthzDecision{Allowed: true, Reason: ReasonGrantedTeam}, nil
+		}
+	}
+	return AuthzDecision{Reason: ReasonNotGranted}, nil
+}
+
+// principalHolds evaluates the policy for p. With ownTeam, the capability is
+// checked on the principal's own team (so team: "self" and team globs apply
+// like for the other team-scoped capabilities); else on targetTeamID ("" is
+// global).
+func (a *AuthzService) principalHolds(ctx context.Context, p *checkPrincipal, capability, targetTeamID string, ownTeam bool) (bool, error) {
+	if !hasScopeOrUnscoped(p.scopes, capability) {
+		return false, nil
+	}
+	if a.bootstrapAllows(p.subject, p.username, capability) {
+		return true, nil
+	}
+	callerTeamID := ""
+	if p.agent != nil {
+		callerTeamID = p.agent.TeamID
+	}
+	if ownTeam {
+		targetTeamID = callerTeamID
+	}
+	if a.policy == nil {
+		// Legacy mode (tests only): the agent_permissions tables.
+		if p.agent == nil {
+			return false, nil
+		}
+		return a.store.HasPermission(ctx, p.agent.ID, capability, targetTeamID)
+	}
+	pol := a.policy.Current()
+	if pol == nil {
+		return false, nil
+	}
+	callerTeamName, err := a.resolveTeamName(ctx, callerTeamID)
+	if err != nil {
+		return false, err
+	}
+	targetTeamName, err := a.resolveTeamName(ctx, targetTeamID)
+	if err != nil {
+		return false, err
+	}
+	return pol.CanWithAuthMethod(p.subject, p.username, p.groups, p.authMethod, capability, targetTeamName, callerTeamName), nil
+}
+
+// callerPrincipal resolves the authenticated caller. OIDC callers are humans
+// and never resolve to an agent.
+func (a *AuthzService) callerPrincipal(ctx context.Context) (*checkPrincipal, error) {
+	id, ok := hiveauth.IdentityFromContext(ctx)
+	if !ok {
+		return nil, fmt.Errorf("%w: missing authenticated identity", domain.ErrPermissionDenied)
+	}
+	p := &checkPrincipal{
+		subject: id.Subject, username: id.CanonicalName(), groups: id.Groups,
+		authMethod: id.AuthMethod, scopes: id.Scopes,
+	}
+	agent, err := a.callerAgent(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p.agent = agent
+	return p, nil
+}
+
+// namedPrincipal resolves the principal of a check on someone's behalf: an
+// agent ID, else an OIDC subject. "agent:" and "user:" prefixes force the
+// kind. It returns nil for an unknown agent.
+func (a *AuthzService) namedPrincipal(ctx context.Context, name string) (*checkPrincipal, error) {
+	asAgent, asUser := true, true
+	if t, ok := strings.CutPrefix(name, policy.AgentPrincipalPrefix); ok {
+		name, asUser = t, false
+	} else if t, ok := strings.CutPrefix(name, policy.UserPrincipalPrefix); ok {
+		name, asAgent = t, false
+	}
+	if strings.TrimSpace(name) == "" {
+		return nil, fmt.Errorf("%w: principal must not be empty", ErrInvalidAuthzCheck)
+	}
+	if asAgent {
+		agent, err := a.store.GetAgent(ctx, name)
+		switch {
+		case err == nil:
+			return &checkPrincipal{subject: agent.ID, username: agent.ID, authMethod: "mtls", agent: agent}, nil
+		case !errors.Is(err, domain.ErrNotFound):
+			return nil, fmt.Errorf("resolve principal agent: %w", err)
+		case !asUser:
+			return nil, nil
+		}
+	}
+	p := &checkPrincipal{subject: name, authMethod: "oidc"}
+	known, err := a.store.ListOIDCPrincipals(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("resolve principal user: %w", err)
+	}
+	for _, o := range known {
+		if o.Subject == name {
+			p.username, p.groups = o.Username, o.Groups
+			break
+		}
+	}
+	return p, nil
+}
+
+// lookupTeamRef finds a live team by ID, else by name.
+func lookupTeamRef(ctx context.Context, store domain.Store, ref string) (*domain.Team, error) {
+	team, err := store.GetTeam(ctx, ref)
+	if errors.Is(err, domain.ErrNotFound) {
+		team, err = store.LookupTeamByName(ctx, ref)
+	}
+	return team, err
+}

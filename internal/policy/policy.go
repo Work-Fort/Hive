@@ -47,6 +47,13 @@ var KnownCapabilities = map[string]struct{}{
 	// team:memory:write covers changes to the shared memory of a team;
 	// team:manage implies it.
 	"team:memory:write": {},
+	// device:use lets a principal use the devices of other owners that put
+	// it (or its team) on their allow-list (Scope Device Bridge). Owners
+	// always use their own devices without it.
+	"device:use": {},
+	// authz:check lets a service (Nexus) ask POST /v1/authz/check on behalf
+	// of another principal. Checking oneself needs no capability.
+	"authz:check": {},
 	// Policy administration (Decision 0047).
 	"policy:read":   {},
 	"policy:manage": {},
