@@ -39,7 +39,7 @@ func newRolesCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), roles)
 			}
 			for _, r := range roles {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tparent=%s\n", r.ID, r.Name, r.ParentID)
+				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tparent=%s%s\n", r.ID, r.Name, r.ParentID, builtinSuffix(r.Builtin, r.BuiltinVersion))
 			}
 			return nil
 		},
@@ -62,7 +62,7 @@ func newRolesCmd() *cobra.Command {
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), r)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tparent=%s\n", r.ID, r.Name, r.ParentID)
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tparent=%s%s\n", r.ID, r.Name, r.ParentID, builtinSuffix(r.Builtin, r.BuiltinVersion))
 			return nil
 		},
 	}
@@ -84,7 +84,7 @@ func newRolesCmd() *cobra.Command {
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), r)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tparent=%s\n", r.ID, r.Name, r.ParentID)
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tparent=%s%s\n", r.ID, r.Name, r.ParentID, builtinSuffix(r.Builtin, r.BuiltinVersion))
 			return nil
 		},
 	}
@@ -123,7 +123,7 @@ func newRolesCmd() *cobra.Command {
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), r)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tparent=%s\n", r.ID, r.Name, r.ParentID)
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tparent=%s%s\n", r.ID, r.Name, r.ParentID, builtinSuffix(r.Builtin, r.BuiltinVersion))
 			return nil
 		},
 	}
@@ -153,4 +153,12 @@ func newRolesCmd() *cobra.Command {
 
 	cmd.AddCommand(listCmd, getCmd, createCmd, updateCmd, deleteCmd)
 	return cmd
+}
+
+// builtinSuffix marks built-in roles in plain-text listings.
+func builtinSuffix(builtin bool, version int) string {
+	if !builtin {
+		return ""
+	}
+	return fmt.Sprintf("\tbuiltin=v%d", version)
 }

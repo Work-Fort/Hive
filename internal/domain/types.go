@@ -51,11 +51,17 @@ type Project struct {
 // Role is a reusable capability definition with optional single-parent
 // inheritance. Roles are composable — an agent can have multiple roles.
 type Role struct {
-	ID        string
-	Name      string
-	ParentID  string // empty if no parent
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID       string
+	Name     string
+	ParentID string // empty if no parent
+	// Builtin marks a role that ships inside the Hive binary (see package
+	// builtinroles). Hive keeps it up to date on every start; the API
+	// refuses to change or delete it. BuiltinVersion is the version of the
+	// embedded bundle the stored role matches; 0 for ordinary roles.
+	Builtin        bool
+	BuiltinVersion int
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 // Agent is a provisioned identity that belongs to one team and can be

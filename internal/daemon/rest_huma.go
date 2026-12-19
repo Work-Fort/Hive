@@ -4,6 +4,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -28,6 +29,8 @@ func mapDomainErr(err error) error {
 	case errors.Is(err, domain.ErrNotFound):
 		return huma.NewError(http.StatusNotFound, err.Error())
 	case errors.Is(err, domain.ErrAlreadyExists):
+		return huma.NewError(http.StatusConflict, err.Error())
+	case errors.Is(err, domain.ErrBuiltinReadOnly):
 		return huma.NewError(http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrHasDependencies):
 		return huma.NewError(http.StatusConflict, err.Error())
@@ -61,6 +64,7 @@ func mapDomainErr(err error) error {
 func roleToResponse(r *domain.Role) roleResponse {
 	return roleResponse{
 		ID: r.ID, Name: r.Name, ParentID: r.ParentID,
+		Builtin: r.Builtin, BuiltinVersion: r.BuiltinVersion,
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}
 }
@@ -246,6 +250,9 @@ func registerRoleRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		if err := authz.AuthorizeREST(ctx, "role:write", ""); err != nil {
 			return nil, mapDomainErr(err)
 		}
+		if err := refuseBuiltinRole(ctx, store, input.ID); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		if err := store.UpdateRole(ctx, input.ID, input.Body.Name, input.Body.ParentID); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -267,11 +274,36 @@ func registerRoleRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		if err := authz.AuthorizeREST(ctx, "role:write", ""); err != nil {
 			return nil, mapDomainErr(err)
 		}
+		if err := refuseBuiltinRole(ctx, store, input.ID); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		if err := store.DeleteRole(ctx, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		return nil, nil
 	})
+}
+
+// refuseBuiltinRole returns ErrBuiltinReadOnly when roleID is a built-in
+// role, and the lookup error when the role does not exist.
+func refuseBuiltinRole(ctx context.Context, store domain.Store, roleID string) error {
+	r, err := store.GetRole(ctx, roleID)
+	if err != nil {
+		return err
+	}
+	if r.Builtin {
+		return fmt.Errorf("%w: %q; create a child role to customise it", domain.ErrBuiltinReadOnly, r.Name)
+	}
+	return nil
+}
+
+// refuseBuiltinDocument returns ErrBuiltinReadOnly when doc belongs to a
+// built-in role.
+func refuseBuiltinDocument(ctx context.Context, store domain.Store, doc *domain.Document) error {
+	if doc.Kind != domain.DocumentKindRole || doc.RoleID == "" {
+		return nil
+	}
+	return refuseBuiltinRole(ctx, store, doc.RoleID)
 }
 
 // --- document routes ---
@@ -333,7 +365,7 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		if err := authz.AuthorizeREST(ctx, "role:write", ""); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if _, err := store.GetRole(ctx, input.ID); err != nil {
+		if err := refuseBuiltinRole(ctx, store, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		doc := &domain.Document{
@@ -392,6 +424,9 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
+		if err := refuseBuiltinDocument(ctx, store, doc); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		if doc.Kind == domain.DocumentKindTeamMemory {
 			return updateTeamMemory(ctx, store, doc.TeamID, input.ID, input.Body.Title, input.Body.Content)
 		}
@@ -418,6 +453,9 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 	}, func(ctx context.Context, input *IDPathInput) (*struct{}, error) {
 		doc, err := authorized(ctx, input.ID, true)
 		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if err := refuseBuiltinDocument(ctx, store, doc); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		if doc.Kind == domain.DocumentKindTeamMemory {
