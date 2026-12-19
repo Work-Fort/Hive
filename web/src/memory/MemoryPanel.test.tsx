@@ -53,6 +53,7 @@ describe('memory panel', () => {
   const table = () => panel().querySelector('void-table[aria-label="Memory documents"]');
   const titles = () => [...(table()?.querySelectorAll('tbody strong') ?? [])].map((n) => n.textContent);
   const level = (value: string) => segment(panel(), 'Memory level', value);
+  const notice = () => panel().querySelector('void-alert[aria-label="Permission denied"]');
   /** A row action: View is a button, the others are in the row's menu. */
   const act = (name: string) => {
     const m = /^(Edit|Delete) (.*)$/.exec(name);
@@ -146,7 +147,9 @@ describe('memory panel', () => {
     routes['/v1/teams/t1/memory'] = { $status: 403, detail: 'no memory:read' };
     routes['POST /v1/org/memory'] = { $status: 422, detail: 'invalid markdown' };
     level('team');
-    await vi.waitFor(() => expect(panel().textContent).toContain('Permission denied: no memory:read'));
+    await vi.waitFor(() => expect(notice()?.textContent).toContain('Hive said: no memory:read'));
+    expect(notice()?.getAttribute('data-capability')).toBe('memory:read on the team (or team:read)');
+    expect(panel().textContent).not.toContain('No documents');
     level('org');
     await vi.waitFor(() => expect(titles()).toEqual(['Fresh note', 'Old note']));
     click(button('Add document', panel()));
@@ -154,5 +157,47 @@ describe('memory panel', () => {
     click(button('Add document', modals(el)[0]));
     await vi.waitFor(() => expect(modals(el)[0].textContent).toContain('invalid markdown'));
     expect(busy(el)).toBe('true');
+  });
+
+  it('names memory:read when organization memory is refused', async () => {
+    routes['/v1/org/memory'] = { $status: 403, detail: 'denied' };
+    click(button('Refresh', el));
+    await vi.waitFor(() => expect(notice()?.getAttribute('data-capability')).toBe('memory:read'));
+    expect(notice()?.textContent).toContain('organization memory');
+  });
+
+  it('says the team list was refused and offers the teams of the agents shown', async () => {
+    routes['/v1/teams'] = { $status: 403, detail: 'team:read required' };
+    click(button('Refresh', el));
+    level('team');
+    await vi.waitFor(() => expect(notice()?.getAttribute('data-capability')).toBe('team:read'));
+    expect(notice()?.textContent).toContain('Hive said: team:read required');
+    expect(panel().textContent).not.toContain('No teams found');
+    // A Team Lead still reads the memory of its own team.
+    await vi.waitFor(() => expect(titles()).toEqual(['Team one doc']));
+  });
+});
+
+describe('teams page when the team list is refused', () => {
+  let el: HTMLElement;
+  afterEach(() => {
+    unmount(el);
+    el.remove();
+  });
+
+  it('names team:read and keeps the teams of the agents shown', async () => {
+    fakeHive({
+      '/v1/health': { status: 'healthy', checks: [] },
+      '/v1/teams': { $status: 403, detail: 'team:read required' },
+      '/v1/agents': [{ ID: 'a1', Name: 'Agent One', TeamID: 't1', Project: 'hive' }],
+    });
+    el = document.createElement('div');
+    document.body.append(el);
+    mount(el, { apiBase: '', route: '/hive/teams' });
+    const page = () => domain(el, 'teams');
+    await vi.waitFor(() =>
+      expect(page().querySelector('void-alert[aria-label="Permission denied"]')?.getAttribute('data-capability')).toBe('team:read'),
+    );
+    await vi.waitFor(() => expect(page().querySelector('void-table[aria-label="Team defaults"]')?.textContent).toContain('t1'));
   });
 });

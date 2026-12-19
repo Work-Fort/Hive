@@ -186,6 +186,8 @@ export function App(props: HiveAppProps) {
   const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
   const [health, setHealth] = createSignal<HealthReport | null>(null);
   const [teams, setTeams] = createSignal<Team[]>([]);
+  /** Why Hive refused the team list (403), or '' when it was listed. */
+  const [teamsDenied, setTeamsDenied] = createSignal('');
   const [roles, setRoles] = createSignal<Role[]>([]);
   const [agents, setAgents] = createSignal<Agent[]>([]);
 
@@ -386,11 +388,21 @@ export function App(props: HiveAppProps) {
     try {
       const [h, ts, rs, ags] = await Promise.all([
         c.health().catch(() => null),
-        c.listTeams().catch((err: unknown) => {
-          // Team Leads may read agents without team:manage.
-          if (err instanceof APIError && err.status === 403) return [] as Team[];
-          throw err;
-        }),
+        c.listTeams().then(
+          (ts) => {
+            setTeamsDenied('');
+            return ts;
+          },
+          (err: unknown) => {
+            // Team Leads may read agents without team:read: the pages say why
+            // teams are missing and fall back to the teams of their agents.
+            if (err instanceof APIError && err.status === 403) {
+              setTeamsDenied(err.message || 'team:read required');
+              return [] as Team[];
+            }
+            throw err;
+          },
+        ),
         c.listRoles().catch(() => [] as Role[]),
         c.listAgents(),
       ]);
@@ -530,6 +542,7 @@ export function App(props: HiveAppProps) {
                 client={client()}
                 store={store}
                 teams={teams()}
+                teamsDenied={teamsDenied()}
                 agents={agents()}
                 refresh={refreshCount()}
                 onShowAgents={(teamID) => {
@@ -562,7 +575,14 @@ export function App(props: HiveAppProps) {
           </Page>
           <Page section="memory">
             <Show when={memoryOpened()}>
-              <MemoryPanel client={client()} teams={teams()} agents={agents()} refresh={refreshCount()} focus={memoryFocus()} />
+              <MemoryPanel
+                client={client()}
+                teams={teams()}
+                teamsDenied={teamsDenied()}
+                agents={agents()}
+                refresh={refreshCount()}
+                focus={memoryFocus()}
+              />
             </Show>
           </Page>
           <Page section="accounts">
