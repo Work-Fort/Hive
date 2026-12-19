@@ -614,6 +614,10 @@ func importTeam(ctx context.Context, ds DataSource, tf TeamFile, opts ImportOpti
 func importRole(ctx context.Context, ds DataSource, rf RoleFile, parentID string, opts ImportOptions) (string, bool, error) {
 	existing, err := ds.LookupRoleByName(ctx, rf.Name)
 	if err == nil {
+		if existing.Builtin {
+			// Built-in roles are owned by Hive; keep the target's copy.
+			return existing.ID, true, nil
+		}
 		if !opts.Upsert {
 			return "", false, fmt.Errorf("role %q already exists", rf.Name)
 		}

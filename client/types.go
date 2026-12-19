@@ -66,11 +66,15 @@ type TeamDirectory struct {
 
 // Role is a capability definition with optional single-parent inheritance.
 type Role struct {
-	ID        string    `json:"ID"`
-	Name      string    `json:"Name"`
-	ParentID  string    `json:"ParentID"` // empty string when no parent
-	CreatedAt time.Time `json:"CreatedAt"`
-	UpdatedAt time.Time `json:"UpdatedAt"`
+	ID       string `json:"ID"`
+	Name     string `json:"Name"`
+	ParentID string `json:"ParentID"` // empty string when no parent
+	// Builtin is true for a role that ships inside Hive (read-only; create a
+	// child role to customise it). BuiltinVersion is its bundle version.
+	Builtin        bool      `json:"builtin"`
+	BuiltinVersion int       `json:"builtin_version"`
+	CreatedAt      time.Time `json:"CreatedAt"`
+	UpdatedAt      time.Time `json:"UpdatedAt"`
 }
 
 // Agent is a provisioned identity belonging to one team.

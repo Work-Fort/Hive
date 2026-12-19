@@ -46,11 +46,14 @@ type RoleListOutput struct {
 }
 
 type roleResponse struct {
-	ID        string    `json:"ID" doc:"Role ID"`
-	Name      string    `json:"Name" doc:"Role name"`
-	ParentID  string    `json:"ParentID" doc:"Parent role ID (empty if root)"`
-	CreatedAt time.Time `json:"CreatedAt" doc:"Creation timestamp"`
-	UpdatedAt time.Time `json:"UpdatedAt" doc:"Last update timestamp"`
+	ID       string `json:"ID" doc:"Role ID"`
+	Name     string `json:"Name" doc:"Role name"`
+	ParentID string `json:"ParentID" doc:"Parent role ID (empty if root)"`
+	// Built-in roles ship inside Hive and are read-only through the API.
+	Builtin        bool      `json:"builtin" doc:"True for a role that ships inside Hive; it cannot be changed or deleted, create a child role instead"`
+	BuiltinVersion int       `json:"builtin_version" doc:"Version of the embedded bundle the built-in role matches; 0 for ordinary roles"`
+	CreatedAt      time.Time `json:"CreatedAt" doc:"Creation timestamp"`
+	UpdatedAt      time.Time `json:"UpdatedAt" doc:"Last update timestamp"`
 }
 
 // --- documents ---

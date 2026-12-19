@@ -77,7 +77,7 @@ func (r *restDataSource) ListAllRoles(ctx context.Context) ([]*domain.Role, erro
 	}
 	out := make([]*domain.Role, len(roles))
 	for i, rl := range roles {
-		out[i] = &domain.Role{ID: rl.ID, Name: rl.Name, ParentID: rl.ParentID, CreatedAt: rl.CreatedAt, UpdatedAt: rl.UpdatedAt}
+		out[i] = &domain.Role{ID: rl.ID, Name: rl.Name, ParentID: rl.ParentID, Builtin: rl.Builtin, BuiltinVersion: rl.BuiltinVersion, CreatedAt: rl.CreatedAt, UpdatedAt: rl.UpdatedAt}
 	}
 	return out, nil
 }
@@ -103,7 +103,7 @@ func (r *restDataSource) LookupRoleByName(ctx context.Context, name string) (*do
 	}
 	for _, rl := range roles {
 		if rl.Name == name {
-			return &domain.Role{ID: rl.ID, Name: rl.Name, ParentID: rl.ParentID, CreatedAt: rl.CreatedAt, UpdatedAt: rl.UpdatedAt}, nil
+			return &domain.Role{ID: rl.ID, Name: rl.Name, ParentID: rl.ParentID, Builtin: rl.Builtin, BuiltinVersion: rl.BuiltinVersion, CreatedAt: rl.CreatedAt, UpdatedAt: rl.UpdatedAt}, nil
 		}
 	}
 	return nil, fmt.Errorf("%w: role named %q", domain.ErrNotFound, name)

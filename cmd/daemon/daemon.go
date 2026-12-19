@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/viper"
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
+	"github.com/Work-Fort/Hive/internal/builtinroles"
 	"github.com/Work-Fort/Hive/internal/config"
 	hiveDaemon "github.com/Work-Fort/Hive/internal/daemon"
 	"github.com/Work-Fort/Hive/internal/domain"
@@ -146,6 +147,11 @@ func run(version string) error {
 		if err := localseed.Apply(context.Background(), store, seedFile); err != nil {
 			return fmt.Errorf("local mode: %w", err)
 		}
+	}
+	// Built-in roles run after the seed import and on every start, so a fort
+	// upgrade also upgrades their prompts.
+	if err := builtinroles.Ensure(context.Background(), store, builtinroles.All()); err != nil {
+		return fmt.Errorf("built-in roles: %w", err)
 	}
 	local, err := store.GetLocalMode(context.Background())
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {

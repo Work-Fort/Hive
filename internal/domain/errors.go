@@ -32,6 +32,10 @@ var (
 	// database that has, or once had, a policy.
 	ErrAlreadyInitialized = errors.New("already initialized")
 
+	// ErrBuiltinReadOnly is returned when changing or deleting a built-in
+	// role or one of its documents. Create a child role instead.
+	ErrBuiltinReadOnly = errors.New("built-in role is read-only")
+
 	// ErrPoolExhausted is returned when no free agent matches a claim.
 	ErrPoolExhausted = errors.New("no free agents available")
 

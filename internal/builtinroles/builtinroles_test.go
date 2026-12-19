@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: Apache-2.0
+package builtinroles_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/Work-Fort/Hive/internal/builtinroles"
+	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/infra/sqlite"
+)
+
+func newStore(t *testing.T) domain.Store {
+	t.Helper()
+	store, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	return store
+}
+
+func roleDocs(t *testing.T, store domain.Store, roleID string) map[string]*domain.Document {
+	t.Helper()
+	docs, err := store.ListRoleDocuments(context.Background(), roleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make(map[string]*domain.Document, len(docs))
+	for _, d := range docs {
+		out[d.Title] = d
+	}
+	return out
+}
+
+func TestAll_OnboardingBundle(t *testing.T) {
+	roles := builtinroles.All()
+	if len(roles) != 1 || roles[0].Name != builtinroles.OnboardingRole || roles[0].Version < 1 {
+		t.Fatalf("All() = %+v", roles)
+	}
+	content := roles[0].Documents[0].Content
+	for _, want := range []string{"#general", "sharkfin ask", "skills list", "Fort Guide", "Retire", "no Docker socket"} {
+		if !strings.Contains(content, want) {
+			t.Errorf("onboarding bundle lacks %q", want)
+		}
+	}
+}
+
+func TestEnsure_CreatesOnStartAndIsIdempotent(t *testing.T) {
+	store, ctx := newStore(t), context.Background()
+	for range 2 {
+		if err := builtinroles.Ensure(ctx, store, builtinroles.All()); err != nil {
+			t.Fatalf("ensure: %v", err)
+		}
+	}
+	r, err := store.LookupRoleByName(ctx, builtinroles.OnboardingRole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Builtin || r.BuiltinVersion != builtinroles.All()[0].Version {
+		t.Errorf("role = %+v", r)
+	}
+	if docs := roleDocs(t, store, r.ID); len(docs) != 1 || docs["Onboarding instructions"] == nil {
+		t.Errorf("docs = %+v", docs)
+	}
+}
+
+func TestEnsure_UpgradesInPlace(t *testing.T) {
+	store, ctx := newStore(t), context.Background()
+	v1 := []builtinroles.Role{{Name: "guide", Version: 1, Documents: []builtinroles.Document{
+		{Title: "Main", Content: "old"}, {Title: "Dropped", Content: "gone in v2"},
+	}}}
+	if err := builtinroles.Ensure(ctx, store, v1); err != nil {
+		t.Fatal(err)
+	}
+	r1, _ := store.LookupRoleByName(ctx, "guide")
+	main1 := roleDocs(t, store, r1.ID)["Main"]
+
+	// A child role survives the upgrade.
+	child := &domain.Role{ID: "rl_child", Name: "my-guide", ParentID: r1.ID}
+	if err := store.CreateRole(ctx, child); err != nil {
+		t.Fatal(err)
+	}
+
+	v2 := []builtinroles.Role{{Name: "guide", Version: 2, Documents: []builtinroles.Document{
+		{Title: "Main", Content: "new"}, {Title: "Added", Content: "fresh"},
+	}}}
+	if err := builtinroles.Ensure(ctx, store, v2); err != nil {
+		t.Fatal(err)
+	}
+	r2, _ := store.LookupRoleByName(ctx, "guide")
+	if r2.ID != r1.ID || r2.BuiltinVersion != 2 || !r2.Builtin {
+		t.Errorf("upgraded role = %+v, want same ID %s at v2", r2, r1.ID)
+	}
+	docs := roleDocs(t, store, r2.ID)
+	if len(docs) != 2 || docs["Main"].Content != "new" || docs["Main"].ID != main1.ID || docs["Added"].Content != "fresh" {
+		t.Errorf("docs after upgrade = %+v", docs)
+	}
+
+	// An older binary (downgrade) leaves the newer role alone.
+	if err := builtinroles.Ensure(ctx, store, v1); err != nil {
+		t.Fatal(err)
+	}
+	if docs := roleDocs(t, store, r2.ID); docs["Main"].Content != "new" {
+		t.Errorf("downgrade changed docs: %+v", docs)
+	}
+
+	// The child still inherits from the built-in role.
+	chain, err := store.GetRoleChain(ctx, child.ID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chain) != 2 || chain[1].ID != r1.ID || !chain[1].Builtin {
+		t.Errorf("chain = %+v", chain)
+	}
+}
+
+func TestEnsure_LeavesOperatorRoleWithSameName(t *testing.T) {
+	store, ctx := newStore(t), context.Background()
+	if err := store.CreateRole(ctx, &domain.Role{ID: "rl_op", Name: builtinroles.OnboardingRole}); err != nil {
+		t.Fatal(err)
+	}
+	if err := builtinroles.Ensure(ctx, store, builtinroles.All()); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := store.GetRole(ctx, "rl_op")
+	if r.Builtin {
+		t.Errorf("operator role was taken over: %+v", r)
+	}
+	if docs := roleDocs(t, store, "rl_op"); len(docs) != 0 {
+		t.Errorf("operator role got docs: %+v", docs)
+	}
+}

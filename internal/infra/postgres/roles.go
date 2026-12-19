@@ -26,8 +26,8 @@ func (s *Store) CreateRole(ctx context.Context, r *domain.Role) error {
 	}
 
 	_, err := s.db.ExecContext(ctx,
-		"INSERT INTO roles (id, name, parent_id, created_at, updated_at) VALUES ($1, $2, $3, $4, $5)",
-		r.ID, r.Name, parentID, r.CreatedAt.UTC(), r.UpdatedAt.UTC())
+		"INSERT INTO roles (id, name, parent_id, builtin, builtin_version, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+		r.ID, r.Name, parentID, r.Builtin, r.BuiltinVersion, r.CreatedAt.UTC(), r.UpdatedAt.UTC())
 	if err != nil {
 		if isUniqueViolation(err) {
 			return fmt.Errorf("%w: role %q", domain.ErrAlreadyExists, r.Name)
@@ -41,8 +41,8 @@ func (s *Store) GetRole(ctx context.Context, id string) (*domain.Role, error) {
 	var r domain.Role
 	var parentID sql.NullString
 	err := s.db.QueryRowContext(ctx,
-		"SELECT id, name, parent_id, created_at, updated_at FROM roles WHERE id = $1", id,
-	).Scan(&r.ID, &r.Name, &parentID, &r.CreatedAt, &r.UpdatedAt)
+		"SELECT id, name, parent_id, builtin, builtin_version, created_at, updated_at FROM roles WHERE id = $1", id,
+	).Scan(&r.ID, &r.Name, &parentID, &r.Builtin, &r.BuiltinVersion, &r.CreatedAt, &r.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: role %q", domain.ErrNotFound, id)
 	}
@@ -61,11 +61,11 @@ func (s *Store) ListRoles(ctx context.Context, parentID string) ([]*domain.Role,
 
 	if parentID != "" {
 		rows, err = s.db.QueryContext(ctx,
-			"SELECT id, name, parent_id, created_at, updated_at FROM roles WHERE parent_id = $1 ORDER BY name",
+			"SELECT id, name, parent_id, builtin, builtin_version, created_at, updated_at FROM roles WHERE parent_id = $1 ORDER BY name",
 			parentID)
 	} else {
 		rows, err = s.db.QueryContext(ctx,
-			"SELECT id, name, parent_id, created_at, updated_at FROM roles ORDER BY name")
+			"SELECT id, name, parent_id, builtin, builtin_version, created_at, updated_at FROM roles ORDER BY name")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list roles: %w", err)
@@ -76,7 +76,7 @@ func (s *Store) ListRoles(ctx context.Context, parentID string) ([]*domain.Role,
 	for rows.Next() {
 		var r domain.Role
 		var pid sql.NullString
-		if err := rows.Scan(&r.ID, &r.Name, &pid, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.Name, &pid, &r.Builtin, &r.BuiltinVersion, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan role: %w", err)
 		}
 		if pid.Valid {
@@ -150,16 +150,16 @@ func (s *Store) DeleteRole(ctx context.Context, id string) error {
 // up to maxDepth levels. Uses a recursive CTE. Ordered leaf-to-root.
 func (s *Store) GetRoleChain(ctx context.Context, roleID string, maxDepth int) ([]*domain.Role, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		WITH RECURSIVE chain(id, name, parent_id, created_at, updated_at, depth) AS (
-			SELECT id, name, parent_id, created_at, updated_at, 1
+		WITH RECURSIVE chain(id, name, parent_id, builtin, builtin_version, created_at, updated_at, depth) AS (
+			SELECT id, name, parent_id, builtin, builtin_version, created_at, updated_at, 1
 			FROM roles WHERE id = $1
 			UNION ALL
-			SELECT r.id, r.name, r.parent_id, r.created_at, r.updated_at, c.depth + 1
+			SELECT r.id, r.name, r.parent_id, r.builtin, r.builtin_version, r.created_at, r.updated_at, c.depth + 1
 			FROM roles r
 			JOIN chain c ON r.id = c.parent_id
 			WHERE c.depth < $2
 		)
-		SELECT id, name, parent_id, created_at, updated_at FROM chain ORDER BY depth
+		SELECT id, name, parent_id, builtin, builtin_version, created_at, updated_at FROM chain ORDER BY depth
 	`, roleID, maxDepth)
 	if err != nil {
 		return nil, fmt.Errorf("get role chain: %w", err)
@@ -170,7 +170,7 @@ func (s *Store) GetRoleChain(ctx context.Context, roleID string, maxDepth int) (
 	for rows.Next() {
 		var r domain.Role
 		var pid sql.NullString
-		if err := rows.Scan(&r.ID, &r.Name, &pid, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.Name, &pid, &r.Builtin, &r.BuiltinVersion, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan role chain: %w", err)
 		}
 		if pid.Valid {
@@ -185,8 +185,8 @@ func (s *Store) LookupRoleByName(ctx context.Context, name string) (*domain.Role
 	var r domain.Role
 	var parentID sql.NullString
 	err := s.db.QueryRowContext(ctx,
-		"SELECT id, name, parent_id, created_at, updated_at FROM roles WHERE name = $1", name,
-	).Scan(&r.ID, &r.Name, &parentID, &r.CreatedAt, &r.UpdatedAt)
+		"SELECT id, name, parent_id, builtin, builtin_version, created_at, updated_at FROM roles WHERE name = $1", name,
+	).Scan(&r.ID, &r.Name, &parentID, &r.Builtin, &r.BuiltinVersion, &r.CreatedAt, &r.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: role named %q", domain.ErrNotFound, name)
 	}
@@ -197,4 +197,20 @@ func (s *Store) LookupRoleByName(ctx context.Context, name string) (*domain.Role
 		r.ParentID = parentID.String
 	}
 	return &r, nil
+}
+
+// MarkRoleBuiltin flags the role as a built-in role at the given bundle
+// version. Only Hive's built-in role sync calls it; the API never does.
+func (s *Store) MarkRoleBuiltin(ctx context.Context, id string, version int) error {
+	res, err := s.db.ExecContext(ctx,
+		"UPDATE roles SET builtin = TRUE, builtin_version = $1, updated_at = NOW() WHERE id = $2",
+		version, id)
+	if err != nil {
+		return fmt.Errorf("mark role builtin: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return fmt.Errorf("%w: role %q", domain.ErrNotFound, id)
+	}
+	return nil
 }

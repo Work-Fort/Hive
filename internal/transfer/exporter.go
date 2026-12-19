@@ -82,6 +82,11 @@ func Export(ctx context.Context, ds DataSource, dir string) (*ExportResult, erro
 		roleNames[r.ID] = r.Name
 	}
 	for _, r := range roles {
+		// Built-in roles ship inside Hive and exist on every fort; child
+		// roles still name them as parents.
+		if r.Builtin {
+			continue
+		}
 		parentName := ""
 		if r.ParentID != "" {
 			parentName = roleNames[r.ParentID]
@@ -170,6 +175,9 @@ func Export(ctx context.Context, ds DataSource, dir string) (*ExportResult, erro
 
 	// Documents
 	for _, r := range roles {
+		if r.Builtin {
+			continue
+		}
 		docs, err := ds.ListRoleDocuments(ctx, r.ID)
 		if err != nil {
 			return nil, fmt.Errorf("list documents for role %q: %w", r.Name, err)

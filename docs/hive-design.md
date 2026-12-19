@@ -86,12 +86,27 @@ and may be an explicit member (`team_members`) of others.
 ### Roles
 
 ```sql
-roles (id, name, parent_id NULLABLE REFERENCES roles, created_at, updated_at)
+roles (id, name, parent_id NULLABLE REFERENCES roles, builtin, builtin_version, created_at, updated_at)
 ```
 
 Reusable capability definitions with optional single-parent inheritance.
 Examples: `developer`, `frontend-developer` (parent: `developer`),
 `security-reviewer`.
+
+**Built-in roles (migration 035).** Some roles ship inside the Hive binary as
+versioned instruction bundles (`internal/builtinroles`), analogous to Flow's
+`tpl_builtin_*` templates. The first is `onboarding`, the role of a fort's
+first-run onboarding agent (#workfort-product#192): it introduces itself in
+#general, asks what the user wants WorkFort for in a `sharkfin ask` card, reads
+details from the live docs (`<cli> skills list|show`), and at the end offers to
+stay as the Fort Guide or retire. On every start (local mode and cluster forts
+alike, after the local seed import) Hive creates missing built-in roles and,
+when the embedded version is newer than `builtin_version`, updates the role's
+documents in place (same role ID, so agents and child roles keep pointing at
+it). An older binary never downgrades a role, and an ordinary role an operator
+already created under a built-in name is left alone with a warning. Built-in
+roles are read-only through the API; operators customise them with a child
+role or memory. `hive export` skips them, since every fort has them.
 
 ### Agents
 
@@ -868,6 +883,12 @@ namespace returns `{}` with its current revision.
 - `GET /v1/roles/:id` — get role with documents
 - `PUT /v1/roles/:id` — update role
 - `DELETE /v1/roles/:id` — delete role
+
+Role responses carry `builtin` and `builtin_version`. `PUT` and `DELETE` on a
+built-in role, and creating, changing or deleting one of its documents, return
+409; create a child role (`parent_id` = the built-in role) instead. Bootstraps
+such as Scope create the onboarding agent through the agent API with the
+`onboarding` role; Hive does not start containers (Adjutant does).
 
 ### Documents
 

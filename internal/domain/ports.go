@@ -52,6 +52,8 @@ type RoleStore interface {
 	// leaf-to-root (index 0 = the given role).
 	GetRoleChain(ctx context.Context, roleID string, maxDepth int) ([]*Role, error)
 	LookupRoleByName(ctx context.Context, name string) (*Role, error)
+	// MarkRoleBuiltin flags a role as built-in at the given bundle version.
+	MarkRoleBuiltin(ctx context.Context, id string, version int) error
 }
 
 // AgentStore persists agent metadata and role assignments.
