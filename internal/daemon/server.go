@@ -95,6 +95,7 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 	registerRolloutRoutes(api, cfg.Store, rollouts, authz)
 	registerCommandRoutes(api, cfg.Store, profiles, authz)
 	registerDirectoryRoutes(api, cfg.Store, cfg.LocalHumanSub)
+	registerPreferenceRoutes(api, cfg.Store)
 
 	// Health & Micro-UI discovery/assets
 	mux.HandleFunc("GET /v1/health", HandleHealth(cfg.Health))

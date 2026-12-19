@@ -39,6 +39,7 @@ Config hierarchy: CLI flags > env vars (`HIVE_*`) > workspace walk-up (`.hive/co
 /v1/agents/{id}/provisioning  Composed provisioning bundle for target agent
 /v1/agents/me/applied-profile PUT: the calling agent reports the profile revision it runs (agents only)
 /v1/agents/me/handoff         Single-slot handoff the caller leaves for its next session (also /v1/agents/{id}/handoff)
+/v1/me/preferences            The caller's own namespaced preferences (GET all; GET/PATCH/PUT/DELETE /{namespace})
 /mcp                          MCP server (JSON-RPC 2.0, OIDC Bearer JWT, hvk_ scoped API key, or mTLS client certificate)
 /v1/health                    Health check (unauthenticated)
 /ui/health                    Pylon/Scope UI manifest (200 with -tags ui, 267 headless; unauthenticated)
@@ -770,6 +771,62 @@ human. Agents carry their ID as `principal` and `username`, their name as
 team's Sharkfin handle. Users come first, then agents, each ordered by username.
 IdP groups are never returned. The `ETag` covers the filters and the returned
 list; `If-None-Match` with it answers `304`.
+
+### User preferences (migration 033)
+
+Per-user settings for Scope and other UIs, in named namespaces (#workfort#1729).
+Any authenticated caller reads and writes **only its own** settings: no
+capability is checked, nobody (not even an admin) can reach another
+principal's settings, and writes are not audited.
+
+- `GET /v1/me/preferences` → `{"preferences":{"<ns>":{"namespace":"<ns>","value":{},"revision":N,"updated_at":"..."}}}`,
+  every namespace in one round trip (Scope reads it at boot); each entry is
+  exactly the single-namespace document, and the map is `{}` when nothing is
+  stored. `ETag` is a strong quoted hash of the set: sha256 over the sorted
+  `namespace:revision` pairs of the live (non-reset) namespaces joined by
+  newlines, hex, truncated to 16 characters (`"empty"` when there are none).
+  `If-None-Match` answers `304` with no body. Because revisions never repeat,
+  any write or reset of any namespace changes it.
+- `GET /v1/me/preferences/{namespace}` → `{"namespace","value","revision","updated_at"}`
+  with `ETag: "N"`; `If-None-Match` answers `304`. A namespace never written
+  returns `value` `{}`, `revision` 0 and `updated_at` null.
+- `PATCH /v1/me/preferences/{namespace}` — RFC 7396 JSON merge patch
+  (`Content-Type: application/merge-patch+json`; `application/json` is accepted
+  too). The merge runs server-side against the stored value in one transaction,
+  so two devices patching different keys never overwrite each other; `null`
+  deletes a key. Returns the full document and its ETag.
+- `PUT /v1/me/preferences/{namespace}` — replace the whole value
+  (`application/json`).
+- `DELETE /v1/me/preferences/{namespace}` — reset → `204`.
+- Writes take an optional `If-Match: "N"` (`"0"`: never written) and answer
+  `412` when the revision moved on.
+
+**Principal key**: OIDC callers are keyed by the token's subject (stable across
+username changes), never the username; API-key and mTLS callers by their
+canonical name (`Identity.CanonicalName()`: username, falling back to subject).
+
+**Limits**: namespace `^[a-z][a-z0-9-]{0,62}$` (else `400`); the body and the
+value must be JSON objects (else `400`); the value after merging at most 16 KiB
+(else `413`); at most 64 namespaces per principal (else `409`). Other media types
+answer `415`.
+
+**Storage**: `user_preferences(principal, namespace, value, revision, deleted,
+updated_at)`, primary key `(principal, namespace)`. `value` is JSON text and
+`revision` grows by one per write. Writes read the row (`FOR UPDATE` on
+PostgreSQL) and update it only if the revision is unchanged (a concurrent first
+insert loses on the primary key), retrying with the fresh value, so merges are
+never lost. A reset keeps the row as a tombstone (`deleted`, value `{}`, next
+revision) so a revision, and therefore an ETag, never repeats: an old
+`If-None-Match` or `If-Match` cannot match a later value. Tombstones are not
+listed and do not count towards the 64-namespace limit; a GET of a reset
+namespace returns `{}` with its current revision.
+
+**CLI**: `hive prefs list`, `hive prefs get <ns> [--if-none-match N]`,
+`hive prefs set <ns> <json|-> [--replace] [--if-match N]` (merge patch unless
+`--replace`), `hive prefs reset <ns> [--if-match N]`. Go client:
+`ListPreferences(ctx, ifNoneMatch)` (returns the set's `ETag`, unquoted, and
+`ErrNotModified` when `ifNoneMatch` is still current), `GetPreference`,
+`PatchPreference`, `PutPreference`, `ResetPreference`.
 
 ### Roles
 
