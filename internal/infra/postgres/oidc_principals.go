@@ -44,10 +44,10 @@ func (s *Store) UpsertOIDCPrincipal(ctx context.Context, p *domain.OIDCPrincipal
 		seen = time.Now()
 	}
 	if _, err := s.db.ExecContext(ctx, policySQL(
-		`INSERT INTO oidc_principals (subject, username, groups_json, last_seen_at) VALUES (?, ?, ?, ?)
-		 ON CONFLICT (subject) DO UPDATE SET username = excluded.username,
+		`INSERT INTO oidc_principals (subject, username, display_name, groups_json, last_seen_at) VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT (subject) DO UPDATE SET username = excluded.username, display_name = excluded.display_name,
 		     groups_json = excluded.groups_json, last_seen_at = excluded.last_seen_at`),
-		p.Subject, p.Username, string(groups), policyTS(seen)); err != nil {
+		p.Subject, p.Username, p.DisplayName, string(groups), policyTS(seen)); err != nil {
 		return fmt.Errorf("upsert oidc principal %q: %w", p.Subject, err)
 	}
 	return nil
@@ -55,7 +55,7 @@ func (s *Store) UpsertOIDCPrincipal(ctx context.Context, p *domain.OIDCPrincipal
 
 func (s *Store) ListOIDCPrincipals(ctx context.Context) ([]domain.OIDCPrincipal, error) {
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT subject, username, groups_json, last_seen_at FROM oidc_principals ORDER BY subject")
+		"SELECT subject, username, display_name, groups_json, last_seen_at FROM oidc_principals ORDER BY subject")
 	if err != nil {
 		return nil, fmt.Errorf("list oidc principals: %w", err)
 	}
@@ -64,7 +64,7 @@ func (s *Store) ListOIDCPrincipals(ctx context.Context) ([]domain.OIDCPrincipal,
 	for rows.Next() {
 		var p domain.OIDCPrincipal
 		var groups string
-		if err := rows.Scan(&p.Subject, &p.Username, &groups, tsScan{&p.LastSeenAt}); err != nil {
+		if err := rows.Scan(&p.Subject, &p.Username, &p.DisplayName, &groups, tsScan{&p.LastSeenAt}); err != nil {
 			return nil, fmt.Errorf("scan oidc principal: %w", err)
 		}
 		if err := json.Unmarshal([]byte(groups), &p.Groups); err != nil {

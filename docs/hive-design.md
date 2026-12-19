@@ -756,6 +756,21 @@ Every team and membership change, including agent create, reassign, rename and
 delete, writes an `audit` log entry with `actor`, `action`, `team_id`, `principal`
 (the agent ID for agents) and `timestamp`.
 
+### Principal directory
+
+- `GET /v1/directory/principals` — every known human and agent; readable by any
+  authenticated caller (no `team:read` needed). Optional `?kind=user|agent` and
+  `?q=` (case-insensitive substring of `principal`, `username` or `display_name`).
+
+Users are the union, keyed by OIDC sub, of observed OIDC principals (with the
+token's `name` claim as `display_name`), user team members and the local-mode
+human. Agents carry their ID as `principal` and `username`, their name as
+`display_name` and their primary `team_id`. `teams` lists sorted team slugs;
+`is_lead` is true for agents that another agent reports to or that may hold a
+team's Sharkfin handle. Users come first, then agents, each ordered by username.
+IdP groups are never returned. The `ETag` covers the filters and the returned
+list; `If-None-Match` with it answers `304`.
+
 ### Roles
 
 - `GET /v1/roles` — list roles (optional `?parent_id=` filter)
