@@ -39,14 +39,33 @@ export interface Document {
   AuthorID?: string;
   /** Who last changed the document (shared memory only). */
   UpdatedBy?: string;
+  /** always: in every provisioning response; reference: only counted, fetched on demand. Older servers omit it (always). */
+  Load?: MemoryLoad;
   CreatedAt: string;
   UpdatedAt: string;
 }
+
+/** When agents get a memory document. */
+export type MemoryLoad = 'always' | 'reference';
 
 /** Body of every memory write. */
 export interface MemoryInput {
   title: string;
   content: string;
+  /** Memory documents only; omitted on update keeps the current load. */
+  load?: MemoryLoad;
+}
+
+/** A memory search hit, without the document's content. */
+export interface MemorySearchResult {
+  id: string;
+  title: string;
+  level: 'org' | 'team' | 'project' | 'agent';
+  owner_id: string;
+  load: MemoryLoad;
+  /** Content excerpt, matched words in **bold**. */
+  snippet: string;
+  updated_at: string;
 }
 
 export interface Project {
@@ -497,6 +516,8 @@ export interface Provisioning {
   team_memory?: Document[] | null;
   project_memory?: Document[] | null;
   memory: Document[] | null;
+  /** Reference memory documents left out of the levels above. Older servers omit it. */
+  reference_counts?: { org: number; team: number; project: number; memory: number };
   profile?: Record<string, unknown>;
   handoff?: { content: string; updated_at: string };
   shutdown_handoff_prompt?: string;
@@ -593,6 +614,15 @@ export class HiveClient {
 
   createAgentMemory(agentID: string, body: MemoryInput): Promise<Document> {
     return this.request<Document>('POST', `/v1/agents/${encodeURIComponent(agentID)}/memory`, body);
+  }
+
+  /** Full-text search of the memory the caller may read, best match first. */
+  searchMemory(q: string, opts: { level?: string; owner?: string; limit?: number } = {}): Promise<MemorySearchResult[]> {
+    const params = new URLSearchParams({ q });
+    if (opts.level) params.set('level', opts.level);
+    if (opts.owner) params.set('owner', opts.owner);
+    if (opts.limit) params.set('limit', String(opts.limit));
+    return this.get<MemorySearchResult[]>(`/v1/memory/search?${params.toString()}`);
   }
 
   /** Reads any document the caller may read, such as a deep-linked one. */

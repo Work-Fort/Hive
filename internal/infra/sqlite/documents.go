@@ -17,13 +17,13 @@ import (
 // This file is shared verbatim (modulo package clause) between the sqlite and
 // postgres stores.
 
-const documentCols = "id, kind, title, content, role_id, agent_id, team_id, project_id, author_id, updated_by, created_at, updated_at"
+const documentCols = "id, kind, title, content, role_id, agent_id, team_id, project_id, author_id, updated_by, load_mode, created_at, updated_at"
 
 func scanDocument(row interface{ Scan(dest ...any) error }) (*domain.Document, error) {
 	var d domain.Document
 	var roleID, agentID, teamID, projectID sql.NullString
 	if err := row.Scan(&d.ID, &d.Kind, &d.Title, &d.Content, &roleID, &agentID, &teamID, &projectID,
-		&d.AuthorID, &d.UpdatedBy, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		&d.AuthorID, &d.UpdatedBy, &d.Load, &d.CreatedAt, &d.UpdatedAt); err != nil {
 		return nil, err
 	}
 	d.RoleID, d.AgentID, d.TeamID, d.ProjectID = roleID.String, agentID.String, teamID.String, projectID.String
@@ -38,11 +38,19 @@ func (s *Store) CreateDocument(ctx context.Context, d *domain.Document) error {
 	if d.UpdatedAt.IsZero() {
 		d.UpdatedAt = now
 	}
+	load, err := domain.ParseDocumentLoad(string(d.Load))
+	if err != nil {
+		return err
+	}
+	if err := domain.ValidateDocumentLoad(d.Kind, load); err != nil {
+		return err
+	}
+	d.Load = load
 	return s.withLiveTeamTx(ctx, d.TeamID, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
-			policySQL("INSERT INTO documents ("+documentCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+			policySQL("INSERT INTO documents ("+documentCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
 			d.ID, d.Kind, d.Title, d.Content, nullableString(d.RoleID), nullableString(d.AgentID), nullableString(d.TeamID),
-			nullableString(d.ProjectID), d.AuthorID, d.UpdatedBy, d.CreatedAt.UTC(), d.UpdatedAt.UTC())
+			nullableString(d.ProjectID), d.AuthorID, d.UpdatedBy, d.Load, d.CreatedAt.UTC(), d.UpdatedAt.UTC())
 		if err != nil {
 			if d.ProjectID != "" && isForeignKeyViolation(err) {
 				return fmt.Errorf("%w: project %q", domain.ErrNotFound, d.ProjectID)
@@ -66,7 +74,7 @@ func (s *Store) GetDocument(ctx context.Context, id string) (*domain.Document, e
 }
 
 // documentMetaCols are the document columns without the content body.
-const documentMetaCols = "id, kind, title, role_id, agent_id, team_id, project_id, author_id, updated_by, created_at, updated_at"
+const documentMetaCols = "id, kind, title, role_id, agent_id, team_id, project_id, author_id, updated_by, load_mode, created_at, updated_at"
 
 // GetDocumentsMetaByIDs returns the documents among ids in a single query,
 // without their content. Unknown ids are skipped; the order is unspecified.
@@ -107,7 +115,7 @@ func (s *Store) queryDocumentsMeta(ctx context.Context, query string, args ...an
 		var d domain.Document
 		var roleID, agentID, teamID, projectID sql.NullString
 		if err := rows.Scan(&d.ID, &d.Kind, &d.Title, &roleID, &agentID, &teamID, &projectID,
-			&d.AuthorID, &d.UpdatedBy, &d.CreatedAt, &d.UpdatedAt); err != nil {
+			&d.AuthorID, &d.UpdatedBy, &d.Load, &d.CreatedAt, &d.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan document: %w", err)
 		}
 		d.RoleID, d.AgentID, d.TeamID, d.ProjectID = roleID.String, agentID.String, teamID.String, projectID.String
@@ -144,6 +152,16 @@ func (s *Store) UpdateSharedMemory(ctx context.Context, kind domain.DocumentKind
 	return s.execDocument(ctx, "update", id,
 		"UPDATE documents SET title = ?, content = ?, updated_by = ?, updated_at = ? WHERE id = ? AND kind = ?",
 		title, content, updatedBy, time.Now().UTC(), id, kind)
+}
+
+func (s *Store) SetDocumentLoad(ctx context.Context, id string, load domain.DocumentLoad) error {
+	load, err := domain.ParseDocumentLoad(string(load))
+	if err != nil {
+		return err
+	}
+	// Role documents are always loaded; the kind check keeps them so.
+	return s.execDocument(ctx, "update", id,
+		"UPDATE documents SET load_mode = ? WHERE id = ? AND (? = 'always' OR kind <> 'role')", load, id, load)
 }
 
 func (s *Store) DeleteDocument(ctx context.Context, id string) error {

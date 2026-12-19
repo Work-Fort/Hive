@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -71,6 +72,7 @@ type memoryDocResponse struct {
 	ProjectID string    `json:"project_id,omitempty"`
 	AuthorID  string    `json:"author_id,omitempty"`
 	UpdatedBy string    `json:"updated_by,omitempty"`
+	Load      string    `json:"load"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -85,6 +87,7 @@ func toMemoryDocResponse(d *domain.Document) memoryDocResponse {
 		ProjectID: d.ProjectID,
 		AuthorID:  d.AuthorID,
 		UpdatedBy: d.UpdatedBy,
+		Load:      string(documentLoad(d)),
 		CreatedAt: d.CreatedAt,
 		UpdatedAt: d.UpdatedAt,
 	}
@@ -252,10 +255,11 @@ func makeListMemory(deps MCPDeps) server.ToolHandlerFunc {
 		type listItem struct {
 			ID    string `json:"id"`
 			Title string `json:"title"`
+			Load  string `json:"load"`
 		}
 		items := make([]listItem, len(docs))
 		for i, d := range docs {
-			items[i] = listItem{ID: d.ID, Title: d.Title}
+			items[i] = listItem{ID: d.ID, Title: d.Title, Load: string(documentLoad(d))}
 		}
 		return jsonResult(items)
 	}
@@ -302,6 +306,10 @@ func makeCreateMemory(deps MCPDeps) server.ToolHandlerFunc {
 		if err := validate.Markdown(content); err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("invalid content: %v", err)), nil
 		}
+		load, err := domain.ParseDocumentLoad(request.GetString("load", ""))
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 		target, err := resolveMemoryTarget(ctx, deps, agent, request)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
@@ -309,7 +317,7 @@ func makeCreateMemory(deps MCPDeps) server.ToolHandlerFunc {
 		if err := authorizeTarget(ctx, deps.Authz, target, true); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		doc := &domain.Document{ID: NewID("doc"), Kind: target.kind, Title: title, Content: content}
+		doc := &domain.Document{ID: NewID("doc"), Kind: target.kind, Title: title, Content: content, Load: load}
 		auditTeamID := ""
 		switch target.kind {
 		case domain.DocumentKindMemory:
@@ -358,6 +366,10 @@ func makeUpdateMemory(deps MCPDeps) server.ToolHandlerFunc {
 		if err := validate.Markdown(content); err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("invalid content: %v", err)), nil
 		}
+		load := request.GetString("load", "")
+		if _, err := domain.ParseDocumentLoad(load); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 		switch existing.Kind {
 		case domain.DocumentKindMemory:
 			err = deps.Store.UpdateDocument(ctx, id, title, content)
@@ -365,6 +377,9 @@ func makeUpdateMemory(deps MCPDeps) server.ToolHandlerFunc {
 			err = deps.Store.UpdateTeamMemory(ctx, existing.TeamID, id, title, content, mcpCallerName(ctx, agent))
 		default:
 			err = deps.Store.UpdateSharedMemory(ctx, existing.Kind, id, title, content, mcpCallerName(ctx, agent))
+		}
+		if err == nil {
+			err = setLoad(ctx, deps.Store, existing.Kind, id, load)
 		}
 		if err != nil {
 			return errResult("update memory failed", err), nil
@@ -377,6 +392,53 @@ func makeUpdateMemory(deps MCPDeps) server.ToolHandlerFunc {
 			return errResult("re-fetch memory failed", err), nil
 		}
 		return jsonResult(toMemoryDocResponse(updated))
+	}
+}
+
+func makeSearchMemory(deps MCPDeps) server.ToolHandlerFunc {
+	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		ctx, agent, errRes := requireAgent(ctx, deps.Store)
+		if errRes != nil {
+			return errRes, nil
+		}
+		if err := deps.Authz.CheckPermission(ctx, agent.ID, "memory:read", ""); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		text, err := request.RequireString("query")
+		if err != nil || strings.TrimSpace(text) == "" {
+			return mcp.NewToolResultError("missing required parameter: query"), nil
+		}
+		level := request.GetString("level", "")
+		if _, ok := memoryLevelKinds[level]; level != "" && !ok {
+			return mcp.NewToolResultError(fmt.Sprintf("invalid level %q: must be one of: org, team, project, agent", level)), nil
+		}
+		limit := request.GetInt("limit", 20)
+		if limit < 1 || limit > 100 {
+			return mcp.NewToolResultError("limit must be between 1 and 100"), nil
+		}
+		q, ok, err := memorySearchQuery(ctx, deps.Store, text, level, request.GetString("owner", ""))
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		if !ok {
+			return jsonResult([]memorySearchResult{})
+		}
+		// The memory an agent may read through get_memory: its own agent
+		// memory and shared memory that the REST rules let it read.
+		results, err := searchMemory(ctx, deps.Store, q, limit, func(d *domain.Document) (bool, error) {
+			if d.Kind == domain.DocumentKindMemory {
+				return d.AgentID == agent.ID, nil
+			}
+			err := authorizeDocument(ctx, deps.Store, deps.Authz, d, false)
+			if errors.Is(err, domain.ErrPermissionDenied) || errors.Is(err, domain.ErrNotFound) {
+				return false, nil
+			}
+			return err == nil, err
+		})
+		if err != nil {
+			return errResult("search memory failed", err), nil
+		}
+		return jsonResult(results)
 	}
 }
 

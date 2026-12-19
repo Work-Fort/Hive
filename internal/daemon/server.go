@@ -71,6 +71,7 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 	registerDocumentRoutes(api, cfg.Store, authz)
 	registerRefRoutes(api, cfg.Store, authz)
 	registerTeamMemoryRoutes(api, cfg.Store, authz)
+	registerMemorySearchRoute(api, cfg.Store, authz)
 	registerProjectRoutes(api, cfg.Store, authz)
 	registerHandoffRoutes(api, cfg.Store, authz)
 	registerAgentRoutes(api, cfg.Store, cfg.Provisioning, authz)

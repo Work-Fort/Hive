@@ -291,18 +291,33 @@ func (r *restDataSource) ListAgentMemory(ctx context.Context, agentID string) ([
 
 func (r *restDataSource) CreateDocument(ctx context.Context, d *domain.Document) error {
 	var err error
+	load := client.WithLoad(string(d.Load))
 	switch {
 	case d.Kind == domain.DocumentKindOrgMemory:
-		_, err = r.c.CreateOrgMemory(ctx, d.Title, d.Content)
+		_, err = r.c.CreateOrgMemory(ctx, d.Title, d.Content, load)
 	case d.Kind == domain.DocumentKindTeamMemory:
-		_, err = r.c.CreateTeamMemory(ctx, d.TeamID, d.Title, d.Content)
+		_, err = r.c.CreateTeamMemory(ctx, d.TeamID, d.Title, d.Content, load)
 	case d.Kind == domain.DocumentKindProjectMemory:
-		_, err = r.c.CreateProjectMemory(ctx, d.ProjectID, d.Title, d.Content)
+		_, err = r.c.CreateProjectMemory(ctx, d.ProjectID, d.Title, d.Content, load)
 	case d.RoleID != "":
 		_, err = r.c.CreateRoleDocument(ctx, d.RoleID, d.Title, d.Content)
 	default:
-		_, err = r.c.CreateAgentMemory(ctx, d.AgentID, d.Title, d.Content)
+		_, err = r.c.CreateAgentMemory(ctx, d.AgentID, d.Title, d.Content, load)
 	}
+	return err
+}
+
+// SetDocumentLoad rewrites the document with its new load: the API changes a
+// load only along with the title and content.
+func (r *restDataSource) SetDocumentLoad(ctx context.Context, id string, load domain.DocumentLoad) error {
+	d, err := r.c.GetMemory(ctx, id)
+	if err != nil {
+		return err
+	}
+	if d.Load == string(load) || (d.Load == "" && load == domain.DocumentLoadAlways) {
+		return nil
+	}
+	_, err = r.c.UpdateDocument(ctx, id, d.Title, d.Content, client.WithLoad(string(load)))
 	return err
 }
 
@@ -476,7 +491,7 @@ func clientDocToDomain(d client.Document) *domain.Document {
 	return &domain.Document{
 		ID: d.ID, Kind: domain.DocumentKind(d.Kind), Title: d.Title,
 		Content: d.Content, RoleID: d.RoleID, AgentID: d.AgentID, TeamID: d.TeamID, ProjectID: d.ProjectID,
-		AuthorID: d.AuthorID, UpdatedBy: d.UpdatedBy,
+		AuthorID: d.AuthorID, UpdatedBy: d.UpdatedBy, Load: domain.DocumentLoad(d.Load),
 		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
 	}
 }

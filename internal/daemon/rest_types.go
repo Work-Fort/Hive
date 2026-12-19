@@ -72,6 +72,7 @@ type CreateAgentMemoryInput struct {
 	Body struct {
 		Title   string `json:"title" doc:"Document title" minLength:"1"`
 		Content string `json:"content" doc:"Markdown content"`
+		Load    string `json:"load,omitempty" enum:"always,reference" doc:"When agents get the document: always (in every provisioning response, the default) or reference (left out of provisioning, only counted; fetched on demand, such as through memory search). Omit on update to keep the current load."`
 	}
 }
 
@@ -80,6 +81,7 @@ type UpdateDocumentInput struct {
 	Body struct {
 		Title   string `json:"title" doc:"Document title" minLength:"1"`
 		Content string `json:"content" doc:"Markdown content"`
+		Load    string `json:"load,omitempty" enum:"always,reference" doc:"Memory documents only. When agents get the document: always (in every provisioning response, the default) or reference (left out of provisioning, only counted; fetched on demand, such as through memory search). Omit on update to keep the current load."`
 	}
 }
 
@@ -151,6 +153,7 @@ type documentResponse struct {
 	ProjectID string    `json:"ProjectID,omitempty" doc:"Owning project ID (set when kind=project_memory)"`
 	AuthorID  string    `json:"AuthorID,omitempty" doc:"Caller who created the document (shared memory only)"`
 	UpdatedBy string    `json:"UpdatedBy,omitempty" doc:"Caller who last changed the document (shared memory only)"`
+	Load      string    `json:"Load" doc:"When agents get the document: always (provisioned) or reference (only counted; fetched on demand)" enum:"always,reference"`
 	CreatedAt time.Time `json:"CreatedAt" doc:"Creation timestamp"`
 	UpdatedAt time.Time `json:"UpdatedAt" doc:"Last update timestamp"`
 }

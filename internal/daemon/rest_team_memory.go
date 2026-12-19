@@ -15,6 +15,7 @@ import (
 type teamMemoryBody struct {
 	Title   string `json:"title" doc:"Document title" minLength:"1"`
 	Content string `json:"content" doc:"Markdown content"`
+	Load    string `json:"load,omitempty" enum:"always,reference" doc:"When agents get the document: always (in every provisioning response, the default) or reference (left out of provisioning, only counted; fetched on demand, such as through memory search). Omit on update to keep the current load."`
 }
 
 func (b teamMemoryBody) validate(prefix *huma.PathBuffer) []error {
@@ -55,8 +56,14 @@ type TeamMemoryPathInput struct {
 
 // updateTeamMemory changes an authorized team memory document, recording the
 // caller as its last editor.
-func updateTeamMemory(ctx context.Context, store domain.Store, teamID, docID, title, content string) (*DocumentOutput, error) {
+func updateTeamMemory(ctx context.Context, store domain.Store, teamID, docID, title, content, load string) (*DocumentOutput, error) {
+	if _, err := domain.ParseDocumentLoad(load); err != nil {
+		return nil, mapDomainErr(err)
+	}
 	if err := store.UpdateTeamMemory(ctx, teamID, docID, title, content, callerName(ctx)); err != nil {
+		return nil, mapDomainErr(err)
+	}
+	if err := setLoad(ctx, store, domain.DocumentKindTeamMemory, docID, load); err != nil {
 		return nil, mapDomainErr(err)
 	}
 	auditTeam(ctx, "team.memory.update", teamID, "", "document_id", docID)
@@ -65,6 +72,22 @@ func updateTeamMemory(ctx context.Context, store domain.Store, teamID, docID, ti
 		return nil, mapDomainErr(err)
 	}
 	return &DocumentOutput{Body: docToResponse(updated)}, nil
+}
+
+// setLoad changes the load of document id of kind when load is set (an
+// update that omits it keeps the current load).
+func setLoad(ctx context.Context, store domain.Store, kind domain.DocumentKind, id, load string) error {
+	if load == "" {
+		return nil
+	}
+	l, err := domain.ParseDocumentLoad(load)
+	if err != nil {
+		return err
+	}
+	if err := domain.ValidateDocumentLoad(kind, l); err != nil {
+		return err
+	}
+	return store.SetDocumentLoad(ctx, id, l)
 }
 
 // deleteTeamMemory deletes an authorized team memory document.
@@ -126,6 +149,7 @@ func registerTeamMemoryRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		doc := &domain.Document{
 			ID: NewID("doc"), Kind: domain.DocumentKindTeamMemory, TeamID: input.ID,
 			Title: input.Body.Title, Content: input.Body.Content, AuthorID: caller, UpdatedBy: caller,
+			Load: domain.DocumentLoad(input.Body.Load),
 		}
 		if err := store.CreateDocument(ctx, doc); err != nil {
 			return nil, mapDomainErr(err)
@@ -148,7 +172,7 @@ func registerTeamMemoryRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		if err := authz.AuthorizeTeamMemoryWrite(ctx, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return updateTeamMemory(ctx, store, input.ID, input.DocID, input.Body.Title, input.Body.Content)
+		return updateTeamMemory(ctx, store, input.ID, input.DocID, input.Body.Title, input.Body.Content, input.Body.Load)
 	})
 
 	huma.Register(api, huma.Operation{

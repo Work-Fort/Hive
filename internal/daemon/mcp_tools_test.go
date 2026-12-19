@@ -523,7 +523,7 @@ func TestToolFilterHidesUnpermittedTools(t *testing.T) {
 		t.Fatalf("grant permissions: %v", err)
 	}
 
-	// Build the full tool list (all 11 tools)
+	// Build the full tool list
 	allTools := make([]mcp.Tool, 0, len(permissionMap))
 	for name := range permissionMap {
 		allTools = append(allTools, mcp.NewTool(name))
@@ -533,11 +533,13 @@ func TestToolFilterHidesUnpermittedTools(t *testing.T) {
 	filterFn := toolFilter(store, NewAuthzService(store))
 	filtered := filterFn(ctx, allTools)
 
-	// With only memory:read, the agent should see list_memory and get_memory.
-	// get_provisioning requires role:read AND memory:read, so it should be hidden.
+	// With only memory:read, the agent should see list_memory, get_memory and
+	// search_memory. get_provisioning requires role:read AND memory:read, so it
+	// should be hidden.
 	wantTools := map[string]bool{
-		"list_memory": true,
-		"get_memory":  true,
+		"list_memory":   true,
+		"get_memory":    true,
+		"search_memory": true,
 	}
 	gotTools := make(map[string]bool)
 	for _, tool := range filtered {

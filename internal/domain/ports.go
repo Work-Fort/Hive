@@ -121,6 +121,11 @@ type DocumentStore interface {
 	// document of that kind.
 	UpdateSharedMemory(ctx context.Context, kind DocumentKind, id, title, content, updatedBy string) error
 	LookupDocumentByOwnerAndTitle(ctx context.Context, ownerID, title string) (*Document, error)
+	// SetDocumentLoad changes the load of document id.
+	SetDocumentLoad(ctx context.Context, id string, load DocumentLoad) error
+	// SearchMemory full-text searches memory documents (both loads), best
+	// match first. Callers filter the hits by what the caller may read.
+	SearchMemory(ctx context.Context, q MemorySearch) ([]MemorySearchHit, error)
 }
 
 // ProjectStore persists projects.

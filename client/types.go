@@ -138,10 +138,35 @@ type Document struct {
 	ProjectID string `json:"ProjectID,omitempty"`
 	// AuthorID and UpdatedBy are the callers who created and last changed a
 	// shared (organization, team or project) memory document.
-	AuthorID  string    `json:"AuthorID,omitempty"`
-	UpdatedBy string    `json:"UpdatedBy,omitempty"`
+	AuthorID  string `json:"AuthorID,omitempty"`
+	UpdatedBy string `json:"UpdatedBy,omitempty"`
+	// Load is "always" (provisioned) or "reference" (left out of
+	// provisioning, only counted; found with SearchMemory). Older servers
+	// leave it empty, which means always.
+	Load      string    `json:"Load,omitempty"`
 	CreatedAt time.Time `json:"CreatedAt"`
 	UpdatedAt time.Time `json:"UpdatedAt"`
+}
+
+// MemorySearchResult is a memory document matching a search, without its
+// content.
+type MemorySearchResult struct {
+	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	Level     string    `json:"level"`    // org, team, project or agent
+	OwnerID   string    `json:"owner_id"` // empty for org
+	Load      string    `json:"load"`
+	Snippet   string    `json:"snippet"` // matched words in **bold**
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// ProvisioningReferenceCounts counts the reference memory documents a
+// provisioning response leaves out, per level (Memory is the agent's own).
+type ProvisioningReferenceCounts struct {
+	Org     int `json:"org"`
+	Team    int `json:"team"`
+	Project int `json:"project"`
+	Memory  int `json:"memory"`
 }
 
 // Task is a work item belonging to a team, optionally assigned to an agent.
@@ -281,6 +306,9 @@ type ProvisioningResponse struct {
 	// project of its current assignment), most recently updated first.
 	ProjectMemory []Document `json:"project_memory,omitempty"`
 	Memory        []Document `json:"memory"`
+	// ReferenceCounts counts the reference memory documents left out of the
+	// levels above; search or fetch them on demand.
+	ReferenceCounts ProvisioningReferenceCounts `json:"reference_counts"`
 	// Profile is the resolved worker profile; nil when none resolves (the
 	// runtime keeps its env-based configuration).
 	Profile *ResolvedProfile `json:"profile,omitempty"`

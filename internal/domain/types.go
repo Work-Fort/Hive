@@ -5,7 +5,13 @@
 // what the system does, not how.
 package domain
 
-import "time"
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode"
+)
 
 // TaskStatus represents the lifecycle state of a task.
 type TaskStatus string
@@ -36,6 +42,48 @@ const (
 // which records its author and last editor.
 func (k DocumentKind) IsSharedMemory() bool {
 	return k == DocumentKindTeamMemory || k == DocumentKindOrgMemory || k == DocumentKindProjectMemory
+}
+
+// IsMemory reports whether k is memory at any level (organization, team,
+// project or agent), as opposed to a role document.
+func (k DocumentKind) IsMemory() bool {
+	return k == DocumentKindMemory || k.IsSharedMemory()
+}
+
+// ErrInvalidDocumentLoad reports a bad document load value.
+var ErrInvalidDocumentLoad = errors.New("invalid document load")
+
+// DocumentLoad says when a memory document reaches an agent.
+type DocumentLoad string
+
+const (
+	// DocumentLoadAlways documents are part of every provisioning response
+	// (the default, and the only load of role documents).
+	DocumentLoadAlways DocumentLoad = "always"
+	// DocumentLoadReference documents are left out of provisioning; the
+	// response only counts them per level (ProvisioningReferenceCounts) and
+	// agents fetch them on demand, such as through memory search.
+	DocumentLoadReference DocumentLoad = "reference"
+)
+
+// ParseDocumentLoad validates a load value; empty means DocumentLoadAlways.
+func ParseDocumentLoad(s string) (DocumentLoad, error) {
+	switch DocumentLoad(s) {
+	case "", DocumentLoadAlways:
+		return DocumentLoadAlways, nil
+	case DocumentLoadReference:
+		return DocumentLoadReference, nil
+	}
+	return "", fmt.Errorf("%w %q: must be always or reference", ErrInvalidDocumentLoad, s)
+}
+
+// ValidateDocumentLoad checks that a document of kind may have load: role
+// documents are always loaded.
+func ValidateDocumentLoad(kind DocumentKind, load DocumentLoad) error {
+	if load == DocumentLoadReference && !kind.IsMemory() {
+		return fmt.Errorf("%w: only memory documents can have load reference", ErrInvalidDocumentLoad)
+	}
+	return nil
 }
 
 // Project is an application or service that some agents of a team work on,
@@ -130,8 +178,31 @@ type Document struct {
 	// and last changed a shared (organization, team or project) memory document.
 	AuthorID  string `json:"AuthorID,omitempty"`
 	UpdatedBy string `json:"UpdatedBy,omitempty"`
+	// Load says whether the document is provisioned (always) or only counted
+	// and fetched on demand (reference). Empty is read as always.
+	Load      DocumentLoad `json:"Load,omitempty"`
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+// MemorySearch is a full-text search over memory documents.
+type MemorySearch struct {
+	// Query is free text; documents must contain every word (or a word it
+	// starts) in their title or content.
+	Query string
+	// Kinds limits the search to these memory kinds (all memory when empty).
+	Kinds []DocumentKind
+	// OwnerID limits the search to documents of this team, project or agent.
+	OwnerID string
+	Limit   int
+}
+
+// MemorySearchHit is a matching document, without its content, best first.
+type MemorySearchHit struct {
+	Document Document
+	// Snippet is an excerpt of the content around the matches, with matched
+	// words in **bold**.
+	Snippet string
 }
 
 // Task is a work item belonging to a team, optionally assigned to an agent.
@@ -174,6 +245,15 @@ type CurrentAssignment struct {
 
 // ProvisioningResponse is the hierarchical response returned when an agent
 // requests its provisioning data.
+// ProvisioningReferenceCounts counts the reference memory documents left out
+// of a provisioning response, per level (memory is the agent's own).
+type ProvisioningReferenceCounts struct {
+	Org     int `json:"org"`
+	Team    int `json:"team"`
+	Project int `json:"project"`
+	Memory  int `json:"memory"`
+}
+
 type ProvisioningResponse struct {
 	Agent             AgentIdentity      `json:"agent"`
 	CurrentAssignment *CurrentAssignment `json:"current_assignment,omitempty"`
@@ -195,6 +275,10 @@ type ProvisioningResponse struct {
 	// known project; each most recently updated first.
 	ProjectMemory []Document `json:"project_memory,omitempty"`
 	Memory        []Document `json:"memory"`
+	// ReferenceCounts counts, per level, the memory documents with load
+	// reference that the levels above leave out, so the agent knows they
+	// exist and can search or fetch them on demand.
+	ReferenceCounts ProvisioningReferenceCounts `json:"reference_counts"`
 	// Profile is the resolved effective worker profile (account, model,
 	// settings, revisions). Absent when no agent/team profile resolves;
 	// the runtime then keeps its env-based configuration.
@@ -263,4 +347,21 @@ type APIKey struct {
 	RevokedAt  *time.Time
 	LastUsedAt *time.Time
 	CreatedAt  time.Time
+}
+
+// SearchTerms splits a free-text memory search query into lowercased words of
+// letters and digits, dropping duplicates and all other characters, so they
+// can be used safely in full-text query syntax.
+func SearchTerms(q string) []string {
+	var terms []string
+	seen := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(q), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		if !seen[w] {
+			seen[w] = true
+			terms = append(terms, w)
+		}
+	}
+	return terms
 }

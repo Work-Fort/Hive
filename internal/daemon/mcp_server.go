@@ -27,6 +27,7 @@ var permissionMap = map[string][]string{
 	"create_memory":    {"memory:write"},
 	"update_memory":    {"memory:write"},
 	"delete_memory":    {"memory:write"},
+	"search_memory":    {"memory:read"},
 	"list_tasks":       {"task:read"},
 	"get_task":         {"task:read"},
 	"create_task":      {"task:write"},
@@ -97,7 +98,7 @@ func hasAllPermissions(ctx context.Context, authz *AuthzService, agentID, teamID
 	return true
 }
 
-// registerTools registers all 11 MCP tools on the server.
+// registerTools registers the MCP tools on the server.
 func registerTools(s *server.MCPServer, deps MCPDeps) {
 	// --- Provisioning ---
 	s.AddTool(
@@ -133,6 +134,7 @@ func registerTools(s *server.MCPServer, deps MCPDeps) {
 			mcp.WithDescription("Create a memory document at a level: your own (default), or shared with the organization, a team or a project, where you may write it."),
 			mcp.WithString("title", mcp.Required(), mcp.Description("Document title")),
 			mcp.WithString("content", mcp.Required(), mcp.Description("Markdown content")),
+			mcp.WithString("load", mcp.Description("always (in your provisioning at every start, the default) or reference (left out of provisioning, only counted; find it with search_memory)"), mcp.Enum("always", "reference")),
 		}, levelArgs...)...),
 		makeCreateMemory(deps),
 	)
@@ -142,8 +144,20 @@ func registerTools(s *server.MCPServer, deps MCPDeps) {
 			mcp.WithString("id", mcp.Required(), mcp.Description("Document ID")),
 			mcp.WithString("title", mcp.Description("New title (omit to keep current)")),
 			mcp.WithString("content", mcp.Description("New content (omit to keep current)")),
+			mcp.WithString("load", mcp.Description("New load (omit to keep current): always (in your provisioning at every start, the default) or reference (left out of provisioning, only counted; find it with search_memory)"), mcp.Enum("always", "reference")),
 		),
 		makeUpdateMemory(deps),
+	)
+	s.AddTool(
+		mcp.NewTool("search_memory",
+			mcp.WithDescription("Full-text search the memory you may read (title and content, at every level, including reference documents that your provisioning leaves out), best match first. Returns id, title, level, owner_id, load, snippet and updated_at; get a whole document with get_memory."),
+			mcp.WithString("query", mcp.Required(), mcp.Description("Words to find; documents must contain all of them (or words starting with them)")),
+			mcp.WithString("level", mcp.Description("Only memory of this level: org, team, project or agent (default: every level)"),
+				mcp.Enum(memoryLevelOrg, memoryLevelTeam, memoryLevelProject, memoryLevelAgent)),
+			mcp.WithString("owner", mcp.Description("Only memory of this team, project or agent (ID or name); not with level org")),
+			mcp.WithNumber("limit", mcp.Description("Maximum number of results, 1 to 100 (default 20)")),
+		),
+		makeSearchMemory(deps),
 	)
 	s.AddTool(
 		mcp.NewTool("delete_memory",

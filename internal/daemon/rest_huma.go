@@ -35,7 +35,7 @@ func mapDomainErr(err error) error {
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, domain.ErrCredentialNotMounted):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
-	case errors.Is(err, domain.ErrInvalidProfile), errors.Is(err, domain.ErrInvalidTeam), errors.Is(err, domain.ErrInvalidAgent), errors.Is(err, domain.ErrInvalidToolSet), errors.Is(err, domain.ErrInvalidProject), errors.Is(err, domain.ErrInvalidWakeSpec):
+	case errors.Is(err, domain.ErrInvalidProfile), errors.Is(err, domain.ErrInvalidTeam), errors.Is(err, domain.ErrInvalidAgent), errors.Is(err, domain.ErrInvalidToolSet), errors.Is(err, domain.ErrInvalidProject), errors.Is(err, domain.ErrInvalidWakeSpec), errors.Is(err, domain.ErrInvalidDocumentLoad):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, domain.ErrCycleDetected):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
@@ -69,8 +69,16 @@ func docToResponse(d *domain.Document) documentResponse {
 	return documentResponse{
 		ID: d.ID, Kind: string(d.Kind), Title: d.Title, Content: d.Content,
 		RoleID: d.RoleID, AgentID: d.AgentID, TeamID: d.TeamID, ProjectID: d.ProjectID, AuthorID: d.AuthorID, UpdatedBy: d.UpdatedBy,
-		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
+		Load: string(documentLoad(d)), CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
 	}
+}
+
+// documentLoad is d's load, always when unset.
+func documentLoad(d *domain.Document) domain.DocumentLoad {
+	if d.Load == "" {
+		return domain.DocumentLoadAlways
+	}
+	return d.Load
 }
 
 func agentToResponse(a *domain.Agent) agentResponse {
@@ -393,12 +401,20 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 			return nil, mapDomainErr(err)
 		}
 		if doc.Kind == domain.DocumentKindTeamMemory {
-			return updateTeamMemory(ctx, store, doc.TeamID, input.ID, input.Body.Title, input.Body.Content)
+			return updateTeamMemory(ctx, store, doc.TeamID, input.ID, input.Body.Title, input.Body.Content, input.Body.Load)
 		}
 		if doc.Kind.IsSharedMemory() {
-			return updateSharedMemory(ctx, store, doc, documentTeam(ctx, store, doc), input.Body.Title, input.Body.Content)
+			return updateSharedMemory(ctx, store, doc, documentTeam(ctx, store, doc), input.Body.Title, input.Body.Content, input.Body.Load)
+		}
+		if l, err := domain.ParseDocumentLoad(input.Body.Load); err != nil {
+			return nil, mapDomainErr(err)
+		} else if err := domain.ValidateDocumentLoad(doc.Kind, l); err != nil {
+			return nil, mapDomainErr(err)
 		}
 		if err := store.UpdateDocument(ctx, input.ID, input.Body.Title, input.Body.Content); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if err := setLoad(ctx, store, doc.Kind, input.ID, input.Body.Load); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		updated, err := store.GetDocument(ctx, input.ID)
@@ -482,6 +498,7 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		doc := &domain.Document{
 			ID: NewID("doc"), Kind: domain.DocumentKindMemory,
 			Title: input.Body.Title, Content: input.Body.Content, AgentID: input.ID,
+			Load: domain.DocumentLoad(input.Body.Load),
 		}
 		if err := store.CreateDocument(ctx, doc); err != nil {
 			return nil, mapDomainErr(err)

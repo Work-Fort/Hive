@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: Apache-2.0
+package transfer_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/transfer"
+)
+
+// TestMemoryLoad_RoundTrip checks that export and import keep the load of
+// memory documents, and that upserts apply it.
+func TestMemoryLoad_RoundTrip(t *testing.T) {
+	for _, mode := range []string{"db", "rest"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			dataSource := func(s domain.Store) transfer.DataSource {
+				if mode == "rest" {
+					return restSource(t, s)
+				}
+				return transfer.NewDBDataSource(s)
+			}
+			src := openMem(t)
+			seedProjectsMemory(t, src)
+			must(t, src.SetDocumentLoad(ctx, "d_proj", domain.DocumentLoadReference))
+			must(t, src.SetDocumentLoad(ctx, "d_mem", domain.DocumentLoadReference))
+
+			dir := t.TempDir()
+			_, err := transfer.Export(ctx, dataSource(src), dir)
+			must(t, err)
+			b, err := os.ReadFile(filepath.Join(dir, "documents", "project-hive--architecture.md"))
+			must(t, err)
+			if !strings.Contains(string(b), "load: reference") {
+				t.Errorf("reference document file lacks its load:\n%s", b)
+			}
+			b, err = os.ReadFile(filepath.Join(dir, "documents", "org--rules.md"))
+			must(t, err)
+			if strings.Contains(string(b), "load:") {
+				t.Errorf("always document file names a load:\n%s", b)
+			}
+
+			wantLoads := func(dst domain.Store, want map[string]domain.DocumentLoad) {
+				t.Helper()
+				docs := docsByTitle(t, dst)
+				for title, load := range want {
+					if d := docs[title]; d == nil || d.Load != load {
+						t.Errorf("%s = %+v, want load %s", title, d, load)
+					}
+				}
+			}
+			dst := openMem(t)
+			ds := dataSource(dst)
+			_, err = transfer.Import(ctx, ds, dir, transfer.ImportOptions{})
+			must(t, err)
+			want := map[string]domain.DocumentLoad{
+				"Rules": domain.DocumentLoadAlways, "Conventions": domain.DocumentLoadAlways,
+				"Architecture": domain.DocumentLoadReference, "Notes": domain.DocumentLoadReference,
+			}
+			wantLoads(dst, want)
+
+			// Upserts apply the file's load, also back to always.
+			docs := docsByTitle(t, dst)
+			must(t, dst.SetDocumentLoad(ctx, docs["Architecture"].ID, domain.DocumentLoadAlways))
+			must(t, dst.SetDocumentLoad(ctx, docs["Rules"].ID, domain.DocumentLoadReference))
+			_, err = transfer.Import(ctx, ds, dir, transfer.ImportOptions{Upsert: true})
+			must(t, err)
+			wantLoads(dst, want)
+		})
+	}
+}

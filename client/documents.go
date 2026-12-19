@@ -5,7 +5,61 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 )
+
+// MemoryOption sets an optional field of a memory document create or update.
+type MemoryOption func(body map[string]string)
+
+// WithLoad sets a memory document's load: LoadAlways (provisioned, the
+// default on create) or LoadReference (left out of provisioning, only counted;
+// found with SearchMemory). Updates without it keep the current load.
+func WithLoad(load string) MemoryOption {
+	return func(body map[string]string) {
+		if load != "" {
+			body["load"] = load
+		}
+	}
+}
+
+// Memory document loads.
+const (
+	LoadAlways    = "always"
+	LoadReference = "reference"
+)
+
+func memoryBody(title, content string, opts []MemoryOption) map[string]string {
+	body := map[string]string{"title": title, "content": content}
+	for _, o := range opts {
+		o(body)
+	}
+	return body
+}
+
+// MemorySearchOptions narrows SearchMemory. Zero values mean every level, every
+// owner and the server's default limit.
+type MemorySearchOptions struct {
+	Level string // org, team, project or agent
+	Owner string // team, project or agent ID or name
+	Limit int
+}
+
+// SearchMemory full-text searches the memory documents the caller may read,
+// best match first, including reference documents.
+func (c *Client) SearchMemory(ctx context.Context, query string, opts MemorySearchOptions) ([]MemorySearchResult, error) {
+	v := url.Values{"q": {query}}
+	if opts.Level != "" {
+		v.Set("level", opts.Level)
+	}
+	if opts.Owner != "" {
+		v.Set("owner", opts.Owner)
+	}
+	if opts.Limit > 0 {
+		v.Set("limit", strconv.Itoa(opts.Limit))
+	}
+	var out []MemorySearchResult
+	return out, c.do(ctx, http.MethodGet, "/v1/memory/search?"+v.Encode(), nil, &out)
+}
 
 // ListRoleDocuments returns all documents attached to the given role.
 func (c *Client) ListRoleDocuments(ctx context.Context, roleID string) ([]Document, error) {
@@ -27,8 +81,8 @@ func (c *Client) GetDocument(ctx context.Context, id string) (*Document, error) 
 }
 
 // UpdateDocument updates the title and content of the document with the given ID.
-func (c *Client) UpdateDocument(ctx context.Context, id, title, content string) (*Document, error) {
-	body := map[string]string{"title": title, "content": content}
+func (c *Client) UpdateDocument(ctx context.Context, id, title, content string, opts ...MemoryOption) (*Document, error) {
+	body := memoryBody(title, content, opts)
 	var out Document
 	return &out, c.do(ctx, http.MethodPut, "/v1/documents/"+id, body, &out)
 }
@@ -45,8 +99,8 @@ func (c *Client) ListAgentMemory(ctx context.Context, agentID string) ([]Documen
 }
 
 // CreateAgentMemory adds a new memory document to the given agent.
-func (c *Client) CreateAgentMemory(ctx context.Context, agentID, title, content string) (*Document, error) {
-	body := map[string]string{"title": title, "content": content}
+func (c *Client) CreateAgentMemory(ctx context.Context, agentID, title, content string, opts ...MemoryOption) (*Document, error) {
+	body := memoryBody(title, content, opts)
 	var out Document
 	return &out, c.do(ctx, http.MethodPost, "/v1/agents/"+agentID+"/memory", body, &out)
 }
@@ -69,15 +123,15 @@ func (c *Client) ListTeamMemory(ctx context.Context, teamID string) ([]Document,
 }
 
 // CreateTeamMemory adds a shared memory document to a team.
-func (c *Client) CreateTeamMemory(ctx context.Context, teamID, title, content string) (*Document, error) {
-	body := map[string]string{"title": title, "content": content}
+func (c *Client) CreateTeamMemory(ctx context.Context, teamID, title, content string, opts ...MemoryOption) (*Document, error) {
+	body := memoryBody(title, content, opts)
 	var out Document
 	return &out, c.do(ctx, http.MethodPost, teamMemoryPath(teamID), body, &out)
 }
 
 // UpdateTeamMemory replaces the title and content of a team memory document.
-func (c *Client) UpdateTeamMemory(ctx context.Context, teamID, id, title, content string) (*Document, error) {
-	body := map[string]string{"title": title, "content": content}
+func (c *Client) UpdateTeamMemory(ctx context.Context, teamID, id, title, content string, opts ...MemoryOption) (*Document, error) {
+	body := memoryBody(title, content, opts)
 	var out Document
 	return &out, c.do(ctx, http.MethodPut, teamMemoryPath(teamID)+"/"+url.PathEscape(id), body, &out)
 }
@@ -97,16 +151,16 @@ func (c *Client) ListOrgMemory(ctx context.Context) ([]Document, error) {
 }
 
 // CreateOrgMemory adds an organization memory document.
-func (c *Client) CreateOrgMemory(ctx context.Context, title, content string) (*Document, error) {
-	body := map[string]string{"title": title, "content": content}
+func (c *Client) CreateOrgMemory(ctx context.Context, title, content string, opts ...MemoryOption) (*Document, error) {
+	body := memoryBody(title, content, opts)
 	var out Document
 	return &out, c.do(ctx, http.MethodPost, orgMemoryPath, body, &out)
 }
 
 // UpdateOrgMemory replaces the title and content of an organization memory
 // document.
-func (c *Client) UpdateOrgMemory(ctx context.Context, id, title, content string) (*Document, error) {
-	body := map[string]string{"title": title, "content": content}
+func (c *Client) UpdateOrgMemory(ctx context.Context, id, title, content string, opts ...MemoryOption) (*Document, error) {
+	body := memoryBody(title, content, opts)
 	var out Document
 	return &out, c.do(ctx, http.MethodPut, orgMemoryPath+"/"+url.PathEscape(id), body, &out)
 }
@@ -128,16 +182,16 @@ func (c *Client) ListProjectMemory(ctx context.Context, project string) ([]Docum
 }
 
 // CreateProjectMemory adds a shared memory document to a project (ID or name).
-func (c *Client) CreateProjectMemory(ctx context.Context, project, title, content string) (*Document, error) {
-	body := map[string]string{"title": title, "content": content}
+func (c *Client) CreateProjectMemory(ctx context.Context, project, title, content string, opts ...MemoryOption) (*Document, error) {
+	body := memoryBody(title, content, opts)
 	var out Document
 	return &out, c.do(ctx, http.MethodPost, projectMemoryPath(project), body, &out)
 }
 
 // UpdateProjectMemory replaces the title and content of a project memory
 // document.
-func (c *Client) UpdateProjectMemory(ctx context.Context, project, id, title, content string) (*Document, error) {
-	body := map[string]string{"title": title, "content": content}
+func (c *Client) UpdateProjectMemory(ctx context.Context, project, id, title, content string, opts ...MemoryOption) (*Document, error) {
+	body := memoryBody(title, content, opts)
 	var out Document
 	return &out, c.do(ctx, http.MethodPut, projectMemoryPath(project)+"/"+url.PathEscape(id), body, &out)
 }
