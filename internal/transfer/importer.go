@@ -742,6 +742,14 @@ func importAgent(ctx context.Context, ds DataSource, af AgentFile, teamID, leadI
 // document cannot exist yet.
 func importDocument(ctx context.Context, ds DataSource, doc parsedDocument, ownerID string, newOwner bool, opts ImportOptions) (bool, error) {
 	kind := domain.DocumentKind(doc.FM.Kind)
+	// A document without load is loaded always, as before loads existed.
+	load, err := domain.ParseDocumentLoad(doc.FM.Load)
+	if err == nil {
+		err = domain.ValidateDocumentLoad(kind, load)
+	}
+	if err != nil {
+		return false, fmt.Errorf("document %q: %w", doc.FM.Title, err)
+	}
 	var existing *domain.Document
 	if !newOwner {
 		var err error
@@ -761,6 +769,9 @@ func importDocument(ctx context.Context, ds DataSource, doc parsedDocument, owne
 			} else {
 				err = ds.UpdateDocument(ctx, existing.ID, doc.FM.Title, doc.Body)
 			}
+			if err == nil && kind.IsMemory() {
+				err = ds.SetDocumentLoad(ctx, existing.ID, load)
+			}
 			if err != nil {
 				return false, err
 			}
@@ -770,7 +781,7 @@ func importDocument(ctx context.Context, ds DataSource, doc parsedDocument, owne
 	if !opts.DryRun {
 		d := &domain.Document{
 			ID: newID("doc"), Kind: kind,
-			Title: doc.FM.Title, Content: doc.Body,
+			Title: doc.FM.Title, Content: doc.Body, Load: load,
 			CreatedAt: doc.FM.CreatedAt, UpdatedAt: doc.FM.UpdatedAt,
 		}
 		switch kind {

@@ -287,6 +287,9 @@ func writeDocument(dir string, owner docOwner, d *domain.Document) error {
 	if d.Kind.IsSharedMemory() {
 		fm.Author, fm.UpdatedBy = d.AuthorID, d.UpdatedBy
 	}
+	if d.Load == domain.DocumentLoadReference {
+		fm.Load = string(d.Load)
+	}
 	prefix := owner.kind + "-" + SanitizeName(owner.name)
 	switch owner.kind {
 	case "role":

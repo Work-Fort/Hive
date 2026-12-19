@@ -85,8 +85,11 @@ type DocumentFrontMatter struct {
 	Project string `yaml:"project,omitempty"` // project_memory
 	// Author and UpdatedBy are the callers who created and last changed a
 	// shared memory document. Only database imports keep them.
-	Author    string    `yaml:"author,omitempty"`
-	UpdatedBy string    `yaml:"updated_by,omitempty"`
+	Author    string `yaml:"author,omitempty"`
+	UpdatedBy string `yaml:"updated_by,omitempty"`
+	// Load is reference for memory documents left out of provisioning;
+	// omitted (always) otherwise.
+	Load      string    `yaml:"load,omitempty"`
 	CreatedAt time.Time `yaml:"created_at"`
 	UpdatedAt time.Time `yaml:"updated_at"`
 }

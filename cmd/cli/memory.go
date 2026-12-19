@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -26,14 +27,19 @@ func newMemoryCmd() *cobra.Command {
 			"own project. Members can read team memory; changing it needs team:memory:write or\n" +
 			"team:manage on the team. Every agent can read organization memory; changing it needs\n" +
 			"agent:manage across all teams. A project's agents and its team can read its memory;\n" +
-			"its agents and agent:manage holders on its team can change it.",
+			"its agents and agent:manage holders on its team can change it.\n\n" +
+			"Each document has a load: always (the default) puts it in every provisioning\n" +
+			"response; reference leaves it out (provisioning only counts it), for large\n" +
+			"collections agents fetch on demand with 'hive memory search' and 'hive memory get'.",
 		Example: "  hive memory list\n" +
 			"  hive memory create --title Notes --content \"Session learnings\"\n" +
 			"  cat notes.md | hive memory create --title Notes --content-file -\n" +
 			"  hive memory list --team\n" +
 			"  hive memory create --team tm_abc123 --title Conventions --content-file ./conventions.md\n" +
 			"  hive memory list --org\n" +
-			"  hive memory create --project sharkfin --title Releases --content-file ./releases.md",
+			"  hive memory create --project sharkfin --title Releases --content-file ./releases.md\n" +
+			"  hive memory create --project sharkfin --load reference --title \"Series bible\" --content-file ./bible.md\n" +
+			"  hive memory search \"character arc\" --level project --owner sharkfin",
 	}
 	bindClientFlags(cmd, &opts, &jsonOut)
 
@@ -94,7 +100,7 @@ func newMemoryCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), docs)
 			}
 			for _, d := range docs {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", d.ID, d.Title)
+				printMemoryLine(cmd, &d)
 			}
 			return nil
 		},
@@ -124,7 +130,7 @@ func newMemoryCmd() *cobra.Command {
 		},
 	}
 
-	var createAgentID, createTeam, createProject, createTitle, createContent, createFile string
+	var createAgentID, createTeam, createProject, createTitle, createContent, createFile, createLoad string
 	var createOrg bool
 	createCmd := &cobra.Command{
 		Use:   "create",
@@ -147,9 +153,13 @@ func newMemoryCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := checkLoad(createLoad); err != nil {
+				return err
+			}
+			withLoad := client.WithLoad(createLoad)
 			var d *client.Document
 			if createOrg {
-				d, err = c.CreateOrgMemory(cmd.Context(), createTitle, content)
+				d, err = c.CreateOrgMemory(cmd.Context(), createTitle, content, withLoad)
 				if err != nil {
 					return err
 				}
@@ -158,7 +168,7 @@ func newMemoryCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				d, err = c.CreateProjectMemory(cmd.Context(), project, createTitle, content)
+				d, err = c.CreateProjectMemory(cmd.Context(), project, createTitle, content, withLoad)
 				if err != nil {
 					return err
 				}
@@ -167,7 +177,7 @@ func newMemoryCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				d, err = c.CreateTeamMemory(cmd.Context(), teamID, createTitle, content)
+				d, err = c.CreateTeamMemory(cmd.Context(), teamID, createTitle, content, withLoad)
 				if err != nil {
 					return err
 				}
@@ -180,7 +190,7 @@ func newMemoryCmd() *cobra.Command {
 					}
 					agentID = me.ID
 				}
-				d, err = c.CreateAgentMemory(cmd.Context(), agentID, createTitle, content)
+				d, err = c.CreateAgentMemory(cmd.Context(), agentID, createTitle, content, withLoad)
 				if err != nil {
 					return err
 				}
@@ -188,7 +198,7 @@ func newMemoryCmd() *cobra.Command {
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), d)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", d.ID, d.Title)
+			printMemoryLine(cmd, d)
 			return nil
 		},
 	}
@@ -198,8 +208,9 @@ func newMemoryCmd() *cobra.Command {
 	createCmd.Flags().StringVar(&createTitle, "title", "", "Memory document title (required)")
 	createCmd.Flags().StringVar(&createContent, "content", "", "Markdown content")
 	createCmd.Flags().StringVar(&createFile, "content-file", "", "Read Markdown content from file path (or - for stdin)")
+	createCmd.Flags().StringVar(&createLoad, "load", "", "always (provisioned at every start, the default) or reference (only counted; fetched on demand)")
 
-	var updateTeam, updateProject, updateTitle, updateContent, updateFile string
+	var updateTeam, updateProject, updateTitle, updateContent, updateFile, updateLoad string
 	var updateOrg bool
 	updateCmd := &cobra.Command{
 		Use:   "update <doc-id>",
@@ -215,9 +226,13 @@ func newMemoryCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if !cmd.Flags().Changed("title") && !contentProvided {
-				return fmt.Errorf("specify --title and/or --content/--content-file")
+			if !cmd.Flags().Changed("title") && !contentProvided && updateLoad == "" {
+				return fmt.Errorf("specify --title, --content/--content-file and/or --load")
 			}
+			if err := checkLoad(updateLoad); err != nil {
+				return err
+			}
+			withLoad := client.WithLoad(updateLoad)
 			c, err := newClient(cmd, &opts)
 			if err != nil {
 				return err
@@ -237,7 +252,7 @@ func newMemoryCmd() *cobra.Command {
 			}
 			var d *client.Document
 			if updateOrg {
-				d, err = c.UpdateOrgMemory(cmd.Context(), args[0], title, content)
+				d, err = c.UpdateOrgMemory(cmd.Context(), args[0], title, content, withLoad)
 				if err != nil {
 					return err
 				}
@@ -246,7 +261,7 @@ func newMemoryCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				d, err = c.UpdateProjectMemory(cmd.Context(), project, args[0], title, content)
+				d, err = c.UpdateProjectMemory(cmd.Context(), project, args[0], title, content, withLoad)
 				if err != nil {
 					return err
 				}
@@ -255,17 +270,17 @@ func newMemoryCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				d, err = c.UpdateTeamMemory(cmd.Context(), teamID, args[0], title, content)
+				d, err = c.UpdateTeamMemory(cmd.Context(), teamID, args[0], title, content, withLoad)
 				if err != nil {
 					return err
 				}
-			} else if d, err = c.UpdateDocument(cmd.Context(), args[0], title, content); err != nil {
+			} else if d, err = c.UpdateDocument(cmd.Context(), args[0], title, content, withLoad); err != nil {
 				return err
 			}
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), d)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", d.ID, d.Title)
+			printMemoryLine(cmd, d)
 			return nil
 		},
 	}
@@ -274,6 +289,7 @@ func newMemoryCmd() *cobra.Command {
 	updateCmd.Flags().StringVar(&updateTitle, "title", "", "New title")
 	updateCmd.Flags().StringVar(&updateContent, "content", "", "New Markdown content")
 	updateCmd.Flags().StringVar(&updateFile, "content-file", "", "Read new content from file path (or - for stdin)")
+	updateCmd.Flags().StringVar(&updateLoad, "load", "", "New load: always or reference (default: keep the current load)")
 
 	var deleteTeam, deleteProject string
 	var deleteOrg bool
@@ -324,8 +340,71 @@ func newMemoryCmd() *cobra.Command {
 	bindOptionalTeamFlag(deleteCmd, &deleteTeam)
 	bindLevelFlags(deleteCmd, &deleteOrg, &deleteProject)
 
-	cmd.AddCommand(listCmd, getCmd, createCmd, updateCmd, deleteCmd)
+	var searchLevel, searchOwner string
+	var searchLimit int
+	searchCmd := &cobra.Command{
+		Use:   "search <query>",
+		Short: "Full-text search the memory documents you may read",
+		Long: "Searches the title and content of organization, team, project and agent memory\n" +
+			"(both always and reference documents) that you may read, best match first.\n" +
+			"Documents must contain every word of the query, or a word starting with it.\n" +
+			"Prints the ID, level, owner, load and title of each hit, then a snippet;\n" +
+			"read a whole document with 'hive memory get <doc-id>'.",
+		Example: "  hive memory search deploy checklist\n" +
+			"  hive memory search \"character arc\" --level project --owner sharkfin --limit 5",
+		Args: cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			hits, err := c.SearchMemory(cmd.Context(), strings.Join(args, " "), client.MemorySearchOptions{
+				Level: searchLevel, Owner: searchOwner, Limit: searchLimit,
+			})
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), hits)
+			}
+			for _, h := range hits {
+				owner := h.OwnerID
+				if owner == "" {
+					owner = "-"
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\t%s\t%s\n", h.ID, h.Level, owner, h.Load, h.Title)
+				if h.Snippet != "" {
+					fmt.Fprintf(cmd.OutOrStdout(), "\t%s\n", strings.Join(strings.Fields(h.Snippet), " "))
+				}
+			}
+			return nil
+		},
+	}
+	searchCmd.Flags().StringVar(&searchLevel, "level", "", "Only memory of this level: org, team, project or agent")
+	searchCmd.Flags().StringVar(&searchOwner, "owner", "", "Only memory of this team, project or agent (ID or name)")
+	searchCmd.Flags().IntVar(&searchLimit, "limit", 0, "Maximum number of results, 1 to 100 (default 20)")
+
+	cmd.AddCommand(listCmd, getCmd, createCmd, updateCmd, deleteCmd, searchCmd)
 	return cmd
+}
+
+// printMemoryLine prints a document's ID and title, marking reference
+// documents.
+func printMemoryLine(cmd *cobra.Command, d *client.Document) {
+	if d.Load == client.LoadReference {
+		fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t(reference)\n", d.ID, d.Title)
+		return
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", d.ID, d.Title)
+}
+
+// checkLoad validates a --load value; empty is allowed.
+func checkLoad(load string) error {
+	switch load {
+	case "", client.LoadAlways, client.LoadReference:
+		return nil
+	}
+	return fmt.Errorf("invalid --load %q: must be always or reference", load)
 }
 
 // selfProject is the --project value that stands for the caller's own project.

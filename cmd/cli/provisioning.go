@@ -133,6 +133,27 @@ func printProvisioningMarkdown(w io.Writer, p *client.ProvisioningResponse) {
 	for _, doc := range p.Memory {
 		fmt.Fprintf(w, "\n### %s (`%s`)\n%s\n", doc.Title, doc.ID, strings.TrimSpace(doc.Content))
 	}
+
+	printReferenceCounts(w, p.ReferenceCounts)
+}
+
+// printReferenceCounts says how many reference memory documents provisioning
+// left out, and how to find them; nothing when there are none.
+func printReferenceCounts(w io.Writer, c client.ProvisioningReferenceCounts) {
+	var parts []string
+	for _, l := range []struct {
+		n    int
+		name string
+	}{{c.Org, "organization"}, {c.Team, "team"}, {c.Project, "project"}, {c.Memory, "agent"}} {
+		if l.n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", l.n, l.name))
+		}
+	}
+	if len(parts) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\n## Reference Memory\nNot loaded: %s memory documents. Find them with `hive memory search <words>` "+
+		"and read one with `hive memory get <doc-id>`.\n", strings.Join(parts, ", "))
 }
 
 // printMemorySection prints a shared memory level; nothing when it is empty.

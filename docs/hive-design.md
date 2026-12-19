@@ -39,6 +39,7 @@ Config hierarchy: CLI flags > env vars (`HIVE_*`) > workspace walk-up (`.hive/co
 /v1/agents/{id}/provisioning  Composed provisioning bundle for target agent
 /v1/agents/me/applied-profile PUT: the calling agent reports the profile revision it runs (agents only)
 /v1/agents/me/handoff         Single-slot handoff the caller leaves for its next session (also /v1/agents/{id}/handoff)
+/v1/memory/search             Full-text search of the memory documents the caller may read (?q=&level=&owner=&limit=)
 /v1/me/preferences            The caller's own namespaced preferences (GET all; GET/PATCH/PUT/DELETE /{namespace})
 /mcp                          MCP server (JSON-RPC 2.0, OIDC Bearer JWT, hvk_ scoped API key, or mTLS client certificate)
 /v1/health                    Health check (unauthenticated)
@@ -144,6 +145,7 @@ documents (
   team_id NULLABLE REFERENCES teams,
   project_id NULLABLE REFERENCES projects,
   author_id, updated_by,
+  load_mode TEXT NOT NULL DEFAULT 'always',  -- always | reference (migration 035)
   created_at, updated_at
 )
 ```
@@ -160,6 +162,17 @@ documents (
 - `author_id` and `updated_by` hold the canonical names of the callers who created
   and last changed a shared (`org_memory`, `team_memory` or `project_memory`)
   document; they are empty for other kinds
+- `load_mode` (`Load` in the API, `load` in request bodies, MCP and exports):
+  `always` (the default) puts a memory document in every provisioning response;
+  `reference` leaves it out, and provisioning only counts it in
+  `reference_counts`. Agents fetch reference documents on demand through memory
+  search and `GET /v1/memory/{id}`. Role documents are always `always`. An update
+  that omits `load` keeps the current one; title and content are still replaced
+  whole
+- Full-text search (migration 035): SQLite keeps a `documents_fts` FTS5 table
+  (porter stemming, its own copy of id, title and content, kept in step by
+  triggers on `documents`); PostgreSQL a generated, GIN-indexed `search_vector`
+  (`english`, title weighted above content)
 
 ### Projects
 
@@ -287,7 +300,8 @@ role documents and memory into a hierarchical response.
    (`memory`). While the agent is claimed, `project_memory` also carries the
    memory of the project named by `current_assignment.project` when that is
    another known project, both projects' documents sorted together. Shared
-   levels are most recently updated first
+   levels are most recently updated first. Documents with load `reference` are
+   left out of every level and counted per level in `reference_counts`
 6. Return structured response
 
 Runtimes sort `base_prompts` by `priority`, so the `priority` returned for a team
@@ -297,6 +311,25 @@ carries every document in full; like `memory`, it has no size cap in Hive. The s
 holds for `org_memory` and `project_memory`. `agent.project` names the agent's
 project. Runtimes render the levels in the order org, team, project, agent; ones
 that do not know the new fields keep working with `team_memory` and `memory`.
+
+`reference_counts` (`{"org":N,"team":N,"project":N,"memory":N}`, always present)
+tells the agent how many reference documents each level holds beyond what it
+received, so runtimes can mention them in the prompt. Clients that ignore the
+field see the same response as before, minus the reference documents.
+
+### Memory search
+
+`GET /v1/memory/search?q=&level=&owner=&limit=` (MCP `search_memory`, CLI
+`hive memory search`) full-text searches the title and content of memory
+documents of both loads and returns
+`[{id,title,level,owner_id,load,snippet,updated_at}]`, best match first (title
+matches above content matches). Every word of `q` must match, as a stemmed word
+or a prefix; query syntax is not interpreted. `level` is `org`, `team`,
+`project` or `agent`; `owner` is a team, project or agent ID or name (not with
+`org`; an unknown owner matches nothing). Only documents the caller may read are
+returned, with the read rule of each level (MCP: the agent's own agent memory
+and the shared memory it may read). `snippet` is an excerpt of the content with
+the matched words in `**bold**`. `limit` defaults to 20, at most 100.
 
 ### Depth Limit
 
@@ -350,7 +383,8 @@ Enforced in two places:
   "memory": [
     {"title": "Learned Patterns", "content": "..."},
     {"title": "Project Notes", "content": "..."}
-  ]
+  ],
+  "reference_counts": {"org": 0, "team": 0, "project": 150, "memory": 0}
 }
 ```
 

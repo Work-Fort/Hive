@@ -142,6 +142,8 @@ func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*do
 	if err != nil {
 		return nil, fmt.Errorf("list agent memory: %w", err)
 	}
+	var refs domain.ProvisioningReferenceCounts
+	memDocs, refs.Memory = splitReference(memDocs)
 	for _, d := range memDocs {
 		memory = append(memory, *d)
 	}
@@ -150,18 +152,21 @@ func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*do
 	if err != nil {
 		return nil, fmt.Errorf("list team memory: %w", err)
 	}
+	teamDocs, refs.Team = splitReference(teamDocs)
 	teamMemory := derefDocs(teamDocs)
 
 	orgDocs, err := ps.store.ListOrgMemory(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list org memory: %w", err)
 	}
+	orgDocs, refs.Org = splitReference(orgDocs)
 	orgMemory := derefDocs(orgDocs)
 
-	projectMemory, err := ps.projectMemory(ctx, agent)
+	projectMemory, projectRefs, err := ps.projectMemory(ctx, agent)
 	if err != nil {
 		return nil, err
 	}
+	refs.Project = projectRefs
 
 	// Resolve the profile first: base prompts match the profile's effective
 	// provider, model and harness/runtime/account kind (falling back to the
@@ -222,10 +227,24 @@ func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*do
 		TeamMemory:        teamMemory,
 		ProjectMemory:     projectMemory,
 		Memory:            memory,
+		ReferenceCounts:   refs,
 
 		Handoff:               handoff,
 		ShutdownHandoffPrompt: shutdownPrompt,
 	}, nil
+}
+
+// splitReference returns the documents loaded always, and how many have load
+// reference: those are left out of provisioning and only counted.
+func splitReference(docs []*domain.Document) ([]*domain.Document, int) {
+	kept := docs[:0:0]
+	for _, d := range docs {
+		if d.Load == domain.DocumentLoadReference {
+			continue
+		}
+		kept = append(kept, d)
+	}
+	return kept, len(docs) - len(kept)
 }
 
 // derefDocs copies documents out of their pointers; nil when there are none,
@@ -242,9 +261,11 @@ func derefDocs(docs []*domain.Document) []domain.Document {
 }
 
 // projectMemory returns the memory of the agent's project, then that of the
-// project named by its current assignment when that is another known project.
-func (ps *ProvisioningService) projectMemory(ctx context.Context, agent *domain.Agent) ([]domain.Document, error) {
+// project named by its current assignment when that is another known project,
+// with the number of reference documents left out.
+func (ps *ProvisioningService) projectMemory(ctx context.Context, agent *domain.Agent) ([]domain.Document, int, error) {
 	var out []domain.Document
+	refs := 0
 	seen := map[string]bool{}
 	for _, name := range []string{agent.Project, agent.CurrentProject} {
 		if name == "" || seen[name] {
@@ -257,19 +278,21 @@ func (ps *ProvisioningService) projectMemory(ctx context.Context, agent *domain.
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("lookup project %q: %w", name, err)
+			return nil, 0, fmt.Errorf("lookup project %q: %w", name, err)
 		}
 		docs, err := ps.store.ListProjectMemory(ctx, p.ID)
 		if err != nil {
-			return nil, fmt.Errorf("list project memory: %w", err)
+			return nil, 0, fmt.Errorf("list project memory: %w", err)
 		}
+		docs, n := splitReference(docs)
+		refs += n
 		out = append(out, derefDocs(docs)...)
 	}
 	// Both projects' memory together, most recently updated first.
 	slices.SortStableFunc(out, func(a, b domain.Document) int {
 		return cmp.Or(b.UpdatedAt.Compare(a.UpdatedAt), cmp.Compare(a.ID, b.ID))
 	})
-	return out, nil
+	return out, refs, nil
 }
 
 // ValidateRoleParent checks that setting roleID's parent to newParentID

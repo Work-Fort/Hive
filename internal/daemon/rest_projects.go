@@ -164,8 +164,14 @@ func getSharedMemory(ctx context.Context, store domain.Store, kind domain.Docume
 
 // updateSharedMemory changes an authorized organization or project memory
 // document, recording the caller as its last editor.
-func updateSharedMemory(ctx context.Context, store domain.Store, doc *domain.Document, teamID, title, content string) (*DocumentOutput, error) {
+func updateSharedMemory(ctx context.Context, store domain.Store, doc *domain.Document, teamID, title, content, load string) (*DocumentOutput, error) {
+	if _, err := domain.ParseDocumentLoad(load); err != nil {
+		return nil, mapDomainErr(err)
+	}
 	if err := store.UpdateSharedMemory(ctx, doc.Kind, doc.ID, title, content, callerName(ctx)); err != nil {
+		return nil, mapDomainErr(err)
+	}
+	if err := setLoad(ctx, store, doc.Kind, doc.ID, load); err != nil {
 		return nil, mapDomainErr(err)
 	}
 	auditTeam(ctx, string(doc.Kind)+".update", teamID, "", "document_id", doc.ID, "project_id", doc.ProjectID)
@@ -307,6 +313,7 @@ func registerProjectRoutes(api huma.API, store domain.Store, authz *AuthzService
 		}
 		return createSharedMemory(ctx, store, &domain.Document{
 			Kind: domain.DocumentKindProjectMemory, ProjectID: p.ID, Title: input.Body.Title, Content: input.Body.Content,
+			Load: domain.DocumentLoad(input.Body.Load),
 		}, "project_memory.create", p.TeamID)
 	})
 
@@ -325,7 +332,7 @@ func registerProjectRoutes(api huma.API, store domain.Store, authz *AuthzService
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return updateSharedMemory(ctx, store, doc, p.TeamID, input.Body.Title, input.Body.Content)
+		return updateSharedMemory(ctx, store, doc, p.TeamID, input.Body.Title, input.Body.Content, input.Body.Load)
 	})
 
 	huma.Register(api, huma.Operation{
@@ -379,6 +386,7 @@ func registerProjectRoutes(api huma.API, store domain.Store, authz *AuthzService
 		}
 		return createSharedMemory(ctx, store, &domain.Document{
 			Kind: domain.DocumentKindOrgMemory, Title: input.Body.Title, Content: input.Body.Content,
+			Load: domain.DocumentLoad(input.Body.Load),
 		}, "org_memory.create", "")
 	})
 
@@ -396,7 +404,7 @@ func registerProjectRoutes(api huma.API, store domain.Store, authz *AuthzService
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return updateSharedMemory(ctx, store, doc, "", input.Body.Title, input.Body.Content)
+		return updateSharedMemory(ctx, store, doc, "", input.Body.Title, input.Body.Content, input.Body.Load)
 	})
 
 	huma.Register(api, huma.Operation{

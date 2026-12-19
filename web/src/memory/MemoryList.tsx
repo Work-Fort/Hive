@@ -1,9 +1,9 @@
 import { For, Show, createSignal } from 'solid-js';
 import { toast } from '@voidable/ui';
 import { on } from '../events';
-import type { Document, HiveClient, MemoryInput } from '../api';
+import type { Document, HiveClient, MemoryInput, MemoryLoad } from '../api';
 import { createReload } from '../reactive';
-import { ConfirmDialog, ErrorAlert, FormDrawer, PermissionNotice, Text, TextArea, formatTime, isDenied } from '../profiles/shared';
+import { Choice, ConfirmDialog, ErrorAlert, FormDrawer, PermissionNotice, Text, TextArea, formatTime, isDenied } from '../profiles/shared';
 import { errorText } from '../profiles/store';
 import { DocumentBody, RowMenu } from '../ui';
 
@@ -67,6 +67,13 @@ export function memoryOps(c: HiveClient, scope: MemoryScope): MemoryOps {
   }
 }
 
+/** A document's load; older servers leave it out, which means always. */
+export function documentLoad(doc: Document): MemoryLoad {
+  return doc.Load === 'reference' ? 'reference' : 'always';
+}
+
+export type LoadFilter = 'all' | MemoryLoad;
+
 /** Most recently updated first. */
 export function sortDocuments(docs: Document[]): Document[] {
   return [...docs].sort((a, b) => (b.UpdatedAt ?? '').localeCompare(a.UpdatedAt ?? '') || a.Title.localeCompare(b.Title));
@@ -108,6 +115,7 @@ export function MemoryList(props: {
       open={props.open?.docID}
       viewIn={props.viewIn}
       denied={{ what: `${LEVEL_NAMES[props.scope.level].toLowerCase()} memory`, capability: MEMORY_READ[props.scope.level] }}
+      loads
     />
   );
 }
@@ -129,8 +137,12 @@ export function DocumentList(props: {
   readOnly?: boolean;
   /** Named when Hive refuses the list: what it is and the capability that grants it. */
   denied?: { what: string; capability: string };
+  /** Memory: shows each document's load (badge, filter, editor field). */
+  loads?: boolean;
 }) {
   const docs = createReload(props.deps, async () => sortDocuments((await props.ops.list()) ?? []), [] as Document[]);
+  const [loadFilter, setLoadFilter] = createSignal<LoadFilter>('all');
+  const listed = () => docs.value().filter((d) => loadFilter() === 'all' || documentLoad(d) === loadFilter());
   const [viewing, setViewing] = createSignal<string>((prev) => props.open ?? prev ?? '');
   const [editing, setEditing] = createSignal<{ doc?: Document }>();
   const [removing, setRemoving] = createSignal<Document>();
@@ -149,6 +161,10 @@ export function DocumentList(props: {
         <span data-void-type="code">{doc.ID}</span>
         {doc.AuthorID ? ` · created by ${doc.AuthorID}` : ''}
         {doc.UpdatedBy ? ` · updated by ${doc.UpdatedBy}` : ''} · {formatTime(doc.UpdatedAt)}
+        <Show when={props.loads && documentLoad(doc) === 'reference'}>
+          {' '}
+          <ReferenceBadge />
+        </Show>
       </p>
       <DocumentBody source={doc.Content} label={doc.Title} />
     </void-stack>
@@ -159,11 +175,25 @@ export function DocumentList(props: {
       <void-section-head>
         <h2>{props.name}</h2>
         <p>{props.description}</p>
-        <Show when={!props.readOnly}>
+        <Show when={!props.readOnly || props.loads}>
           <void-actions>
-            <void-button size="sm" variant="filled" ref={on('void-button', { 'void-click': () => setEditing({}) })}>
-              Add document
-            </void-button>
+            <Show when={props.loads}>
+              <void-segmented-control
+                size="sm"
+                aria-label="Load filter"
+                value={loadFilter()}
+                ref={on('void-segmented-control', { 'void-change': (ev) => setLoadFilter(ev.detail.value as LoadFilter) })}
+              >
+                <void-segmented-control-item value="all">All</void-segmented-control-item>
+                <void-segmented-control-item value="always">Always</void-segmented-control-item>
+                <void-segmented-control-item value="reference">Reference</void-segmented-control-item>
+              </void-segmented-control>
+            </Show>
+            <Show when={!props.readOnly}>
+              <void-button size="sm" variant="filled" ref={on('void-button', { 'void-click': () => setEditing({}) })}>
+                Add document
+              </void-button>
+            </Show>
           </void-actions>
         </Show>
       </void-section-head>
@@ -175,11 +205,11 @@ export function DocumentList(props: {
         {(err) => <PermissionNotice what={`this ${props.denied!.what}`} capability={props.denied!.capability} detail={err.message} />}
       </Show>
       <Show
-        when={docs.value().length > 0}
+        when={listed().length > 0}
         fallback={
           <Show when={!docs.error()}>
             <void-empty size="sm">
-              <h3>{docs.loading() ? 'Loading...' : 'No documents'}</h3>
+              <h3>{docs.loading() ? 'Loading...' : docs.value().length > 0 ? `No ${loadFilter()} documents` : 'No documents'}</h3>
             </void-empty>
           </Show>
         }
@@ -196,7 +226,7 @@ export function DocumentList(props: {
               </tr>
             </thead>
             <tbody>
-              <For each={docs.value()}>
+              <For each={listed()}>
                 {(doc) => (
                   <tr
                     data-doc-id={doc.ID}
@@ -212,6 +242,10 @@ export function DocumentList(props: {
                   >
                     <td>
                       <strong>{doc.Title}</strong>
+                      <Show when={props.loads && documentLoad(doc) === 'reference'}>
+                        {' '}
+                        <ReferenceBadge />
+                      </Show>
                       <div data-void-type="caption">
                         <span data-void-type="code">{doc.ID}</span>
                       </div>
@@ -296,6 +330,7 @@ export function DocumentList(props: {
           <MemoryEditor
             title={e.doc ? `Edit ${e.doc.Title}` : `Add to ${props.name}`}
             doc={e.doc}
+            loads={props.loads}
             save={async (body) => {
               const saved = e.doc ? await props.ops.update(e.doc.ID, body) : await props.ops.create(body);
               toast({ color: 'success', description: `Saved ${saved?.Title ?? body.title}.` });
@@ -320,14 +355,31 @@ export function DocumentList(props: {
   );
 }
 
+/** Marks a reference document: left out of provisioning, fetched on demand. */
+export function ReferenceBadge() {
+  return (
+    <void-badge size="sm" variant="outline" color="info" title="Left out of provisioning; agents find it with memory search">
+      Reference
+    </void-badge>
+  );
+}
+
+const LOAD_OPTIONS = [
+  { value: 'always', label: 'Always: in every agent start' },
+  { value: 'reference', label: 'Reference: fetched on demand' },
+];
+
 function MemoryEditor(props: {
   title: string;
   doc?: Document;
+  /** Shows the load field (memory documents). */
+  loads?: boolean;
   save: (body: MemoryInput) => Promise<void>;
   onClose: () => void;
 }) {
   const [title, setTitle] = createSignal(props.doc?.Title ?? '');
   const [content, setContent] = createSignal(props.doc?.Content ?? '');
+  const [load, setLoad] = createSignal<MemoryLoad>(props.doc ? documentLoad(props.doc) : 'always');
   const [submitted, setSubmitted] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [failure, setFailure] = createSignal('');
@@ -339,7 +391,10 @@ function MemoryEditor(props: {
     if (!title().trim()) return;
     setBusy(true);
     try {
-      await props.save({ title: title().trim(), content: content() });
+      const body: MemoryInput = { title: title().trim(), content: content() };
+      // Only a changed load is sent: Hive keeps the current one (always for new documents) otherwise.
+      if (props.loads && load() !== (props.doc ? documentLoad(props.doc) : 'always')) body.load = load();
+      await props.save(body);
       props.onClose();
     } catch (err) {
       setFailure(errorText(err));
@@ -359,6 +414,15 @@ function MemoryEditor(props: {
     >
       <ErrorAlert title="Not saved" message={failure()} />
       <Text label="Title" required value={title()} error={titleError()} onChange={setTitle} />
+      <Show when={props.loads}>
+        <Choice
+          label="Load"
+          value={load()}
+          groups={[{ options: LOAD_OPTIONS }]}
+          helper="Reference documents stay out of agents' startup memory; agents see how many exist and find them with memory search."
+          onChange={(v) => setLoad(v as MemoryLoad)}
+        />
+      </Show>
       <TextArea label="Content" value={content()} helper="Markdown." onChange={setContent} />
     </FormDrawer>
   );

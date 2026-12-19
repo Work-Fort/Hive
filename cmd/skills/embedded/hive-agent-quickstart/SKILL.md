@@ -66,6 +66,17 @@ hive memory create --project me --title "Release Notes" --content-file ./notes.m
 hive memory update <doc-id> --project me --content-file ./notes.md
 ```
 
+### Reference documents and search
+
+Large collections (bibles, research, scripts) can be stored with `--load reference`: they stay out of `hive get-provisioning`, which only counts them per level (`reference_counts`). Find them with `hive memory search` (title and content, every level you may read, best match first), then read one with `hive memory get`:
+
+```bash
+hive memory create --project me --load reference --title "Series bible" --content-file ./bible.md
+hive memory update <doc-id> --load always          # provision it again
+hive memory search "character arc" --level project
+hive memory get <doc-id>
+```
+
 ## 4. Restart Handoff
 
 You have one handoff slot for passing your active task to your next session. When you are told that a restart is coming, save your task, key decisions and exact next steps (max 32768 bytes, no secrets):

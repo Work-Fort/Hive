@@ -81,13 +81,20 @@ hive project suggest          # preview <project>-<role> names; changes nothing
 hive memory list --project sharkfin
 ```
 
+Memory documents have a load: `always` (default) or `reference`. Reference
+documents are left out of provisioning (which reports `reference_counts` per
+level) and found on demand with `hive memory search` / MCP `search_memory`; use
+it for large collections such as a project's 150 research documents
+(`hive memory create --project sharkfin --load reference ...`).
+
 `hive export` carries projects (`projects/`), agents' projects and organization, team
 and project memory (`documents/org--*.md`, `team-*--*.md`, `project-*--*.md`).
 `hive import --upsert` matches memory by kind, owner and title, and refuses a
 project that exists in another team: project names and teams never change. An
 agent file without `project` clears the agent's project on `--upsert`. Imports
 through `--db` keep memory authors and editors; through the API, the importer
-becomes the author.
+becomes the author. Document files carry `load: reference` for reference
+documents; files without `load` import (and upsert) as `always`.
 
 ## 2. Agents and Role Composition
 

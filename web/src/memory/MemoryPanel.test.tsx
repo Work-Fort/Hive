@@ -143,6 +143,45 @@ describe('memory panel', () => {
     ]);
   });
 
+  it('badges and filters reference documents, and sets the load', async () => {
+    routes['/v1/org/memory'] = [
+      doc('d1', 'Old note', '2026-01-02T00:00:00Z', { Load: 'always' }),
+      doc('d2', 'Series bible', '2026-02-02T00:00:00Z', { Load: 'reference' }),
+    ];
+    click(button('Refresh', el));
+    await vi.waitFor(() => expect(titles()).toEqual(['Series bible', 'Old note']));
+    const rows = [...table()!.querySelectorAll('tbody tr')];
+    expect(rows[0].querySelector('void-badge')?.textContent).toBe('Reference');
+    expect(rows[1].querySelector('void-badge')).toBeNull();
+
+    segment(panel(), 'Load filter', 'reference');
+    expect(titles()).toEqual(['Series bible']);
+    segment(panel(), 'Load filter', 'always');
+    expect(titles()).toEqual(['Old note']);
+    segment(panel(), 'Load filter', 'all');
+    expect(titles()).toEqual(['Series bible', 'Old note']);
+
+    // New reference document; an edit that keeps the load does not send it.
+    click(button('Add document', panel()));
+    type(modals(el)[0], 'Title', 'Research');
+    choose(modals(el)[0], 'Load', 'reference');
+    click(button('Add document', modals(el)[0]));
+    await vi.waitFor(() => expect(modals(el)).toHaveLength(0));
+    act('Edit Series bible');
+    type(modals(el)[0], 'Content', 'v2');
+    click(button('Save', modals(el)[0]));
+    await vi.waitFor(() => expect(modals(el)).toHaveLength(0));
+    act('Edit Old note');
+    choose(modals(el)[0], 'Load', 'reference');
+    click(button('Save', modals(el)[0]));
+    await vi.waitFor(() => expect(modals(el)).toHaveLength(0));
+    expect(hive.writes().map((w) => [w.method, w.url, w.body])).toEqual([
+      ['POST', '/v1/org/memory', { title: 'Research', content: '', load: 'reference' }],
+      ['PUT', '/v1/org/memory/d2', { title: 'Series bible', content: 'v2' }],
+      ['PUT', '/v1/org/memory/d1', { title: 'Old note', content: '# Old note\n\nbody of Old note', load: 'reference' }],
+    ]);
+  });
+
   it('keeps a failed level to itself and keeps the editor open on refusal', async () => {
     routes['/v1/teams/t1/memory'] = { $status: 403, detail: 'no memory:read' };
     routes['POST /v1/org/memory'] = { $status: 422, detail: 'invalid markdown' };

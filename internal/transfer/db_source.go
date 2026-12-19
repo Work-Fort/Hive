@@ -118,6 +118,10 @@ func (d *dbDataSource) UpdateDocument(ctx context.Context, id, title, content st
 	return d.store.UpdateDocument(ctx, id, title, content)
 }
 
+func (d *dbDataSource) SetDocumentLoad(ctx context.Context, id string, load domain.DocumentLoad) error {
+	return d.store.SetDocumentLoad(ctx, id, load)
+}
+
 func (d *dbDataSource) LookupDocumentByOwnerAndTitle(ctx context.Context, ownerID, title string) (*domain.Document, error) {
 	return d.store.LookupDocumentByOwnerAndTitle(ctx, ownerID, title)
 }

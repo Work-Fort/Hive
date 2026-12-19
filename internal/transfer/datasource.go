@@ -60,6 +60,9 @@ type DataSource interface {
 	// document id of kind owned by ownerID. updatedBy is recorded where the
 	// data source allows it (the REST API records the caller instead).
 	UpdateSharedMemory(ctx context.Context, kind domain.DocumentKind, ownerID, id, title, content, updatedBy string) error
+	// SetDocumentLoad changes the load (always or reference) of memory
+	// document id.
+	SetDocumentLoad(ctx context.Context, id string, load domain.DocumentLoad) error
 
 	// Tasks
 	ListTeamTasks(ctx context.Context, teamID string) ([]*domain.Task, error)
