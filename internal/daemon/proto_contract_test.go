@@ -150,6 +150,8 @@ func sampleResolvedProfile() *domain.ResolvedProfile {
 		},
 		ProfileRevision:          7,
 		RestartRequestedRevision: 6,
+		AllotProvider:            "claude-max",
+		AllotAccount:             "work-fleet",
 		Preset:                   "default",
 	}
 }

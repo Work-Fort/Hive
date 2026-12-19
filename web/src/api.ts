@@ -297,6 +297,10 @@ export interface EffectiveProfile {
   settings: Settings;
   profile_revision: number;
   restart_requested_revision: number;
+  /** Effective Allot provider slug of the account. */
+  allot_provider?: string;
+  /** Effective Allot fleet account slug of the account. */
+  allot_account?: string;
   /** Revision the agent's runtime last reported running; absent when unknown. */
   applied_profile_revision?: number;
   applied_runtime?: string;

@@ -87,6 +87,9 @@ func printProvisioningMarkdown(w io.Writer, p *client.ProvisioningResponse) {
 		fmt.Fprintf(w, "\n## Profile\n- Account: %s (%s)\n- Runtime: %s / %s\n- Provider: %s\n- Model: %s\n- Revision: %d (restart requested: %d)\n",
 			pr.Account, pr.AccountKind, pr.Runtime, pr.Harness, pr.Provider, pr.Model,
 			pr.ProfileRevision, pr.RestartRequestedRevision)
+		if pr.AllotProvider != "" || pr.AllotAccount != "" {
+			fmt.Fprintf(w, "- Allot: %s / %s\n", pr.AllotProvider, pr.AllotAccount)
+		}
 	}
 
 	if len(p.BasePrompts) > 0 {

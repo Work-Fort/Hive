@@ -25,6 +25,8 @@ type ResolvedProfile struct {
 	Settings                 map[string]any `json:"settings"`
 	ProfileRevision          int64          `json:"profile_revision"`
 	RestartRequestedRevision int64          `json:"restart_requested_revision"`
+	AllotProvider            string         `json:"allot_provider,omitempty"`
+	AllotAccount             string         `json:"allot_account,omitempty"`
 }
 
 // ProviderAccount is a keyless provider account. BaseURL and CredentialRef
@@ -297,6 +299,8 @@ type CandidateProfile struct {
 	BaseURL       string         `json:"base_url"`
 	CredentialRef string         `json:"credential_ref"`
 	Settings      map[string]any `json:"settings"`
+	AllotProvider string         `json:"allot_provider,omitempty"`
+	AllotAccount  string         `json:"allot_account,omitempty"`
 }
 
 // RoutingCandidate is one account/model the agent's work may run on.
