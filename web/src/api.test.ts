@@ -91,6 +91,7 @@ describe('HiveClient', () => {
     ['updateProjectMemory', (c) => c.updateProjectMemory('p', 'd', body), 'PUT', '/v1/projects/p/memory/d', body],
     ['deleteProjectMemory', (c) => c.deleteProjectMemory('p', 'd'), 'DELETE', '/v1/projects/p/memory/d'],
     ['createAgentMemory', (c) => c.createAgentMemory('a', body), 'POST', '/v1/agents/a/memory', body],
+    ['countMemory', (c) => c.countMemory(), 'GET', '/v1/memory/counts'],
     ['searchMemory', (c) => c.searchMemory('a b', { level: 'project', owner: 'hive', limit: 5 }), 'GET', '/v1/memory/search?q=a+b&level=project&owner=hive&limit=5'],
     ['updateDocument', (c) => c.updateDocument('d', body), 'PUT', '/v1/documents/d', body],
     ['deleteDocument', (c) => c.deleteDocument('d'), 'DELETE', '/v1/documents/d'],

@@ -68,6 +68,23 @@ export interface MemorySearchResult {
   updated_at: string;
 }
 
+export type MemoryLevelName = 'org' | 'team' | 'project' | 'agent';
+
+/** How many memory documents a level holds, as far as the caller may read them. */
+export interface MemoryLevelCount {
+  level: MemoryLevelName;
+  /** What the caller may read: all, some (only the owners listed) or none. */
+  access: 'all' | 'some' | 'none';
+  always: number;
+  reference: number;
+  /** Every readable team, project or agent, also without documents. */
+  owners: { id: string; always: number; reference: number }[];
+}
+
+export interface MemoryCounts {
+  levels: MemoryLevelCount[];
+}
+
 export interface Project {
   ID: string;
   Name: string;
@@ -623,6 +640,11 @@ export class HiveClient {
     if (opts.owner) params.set('owner', opts.owner);
     if (opts.limit) params.set('limit', String(opts.limit));
     return this.get<MemorySearchResult[]>(`/v1/memory/search?${params.toString()}`);
+  }
+
+  /** Memory document counts per level and owner, without reading the documents. */
+  async countMemory(): Promise<MemoryCounts> {
+    return { levels: (await this.get<MemoryCounts>('/v1/memory/counts'))?.levels ?? [] };
   }
 
   /** Reads any document the caller may read, such as a deep-linked one. */

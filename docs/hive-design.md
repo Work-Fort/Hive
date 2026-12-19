@@ -40,6 +40,7 @@ Config hierarchy: CLI flags > env vars (`HIVE_*`) > workspace walk-up (`.hive/co
 /v1/agents/me/applied-profile PUT: the calling agent reports the profile revision it runs (agents only)
 /v1/agents/me/handoff         Single-slot handoff the caller leaves for its next session (also /v1/agents/{id}/handoff)
 /v1/memory/search             Full-text search of the memory documents the caller may read (?q=&level=&owner=&limit=)
+/v1/memory/counts             Memory document counts per level and owner the caller may read
 /v1/me/preferences            The caller's own namespaced preferences (GET all; GET/PATCH/PUT/DELETE /{namespace})
 /mcp                          MCP server (JSON-RPC 2.0, OIDC Bearer JWT, hvk_ scoped API key, or mTLS client certificate)
 /v1/health                    Health check (unauthenticated)
@@ -330,6 +331,28 @@ or a prefix; query syntax is not interpreted. `level` is `org`, `team`,
 returned, with the read rule of each level (MCP: the agent's own agent memory
 and the shared memory it may read). `snippet` is an excerpt of the content with
 the matched words in `**bold**`. `limit` defaults to 20, at most 100.
+
+### Memory counts
+
+`GET /v1/memory/counts` returns how many memory documents each level and owner
+holds, without titles or content, for overviews:
+
+```json
+{"levels":[
+  {"level":"org","access":"all","always":2,"reference":0,"owners":[]},
+  {"level":"team","access":"some","always":3,"reference":1,
+   "owners":[{"id":"tm_1","always":3,"reference":1}]},
+  {"level":"project","access":"none","always":0,"reference":0,"owners":[]},
+  {"level":"agent","access":"none","always":0,"reference":0,"owners":[]}
+]}
+```
+
+Each owner is checked with the read rule of its level. `owners` lists every
+owner whose memory the caller may read, also those without documents, and the
+level counts are their sums. `access` describes the caller's own grants: `all`
+(the level's read capability across all teams), `some` (only the owners
+listed) or `none`. Owners the caller may not read are never mentioned, not even
+as a number.
 
 ### Depth Limit
 

@@ -45,6 +45,8 @@ const segmentsOf = (route?: string) => (route ?? '').toLowerCase().split(/[/?#]/
  * the navigation, shows the agents.
  */
 export function sectionFromRoute(route?: string): HiveSection {
+  // Its owner may be named like a domain.
+  if (memoryScopeFromRoute(route)) return 'memory';
   const s = segmentsOf(route);
   if (s.includes('accounts') || s.includes('presets')) return 'accounts';
   if (s.includes('base-prompts') || s.includes('prompts') || s.includes('roles') || s.includes('docs')) return 'roles';
@@ -80,6 +82,26 @@ export function documentIDFromRoute(route?: string): string | undefined {
   const m = /^\/?(?:hive\/)?(?:documents|memory)\/([^/]+)\/?$/.exec(path);
   return m && DOC_ID.test(m[1]) ? m[1] : undefined;
 }
+
+/**
+ * The memory a route points at: `/hive/memory/<level>` or
+ * `/hive/memory/<level>/<owner>`, optionally under `/forts/<fort>`. The owner
+ * is a URL-decoded team, project or agent ID.
+ */
+export function memoryScopeFromRoute(route?: string): MemoryFocus | undefined {
+  if (!route) return undefined;
+  const path = route.split(/[?#]/)[0].replace(/^\/?forts\/[^/]+/, '');
+  const m = /^\/?(?:hive\/)?memory\/(org|team|project|agent)(?:\/([^/]+))?\/?$/.exec(path);
+  if (!m) return undefined;
+  try {
+    return { level: m[1] as MemoryLevel, ownerID: m[1] === 'org' ? '' : decodeURIComponent(m[2] ?? '') };
+  } catch {
+    return undefined;
+  }
+}
+
+const memoryRoute = (level: MemoryLevel, ownerID: string) =>
+  `memory/${level}${ownerID ? `/${encodeURIComponent(ownerID)}` : ''}`;
 
 /**
  * The agent a deep link points at: `/hive/agents/<id>`, optionally under
@@ -183,6 +205,8 @@ export function App(props: HiveAppProps) {
 
   const [refreshCount, setRefreshCount] = createSignal(0);
   const [loading, setLoading] = createSignal(false);
+  /** Whether teams and agents were read once, or failed to. */
+  const [ready, setReady] = createSignal(false);
   const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
   const [health, setHealth] = createSignal<HealthReport | null>(null);
   const [teams, setTeams] = createSignal<Team[]>([]);
@@ -194,8 +218,15 @@ export function App(props: HiveAppProps) {
   const [openRole, setOpenRole] = createSignal('');
   // The deep-linked role document, opened in its role's drawer.
   const [highlightDocID, setHighlightDocID] = createSignal('');
-  // The deep-linked memory document, opened in the memory domain.
-  const [memoryFocus, setMemoryFocus] = createSignal<MemoryFocus>();
+  // The deep-linked memory document or scope, shown in the memory domain.
+  const [memoryFocus, setMemoryFocus] = createSignal<MemoryFocus | undefined>(
+    (prev) => memoryScopeFromRoute(props.route) ?? prev,
+  );
+  /** The route of the memory scope shown, once a link or the user chose one. */
+  const [memoryPath, setMemoryPath] = createSignal<string>((prev) => {
+    const scope = memoryScopeFromRoute(props.route);
+    return scope ? memoryRoute(scope.level, scope.ownerID) : (prev ?? 'memory');
+  });
   const [linkError, setLinkError] = createSignal<{ title: string; message: string; label?: string } | null>(null);
   // The deep-linked agent, waiting for the roster to load.
   const [pendingAgent, setPendingAgent] = createSignal('');
@@ -241,6 +272,7 @@ export function App(props: HiveAppProps) {
     }
     setSection('memory');
     setMemoryFocus({ level: where.level, ownerID: where.owner(doc), docID: doc.ID });
+    setMemoryPath(memoryRoute(where.level, where.owner(doc)));
   };
 
   /** Opens the inspector of agent id once the roster has loaded. */
@@ -288,6 +320,11 @@ export function App(props: HiveAppProps) {
     }
     cancelLinks();
     setSection(sectionFromRoute(route));
+    const scope = memoryScopeFromRoute(route);
+    if (scope) {
+      setMemoryFocus(scope);
+      setMemoryPath(memoryRoute(scope.level, scope.ownerID));
+    }
     const view = rolesViewFromRoute(route);
     if (view) setRolesView(view);
     const tab = accountsTabFromRoute(route);
@@ -414,6 +451,7 @@ export function App(props: HiveAppProps) {
       setErrorMsg(formatErr(err));
     } finally {
       setLoading(false);
+      setReady(true);
     }
   };
 
@@ -428,7 +466,7 @@ export function App(props: HiveAppProps) {
   );
 
   const navLink = (item: (typeof NAV)[number]) => {
-    const path = () => routeForState(item.section, rolesView(), accountsTab());
+    const path = () => (item.section === 'memory' ? memoryPath() : routeForState(item.section, rolesView(), accountsTab()));
     return (
       <a
         href={hrefFor(path())}
@@ -582,6 +620,20 @@ export function App(props: HiveAppProps) {
                 agents={agents()}
                 refresh={refreshCount()}
                 focus={memoryFocus()}
+                ready={ready()}
+                onScope={(level, ownerID) => {
+                  cancelLinks();
+                  const path = memoryRoute(level, ownerID);
+                  setMemoryPath(path);
+                  if (shown() === 'memory') syncHistory(path, 'replace');
+                }}
+                rolesHref={hrefFor('roles')}
+                onShowRoles={() => {
+                  cancelLinks();
+                  setSection('roles');
+                  setRolesView('roles');
+                  syncHistory('roles', 'push');
+                }}
               />
             </Show>
           </Page>

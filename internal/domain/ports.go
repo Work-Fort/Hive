@@ -128,6 +128,10 @@ type DocumentStore interface {
 	// SearchMemory full-text searches memory documents (both loads), best
 	// match first. Callers filter the hits by what the caller may read.
 	SearchMemory(ctx context.Context, q MemorySearch) ([]MemorySearchHit, error)
+	// CountMemory counts the memory documents of every owner that has any,
+	// ordered by kind and owner. Callers filter the counts by what the caller
+	// may read.
+	CountMemory(ctx context.Context) ([]MemoryCount, error)
 }
 
 // ProjectStore persists projects.
