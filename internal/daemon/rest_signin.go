@@ -86,6 +86,24 @@ type GetSignInSealedOutput struct {
 	Body   *signInSealedBody
 }
 
+type keptSignIn struct {
+	Account       string `json:"account" doc:"Provider account name"`
+	Kind          string `json:"kind" doc:"Account kind"`
+	CredentialRef string `json:"credential_ref" doc:"Bare credential name the keeper stores the sign-in under"`
+	State         string `json:"state" doc:"sign_in_required, connected, failed or waiting_for_receiver" enum:"sign_in_required,connected,failed,waiting_for_receiver"`
+	Connected     bool   `json:"connected" doc:"Whether the keeper has a working sign-in"`
+}
+
+type ListSignInsOutput struct {
+	Body []keptSignIn
+}
+
+type SignInSettingsOutput struct {
+	Body struct {
+		DefaultKeeper string `json:"default_keeper" doc:"Keeper of new openai-chatgpt accounts that name none; empty when none is configured"`
+	}
+}
+
 // --- converters ---
 
 func signInToResponse(si *domain.AccountSignIn, now time.Time) signInResponse {
@@ -108,17 +126,32 @@ func signInToResponse(si *domain.AccountSignIn, now time.Time) signInResponse {
 
 // --- authz ---
 
+// keeperIdentity returns the caller's canonical name for a keeper call. A
+// scoped API key needs account:keep.
+func keeperIdentity(ctx context.Context) (string, error) {
+	id, ok := hiveauth.IdentityFromContext(ctx)
+	if !ok {
+		return "", fmt.Errorf("%w: missing authenticated identity", domain.ErrPermissionDenied)
+	}
+	if !hasScopeOrUnscoped(id.Scopes, keepCapability) {
+		return "", fmt.Errorf("%w: api key scope excludes %s", domain.ErrPermissionDenied, keepCapability)
+	}
+	return id.CanonicalName(), nil
+}
+
+// keeps reports whether the principal name keeps the sign-in of acct.
+func keeps(name string, acct *domain.ProviderAccount) bool {
+	return acct.Kind == domain.AccountKindOpenAIChatGPT && acct.Keeper != "" && acct.Keeper == name
+}
+
 // authorizeKeeper allows only the keeper of the account: the caller's
 // canonical name must equal the account's keeper. No policy grant is needed
 // and none suffices; a scoped API key needs account:keep. An unknown account
 // is refused like a foreign one.
 func authorizeKeeper(ctx context.Context, store domain.Store, account string) error {
-	id, ok := hiveauth.IdentityFromContext(ctx)
-	if !ok {
-		return fmt.Errorf("%w: missing authenticated identity", domain.ErrPermissionDenied)
-	}
-	if !hasScopeOrUnscoped(id.Scopes, keepCapability) {
-		return fmt.Errorf("%w: api key scope excludes %s", domain.ErrPermissionDenied, keepCapability)
+	name, err := keeperIdentity(ctx)
+	if err != nil {
+		return err
 	}
 	acct, err := store.GetProviderAccount(ctx, account)
 	if errors.Is(err, domain.ErrNotFound) {
@@ -127,7 +160,7 @@ func authorizeKeeper(ctx context.Context, store domain.Store, account string) er
 	if err != nil {
 		return err
 	}
-	if acct.Kind != domain.AccountKindOpenAIChatGPT || acct.Keeper == "" || acct.Keeper != id.CanonicalName() {
+	if !keeps(name, acct) {
 		return fmt.Errorf("%w: not the keeper of account %q", domain.ErrPermissionDenied, account)
 	}
 	return nil
@@ -169,8 +202,62 @@ func loadSignIn(ctx context.Context, store domain.Store, account string, now tim
 
 // --- routes ---
 
-func registerSignInRoutes(api huma.API, store domain.Store, authz *AuthzService) {
+func registerSignInRoutes(api huma.API, store domain.Store, authz *AuthzService, defaultKeeper string) {
 	tags := []string{"Catalog"}
+
+	huma.Register(api, huma.Operation{
+		OperationID: "list-sign-ins",
+		Method:      http.MethodGet,
+		Path:        "/v1/catalog/sign-ins",
+		Summary:     "List the accounts the caller keeps (keeper)",
+		Description: "The accounts whose keeper is the caller, ordered by name; empty for anyone else. No policy grant is " +
+			"needed, and a scoped API key needs account:keep. Deleted and reassigned accounts drop off the list; any " +
+			"failure is an error, never a shorter list.",
+		Tags: tags,
+	}, func(ctx context.Context, _ *struct{}) (*ListSignInsOutput, error) {
+		name, err := keeperIdentity(ctx)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		all, err := store.ListProviderAccounts(ctx)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		now := signInNow()
+		out := []keptSignIn{}
+		for _, a := range all {
+			if !keeps(name, a) {
+				continue
+			}
+			si, err := loadSignIn(ctx, store, a.Name, now)
+			if errors.Is(err, domain.ErrNotFound) {
+				continue // Deleted since the list was read.
+			}
+			if err != nil {
+				return nil, mapDomainErr(err)
+			}
+			out = append(out, keptSignIn{Account: a.Name, Kind: a.Kind, CredentialRef: a.CredentialRef,
+				State: si.DisplayState(now), Connected: si.Connected})
+		}
+		return &ListSignInsOutput{Body: out}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "get-sign-in-settings",
+		Method:      http.MethodGet,
+		Path:        "/v1/catalog/sign-in-settings",
+		Summary:     "Get the sign-in settings of this installation",
+		Description: "Tells the app whether a new subscription account can be signed in without naming a keeper. Requires global agent:manage.",
+		Tags:        tags,
+	}, func(ctx context.Context, _ *struct{}) (*SignInSettingsOutput, error) {
+		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		out := &SignInSettingsOutput{}
+		out.Body.DefaultKeeper = defaultKeeper
+		return out, nil
+	})
+
 	base := "/v1/catalog/accounts/{account}/sign-in"
 
 	huma.Register(api, huma.Operation{

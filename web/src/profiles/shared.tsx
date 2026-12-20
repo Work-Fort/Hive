@@ -234,6 +234,7 @@ export function FormDrawer(props: {
   description: string;
   busy: boolean;
   submitLabel: string;
+  submitDisabled?: boolean;
   closeLabel?: string;
   onSubmit: () => void;
   onClose: () => void;
@@ -243,7 +244,7 @@ export function FormDrawer(props: {
 }) {
   useBusy();
   const submit = () => {
-    if (!props.busy) props.onSubmit();
+    if (!props.busy && !props.submitDisabled) props.onSubmit();
   };
   return (
     <void-drawer open size="lg" ref={on('void-drawer', { 'void-close': (ev) => (props.busy ? ev.preventDefault() : props.onClose()) })}>
@@ -267,7 +268,7 @@ export function FormDrawer(props: {
         <void-button disabled={props.busy} ref={on('void-button', { 'void-click': () => props.onClose() })}>
           {props.closeLabel ?? 'Cancel'}
         </void-button>
-        <void-button variant="filled" disabled={props.busy} ref={on('void-button', { 'void-click': submit })}>
+        <void-button variant="filled" disabled={props.busy || !!props.submitDisabled} ref={on('void-button', { 'void-click': submit })}>
           {props.busy ? 'Saving...' : props.submitLabel}
         </void-button>
       </void-drawer-actions>

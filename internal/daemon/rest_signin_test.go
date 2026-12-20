@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,23 @@ func setSignInClock(t *testing.T, at *time.Time) {
 	prev := signInNow
 	signInNow = func() time.Time { return *at }
 	t.Cleanup(func() { signInNow = prev })
+}
+
+// setDefaultKeeper restarts the test server with a default keeper.
+func (e *signInEnv) setDefaultKeeper(name string) {
+	e.srv = NewServer(ServerConfig{
+		OIDCValidator: e.tokens, Policy: e.prov, BootstrapAdmins: []string{"root-admin"}, Health: NewHealthService(),
+		Store: e.store, Provisioning: NewProvisioningService(e.store, NewHealthService(), 10), DefaultKeeper: name,
+	})
+}
+
+func (e *signInEnv) account(method, path string, want int, body map[string]any) providerAccountResponse {
+	e.t.Helper()
+	raw := e.expect(want, method, "/v1/catalog/accounts"+path, "root-tok", body)
+	if want != http.StatusOK && want != http.StatusCreated {
+		return providerAccountResponse{}
+	}
+	return decodeJSON[providerAccountResponse](e.t, raw)
 }
 
 type signInEnv struct {
@@ -262,4 +280,176 @@ func TestSignIn_EncryptedDataRemoval(t *testing.T) {
 	if _, err := e.store.GetAccountSignIn(ctx, "gpt-a"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("sign-in after account deletion err = %v", err)
 	}
+}
+
+func TestSignIn_ListKeptAccounts(t *testing.T) {
+	e := newSignInEnv(t)
+	list := func(token string) []keptSignIn {
+		t.Helper()
+		raw := e.expect(http.StatusOK, http.MethodGet, "/v1/catalog/sign-ins", token, nil)
+		if strings.TrimSpace(string(raw)) == "null" {
+			t.Errorf("list as %s is null, want []", token)
+		}
+		return decodeJSON[[]keptSignIn](t, raw)
+	}
+	e.account(http.MethodPost, "", http.StatusCreated, map[string]any{"name": "a-second", "kind": "openai-chatgpt", "credential_ref": "folder-2", "keeper": "keeper-a"})
+	e.account(http.MethodPost, "", http.StatusCreated, map[string]any{"name": "nobody", "kind": "openai-chatgpt", "credential_ref": "nobody"})
+
+	want := []keptSignIn{
+		{Account: "a-second", Kind: "openai-chatgpt", CredentialRef: "folder-2", State: "sign_in_required"},
+		{Account: "gpt-a", Kind: "openai-chatgpt", CredentialRef: "gpt-a", State: "sign_in_required"},
+	}
+	for _, token := range []string{"keeper-a-tok", "keeper-a-key-tok"} {
+		if got := list(token); !slices.Equal(got, want) {
+			t.Errorf("list as %s = %+v", token, got)
+		}
+	}
+	if got := list("keeper-b-tok"); len(got) != 1 || got[0].Account != "gpt-b" {
+		t.Errorf("list of the other keeper = %+v", got)
+	}
+	// Not even an admin sees accounts it does not keep.
+	for _, token := range []string{"root-tok", "agent-tok"} {
+		if got := list(token); len(got) != 0 {
+			t.Errorf("list as %s = %+v, want none", token, got)
+		}
+	}
+	e.expect(http.StatusForbidden, http.MethodGet, "/v1/catalog/sign-ins", "keeper-a-other-key-tok", nil)
+
+	// The list follows deliveries, reports, reassignment and deletion.
+	base := "/v1/catalog/accounts/gpt-a/sign-in"
+	e.expect(http.StatusOK, http.MethodPut, base+"/request", "keeper-a-tok", e.request("r1", nil))
+	e.expect(http.StatusAccepted, http.MethodPost, base+"/sealed", "root-tok", map[string]any{"request_id": "r1", "sealed": sealedA})
+	if got := list("keeper-a-tok"); got[1].State != "waiting_for_receiver" || got[1].Connected {
+		t.Errorf("after delivery = %+v", got)
+	}
+	e.expect(http.StatusOK, http.MethodPut, base+"/state", "keeper-a-tok", map[string]any{"state": "connected", "connected": true, "request_id": "r1"})
+	if got := list("keeper-a-tok"); got[1].State != "connected" || !got[1].Connected {
+		t.Errorf("after report = %+v", got)
+	}
+	e.account(http.MethodPatch, "/a-second", http.StatusOK, map[string]any{"keeper": "keeper-b"})
+	e.account(http.MethodDelete, "/gpt-a", http.StatusNoContent, nil)
+	if got := list("keeper-a-tok"); len(got) != 0 {
+		t.Errorf("after reassignment and deletion = %+v", got)
+	}
+	if got := list("keeper-b-tok"); len(got) != 2 {
+		t.Errorf("new keeper's list = %+v", got)
+	}
+}
+
+func TestSignIn_AccountDefaults(t *testing.T) {
+	e := newSignInEnv(t)
+	settings := func() string {
+		t.Helper()
+		raw := e.expect(http.StatusOK, http.MethodGet, "/v1/catalog/sign-in-settings", "root-tok", nil)
+		return decodeJSON[struct {
+			DefaultKeeper string `json:"default_keeper"`
+		}](t, raw).DefaultKeeper
+	}
+	create := func(want int, body map[string]any) providerAccountResponse {
+		t.Helper()
+		return e.account(http.MethodPost, "", want, body)
+	}
+	check := func(what string, a providerAccountResponse, credential, keeper string) {
+		t.Helper()
+		if a.CredentialRef != credential || a.Keeper != keeper {
+			t.Errorf("%s: credential_ref %q keeper %q, want %q and %q", what, a.CredentialRef, a.Keeper, credential, keeper)
+		}
+	}
+
+	// Without a default keeper the account has none.
+	if got := settings(); got != "" {
+		t.Errorf("default keeper = %q, want none", got)
+	}
+	check("no default", create(http.StatusCreated, map[string]any{"name": "bare", "kind": "openai-chatgpt"}), "bare", "")
+
+	e.setDefaultKeeper("keeper-a")
+	if got := settings(); got != "keeper-a" {
+		t.Errorf("default keeper = %q", got)
+	}
+	e.expect(http.StatusForbidden, http.MethodGet, "/v1/catalog/sign-in-settings", "agent-tok", nil)
+	check("defaults", create(http.StatusCreated, map[string]any{"name": "chatgpt", "kind": "openai-chatgpt"}), "chatgpt", "keeper-a")
+	check("second", create(http.StatusCreated, map[string]any{"name": "chatgpt-2", "kind": "openai-chatgpt", "credential_ref": "", "keeper": ""}), "chatgpt-2", "keeper-a")
+	check("explicit", create(http.StatusCreated, map[string]any{"name": "own", "kind": "openai-chatgpt", "credential_ref": "folder", "keeper": "keeper-b"}), "folder", "keeper-b")
+
+	// Other kinds get no defaults.
+	create(http.StatusUnprocessableEntity, map[string]any{"name": "c2", "kind": "claude-acp"})
+	check("other kind", create(http.StatusCreated, map[string]any{"name": "c3", "kind": "claude-acp", "credential_ref": "c3"}), "c3", "")
+
+	// Existing accounts keep what they have, also without a keeper.
+	patch := func(name string, body map[string]any) providerAccountResponse {
+		t.Helper()
+		return e.account(http.MethodPatch, "/"+name, http.StatusOK, body)
+	}
+	check("existing", patch("gpt-b", map[string]any{"description": "x"}), "gpt-b", "keeper-b")
+	check("existing without keeper", patch("bare", map[string]any{"description": "x"}), "bare", "")
+	check("cleared keeper", patch("chatgpt", map[string]any{"keeper": ""}), "chatgpt", "")
+
+	// Changing the kind works like creating.
+	check("new kind", patch("c3", map[string]any{"kind": "openai-chatgpt", "credential_ref": ""}), "c3", "keeper-a")
+}
+
+func TestSignIn_CredentialCollisions(t *testing.T) {
+	e := newSignInEnv(t)
+	inventory := func(source string, refs ...string) {
+		t.Helper()
+		if _, err := e.store.ReplaceCredentialInventory(context.Background(), source, refs, *e.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	create := func(want int, name, credential string) {
+		t.Helper()
+		e.account(http.MethodPost, "", want, map[string]any{"name": name, "kind": "openai-chatgpt", "credential_ref": credential})
+	}
+	e.account(http.MethodPost, "", http.StatusCreated, map[string]any{"name": "other", "kind": "claude-acp", "credential_ref": "folder"})
+	// gpt-a's folder exists by now, so the inventory lists it too.
+	inventory(domain.CredentialSourceAuthShare, "claude-work", "gpt-a")
+	inventory(domain.CredentialSourceSecret, "api-key")
+
+	// Another account's credential and a listed login, generated or explicit.
+	create(http.StatusConflict, "folder", "")
+	create(http.StatusConflict, "mine", "folder")
+	create(http.StatusConflict, "claude-work", "")
+	create(http.StatusConflict, "mine", "claude-work")
+	create(http.StatusCreated, "api-key", "") // Secrets are not folders in the share.
+
+	patch := func(name string, want int, body map[string]any) {
+		t.Helper()
+		e.account(http.MethodPatch, "/"+name, want, body)
+	}
+	patch("gpt-a", http.StatusConflict, map[string]any{"credential_ref": "claude-work"})
+	patch("gpt-a", http.StatusConflict, map[string]any{"credential_ref": "gpt-b"})
+	patch("gpt-a", http.StatusOK, map[string]any{"credential_ref": "gpt-a", "description": "own name"})
+	patch("gpt-b", http.StatusOK, map[string]any{"credential_ref": "free"})
+	// Becoming a ChatGPT account claims the folder like creating one.
+	patch("other", http.StatusOK, map[string]any{"credential_ref": "claude-work"})
+	patch("other", http.StatusConflict, map[string]any{"kind": "openai-chatgpt"})
+
+	// Other kinds may share a login.
+	e.account(http.MethodPost, "", http.StatusCreated, map[string]any{"name": "shared", "kind": "claude-acp", "credential_ref": "claude-work"})
+
+	// An account that already shares a name stays valid.
+	if err := e.store.CreateProviderAccount(context.Background(), &domain.ProviderAccount{
+		Name: "legacy", Kind: domain.AccountKindOpenAIChatGPT, CredentialRef: "claude-work", Keeper: "keeper-a"}); err != nil {
+		t.Fatal(err)
+	}
+	patch("legacy", http.StatusOK, map[string]any{"credential_ref": "claude-work", "description": "x"})
+}
+
+func TestSignIn_KeeperReportsModels(t *testing.T) {
+	e := newSignInEnv(t)
+	e.account(http.MethodPost, "", http.StatusCreated, map[string]any{"name": "nobody", "kind": "openai-chatgpt"})
+	put := func(account, token string, want int) {
+		t.Helper()
+		e.expect(want, http.MethodPut, "/v1/catalog/accounts/"+account+"/models", token, map[string]any{"models": []map[string]any{{"id": "gpt-x"}}})
+	}
+	put("gpt-a", "keeper-a-tok", http.StatusOK)
+	put("gpt-a", "keeper-a-key-tok", http.StatusOK)
+	put("gpt-a", "root-tok", http.StatusOK)
+	for _, account := range []string{"gpt-b", "nobody", "claude", "missing"} {
+		put(account, "keeper-a-tok", http.StatusForbidden)
+	}
+	put("gpt-a", "keeper-a-other-key-tok", http.StatusForbidden)
+	put("gpt-a", "agent-tok", http.StatusForbidden)
+	// Reporting is all: the keeper still cannot read the catalog.
+	e.expect(http.StatusForbidden, http.MethodGet, "/v1/catalog/accounts/gpt-a/models", "keeper-a-tok", nil)
 }

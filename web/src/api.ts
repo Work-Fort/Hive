@@ -251,6 +251,12 @@ export interface AccountSignIn {
   request: SignInRequest | null;
 }
 
+/** How this installation keeps subscription sign-ins. */
+export interface SignInSettings {
+  /** Keeps new accounts that name no keeper; empty when none is configured. */
+  default_keeper: string;
+}
+
 /** A credential name that a runtime can resolve. */
 export interface Credential {
   source: 'secret' | 'auth_share';
@@ -793,6 +799,10 @@ export class HiveClient {
 
   getSignIn(account: string): Promise<AccountSignIn> {
     return this.get<AccountSignIn>(`${accountPath(account)}/sign-in`);
+  }
+
+  getSignInSettings(): Promise<SignInSettings> {
+    return this.get<SignInSettings>('/v1/catalog/sign-in-settings');
   }
 
   /** Credential names known to Hive; empty when the server has no such endpoint. */

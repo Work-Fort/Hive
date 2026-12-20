@@ -116,7 +116,7 @@ func newCatalogCmd() *cobra.Command {
 	}
 	createAcct.Flags().StringVar(&acctReq.Kind, "kind", "", "Account kind (claude-acp, agy-acp, github-copilot, anthropic-api, google-api, openai-compatible, openai-chatgpt, or custom)")
 	createAcct.Flags().StringVar(&acctReq.BaseURL, "base-url", "", "http(s) base URL")
-	createAcct.Flags().StringVar(&acctReq.CredentialRef, "credential-ref", "", "Bare credential name (never a raw key)")
+	createAcct.Flags().StringVar(&acctReq.CredentialRef, "credential-ref", "", "Bare credential name, never a raw key (openai-chatgpt default: the account name)")
 	createAcct.Flags().StringVar(&acctReq.Runtime, "runtime", "", "Runtime override (custom kinds)")
 	createAcct.Flags().StringVar(&acctReq.Harness, "harness", "", "Harness override (custom kinds)")
 	createAcct.Flags().StringVar(&acctReq.Provider, "provider", "", "Provider override (custom kinds)")
@@ -125,7 +125,7 @@ func newCatalogCmd() *cobra.Command {
 	createAcct.Flags().BoolVar(&acctRoutable, "routable", true, "Candidate in dynamic multi-account routing")
 	createAcct.Flags().StringVar(&acctReq.AllotProvider, "allot-provider", "", "Allot provider slug (default derived from the kind)")
 	createAcct.Flags().StringVar(&acctReq.AllotAccount, "allot-account", "", "Allot fleet account slug (default: the account name)")
-	createAcct.Flags().StringVar(&acctReq.Keeper, "keeper", "", "Sign-in keeper principal (openai-chatgpt only)")
+	createAcct.Flags().StringVar(&acctReq.Keeper, "keeper", "", "Sign-in keeper principal (openai-chatgpt only; default: the daemon's --default-keeper)")
 	_ = createAcct.MarkFlagRequired("kind")
 
 	var upd struct {

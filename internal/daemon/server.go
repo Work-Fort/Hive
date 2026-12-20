@@ -52,6 +52,9 @@ type ServerConfig struct {
 	Rollouts *rollout.Service
 	// Metrics records requests and authorization denials. Nil: not recorded.
 	Metrics *metrics.Metrics
+	// DefaultKeeper is the canonical name of the sign-in keeper of new
+	// subscription accounts that name none ("" = none).
+	DefaultKeeper string
 }
 
 // buildMux constructs the shared HTTP handler mux (REST, health, and MCP) and
@@ -87,8 +90,8 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 	registerPermissionEntityRoutes(api, cfg.Store, authz)
 	registerAPIKeyRoutes(api, cfg.Store, authz)
 	registerPolicyRoutes(api, cfg.Store, authz)
-	registerCatalogRoutes(api, cfg.Store, authz)
-	registerSignInRoutes(api, cfg.Store, authz)
+	registerCatalogRoutes(api, cfg.Store, authz, cfg.DefaultKeeper)
+	registerSignInRoutes(api, cfg.Store, authz, cfg.DefaultKeeper)
 	profiles := NewProfileService(cfg.Store)
 	if cfg.Provisioning != nil {
 		profiles = cfg.Provisioning.Profiles()

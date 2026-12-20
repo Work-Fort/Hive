@@ -358,7 +358,7 @@ func TestChatGPTAccount_REST(t *testing.T) {
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/rules", root,
 		map[string]any{"team": "self", "principals": []string{"hive-dev"}, "capabilities": []string{"role:read", "memory:read"}})
 
-	// Create and update refuse the fixed fields and a missing credential.
+	// Create and update refuse the fixed fields; an update cannot clear the credential.
 	fixed := map[string]string{"base_url": "https://example.com/v1", "runtime": "adjutant-openai", "harness": "responses-loop", "provider": "openai-chatgpt"}
 	body := func(extra ...string) map[string]any {
 		b := map[string]any{"name": "chatgpt", "kind": "openai-chatgpt", "credential_ref": "chatgpt-login"}
@@ -370,7 +370,6 @@ func TestChatGPTAccount_REST(t *testing.T) {
 	for f := range fixed {
 		e.expect(http.StatusUnprocessableEntity, http.MethodPost, accounts, root, body(f))
 	}
-	e.expect(http.StatusUnprocessableEntity, http.MethodPost, accounts, root, map[string]any{"name": "chatgpt", "kind": "openai-chatgpt"})
 	e.expect(http.StatusCreated, http.MethodPost, accounts, root, body())
 	for f, v := range fixed {
 		e.expect(http.StatusUnprocessableEntity, http.MethodPatch, accounts+"/chatgpt", root, map[string]any{f: v})

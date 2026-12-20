@@ -31,6 +31,8 @@ export interface AccountKind {
   fixed?: boolean;
   /** Signs in with a shared login rather than a secret. */
   sharedLogin?: boolean;
+  /** The user signs in from the UI; the server names the credential of a new account. */
+  signsIn?: boolean;
   /** Settings the server refuses for this kind. */
   unsupportedSettings?: string[];
   /** Offers the reasoning effort settings. */
@@ -46,7 +48,7 @@ export const ACCOUNT_KINDS: AccountKind[] = [
   { kind: 'openai-compatible', label: 'OpenAI-compatible endpoint', runtime: 'adjutant-native', harness: 'openai-loop', provider: 'openai-compatible', credentialRequired: false, baseURLRequired: true },
   {
     kind: 'openai-chatgpt', label: 'ChatGPT (subscription)', runtime: 'adjutant-native', harness: 'responses-loop', provider: 'openai-chatgpt', credentialRequired: true, baseURLRequired: false,
-    fixed: true, sharedLogin: true, effort: true,
+    fixed: true, sharedLogin: true, signsIn: true, effort: true,
     unsupportedSettings: ['temperature', 'top_p', 'max_output_tokens', 'echo_reasoning_content', 'extra_body'],
   },
 ];
@@ -849,12 +851,27 @@ export function validateBaseURL(raw: string): string | undefined {
 /** Catches the common mistake of pasting a key where its secret's name goes. */
 const looksLikeKey = (v: string): boolean => /^(sk|pk|xai|gsk|sfk|flk)[-_]|^AIza/.test(v);
 
-export function validateAccount(name: string, input: ProviderAccountInput): Errors {
+/** A name for a new account that no account, credential or shared login uses yet: base, base-2, base-3... */
+export function suggestName(
+  base: string,
+  accounts: Pick<ProviderAccount, 'name' | 'credential_ref'>[],
+  credentials: Pick<Credential, 'source' | 'ref'>[] = [],
+): string {
+  const shared = credentials.filter((c) => c.source === 'auth_share').map((c) => c.ref);
+  const taken = new Set([...accounts.flatMap((a) => [a.name, a.credential_ref]), ...shared]);
+  let name = base;
+  for (let n = 2; taken.has(name); n++) name = `${base}-${n}`;
+  return name;
+}
+
+/** Validates a new account, or a change to `existing`. */
+export function validateAccount(name: string, input: ProviderAccountInput, existing?: Pick<ProviderAccount, 'kind'>): Errors {
   const errors: Errors = { name: validateSlug(name), kind: validateSlug(input.kind) };
   const known = knownKind(input.kind);
+  const generated = !!known?.signsIn && existing?.kind !== input.kind;
   if (looksLikeKey(input.credential_ref)) {
     errors.credential_ref = 'This looks like a raw key. Enter the name of the secret that holds it.';
-  } else if (input.credential_ref || known?.credentialRequired) {
+  } else if (input.credential_ref || (known?.credentialRequired && !generated)) {
     errors.credential_ref = validateSlug(input.credential_ref, 128);
   }
   if (input.base_url) errors.base_url = validateBaseURL(input.base_url);

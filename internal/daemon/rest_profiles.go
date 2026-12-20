@@ -61,7 +61,7 @@ type CreateProviderAccountInput struct {
 		Name          string `json:"name" doc:"Unique account handle (^[a-z0-9][a-z0-9._-]*$)" minLength:"1" maxLength:"64"`
 		Kind          string `json:"kind" doc:"Account kind" minLength:"1" maxLength:"64"`
 		BaseURL       string `json:"base_url,omitempty" doc:"http(s) base URL; required for openai-compatible, refused for openai-chatgpt"`
-		CredentialRef string `json:"credential_ref,omitempty" doc:"Bare credential name (never a raw key); optional for agy-acp, github-copilot and openai-compatible"`
+		CredentialRef string `json:"credential_ref,omitempty" doc:"Bare credential name (never a raw key); optional for agy-acp, github-copilot and openai-compatible; default for openai-chatgpt: the account name"`
 		Runtime       string `json:"runtime,omitempty" doc:"Runtime override (required for custom kinds, refused for openai-chatgpt)"`
 		Harness       string `json:"harness,omitempty" doc:"Harness override (required for custom kinds, refused for openai-chatgpt)"`
 		Provider      string `json:"provider,omitempty" doc:"Provider override (required for custom kinds, refused for openai-chatgpt)"`
@@ -70,7 +70,7 @@ type CreateProviderAccountInput struct {
 		Routable      *bool  `json:"routable,omitempty" doc:"Candidate in dynamic routing (default true)"`
 		AllotProvider string `json:"allot_provider,omitempty" doc:"Allot provider slug (default derived from the kind: claude-acp -> claude, agy-acp -> agy, otherwise the kind)"`
 		AllotAccount  string `json:"allot_account,omitempty" doc:"Allot fleet account slug (default: the account name)"`
-		Keeper        string `json:"keeper,omitempty" doc:"Canonical name of the one principal that may act as the sign-in keeper (openai-chatgpt only)" maxLength:"256"`
+		Keeper        string `json:"keeper,omitempty" doc:"Canonical name of the one principal that may act as the sign-in keeper (openai-chatgpt only; default: the configured default keeper)" maxLength:"256"`
 	}
 }
 
@@ -622,7 +622,42 @@ func lookupAgentByHandle(ctx context.Context, store domain.Store, handle string)
 
 // --- routes ---
 
-func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService) {
+// checkSignInCredential runs domain.CheckSignInCredential when a is a sign-in
+// account whose credential name is new: just created (old is nil), changed to
+// this kind, or renamed. Anything else keeps the name it has.
+func checkSignInCredential(ctx context.Context, store domain.Store, a, old *domain.ProviderAccount) error {
+	if a.Kind != domain.AccountKindOpenAIChatGPT ||
+		(old != nil && old.Kind == a.Kind && old.CredentialRef == a.CredentialRef) {
+		return nil
+	}
+	accounts, err := store.ListProviderAccounts(ctx)
+	if err != nil {
+		return err
+	}
+	shared, err := store.ListCredentialInventory(ctx, domain.CredentialSourceAuthShare)
+	if err != nil {
+		return err
+	}
+	return domain.CheckSignInCredential(a, accounts, shared)
+}
+
+// authorizeModelReport allows the callers that may read the catalog, and the
+// keeper of the account.
+func authorizeModelReport(ctx context.Context, store domain.Store, authz *AuthzService, account string, caps ...string) error {
+	err := authorizeAnyTeam(ctx, store, authz, caps...)
+	if !errors.Is(err, domain.ErrPermissionDenied) {
+		return err
+	}
+	keeperErr := authorizeKeeper(ctx, store, account)
+	if errors.Is(keeperErr, domain.ErrPermissionDenied) {
+		return err
+	}
+	return keeperErr
+}
+
+// registerCatalogRoutes registers the provider catalog. defaultKeeper keeps
+// the sign-in of new openai-chatgpt accounts that name no keeper ("" = none).
+func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService, defaultKeeper string) {
 	tags := []string{"Catalog"}
 	readCaps := []string{"agent:manage", "agent:configure"}
 
@@ -650,11 +685,12 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 	})
 
 	huma.Register(api, huma.Operation{
-		OperationID:   "create-provider-account",
-		Method:        http.MethodPost,
-		Path:          "/v1/catalog/accounts",
-		Summary:       "Create a provider account (admin)",
-		Description:   "Stores a keyless account: credential_ref is a bare secret name resolved by the runtime; Hive never stores raw keys or contacts the provider.",
+		OperationID: "create-provider-account",
+		Method:      http.MethodPost,
+		Path:        "/v1/catalog/accounts",
+		Summary:     "Create a provider account (admin)",
+		Description: "Stores a keyless account: credential_ref is a bare secret name resolved by the runtime; Hive never stores raw keys or contacts the provider. " +
+			"For openai-chatgpt an empty credential_ref becomes the account name and an empty keeper becomes the configured default keeper; 409 when another account or the auth_share inventory already has that credential_ref.",
 		DefaultStatus: http.StatusCreated,
 		Tags:          tags,
 	}, func(ctx context.Context, input *CreateProviderAccountInput) (*ProviderAccountOutput, error) {
@@ -668,7 +704,11 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 			Tier: in.Tier, Routable: in.Routable == nil || *in.Routable,
 			AllotProvider: in.AllotProvider, AllotAccount: in.AllotAccount, Keeper: in.Keeper,
 		}
+		domain.ApplySignInDefaults(a, defaultKeeper)
 		if err := domain.ValidateProviderAccount(a); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if err := checkSignInCredential(ctx, store, a, nil); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		if err := store.CreateProviderAccount(ctx, a); err != nil {
@@ -703,8 +743,9 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		Method:      http.MethodPatch,
 		Path:        "/v1/catalog/accounts/{account}",
 		Summary:     "Update a provider account (admin)",
-		Description: "Partial update; omitted fields are unchanged. The name is immutable. Changing the kind or the keeper deletes the account's sign-in.",
-		Tags:        tags,
+		Description: "Partial update; omitted fields are unchanged. The name is immutable. Changing the kind or the keeper deletes the account's sign-in. " +
+			"Changing the kind to openai-chatgpt fills an empty credential_ref and keeper as on creation. A new credential_ref of an openai-chatgpt account is refused (409) like on creation.",
+		Tags: tags,
 	}, func(ctx context.Context, input *UpdateProviderAccountInput) (*ProviderAccountOutput, error) {
 		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
 			return nil, mapDomainErr(err)
@@ -714,6 +755,7 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 			return nil, mapDomainErr(err)
 		}
 		in := input.Body
+		old := *a
 		for dst, src := range map[*string]*string{
 			&a.Kind: in.Kind, &a.BaseURL: in.BaseURL, &a.CredentialRef: in.CredentialRef,
 			&a.Runtime: in.Runtime, &a.Harness: in.Harness, &a.Provider: in.Provider,
@@ -727,7 +769,13 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		if in.Routable != nil {
 			a.Routable = *in.Routable
 		}
+		if a.Kind != old.Kind {
+			domain.ApplySignInDefaults(a, defaultKeeper)
+		}
 		if err := domain.ValidateProviderAccount(a); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if err := checkSignInCredential(ctx, store, a, &old); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		if err := store.UpdateProviderAccount(ctx, a); err != nil {
@@ -813,11 +861,12 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		Description: fmt.Sprintf("Additive only: new IDs are inserted and no model is deleted. The reported metadata (display_name, context_window, "+
 			"default_settings, features) of an existing ID is replaced, so omitted fields are reset; "+
 			"canonical_model and allot_group are kept when omitted. "+
-			"At most %d models per request and %d per account. Never modifies accounts, presets, base_url or credential_ref.",
+			"At most %d models per request and %d per account. Never modifies accounts, presets, base_url or credential_ref. "+
+			"The account's keeper may call this without a policy grant.",
 			MaxDiscoveredModelsPerRequest, MaxDiscoveredModelsPerAccount),
 		Tags: tags,
 	}, func(ctx context.Context, input *PutCatalogModelsInput) (*CatalogModelsOutput, error) {
-		if err := authorizeAnyTeam(ctx, store, authz, readCaps...); err != nil {
+		if err := authorizeModelReport(ctx, store, authz, input.Account, readCaps...); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		if len(input.Body.Models) > MaxDiscoveredModelsPerRequest {
