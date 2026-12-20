@@ -1342,7 +1342,7 @@ func apiKeyToResponse(k *domain.APIKey) apiKeyResponse {
 	if scopes == nil {
 		scopes = []string{}
 	}
-	return apiKeyResponse{
+	return apiKeyResponse{APIKeyFields{
 		ID:         k.ID,
 		Name:       k.Name,
 		Principal:  k.Principal,
@@ -1352,7 +1352,7 @@ func apiKeyToResponse(k *domain.APIKey) apiKeyResponse {
 		RevokedAt:  k.RevokedAt,
 		LastUsedAt: k.LastUsedAt,
 		CreatedAt:  k.CreatedAt,
-	}
+	}}
 }
 
 func normalizeAndValidateScopes(raw []string) ([]string, error) {
@@ -1444,8 +1444,8 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		}
 		return &CreateAPIKeyOutput{
 			Body: createAPIKeyResponse{
-				apiKeyResponse: apiKeyToResponse(key),
-				Key:            plaintext,
+				APIKeyFields: apiKeyToResponse(key).APIKeyFields,
+				Key:          plaintext,
 			},
 		}, nil
 	})
