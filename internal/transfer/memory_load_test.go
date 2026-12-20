@@ -77,6 +77,25 @@ func TestMemoryLoad_RoundTrip(t *testing.T) {
 			_, err = transfer.Import(ctx, ds, dir, transfer.ImportOptions{Upsert: true})
 			must(t, err)
 			wantLoads(dst, want)
+
+			// Each import recorded one version per document it changed. Through
+			// the API the history names the caller, not the import.
+			action, by := "import", "import"
+			if mode == "rest" {
+				action, by = "", "root-admin"
+			}
+			for title, versions := range map[string]int{"Rules": 3, "Conventions": 1, "Architecture": 3, "Notes": 1} {
+				revs, err := dst.ListDocumentRevisions(ctx, docs[title].ID, 0, 10)
+				must(t, err)
+				if len(revs) != versions {
+					t.Errorf("%s has %d versions, want %d", title, len(revs), versions)
+					continue
+				}
+				first, last := revs[len(revs)-1], revs[0]
+				if first.Actor != by || last.Actor != by || (action != "" && (string(first.Action) != action || string(last.Action) != action)) {
+					t.Errorf("%s: first %+v, last %+v", title, first, last)
+				}
+			}
 		})
 	}
 }

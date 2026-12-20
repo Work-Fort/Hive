@@ -96,6 +96,29 @@ through `--db` keep memory authors and editors; through the API, the importer
 becomes the author. Document files carry `load: reference` for reference
 documents; files without `load` import (and upsert) as `always`.
 
+### Document history
+
+Hive keeps every version of memory and role documents, with who changed it and
+when, also after the document or its owner (agent, role, team, project) is
+deleted. Use it to find out when a memory went wrong or why an agent behaves
+differently. There is no CLI command yet; use the API:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$HIVE_URL/v1/documents/<doc-id>/revisions"     # newest first, without content
+curl -H "Authorization: Bearer $TOKEN" "$HIVE_URL/v1/documents/<doc-id>/revisions/3"   # one version with its content
+```
+
+Lists return 50 versions (`?limit=`, at most 200); pass `NextBefore` from the answer
+as `?before=` for the next page. Whoever may read a document may read its history,
+also after its deletion; once its owner is deleted too, that takes `policy:admin`.
+A 404 means that the document is unknown or that you may not read it.
+
+- The upgrade that added the history made each document's content its version 1
+  (`baseline`). Earlier edits were not kept and cannot be recovered.
+- Versions are never deleted automatically, so the database grows with every edit.
+- `hive export` and `hive import` do not carry the history. To move a fort with its
+  history, copy the database itself with the database's own tools.
+
 ## 2. Agents and Role Composition
 
 ```bash
