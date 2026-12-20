@@ -12,7 +12,11 @@ import (
 )
 
 func printTeam(cmd *cobra.Command, t *client.Team) {
-	fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\n", t.ID, t.Name, t.Slug)
+	locked := ""
+	if t.RolesLocked {
+		locked = "\troles locked"
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s%s\n", t.ID, t.Name, t.Slug, locked)
 }
 
 func printMember(cmd *cobra.Command, prefix string, m client.DirectoryMember) {
@@ -37,6 +41,7 @@ func newTeamsCmd() *cobra.Command {
 
 	var createIn client.CreateTeamInput
 	var updateName, updateDisplay, updateHandle string
+	var updateLockRoles bool
 
 	listCmd := &cobra.Command{
 		Use:   "list",
@@ -123,8 +128,11 @@ func newTeamsCmd() *cobra.Command {
 			if cmd.Flags().Changed("sharkfin-handle") {
 				in.SharkfinHandle = &updateHandle
 			}
+			if cmd.Flags().Changed("lock-roles") {
+				in.RolesLocked = &updateLockRoles
+			}
 			if in == (client.UpdateTeamInput{}) {
-				return fmt.Errorf("at least one of --name, --display-name or --sharkfin-handle is required")
+				return fmt.Errorf("at least one of --name, --display-name, --sharkfin-handle or --lock-roles is required")
 			}
 			c, err := newClient(cmd, &opts)
 			if err != nil {
@@ -143,6 +151,7 @@ func newTeamsCmd() *cobra.Command {
 	}
 	updateCmd.Flags().StringVar(&updateName, "name", "", "New team name")
 	updateCmd.Flags().StringVar(&updateDisplay, "display-name", "", "New display name")
+	updateCmd.Flags().BoolVar(&updateLockRoles, "lock-roles", false, "Lock (true) or unlock (false) the roles of the team; needs role:lock for the team")
 	updateCmd.Flags().StringVar(&updateHandle, "sharkfin-handle", "", "New Sharkfin mention handle (empty to clear)")
 
 	deleteCmd := &cobra.Command{

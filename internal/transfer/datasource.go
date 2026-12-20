@@ -25,6 +25,8 @@ type DataSource interface {
 	ListAllRoles(ctx context.Context) ([]*domain.Role, error)
 	CreateRole(ctx context.Context, r *domain.Role) error
 	UpdateRole(ctx context.Context, id, name, parentID string) error
+	SetRoleOwner(ctx context.Context, id, ownerTeamID string) error
+	SetRoleLock(ctx context.Context, id, mode string) error
 	LookupRoleByName(ctx context.Context, name string) (*domain.Role, error)
 
 	// Permissions

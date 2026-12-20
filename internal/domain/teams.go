@@ -20,8 +20,11 @@ type Team struct {
 	DisplayName string
 	// SharkfinHandle is the team's mention handle; empty when it has none.
 	SharkfinHandle string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	// RolesLocked locks the roles of the team that follow it: writes to them
+	// need role:lock as well as role:write.
+	RolesLocked bool
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // TeamUpdate holds the mutable team fields; nil leaves a field unchanged. The
@@ -31,6 +34,8 @@ type TeamUpdate struct {
 	DisplayName *string
 	// SharkfinHandle set to "" clears the handle.
 	SharkfinHandle *string
+	// RolesLocked changes whether the team's roles are locked.
+	RolesLocked *bool
 }
 
 // MemberKind says what a TeamMember principal refers to.

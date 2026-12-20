@@ -43,7 +43,7 @@ func Export(ctx context.Context, ds DataSource, dir string) (*ExportResult, erro
 	}
 	for _, t := range teams {
 		tf := TeamFile{
-			Name: t.Name, Slug: t.Slug, DisplayName: t.DisplayName, SharkfinHandle: t.SharkfinHandle,
+			Name: t.Name, Slug: t.Slug, DisplayName: t.DisplayName, SharkfinHandle: t.SharkfinHandle, RolesLocked: t.RolesLocked,
 			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 		}
 		if err := writeYAML(filepath.Join(dir, "teams", SanitizeName(t.Name)+".yaml"), tf); err != nil {
@@ -91,7 +91,10 @@ func Export(ctx context.Context, ds DataSource, dir string) (*ExportResult, erro
 		if r.ParentID != "" {
 			parentName = roleNames[r.ParentID]
 		}
-		rf := RoleFile{Name: r.Name, Parent: parentName, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+		rf := RoleFile{Name: r.Name, Parent: parentName, Owner: teamNames[r.OwnerTeamID], CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+		if r.LockMode != domain.RoleLockInherit {
+			rf.Lock = r.LockMode
+		}
 		if err := writeYAML(filepath.Join(dir, "roles", SanitizeName(r.Name)+".yaml"), rf); err != nil {
 			return nil, fmt.Errorf("write role %q: %w", r.Name, err)
 		}

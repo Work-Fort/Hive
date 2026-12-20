@@ -25,9 +25,23 @@ func (s *Store) CreateRole(ctx context.Context, r *domain.Role) error {
 		parentID = &r.ParentID
 	}
 
+	if !domain.ValidRoleLockMode(r.LockMode) {
+		return fmt.Errorf("%w: lock mode %q", domain.ErrInvalidRole, r.LockMode)
+	}
+	if r.LockMode == "" {
+		r.LockMode = domain.RoleLockInherit
+	}
+	if err := domain.CheckRoleOwnership(ctx, s, "", r.Name, r.OwnerTeamID, r.ParentID); err != nil {
+		return err
+	}
+	var owner *string
+	if r.OwnerTeamID != "" {
+		owner = &r.OwnerTeamID
+	}
+
 	_, err := s.db.ExecContext(ctx,
-		"INSERT INTO roles (id, name, parent_id, builtin, builtin_version, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-		r.ID, r.Name, parentID, r.Builtin, r.BuiltinVersion, r.CreatedAt.UTC(), r.UpdatedAt.UTC())
+		"INSERT INTO roles (id, name, parent_id, builtin, builtin_version, owner_team_id, lock_mode, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+		r.ID, r.Name, parentID, r.Builtin, r.BuiltinVersion, owner, r.LockMode, r.CreatedAt.UTC(), r.UpdatedAt.UTC())
 	if err != nil {
 		if isUniqueViolation(err) {
 			return fmt.Errorf("%w: role %q", domain.ErrAlreadyExists, r.Name)
@@ -39,10 +53,10 @@ func (s *Store) CreateRole(ctx context.Context, r *domain.Role) error {
 
 func (s *Store) GetRole(ctx context.Context, id string) (*domain.Role, error) {
 	var r domain.Role
-	var parentID sql.NullString
+	var parentID, owner sql.NullString
 	err := s.db.QueryRowContext(ctx,
-		"SELECT id, name, parent_id, builtin, builtin_version, created_at, updated_at FROM roles WHERE id = $1", id,
-	).Scan(&r.ID, &r.Name, &parentID, &r.Builtin, &r.BuiltinVersion, &r.CreatedAt, &r.UpdatedAt)
+		"SELECT id, name, parent_id, builtin, builtin_version, owner_team_id, lock_mode, created_at, updated_at FROM roles WHERE id = $1", id,
+	).Scan(&r.ID, &r.Name, &parentID, &r.Builtin, &r.BuiltinVersion, &owner, &r.LockMode, &r.CreatedAt, &r.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: role %q", domain.ErrNotFound, id)
 	}
@@ -52,6 +66,7 @@ func (s *Store) GetRole(ctx context.Context, id string) (*domain.Role, error) {
 	if parentID.Valid {
 		r.ParentID = parentID.String
 	}
+	r.OwnerTeamID = owner.String
 	return &r, nil
 }
 
@@ -61,11 +76,11 @@ func (s *Store) ListRoles(ctx context.Context, parentID string) ([]*domain.Role,
 
 	if parentID != "" {
 		rows, err = s.db.QueryContext(ctx,
-			"SELECT id, name, parent_id, builtin, builtin_version, created_at, updated_at FROM roles WHERE parent_id = $1 ORDER BY name",
+			"SELECT id, name, parent_id, builtin, builtin_version, owner_team_id, lock_mode, created_at, updated_at FROM roles WHERE parent_id = $1 ORDER BY name",
 			parentID)
 	} else {
 		rows, err = s.db.QueryContext(ctx,
-			"SELECT id, name, parent_id, builtin, builtin_version, created_at, updated_at FROM roles ORDER BY name")
+			"SELECT id, name, parent_id, builtin, builtin_version, owner_team_id, lock_mode, created_at, updated_at FROM roles ORDER BY name")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list roles: %w", err)
@@ -75,19 +90,27 @@ func (s *Store) ListRoles(ctx context.Context, parentID string) ([]*domain.Role,
 	var roles []*domain.Role
 	for rows.Next() {
 		var r domain.Role
-		var pid sql.NullString
-		if err := rows.Scan(&r.ID, &r.Name, &pid, &r.Builtin, &r.BuiltinVersion, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		var pid, owner sql.NullString
+		if err := rows.Scan(&r.ID, &r.Name, &pid, &r.Builtin, &r.BuiltinVersion, &owner, &r.LockMode, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan role: %w", err)
 		}
 		if pid.Valid {
 			r.ParentID = pid.String
 		}
+		r.OwnerTeamID = owner.String
 		roles = append(roles, &r)
 	}
 	return roles, rows.Err()
 }
 
 func (s *Store) UpdateRole(ctx context.Context, id, name, parentID string) error {
+	cur, err := s.GetRole(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := domain.CheckRoleOwnership(ctx, s, "", name, cur.OwnerTeamID, parentID); err != nil {
+		return err
+	}
 	var pid *string
 	if parentID != "" {
 		pid = &parentID
@@ -156,16 +179,16 @@ func (s *Store) DeleteRole(ctx context.Context, id string, actor domain.Actor) e
 // up to maxDepth levels. Uses a recursive CTE. Ordered leaf-to-root.
 func (s *Store) GetRoleChain(ctx context.Context, roleID string, maxDepth int) ([]*domain.Role, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		WITH RECURSIVE chain(id, name, parent_id, builtin, builtin_version, created_at, updated_at, depth) AS (
-			SELECT id, name, parent_id, builtin, builtin_version, created_at, updated_at, 1
+		WITH RECURSIVE chain(id, name, parent_id, builtin, builtin_version, owner_team_id, lock_mode, created_at, updated_at, depth) AS (
+			SELECT id, name, parent_id, builtin, builtin_version, owner_team_id, lock_mode, created_at, updated_at, 1
 			FROM roles WHERE id = $1
 			UNION ALL
-			SELECT r.id, r.name, r.parent_id, r.builtin, r.builtin_version, r.created_at, r.updated_at, c.depth + 1
+			SELECT r.id, r.name, r.parent_id, r.builtin, r.builtin_version, r.owner_team_id, r.lock_mode, r.created_at, r.updated_at, c.depth + 1
 			FROM roles r
 			JOIN chain c ON r.id = c.parent_id
 			WHERE c.depth < $2
 		)
-		SELECT id, name, parent_id, builtin, builtin_version, created_at, updated_at FROM chain ORDER BY depth
+		SELECT id, name, parent_id, builtin, builtin_version, owner_team_id, lock_mode, created_at, updated_at FROM chain ORDER BY depth
 	`, roleID, maxDepth)
 	if err != nil {
 		return nil, fmt.Errorf("get role chain: %w", err)
@@ -175,13 +198,14 @@ func (s *Store) GetRoleChain(ctx context.Context, roleID string, maxDepth int) (
 	var chain []*domain.Role
 	for rows.Next() {
 		var r domain.Role
-		var pid sql.NullString
-		if err := rows.Scan(&r.ID, &r.Name, &pid, &r.Builtin, &r.BuiltinVersion, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		var pid, owner sql.NullString
+		if err := rows.Scan(&r.ID, &r.Name, &pid, &r.Builtin, &r.BuiltinVersion, &owner, &r.LockMode, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan role chain: %w", err)
 		}
 		if pid.Valid {
 			r.ParentID = pid.String
 		}
+		r.OwnerTeamID = owner.String
 		chain = append(chain, &r)
 	}
 	return chain, rows.Err()
@@ -189,10 +213,10 @@ func (s *Store) GetRoleChain(ctx context.Context, roleID string, maxDepth int) (
 
 func (s *Store) LookupRoleByName(ctx context.Context, name string) (*domain.Role, error) {
 	var r domain.Role
-	var parentID sql.NullString
+	var parentID, owner sql.NullString
 	err := s.db.QueryRowContext(ctx,
-		"SELECT id, name, parent_id, builtin, builtin_version, created_at, updated_at FROM roles WHERE name = $1", name,
-	).Scan(&r.ID, &r.Name, &parentID, &r.Builtin, &r.BuiltinVersion, &r.CreatedAt, &r.UpdatedAt)
+		"SELECT id, name, parent_id, builtin, builtin_version, owner_team_id, lock_mode, created_at, updated_at FROM roles WHERE name = $1", name,
+	).Scan(&r.ID, &r.Name, &parentID, &r.Builtin, &r.BuiltinVersion, &owner, &r.LockMode, &r.CreatedAt, &r.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: role named %q", domain.ErrNotFound, name)
 	}
@@ -202,6 +226,7 @@ func (s *Store) LookupRoleByName(ctx context.Context, name string) (*domain.Role
 	if parentID.Valid {
 		r.ParentID = parentID.String
 	}
+	r.OwnerTeamID = owner.String
 	return &r, nil
 }
 
@@ -216,6 +241,42 @@ func (s *Store) MarkRoleBuiltin(ctx context.Context, id string, version int) err
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
+		return fmt.Errorf("%w: role %q", domain.ErrNotFound, id)
+	}
+	return nil
+}
+
+// SetRoleOwner moves the role to a team; "" removes the owner.
+func (s *Store) SetRoleOwner(ctx context.Context, id, ownerTeamID string) error {
+	cur, err := s.GetRole(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := domain.CheckRoleOwnership(ctx, s, id, cur.Name, ownerTeamID, cur.ParentID); err != nil {
+		return err
+	}
+	var owner *string
+	if ownerTeamID != "" {
+		owner = &ownerTeamID
+	}
+	if _, err := s.db.ExecContext(ctx,
+		"UPDATE roles SET owner_team_id = $1, updated_at = NOW() WHERE id = $2", owner, id); err != nil {
+		return fmt.Errorf("set role owner: %w", err)
+	}
+	return nil
+}
+
+// SetRoleLock sets the lock mode of the role.
+func (s *Store) SetRoleLock(ctx context.Context, id, mode string) error {
+	if mode == "" || !domain.ValidRoleLockMode(mode) {
+		return fmt.Errorf("%w: lock mode %q must be inherit, locked or unlocked", domain.ErrInvalidRole, mode)
+	}
+	res, err := s.db.ExecContext(ctx,
+		"UPDATE roles SET lock_mode = $1, updated_at = NOW() WHERE id = $2", mode, id)
+	if err != nil {
+		return fmt.Errorf("set role lock: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("%w: role %q", domain.ErrNotFound, id)
 	}
 	return nil

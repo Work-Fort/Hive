@@ -26,6 +26,9 @@ type CreateRoleInput struct {
 	Body struct {
 		Name     string `json:"name" doc:"Role name" minLength:"1"`
 		ParentID string `json:"parent_id,omitempty" doc:"Parent role ID for inheritance"`
+		// OwnerTeamID and Lock are optional.
+		OwnerTeamID string `json:"owner_team_id,omitempty" doc:"Owning team ID; a scoped role:write grant can only create roles of its own team"`
+		Lock        string `json:"lock,omitempty" enum:"inherit,locked,unlocked" doc:"Lock setting; default inherit"`
 	}
 }
 
@@ -52,6 +55,10 @@ type roleResponse struct {
 	// Built-in roles ship inside Hive and are read-only through the API.
 	Builtin        bool      `json:"builtin" doc:"True for a role that ships inside Hive; it cannot be changed or deleted, create a child role instead"`
 	BuiltinVersion int       `json:"builtin_version" doc:"Version of the embedded bundle the built-in role matches; 0 for ordinary roles"`
+	OwnerTeamID    string    `json:"owner_team_id" doc:"Team that owns the role; empty without an owner"`
+	Lock           string    `json:"lock" enum:"inherit,locked,unlocked" doc:"Lock setting: inherit follows the owning team"`
+	Locked         bool      `json:"locked" doc:"True while writes to the role also need role:lock"`
+	LockedReason   string    `json:"locked_reason" doc:"Why the role is locked now; empty when it is not"`
 	CreatedAt      time.Time `json:"CreatedAt" doc:"Creation timestamp"`
 	UpdatedAt      time.Time `json:"UpdatedAt" doc:"Last update timestamp"`
 }

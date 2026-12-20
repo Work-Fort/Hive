@@ -15,12 +15,12 @@ import (
 // This file is shared verbatim (modulo package clause) between the sqlite and
 // postgres stores; only the dialect hooks differ.
 
-const teamCols = "id, name, slug, display_name, sharkfin_handle, created_at, updated_at"
+const teamCols = "id, name, slug, display_name, sharkfin_handle, roles_locked, created_at, updated_at"
 
 func scanTeam(row interface{ Scan(dest ...any) error }) (*domain.Team, error) {
 	var t domain.Team
 	var handle sql.NullString
-	if err := row.Scan(&t.ID, &t.Name, &t.Slug, &t.DisplayName, &handle,
+	if err := row.Scan(&t.ID, &t.Name, &t.Slug, &t.DisplayName, &handle, &t.RolesLocked,
 		tsScan{&t.CreatedAt}, tsScan{&t.UpdatedAt}); err != nil {
 		return nil, err
 	}
@@ -129,8 +129,8 @@ func insertTeam(ctx context.Context, tx *sql.Tx, t *domain.Team) error {
 		t.UpdatedAt = now
 	}
 	if _, err := tx.ExecContext(ctx,
-		policySQL("INSERT INTO teams ("+teamCols+") VALUES (?, ?, ?, ?, ?, ?, ?)"),
-		t.ID, t.Name, t.Slug, t.DisplayName, nullableString(t.SharkfinHandle),
+		policySQL("INSERT INTO teams ("+teamCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
+		t.ID, t.Name, t.Slug, t.DisplayName, nullableString(t.SharkfinHandle), t.RolesLocked,
 		t.CreatedAt.UTC(), t.UpdatedAt.UTC()); err != nil {
 		return teamConflict(err, "insert")
 	}
@@ -194,6 +194,9 @@ func (s *Store) UpdateTeam(ctx context.Context, id string, u domain.TeamUpdate) 
 	if u.SharkfinHandle != nil {
 		set, args = append(set, "sharkfin_handle = ?"), append(args, nullableString(*u.SharkfinHandle))
 	}
+	if u.RolesLocked != nil {
+		set, args = append(set, "roles_locked = ?"), append(args, policyBool(*u.RolesLocked))
+	}
 	return s.withDirectoryTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx,
 			policySQL("UPDATE teams SET "+strings.Join(set, ", ")+" WHERE id = ? AND deleted_at IS NULL"),
@@ -229,6 +232,14 @@ func (s *Store) DeleteTeam(ctx context.Context, id string, actor domain.Actor) e
 			if count > 0 {
 				return fmt.Errorf("%w: team has %d %s", domain.ErrHasDependencies, count, table)
 			}
+		}
+		var ownedRoles int
+		if err := tx.QueryRowContext(ctx,
+			policySQL("SELECT COUNT(*) FROM roles WHERE owner_team_id = ?"), id).Scan(&ownedRoles); err != nil {
+			return fmt.Errorf("count roles of team: %w", err)
+		}
+		if ownedRoles > 0 {
+			return fmt.Errorf("%w: team owns %d roles; move or delete them first", domain.ErrHasDependencies, ownedRoles)
 		}
 		var projectAgents int
 		if err := tx.QueryRowContext(ctx, policySQL(

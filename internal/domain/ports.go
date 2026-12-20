@@ -45,6 +45,11 @@ type RoleStore interface {
 	GetRole(ctx context.Context, id string) (*Role, error)
 	ListRoles(ctx context.Context, parentID string) ([]*Role, error)
 	UpdateRole(ctx context.Context, id, name, parentID string) error
+	// SetRoleOwner moves a role to a team; "" removes the owner. The parent
+	// and child rules of CheckRoleOwnership apply.
+	SetRoleOwner(ctx context.Context, id, ownerTeamID string) error
+	// SetRoleLock sets the lock mode (domain.RoleLock*).
+	SetRoleLock(ctx context.Context, id, mode string) error
 	DeleteRole(ctx context.Context, id string, actor Actor) error
 
 	// GetRoleChain returns the inheritance chain from the given role

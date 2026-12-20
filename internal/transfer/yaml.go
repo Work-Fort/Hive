@@ -21,13 +21,18 @@ type TeamFile struct {
 	Slug           string    `yaml:"slug,omitempty"`
 	DisplayName    string    `yaml:"display_name,omitempty"`
 	SharkfinHandle string    `yaml:"sharkfin_handle,omitempty"`
+	RolesLocked    bool      `yaml:"roles_locked,omitempty"`
 	CreatedAt      time.Time `yaml:"created_at"`
 	UpdatedAt      time.Time `yaml:"updated_at"`
 }
 
 type RoleFile struct {
-	Name      string    `yaml:"name"`
-	Parent    string    `yaml:"parent,omitempty"`
+	Name   string `yaml:"name"`
+	Parent string `yaml:"parent,omitempty"`
+	// Owner is the name of the owning team; Lock is inherit, locked or
+	// unlocked (empty = inherit).
+	Owner     string    `yaml:"owner,omitempty"`
+	Lock      string    `yaml:"lock,omitempty"`
 	CreatedAt time.Time `yaml:"created_at"`
 	UpdatedAt time.Time `yaml:"updated_at"`
 }

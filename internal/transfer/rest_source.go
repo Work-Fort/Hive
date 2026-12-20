@@ -22,7 +22,7 @@ func NewRESTDataSource(c *client.Client) DataSource {
 
 func teamFromClient(t client.Team) *domain.Team {
 	return &domain.Team{
-		ID: t.ID, Name: t.Name, Slug: t.Slug, DisplayName: t.DisplayName, SharkfinHandle: t.SharkfinHandle,
+		ID: t.ID, Name: t.Name, Slug: t.Slug, DisplayName: t.DisplayName, SharkfinHandle: t.SharkfinHandle, RolesLocked: t.RolesLocked,
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 	}
 }
@@ -49,6 +49,10 @@ func (r *restDataSource) CreateTeam(ctx context.Context, t *domain.Team) error {
 		return err
 	}
 	t.ID = created.ID
+	if t.RolesLocked {
+		_, err = r.c.UpdateTeamWithInput(ctx, created.ID, client.UpdateTeamInput{RolesLocked: &t.RolesLocked})
+		return err
+	}
 	return nil
 }
 
@@ -77,13 +81,13 @@ func (r *restDataSource) ListAllRoles(ctx context.Context) ([]*domain.Role, erro
 	}
 	out := make([]*domain.Role, len(roles))
 	for i, rl := range roles {
-		out[i] = &domain.Role{ID: rl.ID, Name: rl.Name, ParentID: rl.ParentID, Builtin: rl.Builtin, BuiltinVersion: rl.BuiltinVersion, CreatedAt: rl.CreatedAt, UpdatedAt: rl.UpdatedAt}
+		out[i] = &domain.Role{ID: rl.ID, Name: rl.Name, ParentID: rl.ParentID, Builtin: rl.Builtin, BuiltinVersion: rl.BuiltinVersion, OwnerTeamID: rl.OwnerTeamID, LockMode: rl.Lock, CreatedAt: rl.CreatedAt, UpdatedAt: rl.UpdatedAt}
 	}
 	return out, nil
 }
 
 func (r *restDataSource) CreateRole(ctx context.Context, rl *domain.Role) error {
-	created, err := r.c.CreateRole(ctx, rl.Name, rl.ParentID)
+	created, err := r.c.CreateRoleOwned(ctx, rl.Name, rl.ParentID, rl.OwnerTeamID, rl.LockMode)
 	if err != nil {
 		return err
 	}
@@ -96,6 +100,16 @@ func (r *restDataSource) UpdateRole(ctx context.Context, id, name, parentID stri
 	return err
 }
 
+func (r *restDataSource) SetRoleOwner(ctx context.Context, id, ownerTeamID string) error {
+	_, err := r.c.SetRoleOwner(ctx, id, ownerTeamID)
+	return err
+}
+
+func (r *restDataSource) SetRoleLock(ctx context.Context, id, mode string) error {
+	_, err := r.c.SetRoleLock(ctx, id, mode)
+	return err
+}
+
 func (r *restDataSource) LookupRoleByName(ctx context.Context, name string) (*domain.Role, error) {
 	roles, err := r.c.ListRoles(ctx, "")
 	if err != nil {
@@ -103,7 +117,7 @@ func (r *restDataSource) LookupRoleByName(ctx context.Context, name string) (*do
 	}
 	for _, rl := range roles {
 		if rl.Name == name {
-			return &domain.Role{ID: rl.ID, Name: rl.Name, ParentID: rl.ParentID, Builtin: rl.Builtin, BuiltinVersion: rl.BuiltinVersion, CreatedAt: rl.CreatedAt, UpdatedAt: rl.UpdatedAt}, nil
+			return &domain.Role{ID: rl.ID, Name: rl.Name, ParentID: rl.ParentID, Builtin: rl.Builtin, BuiltinVersion: rl.BuiltinVersion, OwnerTeamID: rl.OwnerTeamID, LockMode: rl.Lock, CreatedAt: rl.CreatedAt, UpdatedAt: rl.UpdatedAt}, nil
 		}
 	}
 	return nil, fmt.Errorf("%w: role named %q", domain.ErrNotFound, name)
