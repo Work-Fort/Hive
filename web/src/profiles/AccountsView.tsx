@@ -306,8 +306,13 @@ function AccountEditor(props: {
       ...(fixed() ? { runtime: '', harness: '', provider: '' } : {}),
       base_url: hidesBaseURL() ? '' : form.base_url.trim(),
       credential_ref: form.credential_ref.trim(),
-      // Only sign-in accounts have a keeper; another kind clears it.
-      ...(signsIn() ? { keeper: (keeper ?? '').trim() } : account?.keeper ? { keeper: '' } : {}),
+      // The form shows a keeper field only for sign-in accounts. Other accounts keep theirs
+      // (omitted = unchanged), unless the kind changed away from sign-in: then clear it.
+      ...(signsIn()
+        ? { keeper: (keeper ?? '').trim() }
+        : account?.keeper && account.kind !== form.kind
+          ? { keeper: '' }
+          : {}),
     };
   };
   const errors = (): Errors => {
