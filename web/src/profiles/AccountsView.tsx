@@ -138,7 +138,7 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
                     </td>
                     <td>
                       <void-actions>
-                        <Show when={needsSignIn(a.name) || (startsSignIn(a) && signIns.value()[a.name] !== undefined && signIns.value()[a.name]?.state !== 'waiting_for_receiver')}>
+                        <Show when={needsSignIn(a.name)}>
                           <void-button size="sm" aria-label={`${again(a) ? 'Sign in again to' : 'Sign in to'} ${a.name}`} ref={on('void-button', { 'void-click': () => setSigningIn({ account: a }) })}>
                             {again(a) ? 'Sign in again' : 'Sign in'}
                           </void-button>
@@ -456,7 +456,10 @@ function AccountEditor(props: {
           when={loginKeeper()}
           fallback={
             <p data-signin-hint>
-              Signing in from here is not set up on this installation. You can still add an account that uses a sign-in that already exists.
+              {settings.error()
+                ? 'Hive could not check whether you can sign in from here. Close this form and open it again to retry.'
+                : 'Signing in from here is not set up on this installation.'}{' '}
+              You can still add an account that uses a sign-in that already exists.
             </p>
           }
         >

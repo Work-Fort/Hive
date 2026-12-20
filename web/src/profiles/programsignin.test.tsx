@@ -4,7 +4,7 @@ import { mount, unmount } from '../index';
 import type { AccountSignIn, ProviderAccount, SignInRequest } from '../api';
 import { type Call, button, choose, click, closeModal, fakeHive, menu, modals, type as typeIn } from '../testing';
 import { SIGN_IN_POLL_MS } from './SignIn';
-import { SIGN_IN_SLOW_MS, SIGN_IN_START_EXPIRES_MS, safeLink } from './ProgramSignIn';
+import { SIGN_IN_CHECK_SLOW_MS, SIGN_IN_SLOW_MS, SIGN_IN_START_EXPIRES_MS, safeLink } from './ProgramSignIn';
 
 const account = (name: string, kind = 'claude-acp', over: Partial<ProviderAccount> = {}): ProviderAccount => ({
   name, kind, credential_ref: name, keeper: 'login-keeper',
@@ -47,6 +47,8 @@ describe.each([
 
     h.signIns[name] = idle({ start_requested_at: new Date().toISOString(), request: request({ account_id: name, user_code: 'ABCD-1234' }) });
     await h.advance(SIGN_IN_POLL_MS);
+    expect(h.text()).toContain('Waiting for you to sign in');
+    expect(h.text()).not.toContain('Preparing the sign-in');
     const link = h.link()!;
     expect(link.getAttribute('href')).toBe('https://login.example.com/start?x=1');
     expect(link.getAttribute('target')).toBe('_blank');
@@ -179,7 +181,85 @@ describe('program sign-in, page behaviour', () => {
     await startNow();
     await h.advance(SIGN_IN_START_EXPIRES_MS + SIGN_IN_POLL_MS);
     expect(h.drawer().querySelector('[data-signin-preparing]')).toBeNull();
+    expect(h.drawer().querySelector('[data-signin-no-answer]')).toBeTruthy();
     expect(button('Try again', h.drawer())).toBeTruthy();
+  });
+
+  // Hive leaves an expired start or request out of its answer, with nothing else changed.
+  it.each([false, true])('keeps saying that nobody answered once Hive drops the expired start (connected: %s)', async (connected) => {
+    const before: Partial<AccountSignIn> = { state: connected ? 'connected' : 'sign_in_required', connected };
+    await started(before);
+    await startNow();
+    await h.advance(SIGN_IN_POLL_MS);
+    h.signIns.claude = idle(before);
+    await h.advance(3 * SIGN_IN_POLL_MS);
+    expect(h.text()).toContain('The sign-in service did not answer.');
+    expect(h.text()).not.toContain('You are signed in');
+    click(button('Try again', h.drawer()));
+    await vi.waitFor(() => expect(h.starts('claude')).toHaveLength(2));
+    await vi.waitFor(() => expect(h.text()).not.toContain('did not answer'));
+  });
+
+  it('keeps saying that the link ran out once Hive drops the expired request, and forgets it on a report', async () => {
+    await started({ request: request() });
+    h.signIns.claude = idle();
+    await h.advance(3 * SIGN_IN_POLL_MS);
+    expect(h.drawer().querySelector('[data-signin-expired]')).toBeTruthy();
+    expect(button('Try again', h.drawer())).toBeTruthy();
+    h.signIns.claude = idle({ state: 'connected', connected: true });
+    await h.advance(SIGN_IN_POLL_MS);
+    expect(h.drawer().querySelector('[data-signin-expired]')).toBeNull();
+    expect(h.text()).toContain('You are signed in');
+  });
+
+  it('a program that fails before the link shows its reason, not that nobody answered', async () => {
+    await started();
+    await startNow();
+    await h.advance(SIGN_IN_POLL_MS);
+    h.signIns.claude = idle({ state: 'failed', reason: 'the login program showed no link' });
+    await h.advance(SIGN_IN_POLL_MS);
+    expect(h.text()).toContain('The login program showed no link');
+    expect(h.drawer().querySelector('[data-signin-no-answer]')).toBeNull();
+  });
+
+  it('a code that nobody confirms: hides the link, and offers another try after 3 minutes', async () => {
+    await started({ request: request() });
+    typeIn(h.drawer(), 'Code from the Claude page', ANSWER);
+    click(button('Send', h.drawer()));
+    await vi.waitFor(() => expect(h.text()).toContain('Checking the code.'));
+    expect(h.link()).toBeNull();
+    expect(() => button('Try again', h.drawer())).toThrow();
+    await h.advance(SIGN_IN_CHECK_SLOW_MS + SIGN_IN_POLL_MS);
+    expect(h.text()).toContain('taking longer than usual');
+    click(button('Try again', h.drawer()));
+    await vi.waitFor(() => expect(h.starts('claude')).toHaveLength(1));
+  });
+
+  it('reopened while the answer waits for the service: no second answer', async () => {
+    await started({ state: 'waiting_for_receiver', request: request() });
+    expect(h.text()).toContain('Checking the code.');
+    expect(h.link()).toBeNull();
+    expect(answerField()).toBeNull();
+  });
+
+  it('when copying fails, shows the link itself to select', async () => {
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: async () => Promise.reject(new Error('no')) } });
+    await started({ request: request() });
+    click(button('Copy link', h.drawer()));
+    await vi.waitFor(() => expect(h.drawer().querySelector('[data-signin-copy-failed]')?.textContent).toContain('https://login.example.com/start?x=1'));
+    expect(h.drawer().querySelector('void-alert')).toBeNull();
+  });
+
+  it('an error about the code goes away when the sign-in changes', async () => {
+    await started({ request: request() });
+    h.sealedStatus = 409;
+    typeIn(h.drawer(), 'Code from the Claude page', ANSWER);
+    click(button('Send', h.drawer()));
+    await vi.waitFor(() => expect(h.text()).toContain('The code was not sent'));
+    h.signIns.claude = idle({ state: 'connected', connected: true });
+    await h.advance(SIGN_IN_POLL_MS);
+    expect(h.text()).not.toContain('The code was not sent');
+    expect(h.text()).toContain('You are signed in');
   });
 
   it('a request past expires_at hides the link and the field and offers a new start', async () => {
@@ -215,7 +295,7 @@ describe('program sign-in, page behaviour', () => {
     h.signIns.claude = idle();
     await h.advance(SIGN_IN_POLL_MS);
     h.startStatus = 403;
-    click(button('Sign in to Claude', h.drawer()));
+    click(button('Try again', h.drawer()));
     await vi.waitFor(() => expect(h.text()).toContain("don't have the permission"));
   });
 
@@ -363,7 +443,12 @@ describe('program sign-in, accounts and form', () => {
     h.accounts = [account('claude')];
     h.signIns.claude = idle({ state: 'connected', connected: true });
     await h.open({ loginKeeper: 'other-keeper' });
-    await vi.waitFor(() => expect(button('Sign in again to claude', h.el)).toBeTruthy());
+    // Connected: only in the menu, as for ChatGPT.
+    await vi.waitFor(() => expect(h.el.querySelector('[data-signin-account="claude"]')?.textContent).toContain('Connected'));
+    expect(() => button('Sign in again to claude', h.el)).toThrow();
+    menu(h.el, 'More actions for claude', 'signin');
+    await vi.waitFor(() => expect(button('Sign in again', h.drawer())).toBeTruthy());
+    closeModal(h.drawer());
     click(button('Edit claude', h.el));
     typeIn(h.drawer(), 'Description', 'changed');
     click(button('Save', h.drawer()));

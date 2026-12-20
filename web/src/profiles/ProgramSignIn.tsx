@@ -12,6 +12,8 @@ import { ProfilesStore, errorText } from './store';
 export const SIGN_IN_SLOW_MS = 60_000;
 /** A start expires after this long. */
 export const SIGN_IN_START_EXPIRES_MS = 5 * 60_000;
+/** A wrong code can take 2 minutes to be refused; after this long the drawer offers another try. */
+export const SIGN_IN_CHECK_SLOW_MS = 3 * 60_000;
 
 /** Encrypts to the public key of an open request. Set by the WorkFort app (v0.63.0 and later). */
 export interface SealHelper {
@@ -69,14 +71,23 @@ export function ProgramSignInDrawer(props: {
   const [sentFor, setSentFor] = createSignal('');
   const [starting, setStarting] = createSignal(false);
   const [sending, setSending] = createSignal(false);
-  const [failure, setFailure] = createSignal('');
+  const [failure, setFailure] = createSignal<{ title: string; message: string }>();
+  const notStarted = (message: string) => setFailure({ title: 'The sign-in was not started', message });
+  const notSent = (message: string) => setFailure({ title: 'The code was not sent', message });
   const [note, setNote] = createSignal('');
   const [copied, setCopied] = createSignal('');
+  /** Copying failed: show the text itself, so that the user can select it. */
+  const [copyFailed, setCopyFailed] = createSignal('');
+  /** When this page first saw that a code is being checked. */
+  const [checkingSince, setCheckingSince] = createSignal<number>();
+  /** What ran out without a report. Hive stops returning it then, so this page has to remember it. */
+  const [ranOut, setRanOut] = createSignal<'' | 'start' | 'link'>('');
 
   // When this page first saw the pending start: the browser's own clock, so a server clock that differs does not matter.
   let seenStart: string | null | undefined;
   const [startSeenAt, setStartSeenAt] = createSignal<number>();
   let seenRequest = '';
+  let seenReport = '';
   let autoStarted = false;
   let locked = false;
   let closed = false;
@@ -87,19 +98,29 @@ export function ProgramSignInDrawer(props: {
     const s = signIn.value();
     if (!s) return;
     const started = s.start_requested_at ?? null;
+    const key = s.request ? `${s.request.request_id}|${s.request.url ?? ''}` : '';
+    const report = JSON.stringify([s.state, s.connected, s.reason, s.updated_at]);
+    // Gone without any change reported: it expired.
+    if (started || key || report !== seenReport) setRanOut('');
+    else if (seenRequest) setRanOut('link');
+    else if (seenStart) setRanOut('start');
+    if (report !== seenReport) setFailure(undefined);
+    seenReport = report;
     if (started !== seenStart) {
       seenStart = started;
       setStartSeenAt(started ? Date.now() : undefined);
     }
     // A request that is not the one the user was looking at: drop the old link and the typed answer.
-    const key = s.request ? `${s.request.request_id}|${s.request.url ?? ''}` : '';
     if (key !== seenRequest) {
-      if (seenRequest && key) setNote('A new sign-in was started. The link below is the new one.');
+      setNote(seenRequest && key ? 'A new sign-in was started. The link below is the new one.' : '');
       seenRequest = key;
       setAnswer('');
       setSentFor('');
       setCopied('');
+      setCopyFailed('');
+      setCheckingSince(undefined);
     }
+    if (s.state === 'waiting_for_receiver') setCheckingSince((t) => t ?? Date.now());
     if (props.autoStart && !autoStarted) {
       autoStarted = true;
       if (!s.request?.url && !started && canSeal()) void start();
@@ -139,34 +160,38 @@ export function ProgramSignInDrawer(props: {
   const slow = () => preparing() && !starting() && pendingFor() >= SIGN_IN_SLOW_MS;
   const sent = () => !!live() && sentFor() === live()!.request_id;
   const waiting = () => sent() || state()?.state === 'waiting_for_receiver';
+  const checkingSlow = () => waiting() && now() - (checkingSince() ?? now()) >= SIGN_IN_CHECK_SLOW_MS;
   const progress = () => !!link() || preparing() || waiting();
   const connected = () => state()?.state === 'connected' && !progress();
   const failed = () => state()?.state === 'failed' && !progress();
 
   const explain = async (err: unknown, sending: boolean) => {
+    const say = sending ? notSent : notStarted;
     if (err instanceof APIError && err.status === 409) {
-      setFailure('The sign-in has changed in the meantime. Someone may have started it again, or it ran out. This page shows where it stands now.');
+      // Read first: a changed state clears older messages.
       await read();
+      say('The sign-in has changed in the meantime. Someone may have started it again, or it ran out. This page shows where it stands now.');
     } else if (err instanceof APIError && err.status === 403) {
-      setFailure("You don't have the permission to sign in this account. Ask the person who runs this WorkFort installation.");
+      say("You don't have the permission to sign in this account. Ask the person who runs this WorkFort installation.");
     } else {
       // The answer is a secret: say nothing of what was sent.
-      setFailure(sending ? 'The code could not be sent. Try again.' : errorText(err));
+      say(sending ? 'Something went wrong on the way. Try again.' : errorText(err));
     }
   };
 
   const start = async () => {
     if (locked || closed) return;
     if (!canSeal()) {
-      setFailure(UPDATE_APP);
+      notStarted(UPDATE_APP);
       return;
     }
     locked = true;
     setStarting(true);
-    setFailure('');
+    setFailure(undefined);
     setNote('');
     setAnswer('');
     setSentFor('');
+    setRanOut('');
     try {
       await store.client().startSignIn(account.name);
       // The page waits for the answer of the reads that follow; the start itself answers nothing.
@@ -186,17 +211,17 @@ export function ProgramSignInDrawer(props: {
     if (!r || !value || locked || closed) return;
     // The answer is one line of text; the message does not repeat it.
     if (/[\r\n]/.test(value)) {
-      setFailure('The code must be one line. Remove the line breaks and send it again.');
+      notSent('The code must be one line. Remove the line breaks and send it again.');
       return;
     }
     const helper = window.__WORKFORT_SEAL__;
     if (typeof helper?.seal !== 'function') {
-      setFailure(UPDATE_APP);
+      notSent(UPDATE_APP);
       return;
     }
     locked = true;
     setSending(true);
-    setFailure('');
+    setFailure(undefined);
     try {
       let sealed: string;
       try {
@@ -212,11 +237,12 @@ export function ProgramSignInDrawer(props: {
           }),
         });
       } catch {
-        setFailure('The code could not be protected on this device, so it was not sent. Open this page in an up-to-date WorkFort app and try again.');
+        notSent('The code could not be protected on this device, so it was not sent. Open this page in an up-to-date WorkFort app and try again.');
         return;
       }
       try {
         await store.client().sendSealed(account.name, r.request_id, sealed);
+        setCheckingSince(Date.now());
         setSentFor(r.request_id);
       } catch (err) {
         await explain(err, true);
@@ -240,19 +266,16 @@ export function ProgramSignInDrawer(props: {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(what);
+      setCopyFailed('');
     } catch {
       setCopied('');
-      setFailure(
-        what === 'link'
-          ? "The link could not be copied. Select it, then copy it yourself."
-          : 'The code could not be copied. Select it, then copy it yourself.',
-      );
+      setCopyFailed(text);
     }
   };
 
   const startLabel = () => (connected() || failed() ? (failed() ? 'Try again' : 'Sign in again') : `Sign in to ${provider}`);
   const showStart = () => !preparing() && !link() && !waiting();
-  const needsAnswer = () => !!live()?.needs_input && !!link() && !sent();
+  const needsAnswer = () => !!live()?.needs_input && !!link() && !waiting();
   // Reads the clock too: the app may set or lose its helper while the page is open.
   const helperMissing = () => now() >= 0 && !canSeal();
 
@@ -265,7 +288,7 @@ export function ProgramSignInDrawer(props: {
       <void-drawer-body>
         <void-stack gap="stack">
           <ErrorAlert title="The sign-in state could not be loaded" message={signIn.error() ? errorText(signIn.error()) : ''} />
-          <ErrorAlert title="Not signed in" message={failure()} />
+          <ErrorAlert title={failure()?.title ?? ''} message={failure()?.message ?? ''} />
           <Show when={state()} fallback={<p>{signIn.error() ? '' : 'Loading the sign-in state...'}</p>}>
             {(s) => (
               <div role="status" data-signin-state={s().state} data-signin-progress={progress() ? 'true' : 'false'}>
@@ -273,7 +296,7 @@ export function ProgramSignInDrawer(props: {
                   when={!progress()}
                   fallback={
                     <void-state color="info">
-                      {waiting() ? signInStateView('waiting_for_receiver').label : 'Preparing the sign-in'}
+                      {waiting() ? signInStateView('waiting_for_receiver').label : link() ? 'Waiting for you to sign in' : 'Preparing the sign-in'}
                     </void-state>
                   }
                 >
@@ -295,13 +318,15 @@ export function ProgramSignInDrawer(props: {
           </Show>
           <Show when={waiting()}>
             <p role="status" data-signin-checking>
-              Checking the code. This can take up to 2 minutes.
+              {checkingSlow()
+                ? 'Checking the code is taking longer than usual. You can keep waiting, or try again with a new link.'
+                : 'Checking the code. This can take up to 2 minutes.'}
             </p>
           </Show>
           <Show when={note()}>
             <p role="status" data-signin-note>{note()}</p>
           </Show>
-          <Show when={preparing()}>
+          <Show when={preparing() && !slow()}>
             <p role="status" data-signin-preparing>
               Preparing the sign-in. This can take a moment.
             </p>
@@ -311,7 +336,12 @@ export function ProgramSignInDrawer(props: {
               The sign-in service is not answering yet. You can try again. If the link arrives later, it will show up here.
             </p>
           </Show>
-          <Show when={request() && expired()}>
+          <Show when={lapsed() || ranOut() === 'start'}>
+            <p role="status" data-signin-no-answer>
+              The sign-in service did not answer. Try again. If this happens again, ask the person who runs this WorkFort installation.
+            </p>
+          </Show>
+          <Show when={(request() && expired()) || ranOut() === 'link'}>
             <p role="status" data-signin-expired>
               This sign-in has run out. Start again to get a new link.
             </p>
@@ -321,7 +351,7 @@ export function ProgramSignInDrawer(props: {
               The sign-in page sent a link that is not safe to open, so it is not shown. Try again.
             </p>
           </Show>
-          <Show when={link()}>
+          <Show when={!waiting() && link()}>
             {(href) => (
               <void-stack gap="inside" data-signin-link>
                 <p>
@@ -343,7 +373,7 @@ export function ProgramSignInDrawer(props: {
               </void-stack>
             )}
           </Show>
-          <Show when={link() && live()?.user_code}>
+          <Show when={!waiting() && link() && live()?.user_code}>
             <void-stack gap="inside" data-signin-code>
               <p>Enter this code on that page:</p>
               <p>
@@ -358,6 +388,12 @@ export function ProgramSignInDrawer(props: {
                 <span role="status" data-void-type="caption">Code copied.</span>
               </Show>
             </void-stack>
+          </Show>
+          <Show when={!waiting() && copyFailed()}>
+            <div role="status" data-signin-copy-failed>
+              <p>It could not be copied. Select the text below and copy it yourself:</p>
+              <p style={{ 'overflow-wrap': 'anywhere', 'user-select': 'all' }}>{copyFailed()}</p>
+            </div>
           </Show>
           <Show when={needsAnswer()}>
             <Show
@@ -405,7 +441,7 @@ export function ProgramSignInDrawer(props: {
               </form>
             </Show>
           </Show>
-          <Show when={connected()}>
+          <Show when={connected() && !ranOut()}>
             <p data-signin-notice>You are signed in. Next, choose a model for this account.</p>
           </Show>
           <Show when={helperMissing() && showStart()}>
@@ -417,13 +453,13 @@ export function ProgramSignInDrawer(props: {
       </void-drawer-body>
       <void-drawer-actions>
         <void-button ref={on('void-button', { 'void-click': close })}>Close</void-button>
-        <Show when={showStart() || slow() || expired()}>
+        <Show when={showStart() || slow() || expired() || checkingSlow()}>
           <void-button
             variant={connected() ? 'outline' : 'filled'}
             disabled={starting() || helperMissing()}
             ref={on('void-button', { 'void-click': () => void start() })}
           >
-            {slow() || lapsed() || expired() || unsafeLink() ? 'Try again' : startLabel()}
+            {slow() || lapsed() || expired() || ranOut() || checkingSlow() || unsafeLink() ? 'Try again' : startLabel()}
           </void-button>
         </Show>
         <Show when={connected()}>
