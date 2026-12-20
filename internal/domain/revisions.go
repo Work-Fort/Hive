@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 package domain
 
-import "time"
+import (
+	"errors"
+	"fmt"
+	"time"
+)
 
 // Actor is who changes a document, as recorded in its revisions. Every store
 // call that can change a document takes one.
@@ -76,6 +80,96 @@ type DocumentRevision struct {
 	Actor   string
 	// CreatedAt is when the change was made.
 	CreatedAt time.Time
+	// PurgedAt and PurgedBy say when and by whom the title and content were
+	// removed for good; both are empty for a version that is still intact.
+	PurgedAt *time.Time
+	PurgedBy string
+}
+
+// Purged reports whether the title and content were removed.
+func (r *DocumentRevision) Purged() bool { return r.PurgedAt != nil }
+
+var (
+	// ErrRestoreConflict is returned when a version cannot be restored: it
+	// was purged, or the document is deleted and its owner is gone or its
+	// title is taken.
+	ErrRestoreConflict = errors.New("cannot restore this version")
+	// ErrInvalidPurge is returned for a purge that names no or several rules,
+	// or the current version of a document.
+	ErrInvalidPurge = errors.New("invalid purge")
+)
+
+// PurgeTargetKind says which documents a purge covers.
+type PurgeTargetKind string
+
+const (
+	PurgeDocument PurgeTargetKind = "document"
+	PurgeAgent    PurgeTargetKind = "agent"
+	PurgeTeam     PurgeTargetKind = "team"
+	PurgeProject  PurgeTargetKind = "project"
+	PurgeRole     PurgeTargetKind = "role"
+	PurgeOrg      PurgeTargetKind = "org"
+)
+
+// Valid reports whether k is a known target kind.
+func (k PurgeTargetKind) Valid() bool {
+	switch k {
+	case PurgeDocument, PurgeAgent, PurgeTeam, PurgeProject, PurgeRole, PurgeOrg:
+		return true
+	}
+	return false
+}
+
+// PurgeTarget is what a purge covers: one document, or every document of an
+// agent, team, project or role, or of the organization (ID empty). Documents
+// that are already deleted are covered as well.
+type PurgeTarget struct {
+	Kind PurgeTargetKind
+	ID   string
+}
+
+// PurgeRule picks the versions to purge; exactly one field is set.
+type PurgeRule struct {
+	// Before purges versions made before this time.
+	Before *time.Time
+	// KeepLast purges all but the newest KeepLast versions of each document.
+	KeepLast int
+	// Revisions purges these version numbers of one document.
+	Revisions []int
+}
+
+// Validate checks that exactly one rule is set and its value is sane.
+func (r PurgeRule) Validate() error {
+	n := 0
+	if r.Before != nil {
+		n++
+	}
+	if r.KeepLast != 0 {
+		n++
+	}
+	if len(r.Revisions) > 0 {
+		n++
+	}
+	if n != 1 {
+		return fmt.Errorf("%w: give exactly one of before, keep_last or revisions", ErrInvalidPurge)
+	}
+	if r.KeepLast < 0 {
+		return fmt.Errorf("%w: keep_last must be at least 1", ErrInvalidPurge)
+	}
+	for _, v := range r.Revisions {
+		if v < 1 {
+			return fmt.Errorf("%w: version numbers start at 1", ErrInvalidPurge)
+		}
+	}
+	return nil
+}
+
+// PurgeResult counts what a purge removed, or would remove for a dry run.
+type PurgeResult struct {
+	// Documents is the number of documents that lose at least one version.
+	Documents int
+	// Revisions is the number of versions whose title and content are removed.
+	Revisions int
 }
 
 // Document returns the document the revision belongs to, without its text.

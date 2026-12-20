@@ -533,13 +533,16 @@ func TestToolFilterHidesUnpermittedTools(t *testing.T) {
 	filterFn := toolFilter(store, NewAuthzService(store))
 	filtered := filterFn(ctx, allTools)
 
-	// With only memory:read, the agent should see list_memory, get_memory and
-	// search_memory. get_provisioning requires role:read AND memory:read, so it
-	// should be hidden.
+	// With only memory:read, the agent should see the tools that read memory
+	// and its versions. get_provisioning requires role:read AND memory:read, so
+	// it should be hidden, and so should restoring (memory:write) and purging
+	// (history:purge) versions.
 	wantTools := map[string]bool{
-		"list_memory":   true,
-		"get_memory":    true,
-		"search_memory": true,
+		"list_memory":           true,
+		"get_memory":            true,
+		"search_memory":         true,
+		"list_memory_revisions": true,
+		"get_memory_revision":   true,
 	}
 	gotTools := make(map[string]bool)
 	for _, tool := range filtered {

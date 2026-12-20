@@ -179,6 +179,41 @@ type DocumentRevision struct {
 	Action    string    `json:"Action"`
 	Actor     string    `json:"Actor"`
 	CreatedAt time.Time `json:"CreatedAt"`
+	// Purged is true when the title and content were removed for good; such
+	// a version cannot be restored.
+	Purged   bool       `json:"Purged,omitempty"`
+	PurgedAt *time.Time `json:"PurgedAt,omitempty"`
+	PurgedBy string     `json:"PurgedBy,omitempty"`
+}
+
+// PurgeTarget says whose versions a purge covers: set exactly one field.
+type PurgeTarget struct {
+	Document string `json:"document,omitempty"`
+	Agent    string `json:"agent,omitempty"`
+	Team     string `json:"team,omitempty"`
+	Project  string `json:"project,omitempty"`
+	Role     string `json:"role,omitempty"`
+	Org      bool   `json:"org,omitempty"`
+}
+
+// PurgeRevisionsRequest purges old versions. Set Target and exactly one of
+// Before, KeepLast (at least 1) or Revisions (of one document). The current
+// version of an existing document is never purged.
+type PurgeRevisionsRequest struct {
+	Target    PurgeTarget `json:"target"`
+	Before    *time.Time  `json:"before,omitempty"`
+	KeepLast  int         `json:"keep_last,omitempty"`
+	Revisions []int       `json:"revisions,omitempty"`
+	Reason    string      `json:"reason,omitempty"`
+	// DryRun counts what would be purged without changing anything.
+	DryRun bool `json:"dry_run,omitempty"`
+}
+
+// PurgeResult counts purged versions.
+type PurgeResult struct {
+	Documents int  `json:"Documents"`
+	Revisions int  `json:"Revisions"`
+	DryRun    bool `json:"DryRun"`
 }
 
 // DocumentRevisionPage is a page of document versions, newest first.

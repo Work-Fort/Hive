@@ -238,6 +238,29 @@ func TestRoleOwnerAndLock(t *testing.T) {
 			e.want(204, "DELETE", "/v1/roles/"+mv, "lead-a", nil)
 		})
 
+		t.Run("restoring a role document respects owner and lock", func(t *testing.T) {
+			rr := role("r-restore", e.teamA)
+			id := e.want(201, "POST", "/v1/roles/"+rr+"/documents", "lead-a", map[string]string{"title": "t", "content": "v1"})["ID"].(string)
+			e.want(200, "PUT", "/v1/documents/"+id, "lead-a", map[string]string{"title": "t", "content": "v2"})
+			restore := func(code int, token string, contains ...string) {
+				t.Helper()
+				e.want(code, "POST", "/v1/documents/"+id+"/revisions/1/restore", token, nil, contains...)
+			}
+			restore(200, "lead-a")
+			restore(403, "lead-b", "role:write")
+			e.want(200, "PUT", "/v1/roles/"+rr+"/lock", "locker-a", map[string]string{"lock": "locked"})
+			restore(403, "lead-a", "role:lock")
+			restore(200, "locker-a")
+			// A deleted document doesn't come back around the lock either.
+			e.want(204, "DELETE", "/v1/documents/"+id, "locker-a", nil)
+			restore(403, "lead-a", "role:lock")
+			e.want(404, "GET", "/v1/documents/"+id, "admin", nil)
+			restore(200, "locker-a")
+			// Owning a role doesn't allow purging its history.
+			e.want(403, "POST", "/v1/document-revisions/purge", "lead-a", map[string]any{"target": map[string]any{"role": rr}, "keep_last": 1})
+			e.want(204, "DELETE", "/v1/roles/"+rr, "admin", nil)
+		})
+
 		t.Run("parents", func(t *testing.T) {
 			// a role of team A cannot be the parent of a role of team B or of none
 			e.want(422, "PUT", "/v1/roles/"+rb, "admin", map[string]string{"name": "r-b", "parent_id": ra})

@@ -130,11 +130,13 @@ documents; files without `load` import (and upsert) as `always`.
 Hive keeps every version of memory and role documents, with who changed it and
 when, also after the document or its owner (agent, role, team, project) is
 deleted. Use it to find out when a memory went wrong or why an agent behaves
-differently. There is no CLI command yet; use the API:
+differently.
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" "$HIVE_URL/v1/documents/<doc-id>/revisions"     # newest first, without content
-curl -H "Authorization: Bearer $TOKEN" "$HIVE_URL/v1/documents/<doc-id>/revisions/3"   # one version with its content
+hive memory history <doc-id>                 # newest first, without content (hive docs for role documents)
+hive memory show <doc-id> 3                  # one version with its content
+hive memory restore <doc-id> 3               # write version 3 as a new version; also brings back a deleted document
+curl -H "Authorization: Bearer $TOKEN" "$HIVE_URL/v1/documents/<doc-id>/revisions"     # the same through the API
 ```
 
 Lists return 50 versions (`?limit=`, at most 200); pass `NextBefore` from the answer
@@ -144,7 +146,25 @@ A 404 means that the document is unknown or that you may not read it.
 
 - The upgrade that added the history made each document's content its version 1
   (`baseline`). Earlier edits were not kept and cannot be recovered.
-- Versions are never deleted automatically, so the database grows with every edit.
+- Versions are never deleted automatically, so the database grows with every edit. To
+  free space or remove a secret that was saved by mistake, purge old versions. It
+  needs `history:purge` (no default grant; `*` holders have it). Try with `--dry-run`:
+
+  ```bash
+  hive memory purge --document <doc-id> --keep-last 5 --dry-run
+  hive memory purge --agent <agent-id> --before 2026-06-01
+  hive memory purge --document <doc-id> --revisions 3,4 --reason "secret saved by mistake"
+  hive memory purge --org --keep-last 10        # org memory needs a team "*" grant
+  hive memory purge --team me --keep-last 10    # also --project; role documents: hive docs purge --role <id>
+  hive policy rule create --team '*' --principal group:admins --cap history:purge
+  ```
+
+  A purge removes the title and content for good; the row (number, action, actor, time,
+  who purged and when) stays. The current version of an existing document is never
+  purged, and a purged version cannot be restored. SQLite is opened with
+  `secure_delete` and its log truncated after a purge; in PostgreSQL the old text
+  stays until `VACUUM` and until backups expire. Deploy a Hive build that knows
+  `history:purge` before granting it.
 - `hive export` and `hive import` do not carry the history. To move a fort with its
   history, copy the database itself with the database's own tools.
 

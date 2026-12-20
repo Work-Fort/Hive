@@ -28,7 +28,7 @@ func mapDomainErr(err error) error {
 		return huma.NewError(http.StatusForbidden, err.Error())
 	case errors.Is(err, domain.ErrNotFound):
 		return huma.NewError(http.StatusNotFound, err.Error())
-	case errors.Is(err, domain.ErrAlreadyExists):
+	case errors.Is(err, domain.ErrAlreadyExists), errors.Is(err, domain.ErrRestoreConflict):
 		return huma.NewError(http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrBuiltinReadOnly):
 		return huma.NewError(http.StatusConflict, err.Error())
@@ -38,7 +38,7 @@ func mapDomainErr(err error) error {
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, domain.ErrCredentialNotMounted):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
-	case errors.Is(err, domain.ErrInvalidRole), errors.Is(err, domain.ErrInvalidProfile), errors.Is(err, domain.ErrInvalidTeam), errors.Is(err, domain.ErrInvalidAgent), errors.Is(err, domain.ErrInvalidToolSet), errors.Is(err, domain.ErrInvalidProject), errors.Is(err, domain.ErrInvalidWakeSpec), errors.Is(err, domain.ErrInvalidDocumentLoad):
+	case errors.Is(err, domain.ErrInvalidRole), errors.Is(err, domain.ErrInvalidProfile), errors.Is(err, domain.ErrInvalidTeam), errors.Is(err, domain.ErrInvalidAgent), errors.Is(err, domain.ErrInvalidToolSet), errors.Is(err, domain.ErrInvalidProject), errors.Is(err, domain.ErrInvalidWakeSpec), errors.Is(err, domain.ErrInvalidDocumentLoad), errors.Is(err, domain.ErrInvalidPurge):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, domain.ErrCycleDetected):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())

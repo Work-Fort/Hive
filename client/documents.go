@@ -124,6 +124,21 @@ func (c *Client) GetDocumentRevision(ctx context.Context, id string, number int)
 	return &out, c.do(ctx, http.MethodGet, "/v1/documents/"+url.PathEscape(id)+"/revisions/"+strconv.Itoa(number), nil, &out)
 }
 
+// RestoreDocumentRevision writes a version of a document as a new version and
+// returns the document. A deleted document comes back under its ID. Purged
+// versions cannot be restored (a conflict error).
+func (c *Client) RestoreDocumentRevision(ctx context.Context, id string, number int) (*Document, error) {
+	var out Document
+	return &out, c.do(ctx, http.MethodPost, "/v1/documents/"+url.PathEscape(id)+"/revisions/"+strconv.Itoa(number)+"/restore", nil, &out)
+}
+
+// PurgeDocumentRevisions removes the title and content of old versions for
+// good. It needs the history:purge permission.
+func (c *Client) PurgeDocumentRevisions(ctx context.Context, req PurgeRevisionsRequest) (*PurgeResult, error) {
+	var out PurgeResult
+	return &out, c.do(ctx, http.MethodPost, "/v1/document-revisions/purge", req, &out)
+}
+
 // ListAgentMemory returns all memory documents attached to the given agent.
 func (c *Client) ListAgentMemory(ctx context.Context, agentID string) ([]Document, error) {
 	var out []Document

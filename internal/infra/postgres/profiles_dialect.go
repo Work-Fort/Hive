@@ -2,6 +2,7 @@
 package postgres
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strconv"
@@ -59,3 +60,7 @@ const credentialInventoryLock = "LOCK TABLE credential_inventory IN SHARE ROW EX
 
 // toolSetImagesLock keeps the reports in order and an image in one tool set.
 const toolSetImagesLock = "LOCK TABLE tool_set_images IN SHARE ROW EXCLUSIVE MODE"
+
+// afterPurge has nothing to do: PostgreSQL keeps the purged text in dead rows
+// until vacuum removes them (see docs).
+func (s *Store) afterPurge(context.Context) {}
