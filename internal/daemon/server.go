@@ -55,6 +55,9 @@ type ServerConfig struct {
 	// DefaultKeeper is the canonical name of the sign-in keeper of new
 	// subscription accounts that name none ("" = none).
 	DefaultKeeper string
+	// PublicURL is the address at which a person opens Hive's pages (validated,
+	// no trailing slash; "" = unset): the base of the url of a model issue.
+	PublicURL string
 }
 
 // buildMux constructs the shared HTTP handler mux (REST, health, and MCP) and
@@ -105,6 +108,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 		profiles = cfg.Provisioning.Profiles()
 	}
 	registerProfileRoutes(api, cfg.Store, profiles, authz)
+	registerModelIssueRoutes(api, cfg.Store, authz, cfg.PublicURL)
 	registerReplacementRoutes(api, cfg.Store, cfg.Replacements, cfg.Wake, profiles, authz)
 	registerToolSetRoutes(api, cfg.Store, cfg.Replacements, authz)
 	rollouts := cfg.Rollouts
