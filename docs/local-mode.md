@@ -16,6 +16,7 @@ hive daemon --local-mode --seed-file /seed/seed.json
 | `--wake-backend` | `HIVE_WAKE_BACKEND` | `flow` with `--local-mode`, else `nexus` | Agent runtime that wakes persistent agents |
 | `--flow-runtime-url` | `HIVE_FLOW_RUNTIME_URL` | from the seed | Flow's local agent runtime; the `flow` backend needs it from here or the seed |
 | `--default-keeper` | `HIVE_DEFAULT_KEEPER` | none | Identity of the service that keeps ChatGPT sign-ins. Without it the Add account form says that ChatGPT sign-in isn't available |
+| `--default-login-keeper` | `HIVE_DEFAULT_LOGIN_KEEPER` | none | Keeper the app offers for claude-acp, agy-acp and github-copilot accounts. Hive never fills it in |
 
 In local mode Flow's local runtime runs persistent agents and plays Nexus's
 part: `POST /v1/agents/{id}/wake` asks Flow to start the agent (see *Waking

@@ -57,7 +57,7 @@ func TestAccountSignIn_Flow(t *testing.T) {
 	if err := s.Deliver("r1", "c2VhbGVk", now); !errors.Is(err, ErrSignInConflict) {
 		t.Fatalf("deliver without request err = %v", err)
 	}
-	if err := s.OpenRequest(signInRequest("r1", now), now); err != nil {
+	if err := s.OpenRequest(signInRequest("r1", now), now, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -94,7 +94,7 @@ func TestAccountSignIn_Flow(t *testing.T) {
 	}
 
 	// Replacing the request drops the delivery.
-	if err := s.OpenRequest(signInRequest("r2", later), later); err != nil {
+	if err := s.OpenRequest(signInRequest("r2", later), later, false); err != nil {
 		t.Fatal(err)
 	}
 	if s.Delivery != nil {
@@ -124,7 +124,7 @@ func TestAccountSignIn_Flow(t *testing.T) {
 	}
 
 	// A failed second sign-in keeps connected.
-	if err := s.OpenRequest(signInRequest("r3", later), later); err != nil {
+	if err := s.OpenRequest(signInRequest("r3", later), later, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Report(SignInReport{State: SignInStateFailed, Connected: true, Reason: "other ChatGPT account", RequestID: "r3"}, later); err != nil {
@@ -135,7 +135,7 @@ func TestAccountSignIn_Flow(t *testing.T) {
 	}
 
 	// Expired requests take no delivery.
-	if err := s.OpenRequest(signInRequest("r4", later), later); err != nil {
+	if err := s.OpenRequest(signInRequest("r4", later), later, false); err != nil {
 		t.Fatal(err)
 	}
 	expired := later.Add(24 * time.Hour)

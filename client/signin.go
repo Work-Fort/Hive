@@ -26,6 +26,13 @@ type SignInRequest struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	ClientID  string    `json:"client_id,omitempty"`
 	Subject   string    `json:"subject,omitempty"`
+	// StartID, URL, UserCode and NeedsInput are for claude-acp, agy-acp and
+	// github-copilot: the keeper answers a pending start with the link. URL and
+	// UserCode belong to one sign-in; never log them.
+	StartID    string `json:"start_id,omitempty"`
+	URL        string `json:"url,omitempty"`
+	UserCode   string `json:"user_code,omitempty"`
+	NeedsInput *bool  `json:"needs_input,omitempty"`
 	// CreatedAt is set by Hive (ignored on PUT).
 	CreatedAt time.Time `json:"created_at,omitzero"`
 }
@@ -33,11 +40,13 @@ type SignInRequest struct {
 // AccountSignIn is the sign-in state of an account. Request is nil when no
 // request is open.
 type AccountSignIn struct {
-	State     string         `json:"state"`
-	Connected bool           `json:"connected"`
-	Reason    string         `json:"reason"`
-	UpdatedAt *time.Time     `json:"updated_at"`
-	Request   *SignInRequest `json:"request"`
+	State     string     `json:"state"`
+	Connected bool       `json:"connected"`
+	Reason    string     `json:"reason"`
+	UpdatedAt *time.Time `json:"updated_at"`
+	// StartRequestedAt is when the user started the sign-in; nil when no start is pending.
+	StartRequestedAt *time.Time     `json:"start_requested_at"`
+	Request          *SignInRequest `json:"request"`
 }
 
 // SignInReport is the keeper's state report.
@@ -46,6 +55,9 @@ type SignInReport struct {
 	Connected bool   `json:"connected"`
 	Reason    string `json:"reason,omitempty"`
 	RequestID string `json:"request_id,omitempty"`
+	// StartID names the start the report is about (claude-acp, agy-acp and
+	// github-copilot only); a conflict means the user has started again.
+	StartID string `json:"start_id,omitempty"`
 }
 
 // SealedSignIn is an encrypted sign-in result: standard base64 of a binary
@@ -61,14 +73,20 @@ type KeptSignIn struct {
 	Account       string `json:"account"`
 	Kind          string `json:"kind"`
 	CredentialRef string `json:"credential_ref"`
+	BaseURL       string `json:"base_url,omitempty"`
 	State         string `json:"state"`
 	Connected     bool   `json:"connected"`
+	// StartID and StartRequestedAt are set while a start of a program kind waits for the keeper.
+	StartID          string     `json:"start_id,omitempty"`
+	StartRequestedAt *time.Time `json:"start_requested_at,omitempty"`
 }
 
 // SignInSettings are the sign-in settings of the installation.
 type SignInSettings struct {
 	// DefaultKeeper keeps new accounts that name no keeper ("" = none).
 	DefaultKeeper string `json:"default_keeper"`
+	// DefaultLoginKeeper is offered for claude-acp, agy-acp and github-copilot accounts ("" = none).
+	DefaultLoginKeeper string `json:"default_login_keeper"`
 	// LocalWorkerTeamID is the team that local workers join ("" outside local mode).
 	LocalWorkerTeamID string `json:"local_worker_team_id"`
 }
@@ -131,4 +149,11 @@ func (c *Client) PutAccountSignInState(ctx context.Context, account string, repo
 func (c *Client) PostAccountSignInSealed(ctx context.Context, account string, sealed SealedSignIn) (*AccountSignIn, error) {
 	var out AccountSignIn
 	return &out, c.do(ctx, http.MethodPost, signInPath(account)+"/sealed", sealed, &out)
+}
+
+// StartAccountSignIn starts the sign-in of a claude-acp, agy-acp or
+// github-copilot account with a keeper (agent:manage).
+func (c *Client) StartAccountSignIn(ctx context.Context, account string) (*AccountSignIn, error) {
+	var out AccountSignIn
+	return &out, c.do(ctx, http.MethodPost, signInPath(account)+"/start", nil, &out)
 }

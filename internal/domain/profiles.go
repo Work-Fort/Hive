@@ -676,9 +676,10 @@ func ValidateProviderAccount(a *ProviderAccount) error {
 		return invalid("description must be at most 1024 characters")
 	}
 	if a.Keeper != "" {
-		if !KindHasSignIn(a.Kind) && a.Kind != AccountKindClaudeACP {
-			return invalid("keeper is only supported for kinds %q, %q, %q, %q and %q", AccountKindOpenAIChatGPT,
-				AccountKindAnthropicAPI, AccountKindGoogleAPI, AccountKindOpenAICompatible, AccountKindClaudeACP)
+		if !KindHasSignIn(a.Kind) {
+			return invalid("keeper is only supported for kinds %q, %q, %q, %q, %q, %q and %q", AccountKindOpenAIChatGPT,
+				AccountKindAnthropicAPI, AccountKindGoogleAPI, AccountKindOpenAICompatible, AccountKindClaudeACP,
+				AccountKindAgyACP, AccountKindGitHubCopilot)
 		}
 		if err := ValidatePrincipalName("keeper", a.Keeper); err != nil {
 			return err

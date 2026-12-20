@@ -22,7 +22,7 @@ func openSignIn(t *testing.T, s *Store, account, requestID string, now time.Time
 	t.Helper()
 	_, err := s.UpdateAccountSignIn(context.Background(), account, func(si *domain.AccountSignIn) error {
 		return si.OpenRequest(domain.SignInRequest{Version: 1, RequestID: requestID, AccountID: account,
-			PublicKey: testAgeKey, HostID: "urn:uuid:h", ExpiresAt: now.Add(time.Hour)}, now)
+			PublicKey: testAgeKey, HostID: "urn:uuid:h", ExpiresAt: now.Add(time.Hour)}, now, false)
 	})
 	if err != nil {
 		t.Fatal(err)
