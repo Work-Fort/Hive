@@ -101,6 +101,8 @@ type ListSignInsOutput struct {
 type SignInSettingsOutput struct {
 	Body struct {
 		DefaultKeeper string `json:"default_keeper" doc:"Keeper of new openai-chatgpt accounts that name none; empty when none is configured"`
+		// LocalWorkerTeamID lets the app offer a new account to the local workers.
+		LocalWorkerTeamID string `json:"local_worker_team_id" doc:"Team that local workers join; empty outside local mode"`
 	}
 }
 
@@ -247,7 +249,7 @@ func registerSignInRoutes(api huma.API, store domain.Store, authz *AuthzService,
 		Method:      http.MethodGet,
 		Path:        "/v1/catalog/sign-in-settings",
 		Summary:     "Get the sign-in settings of this installation",
-		Description: "Tells the app whether a new subscription account can be signed in without naming a keeper. Requires global agent:manage.",
+		Description: "Tells the app whether a new subscription account can be signed in without naming a keeper, and which team the local workers are in. Requires global agent:manage.",
 		Tags:        tags,
 	}, func(ctx context.Context, _ *struct{}) (*SignInSettingsOutput, error) {
 		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
@@ -255,6 +257,9 @@ func registerSignInRoutes(api huma.API, store domain.Store, authz *AuthzService,
 		}
 		out := &SignInSettingsOutput{}
 		out.Body.DefaultKeeper = defaultKeeper
+		if authz.localWorkers != nil {
+			out.Body.LocalWorkerTeamID = authz.localWorkers.WorkerTeamID
+		}
 		return out, nil
 	})
 

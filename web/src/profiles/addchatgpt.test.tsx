@@ -196,7 +196,8 @@ describe('adding a ChatGPT account', () => {
     typeIn(drawer(), 'Credential name', 'existing');
     click(button('Add account', drawer()));
     await vi.waitFor(() => expect(creates()[0]?.body).toMatchObject({ credential_ref: 'existing' }));
-    await vi.waitFor(() => expect(modals(el)).toHaveLength(0));
+    // Adding goes on to the model and the teams.
+    await vi.waitFor(() => expect(button('Finish later', drawer())).toBeTruthy());
   });
 
   it('shows why the settings could not be read', async () => {
@@ -263,6 +264,28 @@ describe('adding a ChatGPT account', () => {
     expect(start).toHaveBeenCalledTimes(2);
     expect(isDisabled('Continue with ChatGPT')).toBe(false);
     expect(creates()).toHaveLength(1);
+  });
+
+  it('shows only the reason when the keeper refuses, and lets a later request be started by hand', async () => {
+    const start = desktopApp(async () => ({ status: 'cancelled' }));
+    await open();
+    await chooseChatGPT();
+    click(button('Continue with ChatGPT', drawer()));
+    await vi.waitFor(() => expect(notice()).toContain('Preparing'));
+
+    signIns.chatgpt = state({ state: 'failed', reason: 'the folder belongs to another login' });
+    await poll();
+    await vi.waitFor(() => expect(shown()).toBe('failed'));
+    expect(drawer().textContent).toContain('the folder belongs to another login');
+    expect(notice()).toBe('');
+    expect(isDisabled('Continue with ChatGPT')).toBe(true);
+
+    signIns.chatgpt = opened('chatgpt', { state: 'failed', reason: 'the folder belongs to another login' });
+    await poll();
+    await vi.waitFor(() => expect(isDisabled('Continue with ChatGPT')).toBe(false));
+    expect(start).not.toHaveBeenCalled();
+    click(button('Continue with ChatGPT', drawer()));
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
   });
 
   it('cancels the sign-in in the app when the drawer closes', async () => {

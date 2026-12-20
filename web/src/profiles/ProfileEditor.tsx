@@ -443,7 +443,7 @@ function StagingWarning(props: { message: string }) {
 }
 
 /** One field to pick a known model or type any model ID. */
-function ModelPicker(props: {
+export function ModelPicker(props: {
   /** A model ID, empty to inherit, or NO_MODEL. */
   model: string;
   groups: ModelOptionGroup[];

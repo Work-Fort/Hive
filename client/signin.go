@@ -69,6 +69,8 @@ type KeptSignIn struct {
 type SignInSettings struct {
 	// DefaultKeeper keeps new accounts that name no keeper ("" = none).
 	DefaultKeeper string `json:"default_keeper"`
+	// LocalWorkerTeamID is the team that local workers join ("" outside local mode).
+	LocalWorkerTeamID string `json:"local_worker_team_id"`
 }
 
 // ListSignIns returns the accounts whose keeper is the caller, and no others.

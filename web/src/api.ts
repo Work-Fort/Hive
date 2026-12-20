@@ -255,6 +255,8 @@ export interface AccountSignIn {
 export interface SignInSettings {
   /** Keeps new accounts that name no keeper; empty when none is configured. */
   default_keeper: string;
+  /** The team that local workers join; empty or missing outside local mode. */
+  local_worker_team_id?: string;
 }
 
 /** A credential name that a runtime can resolve. */
@@ -313,6 +315,8 @@ export interface ProfileSpec {
   account?: string;
   preset?: string;
   model?: string;
+  /** Routes to any account with this model instead of the selected one. */
+  canonical_model?: string;
   settings: Settings;
   updated_by?: string;
   updated_at?: string;
