@@ -572,7 +572,8 @@ Enforced in two places:
   Adding any account ends with "Choose a model" and "Use it for": a drawer that looks for the account's models for up to a
   minute, preselects one, and saves it as the default profile of the chosen teams (`PUT /v1/teams/{id}/profile`, one
   request per team; only those that failed stay selected for another try). Only the local workers' team is preselected, and
-  only while it has no default. A replaced default keeps the settings that the account supports and loses its routing rules.
+  only while it has no default. A replaced default keeps the settings that the account supports, except the old model's `context_window` and
+  `max_output_tokens`, and loses its routing rules.
   "Finish later" leaves a "Choose a model" button on the account's row until a team or agent uses the account. The accounts list shows each sign-in state, with a "Sign in" button unless it is connected or
   waiting for confirmation.
   `settings.compact_threshold` (above 0, up to 1; API accounts only) is left out when blank, so the runtime's

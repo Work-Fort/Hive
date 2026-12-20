@@ -121,7 +121,7 @@ describe('choosing a model and the teams of an account', () => {
   });
 
   it('never preselects a team that has a default, and shows what it uses', async () => {
-    defaults.tm_local = { account: 'old', model: 'gpt-5', canonical_model: 'gpt-5', settings: { context_window: 9 } };
+    defaults.tm_local = { account: 'old', model: 'gpt-5', canonical_model: 'gpt-5', settings: { context_window: 9, reasoning_effort: 'high' } };
     await open();
     await vi.waitFor(() => expect(chosenModel()).toBe('claude-opus-5-5'));
     expect(checked()).toEqual([]);
@@ -135,7 +135,8 @@ describe('choosing a model and the teams of an account', () => {
     await vi.waitFor(() => expect(box('tm_local').textContent).toContain('This replaces it and removes its routing rules'));
     click(button('Save', drawer()));
     await vi.waitFor(() => expect(modals(el)).toHaveLength(0));
-    expect(puts()[0].body).toMatchObject({ account: 'work', settings: { context_window: 9 } });
+    expect(puts()[0].body).toMatchObject({ account: 'work', settings: { reasoning_effort: 'high' } });
+    expect(puts()[0].body).not.toHaveProperty('settings.context_window');
   });
 
   it('does not preselect a team outside local mode', async () => {

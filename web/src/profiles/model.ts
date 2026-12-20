@@ -857,13 +857,19 @@ export function bulkInput(
   };
 }
 
+/** Limits that belong to a model; without them Hive uses the ones it knows for the model. */
+const MODEL_LIMITS = ['context_window', 'max_output_tokens'];
+
 /**
  * A team's default on the given account and model. The team's settings stay
- * where the account supports them; a preset stays only with its model.
+ * where the account supports them; a preset and the model's limits stay only
+ * with their model.
  */
 export function teamInput(current: ProfileSpec | undefined, account: ProviderAccount, model: string): ProfileInput {
   const same = current?.account === account.name && current.model === model;
-  return bulkInput(current, { account, model, preset: (same && current.preset) || '', keepSettings: true, applyImmediately: false });
+  const input = bulkInput(current, { account, model, preset: (same && current.preset) || '', keepSettings: true, applyImmediately: false });
+  if (!same) MODEL_LIMITS.forEach((k) => delete input.settings[k]);
+  return input;
 }
 
 // --- catalog forms ---

@@ -498,13 +498,15 @@ describe('suggestModel', () => {
 describe('teamInput', () => {
   const account = { name: 'gpt', kind: 'openai-chatgpt' } as ProviderAccount;
 
-  it('keeps supported settings, and the preset only with its model', () => {
-    const current = { account: 'gpt', model: 'a', preset: 'p', canonical_model: 'a', settings: { temperature: 1, context_window: 5 } };
-    const same = { account: 'gpt', model: 'a', preset: 'p', settings: { context_window: 5 }, apply_immediately: false };
+  it('keeps supported settings, and the preset and limits only with their model', () => {
+    const current = { account: 'gpt', model: 'a', preset: 'p', canonical_model: 'a', settings: { temperature: 1, context_window: 5, reasoning_effort: 'high' } };
+    const same = { account: 'gpt', model: 'a', preset: 'p', settings: { context_window: 5, reasoning_effort: 'high' }, apply_immediately: false };
     expect(teamInput(current, account, 'a')).toEqual(same);
     expect(teamInput(current, account, 'b')).toEqual({
-      account: 'gpt', model: 'b', settings: { context_window: 5 }, apply_immediately: false,
+      account: 'gpt', model: 'b', settings: { reasoning_effort: 'high' }, apply_immediately: false,
     });
+    // Another account's model of the same name may have other limits.
+    expect(teamInput({ ...current, account: 'old', settings: { context_window: 5, max_output_tokens: 6 } }, { ...account, kind: 'openai-compatible' }, 'a').settings).toEqual({});
     expect(teamInput(undefined, account, 'b')).toEqual({ account: 'gpt', model: 'b', settings: {}, apply_immediately: false });
   });
 });
