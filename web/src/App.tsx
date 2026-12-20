@@ -523,7 +523,7 @@ export function App(props: HiveAppProps) {
 
   const alerts = (): JSX.Element => (
     <>
-      <Show when={modelIssues().length > 0}>
+      <Show when={modelIssues().length > 0 && shown() !== 'model-issues'}>
         <void-alert color="warning" data-model-issues-banner="">
           <void-alert-title>{issueSummary(modelIssues())}</void-alert-title>
           <void-alert-description>

@@ -59,10 +59,14 @@ describe('the model issues warning', () => {
   });
 
   it('opens a deep link on its issue', async () => {
-    issues = [issue];
+    issues = [{ ...issue, id: 'mi_first' }, issue];
     await open('/hive/model-issues/mi_abc');
     await vi.waitFor(() => expect(el.querySelector('[data-model-issue="mi_abc"][data-focused]')).not.toBeNull());
     expect(el.querySelector('[data-model-issue-missing]')).toBeNull();
+    expect(el.querySelector('[data-model-issue]')!.getAttribute('data-model-issue')).toBe('mi_abc');
+    expect(el.querySelector('[data-focused]')!.textContent).toContain('opened from your link');
+    // The list doesn't repeat the warning that leads to it.
+    expect(banner()).toBeNull();
   });
 
   it('shows the normal list with a note for an issue that no longer exists', async () => {
