@@ -23,18 +23,22 @@ type MCPDeps struct {
 
 // permissionMap defines which permissions each tool requires (AND logic).
 var permissionMap = map[string][]string{
-	"get_provisioning": {"role:read", "memory:read"},
-	"list_memory":      {"memory:read"},
-	"get_memory":       {"memory:read"},
-	"create_memory":    {"memory:write"},
-	"update_memory":    {"memory:write"},
-	"delete_memory":    {"memory:write"},
-	"search_memory":    {"memory:read"},
-	"list_tasks":       {"task:read"},
-	"get_task":         {"task:read"},
-	"create_task":      {"task:write"},
-	"update_task":      {"task:write"},
-	"delete_task":      {"task:write"},
+	"get_provisioning":        {"role:read", "memory:read"},
+	"list_memory":             {"memory:read"},
+	"get_memory":              {"memory:read"},
+	"create_memory":           {"memory:write"},
+	"update_memory":           {"memory:write"},
+	"delete_memory":           {"memory:write"},
+	"search_memory":           {"memory:read"},
+	"list_memory_revisions":   {"memory:read"},
+	"get_memory_revision":     {"memory:read"},
+	"restore_memory_revision": {"memory:write"},
+	"purge_memory_revisions":  {"history:purge"},
+	"list_tasks":              {"task:read"},
+	"get_task":                {"task:read"},
+	"create_task":             {"task:write"},
+	"update_task":             {"task:write"},
+	"delete_task":             {"task:write"},
 }
 
 // NewMCPHandler creates the mcp-go StreamableHTTPServer and returns it as
@@ -168,6 +172,48 @@ func registerTools(s *server.MCPServer, deps MCPDeps) {
 			mcp.WithString("id", mcp.Required(), mcp.Description("Document ID")),
 		),
 		makeDeleteMemory(deps),
+	)
+
+	s.AddTool(
+		mcp.NewTool("list_memory_revisions",
+			mcp.WithDescription("List the versions of a memory document you may read, newest first and without content; also works after the document was deleted. Purged versions show no title."),
+			mcp.WithString("id", mcp.Required(), mcp.Description("Document ID")),
+			mcp.WithNumber("before", mcp.Description("Only versions with a lower number (the next page)")),
+			mcp.WithNumber("limit", mcp.Description("Maximum number of versions, 1 to 200 (default 50)")),
+		),
+		makeListMemoryRevisions(deps),
+	)
+	s.AddTool(
+		mcp.NewTool("get_memory_revision",
+			mcp.WithDescription("Get one version of a memory document with its title and content."),
+			mcp.WithString("id", mcp.Required(), mcp.Description("Document ID")),
+			mcp.WithNumber("number", mcp.Required(), mcp.Description("Version number, from 1")),
+		),
+		makeGetMemoryRevision(deps),
+	)
+	s.AddTool(
+		mcp.NewTool("restore_memory_revision",
+			mcp.WithDescription("Write a version of a memory document as a new version, where you may write the document. A deleted document comes back under its ID if its owner still exists. A purged version cannot be restored."),
+			mcp.WithString("id", mcp.Required(), mcp.Description("Document ID")),
+			mcp.WithNumber("number", mcp.Required(), mcp.Description("Version number to restore")),
+		),
+		makeRestoreMemoryRevision(deps),
+	)
+	s.AddTool(
+		mcp.NewTool("purge_memory_revisions",
+			mcp.WithDescription("Remove the title and content of old versions of memory documents for good (needs history:purge). The current version of an existing document is never purged. Give exactly one target (document, agent, team, project or org) and exactly one rule (before, keep_last or revisions)."),
+			mcp.WithString("document", mcp.Description("Target: a memory document ID")),
+			mcp.WithString("agent", mcp.Description("Target: \"me\", all your own memory")),
+			mcp.WithString("team", mcp.Description("Target: a team ID, or \"me\" for yours")),
+			mcp.WithString("project", mcp.Description("Target: a project ID, or \"me\" for yours")),
+			mcp.WithBoolean("org", mcp.Description("Target: all organization memory")),
+			mcp.WithString("before", mcp.Description("Rule: versions made before this RFC 3339 time")),
+			mcp.WithNumber("keep_last", mcp.Description("Rule: per document, keep the newest N versions (at least 1)")),
+			mcp.WithArray("revisions", mcp.Description("Rule: these version numbers of the target document"), mcp.WithNumberItems()),
+			mcp.WithString("reason", mcp.Description("Why, for the audit log")),
+			mcp.WithBoolean("dry_run", mcp.Description("Count what would be purged without changing anything")),
+		),
+		makePurgeMemoryRevisions(deps),
 	)
 
 	// --- Task tools ---

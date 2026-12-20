@@ -174,5 +174,6 @@ func newDocsCmd() *cobra.Command {
 	}
 
 	cmd.AddCommand(listCmd, getCmd, createCmd, updateCmd, deleteCmd)
+	cmd.AddCommand(newHistoryCmds(&opts, &jsonOut, "docs")...)
 	return cmd
 }

@@ -2,6 +2,7 @@
 package sqlite
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -54,3 +55,11 @@ const credentialInventoryLock = ""
 
 // toolSetImagesLock is empty for the same reason.
 const toolSetImagesLock = ""
+
+// afterPurge empties the write-ahead log, so that it no longer holds the
+// purged text. The database itself overwrites freed content (secure_delete).
+func (s *Store) afterPurge(ctx context.Context) {
+	// Best effort: the purge is committed; a busy reader only delays the
+	// truncation to a later checkpoint.
+	_, _ = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+}
