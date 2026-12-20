@@ -94,7 +94,7 @@ func TestAccountRolloutStore(t *testing.T) {
 		t.Errorf("list = %+v, %v", list, err)
 	}
 	// A deleted agent stays in the rollout's history.
-	if err := s.DeleteAgent(ctx, "a1"); err != nil {
+	if err := s.DeleteAgent(ctx, "a1", domain.ActorNamed("test")); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.GetAccountRollout(ctx, "ro_1"); len(got.Agents) != 2 || got.Agents[0].AgentName == "" {

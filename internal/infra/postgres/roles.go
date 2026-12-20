@@ -109,7 +109,7 @@ func (s *Store) UpdateRole(ctx context.Context, id, name, parentID string) error
 	return nil
 }
 
-func (s *Store) DeleteRole(ctx context.Context, id string) error {
+func (s *Store) DeleteRole(ctx context.Context, id string, actor domain.Actor) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -135,6 +135,12 @@ func (s *Store) DeleteRole(ctx context.Context, id string) error {
 		return fmt.Errorf("%w: role assigned to %d agents", domain.ErrHasDependencies, count)
 	}
 
+	if err := lockOwner(ctx, tx, "roles", "id", id); err != nil {
+		return err
+	}
+	if _, err := deleteDocuments(ctx, tx, actor, "d.role_id = ?", id); err != nil {
+		return err
+	}
 	res, err := tx.ExecContext(ctx, "DELETE FROM roles WHERE id = $1", id)
 	if err != nil {
 		return fmt.Errorf("delete role: %w", err)

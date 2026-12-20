@@ -276,7 +276,7 @@ func validateLead(ctx context.Context, tx *sql.Tx, agentID, leadID string) error
 	return nil
 }
 
-func (s *Store) DeleteAgent(ctx context.Context, id string) error {
+func (s *Store) DeleteAgent(ctx context.Context, id string, actor domain.Actor) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -327,6 +327,12 @@ func (s *Store) DeleteAgent(ctx context.Context, id string) error {
 		return fmt.Errorf("remove team memberships: %w", err)
 	}
 
+	if err := lockOwner(ctx, tx, "agents", "id", id); err != nil {
+		return err
+	}
+	if _, err := deleteDocuments(ctx, tx, actor, "d.agent_id = ?", id); err != nil {
+		return err
+	}
 	// agent_roles and agent_permissions cascade on delete
 	res, err := tx.ExecContext(ctx, "DELETE FROM agents WHERE id = $1", id)
 	if err != nil {

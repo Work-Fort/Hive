@@ -84,7 +84,7 @@ func (s *Store) ListProjects(ctx context.Context, teamID string) ([]*domain.Proj
 	return out, rows.Err()
 }
 
-func (s *Store) DeleteProject(ctx context.Context, id string) error {
+func (s *Store) DeleteProject(ctx context.Context, id string, actor domain.Actor) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -97,6 +97,12 @@ func (s *Store) DeleteProject(ctx context.Context, id string) error {
 	}
 	if n > 0 {
 		return fmt.Errorf("%w: %d agent(s) belong to project %q", domain.ErrHasDependencies, n, id)
+	}
+	if err := lockOwner(ctx, tx, "projects", "id", id); err != nil {
+		return err
+	}
+	if _, err := deleteDocuments(ctx, tx, actor, "d.project_id = ?", id); err != nil {
+		return err
 	}
 	res, err := tx.ExecContext(ctx, policySQL("DELETE FROM projects WHERE id = ?"), id)
 	if isForeignKeyViolation(err) {

@@ -78,7 +78,7 @@ func TestAgentVerifiedStateStore(t *testing.T) {
 	if err := s.UpsertAgentVerifiedState(ctx, &domain.AgentVerifiedState{AgentID: "nope"}); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("unknown agent err = %v", err)
 	}
-	if err := s.DeleteAgent(ctx, "a1"); err != nil {
+	if err := s.DeleteAgent(ctx, "a1", domain.ActorNamed("test")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.GetAgentVerifiedState(ctx, "a1"); !errors.Is(err, domain.ErrNotFound) {

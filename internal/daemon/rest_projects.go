@@ -138,7 +138,7 @@ func docsToResponse(docs []*domain.Document) []documentResponse {
 func createSharedMemory(ctx context.Context, store domain.Store, doc *domain.Document, action, teamID string) (*DocumentOutput, error) {
 	caller := callerName(ctx)
 	doc.ID, doc.AuthorID, doc.UpdatedBy = NewID("doc"), caller, caller
-	if err := store.CreateDocument(ctx, doc); err != nil {
+	if err := store.CreateDocument(ctx, doc, callerActor(ctx)); err != nil {
 		return nil, mapDomainErr(err)
 	}
 	auditTeam(ctx, action, teamID, "", "document_id", doc.ID, "project_id", doc.ProjectID)
@@ -168,10 +168,7 @@ func updateSharedMemory(ctx context.Context, store domain.Store, doc *domain.Doc
 	if _, err := domain.ParseDocumentLoad(load); err != nil {
 		return nil, mapDomainErr(err)
 	}
-	if err := store.UpdateSharedMemory(ctx, doc.Kind, doc.ID, title, content, callerName(ctx)); err != nil {
-		return nil, mapDomainErr(err)
-	}
-	if err := setLoad(ctx, store, doc.Kind, doc.ID, load); err != nil {
+	if err := store.UpdateSharedMemory(ctx, doc.Kind, doc.ID, documentUpdate(title, content, load), callerActor(ctx)); err != nil {
 		return nil, mapDomainErr(err)
 	}
 	auditTeam(ctx, string(doc.Kind)+".update", teamID, "", "document_id", doc.ID, "project_id", doc.ProjectID)
@@ -185,7 +182,7 @@ func updateSharedMemory(ctx context.Context, store domain.Store, doc *domain.Doc
 // deleteSharedMemory deletes an authorized organization or project memory
 // document.
 func deleteSharedMemory(ctx context.Context, store domain.Store, doc *domain.Document, teamID string) error {
-	if err := store.DeleteDocument(ctx, doc.ID); err != nil {
+	if err := store.DeleteDocument(ctx, doc.ID, callerActor(ctx)); err != nil {
 		return mapDomainErr(err)
 	}
 	auditTeam(ctx, string(doc.Kind)+".delete", teamID, "", "document_id", doc.ID, "project_id", doc.ProjectID)
@@ -270,7 +267,7 @@ func registerProjectRoutes(api huma.API, store domain.Store, authz *AuthzService
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := store.DeleteProject(ctx, p.ID); err != nil {
+		if err := store.DeleteProject(ctx, p.ID, callerActor(ctx)); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		auditTeam(ctx, "project.delete", p.TeamID, "", "project_id", p.ID, "project", p.Name)

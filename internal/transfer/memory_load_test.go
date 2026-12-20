@@ -12,6 +12,14 @@ import (
 	"github.com/Work-Fort/Hive/internal/transfer"
 )
 
+// setLoad changes only the load of document id.
+func setLoad(t *testing.T, s domain.Store, id string, load domain.DocumentLoad) {
+	t.Helper()
+	d, err := s.GetDocument(context.Background(), id)
+	must(t, err)
+	must(t, s.UpdateDocument(context.Background(), id, domain.DocumentUpdate{Title: d.Title, Content: d.Content, Load: load}, domain.ActorNamed("test")))
+}
+
 // TestMemoryLoad_RoundTrip checks that export and import keep the load of
 // memory documents, and that upserts apply it.
 func TestMemoryLoad_RoundTrip(t *testing.T) {
@@ -26,8 +34,8 @@ func TestMemoryLoad_RoundTrip(t *testing.T) {
 			}
 			src := openMem(t)
 			seedProjectsMemory(t, src)
-			must(t, src.SetDocumentLoad(ctx, "d_proj", domain.DocumentLoadReference))
-			must(t, src.SetDocumentLoad(ctx, "d_mem", domain.DocumentLoadReference))
+			setLoad(t, src, "d_proj", domain.DocumentLoadReference)
+			setLoad(t, src, "d_mem", domain.DocumentLoadReference)
 
 			dir := t.TempDir()
 			_, err := transfer.Export(ctx, dataSource(src), dir)
@@ -64,8 +72,8 @@ func TestMemoryLoad_RoundTrip(t *testing.T) {
 
 			// Upserts apply the file's load, also back to always.
 			docs := docsByTitle(t, dst)
-			must(t, dst.SetDocumentLoad(ctx, docs["Architecture"].ID, domain.DocumentLoadAlways))
-			must(t, dst.SetDocumentLoad(ctx, docs["Rules"].ID, domain.DocumentLoadReference))
+			setLoad(t, dst, docs["Architecture"].ID, domain.DocumentLoadAlways)
+			setLoad(t, dst, docs["Rules"].ID, domain.DocumentLoadReference)
 			_, err = transfer.Import(ctx, ds, dir, transfer.ImportOptions{Upsert: true})
 			must(t, err)
 			wantLoads(dst, want)

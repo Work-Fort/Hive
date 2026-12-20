@@ -102,7 +102,7 @@ func TestAgentReplacementStore(t *testing.T) {
 	if v, ok := got.PrevEnv["NEW"]; len(got.PrevEnv) != 2 || *got.PrevEnv["KEY"] != secret || !ok || v != nil || got.DrainedAt.IsZero() {
 		t.Fatalf("active = %+v", got)
 	}
-	if err := s.DeleteAgent(ctx, "a1"); !errors.Is(err, domain.ErrHasDependencies) {
+	if err := s.DeleteAgent(ctx, "a1", domain.ActorNamed("test")); !errors.Is(err, domain.ErrHasDependencies) {
 		t.Fatalf("delete during replacement err = %v", err)
 	}
 
@@ -122,7 +122,7 @@ func TestAgentReplacementStore(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].ID != "r3" {
 		t.Fatalf("list = %v, %v", list, err)
 	}
-	if err := s.DeleteAgent(ctx, "a1"); err != nil {
+	if err := s.DeleteAgent(ctx, "a1", domain.ActorNamed("test")); err != nil {
 		t.Fatalf("delete with only a pending replacement: %v", err)
 	}
 }

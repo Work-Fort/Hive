@@ -72,9 +72,9 @@ type Store interface {
 	CreateRole(ctx context.Context, r *domain.Role) error
 	LookupRoleByName(ctx context.Context, name string) (*domain.Role, error)
 	MarkRoleBuiltin(ctx context.Context, id string, version int) error
-	CreateDocument(ctx context.Context, d *domain.Document) error
-	UpdateDocument(ctx context.Context, id, title, content string) error
-	DeleteDocument(ctx context.Context, id string) error
+	CreateDocument(ctx context.Context, d *domain.Document, actor domain.Actor) error
+	UpdateDocument(ctx context.Context, id string, u domain.DocumentUpdate, actor domain.Actor) error
+	DeleteDocument(ctx context.Context, id string, actor domain.Actor) error
 	ListRoleDocuments(ctx context.Context, roleID string) ([]*domain.Document, error)
 }
 
@@ -150,7 +150,7 @@ func syncDocuments(ctx context.Context, store Store, roleID string, docs []Docum
 	byTitle := make(map[string]*domain.Document, len(stored))
 	for _, d := range stored {
 		if _, dup := byTitle[d.Title]; dup {
-			if err := store.DeleteDocument(ctx, d.ID); err != nil {
+			if err := store.DeleteDocument(ctx, d.ID, domain.SystemActor); err != nil {
 				return err
 			}
 			continue
@@ -163,7 +163,7 @@ func syncDocuments(ctx context.Context, store Store, roleID string, docs []Docum
 			if cur.Content == d.Content {
 				continue
 			}
-			if err := store.UpdateDocument(ctx, cur.ID, d.Title, d.Content); err != nil {
+			if err := store.UpdateDocument(ctx, cur.ID, domain.DocumentUpdate{Title: d.Title, Content: d.Content}, domain.SystemActor); err != nil {
 				return err
 			}
 			continue
@@ -172,12 +172,12 @@ func syncDocuments(ctx context.Context, store Store, roleID string, docs []Docum
 			ID: newID("doc"), Kind: domain.DocumentKindRole,
 			Title: d.Title, Content: d.Content, RoleID: roleID,
 		}
-		if err := store.CreateDocument(ctx, doc); err != nil {
+		if err := store.CreateDocument(ctx, doc, domain.SystemActor); err != nil {
 			return err
 		}
 	}
 	for _, d := range byTitle {
-		if err := store.DeleteDocument(ctx, d.ID); err != nil {
+		if err := store.DeleteDocument(ctx, d.ID, domain.SystemActor); err != nil {
 			return err
 		}
 	}

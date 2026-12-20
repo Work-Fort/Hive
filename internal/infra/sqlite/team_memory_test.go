@@ -28,7 +28,7 @@ func TestTeamMemoryStore(t *testing.T) {
 		mustDo(t, s.CreateDocument(ctx, &domain.Document{
 			ID: d.id, Kind: domain.DocumentKindTeamMemory, Title: d.id, TeamID: "t1",
 			AuthorID: "alice", UpdatedBy: "alice", CreatedAt: at, UpdatedAt: at.Add(-d.age),
-		}))
+		}, domain.ActorNamed("test")))
 	}
 	order := func(want ...string) []*domain.Document {
 		t.Helper()
@@ -46,13 +46,13 @@ func TestTeamMemoryStore(t *testing.T) {
 	}
 	order("frac", "a", "b", "old")
 
-	mustDo(t, s.UpdateTeamMemory(ctx, "t1", "old", "new title", "body", "bob"))
+	mustDo(t, s.UpdateTeamMemory(ctx, "t1", "old", domain.DocumentUpdate{Title: "new title", Content: "body"}, domain.ActorNamed("bob")))
 	got := order("old", "frac", "a", "b")[0]
 	if got.Title != "new title" || got.Content != "body" || got.AuthorID != "alice" || got.UpdatedBy != "bob" ||
 		got.TeamID != "t1" || got.Kind != domain.DocumentKindTeamMemory {
 		t.Errorf("updated = %+v", got)
 	}
-	if err := s.UpdateTeamMemory(ctx, "t2", "old", "x", "x", "eve"); !errors.Is(err, domain.ErrNotFound) {
+	if err := s.UpdateTeamMemory(ctx, "t2", "old", domain.DocumentUpdate{Title: "x", Content: "x"}, domain.ActorNamed("eve")); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("update through another team = %v", err)
 	}
 
@@ -60,18 +60,18 @@ func TestTeamMemoryStore(t *testing.T) {
 		"no owner":   {ID: "x1", Kind: domain.DocumentKindTeamMemory},
 		"wrong kind": {ID: "x2", Kind: domain.DocumentKindMemory, TeamID: "t1"},
 	} {
-		if err := s.CreateDocument(ctx, d); err == nil {
+		if err := s.CreateDocument(ctx, d, domain.ActorNamed("test")); err == nil {
 			t.Errorf("%s accepted", name)
 		}
 	}
 
 	mustDo(t, s.CreateBasePrompt(ctx, &domain.BasePrompt{ID: "bp1", Name: "p1", Content: "c", TeamID: "t1", Enabled: true}))
-	mustDo(t, s.DeleteTeam(ctx, "t1"))
+	mustDo(t, s.DeleteTeam(ctx, "t1", domain.ActorNamed("test")))
 	order()
 	if _, err := s.GetBasePrompt(ctx, "bp1"); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("team prompt after team delete = %v", err)
 	}
-	if err := s.CreateDocument(ctx, &domain.Document{ID: "x3", Kind: domain.DocumentKindTeamMemory, TeamID: "t1"}); !errors.Is(err, domain.ErrNotFound) {
+	if err := s.CreateDocument(ctx, &domain.Document{ID: "x3", Kind: domain.DocumentKindTeamMemory, TeamID: "t1"}, domain.ActorNamed("test")); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("document in deleted team = %v", err)
 	}
 	if err := s.CreateBasePrompt(ctx, &domain.BasePrompt{ID: "bp2", Name: "p2", Content: "c", TeamID: "t1"}); !errors.Is(err, domain.ErrNotFound) {
@@ -117,9 +117,9 @@ func TestTeamPromptsAndMemoryMigration(t *testing.T) {
 	mustDo(t, s.CreateTeam(ctx, &domain.Team{ID: "t1", Name: "one"}),
 		s.CreateRole(ctx, &domain.Role{ID: "r1", Name: "dev"}),
 		s.CreateAgent(ctx, &domain.Agent{ID: "a1", Name: "a1", TeamID: "t1"}),
-		s.CreateDocument(ctx, &domain.Document{ID: "role", Kind: domain.DocumentKindRole, Title: "R", Content: "rc", RoleID: "r1"}),
-		s.CreateDocument(ctx, &domain.Document{ID: "mem", Kind: domain.DocumentKindMemory, Title: "M", Content: "mc", AgentID: "a1"}),
-		s.CreateDocument(ctx, &domain.Document{ID: "team", Kind: domain.DocumentKindTeamMemory, Title: "T", TeamID: "t1"}),
+		s.CreateDocument(ctx, &domain.Document{ID: "role", Kind: domain.DocumentKindRole, Title: "R", Content: "rc", RoleID: "r1"}, domain.ActorNamed("test")),
+		s.CreateDocument(ctx, &domain.Document{ID: "mem", Kind: domain.DocumentKindMemory, Title: "M", Content: "mc", AgentID: "a1"}, domain.ActorNamed("test")),
+		s.CreateDocument(ctx, &domain.Document{ID: "team", Kind: domain.DocumentKindTeamMemory, Title: "T", TeamID: "t1"}, domain.ActorNamed("test")),
 		s.CreateBasePrompt(ctx, &domain.BasePrompt{ID: "bp1", Name: "p1", Content: "c", TeamID: "t1"}))
 	before, err := s.GetDocument(ctx, "mem")
 	mustDo(t, err)
@@ -141,7 +141,7 @@ func TestTeamPromptsAndMemoryMigration(t *testing.T) {
 	if _, err := s.GetBasePrompt(ctx, "bp1"); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("team prompt after down = %v", err)
 	}
-	mustDo(t, s.DeleteAgent(ctx, "a1"))
+	mustDo(t, s.DeleteAgent(ctx, "a1", domain.ActorNamed("test")))
 	if _, err := s.GetDocument(ctx, "mem"); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("memory of deleted agent = %v, cascade lost", err)
 	}

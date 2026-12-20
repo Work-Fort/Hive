@@ -290,7 +290,7 @@ func TestProvisioningREST_CompoundAndScopeNarrowing(t *testing.T) {
 	}
 	if err := store.CreateDocument(ctx, &domain.Document{
 		ID: NewID("doc"), Kind: domain.DocumentKindRole, RoleID: role.ID, Title: "Standards", Content: "Follow rules",
-	}); err != nil {
+	}, domain.ActorNamed("test")); err != nil {
 		t.Fatalf("create role doc: %v", err)
 	}
 	agentA := &domain.Agent{ID: "agent-a", Name: "agent-a", TeamID: teamA.ID}
@@ -305,7 +305,7 @@ func TestProvisioningREST_CompoundAndScopeNarrowing(t *testing.T) {
 	}
 	if err := store.CreateDocument(ctx, &domain.Document{
 		ID: NewID("doc"), Kind: domain.DocumentKindMemory, AgentID: agentA.ID, Title: "Memo", Content: "Remember",
-	}); err != nil {
+	}, domain.ActorNamed("test")); err != nil {
 		t.Fatalf("create memory doc: %v", err)
 	}
 

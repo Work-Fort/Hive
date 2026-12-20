@@ -81,7 +81,7 @@ func seedDoc(t *testing.T, ctx context.Context, store domain.Store, id, title, c
 		Title:   title,
 		Content: content,
 		RoleID:  roleID,
-	})
+	}, domain.ActorNamed("test"))
 	if err != nil {
 		t.Fatalf("create document: %v", err)
 	}
@@ -96,7 +96,7 @@ func seedMemory(t *testing.T, ctx context.Context, store domain.Store, id, title
 		Title:   title,
 		Content: content,
 		AgentID: agentID,
-	})
+	}, domain.ActorNamed("test"))
 	if err != nil {
 		t.Fatalf("create memory document: %v", err)
 	}

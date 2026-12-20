@@ -208,7 +208,7 @@ func (s *Store) UpdateTeam(ctx context.Context, id string, u domain.TeamUpdate) 
 	})
 }
 
-func (s *Store) DeleteTeam(ctx context.Context, id string) error {
+func (s *Store) DeleteTeam(ctx context.Context, id string, actor domain.Actor) error {
 	return s.withDirectoryTx(ctx, func(tx *sql.Tx) error {
 		// Lock the row so in-flight inserts that reference it finish first.
 		var locked string
@@ -238,6 +238,13 @@ func (s *Store) DeleteTeam(ctx context.Context, id string) error {
 		if projectAgents > 0 {
 			return fmt.Errorf("%w: %d agents belong to projects of the team", domain.ErrHasDependencies, projectAgents)
 		}
+		if err := lockOwner(ctx, tx, "projects", "team_id", id); err != nil {
+			return err
+		}
+		if _, err := deleteDocuments(ctx, tx, actor,
+			"(d.team_id = ? OR d.project_id IN (SELECT id FROM projects WHERE team_id = ?))", id, id); err != nil {
+			return err
+		}
 		// The row stays as a tombstone, so nothing cascades by itself.
 		for _, q := range []string{
 			"DELETE FROM team_members WHERE team_id = ?",
@@ -245,8 +252,6 @@ func (s *Store) DeleteTeam(ctx context.Context, id string) error {
 			"DELETE FROM agent_permissions WHERE scope_team_id = ?",
 			"DELETE FROM base_prompts WHERE team_id = ?",
 			"DELETE FROM device_grants WHERE team_id = ?",
-			"DELETE FROM documents WHERE team_id = ?",
-			// Project memory goes with its project.
 			"DELETE FROM projects WHERE team_id = ?",
 		} {
 			if _, err := tx.ExecContext(ctx, policySQL(q), id); err != nil {

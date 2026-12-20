@@ -114,7 +114,7 @@ func TestLookupDocumentByOwnerAndTitle_RoleDoc(t *testing.T) {
 		ID: "d_001", Kind: domain.DocumentKindRole,
 		Title: "Dev Guide", Content: "# Guide",
 		RoleID: "r_001",
-	})
+	}, domain.ActorNamed("test"))
 
 	got, err := store.LookupDocumentByOwnerAndTitle(ctx, "r_001", "Dev Guide")
 	if err != nil {
@@ -135,7 +135,7 @@ func TestLookupDocumentByOwnerAndTitle_AgentMemory(t *testing.T) {
 		ID: "d_001", Kind: domain.DocumentKindMemory,
 		Title: "Patterns", Content: "# Patterns",
 		AgentID: "a_001",
-	})
+	}, domain.ActorNamed("test"))
 
 	got, err := store.LookupDocumentByOwnerAndTitle(ctx, "a_001", "Patterns")
 	if err != nil {
@@ -385,7 +385,7 @@ func TestCreateDocumentPreservesTimestamps(t *testing.T) {
 		Title: "Guide", Content: "# Guide",
 		RoleID: "r_001", CreatedAt: ts, UpdatedAt: ts,
 	}
-	if err := store.CreateDocument(ctx, doc); err != nil {
+	if err := store.CreateDocument(ctx, doc, domain.ActorNamed("test")); err != nil {
 		t.Fatalf("create document: %v", err)
 	}
 

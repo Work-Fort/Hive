@@ -164,7 +164,7 @@ func TestProfileStore(t *testing.T) {
 	if err := s.DeleteTeamProfile(ctx, team.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeleteAgent(ctx, agent.ID); err != nil {
+	if err := s.DeleteAgent(ctx, agent.ID, domain.ActorNamed("test")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.GetAgentProfile(ctx, agent.ID); !errors.Is(err, domain.ErrNotFound) {

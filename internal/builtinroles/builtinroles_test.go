@@ -140,11 +140,11 @@ type failDocs struct {
 	fail bool
 }
 
-func (f *failDocs) CreateDocument(ctx context.Context, d *domain.Document) error {
+func (f *failDocs) CreateDocument(ctx context.Context, d *domain.Document, actor domain.Actor) error {
 	if f.fail {
 		return errors.New("disk full")
 	}
-	return f.Store.CreateDocument(ctx, d)
+	return f.Store.CreateDocument(ctx, d, actor)
 }
 
 func TestEnsure_RetriesAFailedFirstSync(t *testing.T) {

@@ -78,7 +78,7 @@ func TestAgentHandoffStore(t *testing.T) {
 	}
 
 	// Deleting the agent removes its handoff.
-	if err := s.DeleteAgent(ctx, "a2"); err != nil {
+	if err := s.DeleteAgent(ctx, "a2", domain.ActorNamed("test")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.GetAgentHandoff(ctx, "a2"); !errors.Is(err, domain.ErrNotFound) {

@@ -19,7 +19,7 @@ func TestCreateRoleDocument(t *testing.T) {
 		Title: "Dev Guide", Content: "# Developer Guide\n...",
 		RoleID: "r_001",
 	}
-	if err := store.CreateDocument(ctx, doc); err != nil {
+	if err := store.CreateDocument(ctx, doc, domain.ActorNamed("test")); err != nil {
 		t.Fatalf("create document: %v", err)
 	}
 
@@ -44,7 +44,7 @@ func TestCreateMemoryDocument(t *testing.T) {
 		Title: "Patterns", Content: "# Learned Patterns\n...",
 		AgentID: "a_001",
 	}
-	if err := store.CreateDocument(ctx, doc); err != nil {
+	if err := store.CreateDocument(ctx, doc, domain.ActorNamed("test")); err != nil {
 		t.Fatalf("create document: %v", err)
 	}
 
@@ -65,11 +65,11 @@ func TestListRoleDocuments(t *testing.T) {
 	store.CreateDocument(ctx, &domain.Document{
 		ID: "d_001", Kind: domain.DocumentKindRole,
 		Title: "Guide A", RoleID: "r_001",
-	})
+	}, domain.ActorNamed("test"))
 	store.CreateDocument(ctx, &domain.Document{
 		ID: "d_002", Kind: domain.DocumentKindRole,
 		Title: "Guide B", RoleID: "r_001",
-	})
+	}, domain.ActorNamed("test"))
 
 	docs, err := store.ListRoleDocuments(ctx, "r_001")
 	if err != nil {

@@ -68,7 +68,7 @@ func TestMCP_MemoryLevels(t *testing.T) {
 		t.Errorf("org create error = %q", errText)
 	}
 	org := &domain.Document{ID: "orgdoc", Kind: domain.DocumentKindOrgMemory, Title: "Org", Content: "rules"}
-	if err := e.store.CreateDocument(ctx, org); err != nil {
+	if err := e.store.CreateDocument(ctx, org, domain.ActorNamed("test")); err != nil {
 		t.Fatal(err)
 	}
 	if res := callTool(t, makeListMemory(deps), as(sharkfinDev.ID), map[string]any{"level": "org"}); res.IsError || !strings.Contains(resultText(t, res), "orgdoc") {
@@ -186,7 +186,7 @@ func TestProvisioning_ProjectMemoryNewestFirst(t *testing.T) {
 	}
 	// Oldest first: sharkfin, hive, sharkfin.
 	for _, d := range []struct{ id, project string }{{"old", "prj_sharkfin"}, {"mid", "prj_hive"}, {"new", "prj_sharkfin"}} {
-		if err := store.CreateDocument(ctx, &domain.Document{ID: d.id, Kind: domain.DocumentKindProjectMemory, Title: d.id, ProjectID: d.project}); err != nil {
+		if err := store.CreateDocument(ctx, &domain.Document{ID: d.id, Kind: domain.DocumentKindProjectMemory, Title: d.id, ProjectID: d.project}, domain.ActorNamed("test")); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(20 * time.Millisecond)

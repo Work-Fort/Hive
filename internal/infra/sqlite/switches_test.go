@@ -67,7 +67,7 @@ func TestAgentSwitchStore(t *testing.T) {
 	if got := get("a1"); got.Switch.Enabled || got.Model != "m" {
 		t.Errorf("after an update = %+v", got)
 	}
-	if err := s.DeleteAgent(ctx, "a1"); !errors.Is(err, domain.ErrHasDependencies) {
+	if err := s.DeleteAgent(ctx, "a1", domain.ActorNamed("test")); !errors.Is(err, domain.ErrHasDependencies) {
 		t.Errorf("delete while switching err = %v", err)
 	}
 
@@ -93,7 +93,7 @@ func TestAgentSwitchStore(t *testing.T) {
 	if err := s.UpdateAgentSwitch(ctx, "a1", &sw); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeleteAgent(ctx, "a1"); err != nil {
+	if err := s.DeleteAgent(ctx, "a1", domain.ActorNamed("test")); err != nil {
 		t.Errorf("delete while off: %v", err)
 	}
 	if err := s.UpdateAgentSwitch(ctx, "a1", &sw); !errors.Is(err, domain.ErrSwitchConflict) {

@@ -111,15 +111,11 @@ func (d *dbDataSource) ListAgentMemory(ctx context.Context, agentID string) ([]*
 }
 
 func (d *dbDataSource) CreateDocument(ctx context.Context, doc *domain.Document) error {
-	return d.store.CreateDocument(ctx, doc)
+	return d.store.CreateDocument(ctx, doc, domain.ImportActor)
 }
 
-func (d *dbDataSource) UpdateDocument(ctx context.Context, id, title, content string) error {
-	return d.store.UpdateDocument(ctx, id, title, content)
-}
-
-func (d *dbDataSource) SetDocumentLoad(ctx context.Context, id string, load domain.DocumentLoad) error {
-	return d.store.SetDocumentLoad(ctx, id, load)
+func (d *dbDataSource) UpdateDocument(ctx context.Context, id string, u domain.DocumentUpdate) error {
+	return d.store.UpdateDocument(ctx, id, u, domain.ImportActor)
 }
 
 func (d *dbDataSource) LookupDocumentByOwnerAndTitle(ctx context.Context, ownerID, title string) (*domain.Document, error) {
@@ -166,9 +162,9 @@ func (d *dbDataSource) ListSharedMemory(ctx context.Context, kind domain.Documen
 	return nil, fmt.Errorf("document kind %q is not shared memory", kind)
 }
 
-func (d *dbDataSource) UpdateSharedMemory(ctx context.Context, kind domain.DocumentKind, ownerID, id, title, content, updatedBy string) error {
+func (d *dbDataSource) UpdateSharedMemory(ctx context.Context, kind domain.DocumentKind, ownerID, id string, u domain.DocumentUpdate) error {
 	if kind == domain.DocumentKindTeamMemory {
-		return d.store.UpdateTeamMemory(ctx, ownerID, id, title, content, updatedBy)
+		return d.store.UpdateTeamMemory(ctx, ownerID, id, u, domain.ImportActor)
 	}
-	return d.store.UpdateSharedMemory(ctx, kind, id, title, content, updatedBy)
+	return d.store.UpdateSharedMemory(ctx, kind, id, u, domain.ImportActor)
 }

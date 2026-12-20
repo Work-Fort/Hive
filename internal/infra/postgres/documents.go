@@ -30,7 +30,7 @@ func scanDocument(row interface{ Scan(dest ...any) error }) (*domain.Document, e
 	return &d, nil
 }
 
-func (s *Store) CreateDocument(ctx context.Context, d *domain.Document) error {
+func (s *Store) CreateDocument(ctx context.Context, d *domain.Document, actor domain.Actor) error {
 	now := time.Now().UTC()
 	if d.CreatedAt.IsZero() {
 		d.CreatedAt = now
@@ -57,7 +57,7 @@ func (s *Store) CreateDocument(ctx context.Context, d *domain.Document) error {
 			}
 			return fmt.Errorf("insert document: %w", err)
 		}
-		return nil
+		return recordRevisions(ctx, tx, actor.Action(domain.RevisionCreate), actor, now, "d.id = ?", d.ID)
 	})
 }
 
@@ -124,48 +124,65 @@ func (s *Store) queryDocumentsMeta(ctx context.Context, query string, args ...an
 	return docs, rows.Err()
 }
 
-// execDocument runs a statement that must affect document id.
-func (s *Store) execDocument(ctx context.Context, action, id, query string, args ...any) error {
-	res, err := s.db.ExecContext(ctx, policySQL(query), args...)
-	if err != nil {
-		return fmt.Errorf("%s document: %w", action, err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("%w: document %q", domain.ErrNotFound, id)
-	}
-	return nil
+// updateDocument applies u to document id if owned accepts it, and records a
+// revision when that changes it.
+func (s *Store) updateDocument(ctx context.Context, id string, u domain.DocumentUpdate, actor domain.Actor, owned func(*domain.Document) bool) error {
+	return s.withLiveTeamTx(ctx, "", func(tx *sql.Tx) error {
+		cur, err := scanDocument(tx.QueryRowContext(ctx,
+			policySQL("SELECT "+documentCols+" FROM documents WHERE id = ?"+profileForUpdate), id))
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && !owned(cur)) {
+			return fmt.Errorf("%w: document %q", domain.ErrNotFound, id)
+		}
+		if err != nil {
+			return fmt.Errorf("get document: %w", err)
+		}
+		load := cur.Load
+		if u.Load != "" {
+			if load, err = domain.ParseDocumentLoad(string(u.Load)); err != nil {
+				return err
+			}
+			// Role documents are always loaded.
+			if err := domain.ValidateDocumentLoad(cur.Kind, load); err != nil {
+				return err
+			}
+		}
+		updatedBy := cur.UpdatedBy
+		if cur.Kind.IsSharedMemory() {
+			updatedBy = cmp.Or(u.UpdatedBy, actor.Name())
+		}
+		now := time.Now().UTC()
+		if _, err := tx.ExecContext(ctx,
+			policySQL("UPDATE documents SET title = ?, content = ?, load_mode = ?, updated_by = ?, updated_at = ? WHERE id = ?"),
+			u.Title, u.Content, load, updatedBy, now, id); err != nil {
+			return fmt.Errorf("update document: %w", err)
+		}
+		if u.Title == cur.Title && u.Content == cur.Content && load == cur.Load {
+			return nil
+		}
+		return recordRevisions(ctx, tx, actor.Action(domain.RevisionUpdate), actor, now, "d.id = ?", id)
+	})
 }
 
-func (s *Store) UpdateDocument(ctx context.Context, id, title, content string) error {
-	return s.execDocument(ctx, "update", id,
-		"UPDATE documents SET title = ?, content = ?, updated_at = ? WHERE id = ?",
-		title, content, time.Now().UTC(), id)
+func (s *Store) UpdateDocument(ctx context.Context, id string, u domain.DocumentUpdate, actor domain.Actor) error {
+	return s.updateDocument(ctx, id, u, actor, func(*domain.Document) bool { return true })
 }
 
-func (s *Store) UpdateTeamMemory(ctx context.Context, teamID, id, title, content, updatedBy string) error {
-	return s.execDocument(ctx, "update", id,
-		"UPDATE documents SET title = ?, content = ?, updated_by = ?, updated_at = ? WHERE id = ? AND team_id = ?",
-		title, content, updatedBy, time.Now().UTC(), id, teamID)
+func (s *Store) UpdateTeamMemory(ctx context.Context, teamID, id string, u domain.DocumentUpdate, actor domain.Actor) error {
+	return s.updateDocument(ctx, id, u, actor, func(d *domain.Document) bool { return d.TeamID == teamID })
 }
 
-func (s *Store) UpdateSharedMemory(ctx context.Context, kind domain.DocumentKind, id, title, content, updatedBy string) error {
-	return s.execDocument(ctx, "update", id,
-		"UPDATE documents SET title = ?, content = ?, updated_by = ?, updated_at = ? WHERE id = ? AND kind = ?",
-		title, content, updatedBy, time.Now().UTC(), id, kind)
+func (s *Store) UpdateSharedMemory(ctx context.Context, kind domain.DocumentKind, id string, u domain.DocumentUpdate, actor domain.Actor) error {
+	return s.updateDocument(ctx, id, u, actor, func(d *domain.Document) bool { return d.Kind == kind })
 }
 
-func (s *Store) SetDocumentLoad(ctx context.Context, id string, load domain.DocumentLoad) error {
-	load, err := domain.ParseDocumentLoad(string(load))
-	if err != nil {
+func (s *Store) DeleteDocument(ctx context.Context, id string, actor domain.Actor) error {
+	return s.withLiveTeamTx(ctx, "", func(tx *sql.Tx) error {
+		n, err := deleteDocuments(ctx, tx, actor, "d.id = ?", id)
+		if err == nil && n == 0 {
+			err = fmt.Errorf("%w: document %q", domain.ErrNotFound, id)
+		}
 		return err
-	}
-	// Role documents are always loaded; the kind check keeps them so.
-	return s.execDocument(ctx, "update", id,
-		"UPDATE documents SET load_mode = ? WHERE id = ? AND (? = 'always' OR kind <> 'role')", load, id, load)
-}
-
-func (s *Store) DeleteDocument(ctx context.Context, id string) error {
-	return s.execDocument(ctx, "delete", id, "DELETE FROM documents WHERE id = ?", id)
+	})
 }
 
 func (s *Store) ListRoleDocuments(ctx context.Context, roleID string) ([]*domain.Document, error) {

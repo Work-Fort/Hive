@@ -28,7 +28,7 @@ func TestGetDocumentsMetaByIDs(t *testing.T) {
 		{ID: "d_role", Kind: domain.DocumentKindRole, Title: "role", Content: "big", RoleID: "r1"},
 	}
 	for _, d := range docs {
-		mustDo(t, s.CreateDocument(ctx, d))
+		mustDo(t, s.CreateDocument(ctx, d, domain.ActorNamed("test")))
 	}
 
 	if got, err := s.GetDocumentsMetaByIDs(ctx, nil); err != nil || len(got) != 0 {
@@ -76,7 +76,7 @@ func TestListDocumentsMeta(t *testing.T) {
 		{ID: "d_org2", Kind: domain.DocumentKindOrgMemory, Title: "org2", Content: "big", UpdatedAt: base.Add(10 * time.Minute)},
 	}
 	for _, d := range docs {
-		mustDo(t, s.CreateDocument(ctx, d))
+		mustDo(t, s.CreateDocument(ctx, d, domain.ActorNamed("test")))
 	}
 
 	ids := func(docs []*domain.Document) []string {

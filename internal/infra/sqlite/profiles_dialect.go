@@ -43,6 +43,10 @@ func isForeignKeyViolation(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "FOREIGN KEY constraint failed")
 }
 
+// timestampParam is a timestamp placeholder in a SELECT list, where PostgreSQL
+// would otherwise take it for text.
+const timestampParam = "?"
+
 const profileForUpdate = ""
 
 // credentialInventoryLock is empty: SQLite serializes writers itself.

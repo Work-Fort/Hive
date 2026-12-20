@@ -74,7 +74,7 @@ func TestDeleteTeamWithAgents(t *testing.T) {
 	store.CreateTeam(ctx, &domain.Team{ID: "t_001", Name: "alpha"})
 	store.CreateAgent(ctx, &domain.Agent{ID: "a_001", Name: "alice", TeamID: "t_001"})
 
-	err := store.DeleteTeam(ctx, "t_001")
+	err := store.DeleteTeam(ctx, "t_001", domain.ActorNamed("test"))
 	if err == nil {
 		t.Fatal("expected error when deleting team with agents")
 	}
@@ -86,7 +86,7 @@ func TestDeleteTeamEmpty(t *testing.T) {
 
 	store.CreateTeam(ctx, &domain.Team{ID: "t_001", Name: "alpha"})
 
-	if err := store.DeleteTeam(ctx, "t_001"); err != nil {
+	if err := store.DeleteTeam(ctx, "t_001", domain.ActorNamed("test")); err != nil {
 		t.Fatalf("delete team: %v", err)
 	}
 

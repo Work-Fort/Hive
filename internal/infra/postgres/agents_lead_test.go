@@ -139,7 +139,7 @@ func TestAgentLead_DeleteClearsReports(t *testing.T) {
 
 	before, _ := s.GetAgent(ctx, "dev")
 	time.Sleep(1100 * time.Millisecond) // keep parity with SQLite (1s updated_at resolution)
-	if err := s.DeleteAgent(ctx, "lead"); err != nil {
+	if err := s.DeleteAgent(ctx, "lead", domain.ActorNamed("test")); err != nil {
 		t.Fatalf("delete lead: %v", err)
 	}
 	dev, err := s.GetAgent(ctx, "dev")

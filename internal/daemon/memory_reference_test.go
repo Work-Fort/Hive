@@ -49,7 +49,7 @@ func TestProvisioning_ReferenceMemory(t *testing.T) {
 		{ID: "mem-a", Kind: domain.DocumentKindMemory, AgentID: agent.ID, Title: "Notes"},
 		{ID: "mem-r", Kind: domain.DocumentKindMemory, AgentID: agent.ID, Title: "Archive", Load: ref},
 	} {
-		mustCreate(store.CreateDocument(ctx, d))
+		mustCreate(store.CreateDocument(ctx, d, domain.ActorNamed("test")))
 	}
 	resp, err := NewProvisioningService(store, NewHealthService(), 10).Resolve(ctx, agent.ID)
 	if err != nil {

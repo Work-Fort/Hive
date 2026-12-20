@@ -285,7 +285,7 @@ func registerRoleRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		if err := refuseBuiltinRole(ctx, store, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := store.DeleteRole(ctx, input.ID); err != nil {
+		if err := store.DeleteRole(ctx, input.ID, callerActor(ctx)); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		return nil, nil
@@ -380,7 +380,7 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 			ID: NewID("doc"), Kind: domain.DocumentKindRole,
 			Title: input.Body.Title, Content: input.Body.Content, RoleID: input.ID,
 		}
-		if err := store.CreateDocument(ctx, doc); err != nil {
+		if err := store.CreateDocument(ctx, doc, callerActor(ctx)); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		created, err := store.GetDocument(ctx, doc.ID)
@@ -446,10 +446,7 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		} else if err := domain.ValidateDocumentLoad(doc.Kind, l); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := store.UpdateDocument(ctx, input.ID, input.Body.Title, input.Body.Content); err != nil {
-			return nil, mapDomainErr(err)
-		}
-		if err := setLoad(ctx, store, doc.Kind, input.ID, input.Body.Load); err != nil {
+		if err := store.UpdateDocument(ctx, input.ID, documentUpdate(input.Body.Title, input.Body.Content, input.Body.Load), callerActor(ctx)); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		updated, err := store.GetDocument(ctx, input.ID)
@@ -480,7 +477,7 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		if doc.Kind.IsSharedMemory() {
 			return nil, deleteSharedMemory(ctx, store, doc, documentTeam(ctx, store, doc))
 		}
-		return nil, mapDomainErr(store.DeleteDocument(ctx, input.ID))
+		return nil, mapDomainErr(store.DeleteDocument(ctx, input.ID, callerActor(ctx)))
 	})
 
 	huma.Register(api, huma.Operation{
@@ -538,7 +535,7 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 			Title: input.Body.Title, Content: input.Body.Content, AgentID: input.ID,
 			Load: domain.DocumentLoad(input.Body.Load),
 		}
-		if err := store.CreateDocument(ctx, doc); err != nil {
+		if err := store.CreateDocument(ctx, doc, callerActor(ctx)); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		created, err := store.GetDocument(ctx, doc.ID)
@@ -946,7 +943,7 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if err := authz.AuthorizeREST(ctx, "agent:manage", existing.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := store.DeleteAgent(ctx, input.ID); err != nil {
+		if err := store.DeleteAgent(ctx, input.ID, callerActor(ctx)); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		auditTeam(ctx, "agent.delete", existing.TeamID, existing.ID, "agent_id", existing.ID)

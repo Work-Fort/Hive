@@ -81,7 +81,7 @@ func TestREST_MemoryCounts(t *testing.T) {
 		{Kind: domain.DocumentKindMemory, AgentID: "other-agent", Load: ref},
 	} {
 		d.ID, d.Title, d.Content = NewID("doc"), "secret title", "secret content "+string(rune('a'+i))
-		must(e.store.CreateDocument(ctx, &d))
+		must(e.store.CreateDocument(ctx, &d, domain.ActorNamed("test")))
 	}
 	teamACount := memoryOwnerCount{ID: e.teamA.ID, Always: 2, Reference: 1}
 	teamBCount := memoryOwnerCount{ID: teamB.ID, Reference: 1}
