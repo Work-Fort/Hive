@@ -271,6 +271,38 @@ func ModelIssues(ctx context.Context, store domain.Store, canRead func(teamID st
 	return out, nil
 }
 
+// modelIssueReader decides which teams' model issues the caller may read:
+// agent:manage, agent:configure or agent:read on the team, or a global
+// profile:resolve for all. readableAny is false when the caller may read none.
+func modelIssueReader(ctx context.Context, store domain.Store, authz *AuthzService) (canRead func(teamID string) bool, readableAny bool, err error) {
+	caps := []string{"agent:manage", "agent:configure", "agent:read"}
+	all := authz.AuthorizeRESTAny(ctx, "", "profile:resolve") == nil
+	teams, err := store.ListTeams(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	readable := map[string]bool{}
+	canRead = func(teamID string) bool {
+		if all {
+			return true
+		}
+		ok, seen := readable[teamID]
+		if !seen {
+			ok = authz.AuthorizeRESTAny(ctx, teamID, caps...) == nil
+			readable[teamID] = ok
+		}
+		return ok
+	}
+	readableAny = all || authorizeAnyTeam(ctx, store, authz, caps...) == nil
+	for _, t := range teams {
+		if readableAny {
+			break
+		}
+		readableAny = canRead(t.ID)
+	}
+	return canRead, readableAny, nil
+}
+
 func registerModelIssueRoutes(api huma.API, store domain.Store, authz *AuthzService, publicURL string) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-model-issues",
@@ -282,30 +314,9 @@ func registerModelIssueRoutes(api huma.API, store domain.Store, authz *AuthzServ
 			"agent:manage, agent:configure or agent:read on a team shows that team's part; a global profile:resolve shows all teams. Entries hold no base_url or credential_ref.",
 		Tags: []string{"Profiles"},
 	}, func(ctx context.Context, _ *struct{}) (*ModelIssuesOutput, error) {
-		caps := []string{"agent:manage", "agent:configure", "agent:read"}
-		all := authz.AuthorizeRESTAny(ctx, "", "profile:resolve") == nil
-		teams, err := store.ListTeams(ctx)
+		canRead, readableAny, err := modelIssueReader(ctx, store, authz)
 		if err != nil {
 			return nil, mapDomainErr(err)
-		}
-		readable := map[string]bool{}
-		canRead := func(teamID string) bool {
-			if all {
-				return true
-			}
-			ok, seen := readable[teamID]
-			if !seen {
-				ok = authz.AuthorizeRESTAny(ctx, teamID, caps...) == nil
-				readable[teamID] = ok
-			}
-			return ok
-		}
-		readableAny := all || authorizeAnyTeam(ctx, store, authz, caps...) == nil
-		for _, t := range teams {
-			if readableAny {
-				break
-			}
-			readableAny = canRead(t.ID)
 		}
 		if !readableAny {
 			return nil, huma.Error403Forbidden("cannot read any team's agents")

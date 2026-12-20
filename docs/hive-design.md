@@ -1646,5 +1646,16 @@ list when there is no issue; any failure is an error. `agent:manage`,
 `profile:resolve` shows all teams. With `--public-url` (`HIVE_PUBLIC_URL`, the
 address at which a person opens Hive's pages) each entry has `url`, which opens
 the filtered list at `<public-url>/model-issues/<id>`. Flow reads the endpoint
-and posts the Sharkfin notices; Hive sends no messages. CLI: `hive profile
+and posts the Sharkfin notices; Hive sends no messages. A notice carries the
+issue's bare ID (`mi_` plus 16 hex digits), which `POST /v1/refs` resolves next
+to `doc_` IDs (same 100-ID limit; unknown, malformed or unreadable IDs are left
+out): `kind` `model_issue`, `title` the display name (or the model ID),
+`subtitle` the account and who is affected (`claude-work · 3 agents, 1 team`,
+agents with their own choice plus inheriting agents, counted over the teams the
+caller may read), `status` `no longer offered` or `hidden`, `tone` `warning`, and
+`url` `/hive/model-issues/<id>` (always this path, with or without
+`--public-url`). Permissions are those of `GET /v1/model-issues`, but a caller
+who may read no team gets no entry instead of a 403. A fixed issue no longer
+resolves, so old messages show plain text. The issues are worked out at most once
+per request, and not when it holds no `mi_` ID. CLI: `hive profile
 issues [--json]`.
