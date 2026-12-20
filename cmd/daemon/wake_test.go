@@ -2,11 +2,17 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/log"
 	"github.com/spf13/viper"
 
 	"github.com/Work-Fort/Hive/internal/domain"
@@ -53,24 +59,25 @@ func TestWakeBackendFromEnv(t *testing.T) {
 func TestNewWake(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	nexusSvc := replace.New(replace.Config{})
+	noFile := filepath.Join(t.TempDir(), "none.json")
 
 	viper.Reset()
-	if got, err := newWake(nil, nexusSvc, false); err != nil || got != nexusSvc {
+	if got, err := newWake(nil, nexusSvc, false, noFile); err != nil || got != nexusSvc {
 		t.Errorf("nexus backend = %p, %v; want the replacement service", got, err)
 	}
-	if got, err := newWake(nil, nil, false); err != nil || got != nil {
+	if got, err := newWake(nil, nil, false, noFile); err != nil || got != nil {
 		t.Errorf("nexus backend without --nexus-url = %v, %v; want nil", got, err)
 	}
 
 	// --wake-backend flow needs Flow's URL.
 	viper.Reset()
 	viper.Set("wake-backend", "flow")
-	if _, err := newWake(nil, nil, false); err == nil || !strings.Contains(err.Error(), "flow-runtime-url") {
+	if _, err := newWake(nil, nil, false, noFile); err == nil || !strings.Contains(err.Error(), "flow-runtime-url") {
 		t.Errorf("explicit flow backend without URL: %v", err)
 	}
 	// Local mode alone still starts, and every wake is runtime_unavailable.
 	viper.Reset()
-	got, err := newWake(nil, nil, true)
+	got, err := newWake(nil, nil, true, noFile)
 	if err != nil || got == nil {
 		t.Fatalf("local mode without URL = %v, %v", got, err)
 	}
@@ -83,20 +90,117 @@ func TestNewWake(t *testing.T) {
 		t.Errorf("wake without URL = %v", err)
 	}
 	viper.Set("flow-runtime-url", "not a url")
-	if _, err := newWake(nil, nil, true); err == nil {
+	if _, err := newWake(nil, nil, true, noFile); err == nil {
 		t.Error("flow backend with a bad URL: no error")
 	}
 	viper.Set("flow-runtime-url", "https://flow.example:17200")
 	viper.Set("flow-runtime-client-cert", "/only/the/cert.pem")
-	if _, err := newWake(nil, nil, true); err == nil {
+	if _, err := newWake(nil, nil, true, noFile); err == nil {
 		t.Error("flow backend with a certificate but no key: no error")
 	}
 	viper.Set("flow-runtime-client-cert", "")
-	got, err = newWake(nil, nexusSvc, true)
+	got, err = newWake(nil, nexusSvc, true, noFile)
 	if err != nil || got == nil || got == nexusSvc {
 		t.Fatalf("flow backend = %v, %v; want its own service", got, err)
 	}
 	if _, ok := got.Runtime.(replace.FlowRuntime); !ok {
 		t.Errorf("flow backend runtime = %T", got.Runtime)
+	}
+}
+
+// TestNewWake_SavedPeer covers the file that the seed import saved.
+func TestNewWake_SavedPeer(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	// flow records the Authorization headers it receives.
+	flow := func() (string, *[]string) {
+		var got []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = append(got, r.Header.Get("Authorization"))
+			_, _ = w.Write([]byte(`{"status":"started"}`))
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL, &got
+	}
+	savedURL, saved := flow()
+	flagURL, flagged := flow()
+	key := "flk_" + strings.Repeat("0a1b2c3d", 8)
+	good := `{"base_url":"` + savedURL + `","key":"` + key + `"}`
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte("flag-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct {
+		name, content string
+		mode          os.FileMode
+		flags         map[string]string
+		cluster       bool
+		saved, flag   string // Authorization received, "-" for no request
+		warn          string
+		startErr      bool
+	}{
+		{name: "saved", content: good, mode: 0o600, saved: "Bearer " + key, flag: "-"},
+		{name: "explicit backend", content: good, mode: 0o600, flags: map[string]string{"wake-backend": "flow"}, saved: "Bearer " + key, flag: "-"},
+		{name: "flag URL", content: good, mode: 0o600, flags: map[string]string{"flow-runtime-url": flagURL}, saved: "-", flag: ""},
+		{name: "flag URL and token", content: good, mode: 0o600, flags: map[string]string{"flow-runtime-url": flagURL, "flow-runtime-token-file": tokenFile}, saved: "-", flag: "Bearer flag-token"},
+		{name: "flag token", content: good, mode: 0o600, flags: map[string]string{"flow-runtime-token-file": tokenFile}, saved: "Bearer flag-token", flag: "-"},
+		{name: "flag URL with a bad file", content: "garbage", mode: 0o644, flags: map[string]string{"flow-runtime-url": flagURL}, saved: "-", flag: ""},
+		{name: "not JSON", content: good + key, mode: 0o600, saved: "-", flag: "-", warn: "not valid JSON"},
+		{name: "bad key", content: `{"base_url":"` + savedURL + `","key":"` + key + `0"}`, mode: 0o600, saved: "-", flag: "-", warn: "not a valid flk_ key"},
+		{name: "bad URL", content: `{"base_url":"flow","key":"` + key + `"}`, mode: 0o600, saved: "-", flag: "-", warn: "base_url must be"},
+		{name: "group access", content: good, mode: 0o640, saved: "-", flag: "-", warn: "must have no access"},
+		{name: "others' access", content: good, mode: 0o604, saved: "-", flag: "-", warn: "must have no access"},
+		{name: "bad file, explicit backend", content: "x", mode: 0o600, flags: map[string]string{"wake-backend": "flow"}, saved: "-", flag: "-", warn: "not valid JSON"},
+		{name: "no local mode", content: good, mode: 0o600, flags: map[string]string{"wake-backend": "flow"}, cluster: true, startErr: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			viper.Reset()
+			for k, v := range c.flags {
+				viper.Set(k, v)
+			}
+			logs.Reset()
+			*saved, *flagged = nil, nil
+			path := filepath.Join(t.TempDir(), "peer.json")
+			if err := os.WriteFile(path, []byte(c.content), c.mode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, c.mode); err != nil {
+				t.Fatal(err)
+			}
+			svc, err := newWake(nil, nil, !c.cluster, path)
+			if (err != nil) != c.startErr {
+				t.Fatalf("newWake: %v", err)
+			}
+			if c.startErr {
+				return
+			}
+			_, _, err = svc.Runtime.Start(context.Background(), &domain.Agent{ID: "a"}, nil)
+			if c.saved == "-" && c.flag == "-" {
+				var we *replace.WakeError
+				if !errors.As(err, &we) || we.Status != replace.WakeRuntimeUnavailable {
+					t.Errorf("wake = %v, want runtime_unavailable", err)
+				}
+			} else if err != nil {
+				t.Errorf("wake: %v", err)
+			}
+			for _, r := range []struct {
+				name, want string
+				got        []string
+			}{{"saved", c.saved, *saved}, {"flag", c.flag, *flagged}} {
+				if r.want == "-" && len(r.got) != 0 || r.want != "-" && (len(r.got) != 1 || r.got[0] != r.want) {
+					t.Errorf("the %s URL received %d requests, Authorization not as expected", r.name, len(r.got))
+				}
+			}
+			if !strings.Contains(logs.String(), c.warn) || (c.warn != "") != strings.Contains(logs.String(), "unusable") {
+				t.Errorf("log = %q, want %q", logs.String(), c.warn)
+			}
+			if strings.Contains(logs.String(), key[4:]) {
+				t.Error("the log contains the key")
+			}
+		})
 	}
 }

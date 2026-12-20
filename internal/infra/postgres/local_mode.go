@@ -47,7 +47,7 @@ func (s *Store) GetLocalMode(ctx context.Context) (*domain.LocalMode, error) {
 	return &m, nil
 }
 
-func (s *Store) ImportLocalSeed(ctx context.Context, seed *domain.LocalSeed) error {
+func (s *Store) ImportLocalSeed(ctx context.Context, seed *domain.LocalSeed, beforeCommit func() error) error {
 	return s.withDirectoryTx(ctx, func(tx *sql.Tx) error {
 		// Hold the policy row, like the directory one, so that concurrent
 		// importers and policy writers wait for each other.
@@ -89,6 +89,9 @@ func (s *Store) ImportLocalSeed(ctx context.Context, seed *domain.LocalSeed) err
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE policy_meta SET revision = revision + 1 WHERE id = 1"); err != nil {
 			return fmt.Errorf("bump policy revision: %w", err)
+		}
+		if beforeCommit != nil {
+			return beforeCommit()
 		}
 		return nil
 	})

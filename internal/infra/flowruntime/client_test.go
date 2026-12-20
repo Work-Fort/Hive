@@ -39,9 +39,25 @@ func TestClient_StartSendsTokenAndReadsAnswer(t *testing.T) {
 	}
 }
 
+func TestClient_StartSendsConfiguredToken(t *testing.T) {
+	var auth string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		auth = r.Header.Get("Authorization")
+	}))
+	defer srv.Close()
+	c, err := New(Config{URL: srv.URL, Token: "tok-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Start(context.Background(), StartRequest{AgentID: "a"}); err != nil || auth != "Bearer tok-2" {
+		t.Errorf("auth=%q, %v", auth, err)
+	}
+}
+
 func TestNew_RejectsBadConfig(t *testing.T) {
 	for _, cfg := range []Config{
 		{URL: ""}, {URL: "ftp://flow"}, {URL: "https://user:pw@flow"}, {URL: "https://flow", ClientCert: "c.pem"},
+		{URL: "https://flow", Token: "t", TokenFile: "f"},
 	} {
 		if _, err := New(cfg); err == nil {
 			t.Errorf("New(%+v): no error", cfg)

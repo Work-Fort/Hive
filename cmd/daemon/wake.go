@@ -4,6 +4,7 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 
 	"github.com/charmbracelet/log"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/flowruntime"
+	"github.com/Work-Fort/Hive/internal/localseed"
 	"github.com/Work-Fort/Hive/internal/replace"
 )
 
@@ -28,7 +30,7 @@ var wakeKeys = []string{
 
 func addWakeFlags(flags *pflag.FlagSet) {
 	flags.String("wake-backend", "", "Agent runtime that wakes persistent agents: nexus or flow (default flow with --local-mode, else nexus)")
-	flags.String("flow-runtime-url", "", "Flow base URL for its local agent runtime; required with --wake-backend flow")
+	flags.String("flow-runtime-url", "", "Flow base URL for its local agent runtime; required with --wake-backend flow, unless the --local-mode seed named it")
 	flags.String("flow-runtime-client-cert", "", "Path to Hive's client certificate PEM for Flow mTLS")
 	flags.String("flow-runtime-client-key", "", "Path to Hive's client private key PEM for Flow mTLS")
 	flags.String("flow-runtime-ca-cert", "", "Path to CA bundle PEM for verifying Flow")
@@ -55,10 +57,14 @@ func wakeBackend(localMode bool) (backend string, explicit bool, err error) {
 // newWake returns the service that wakes persistent agents. With the nexus
 // backend that is the replacement service (nil without --nexus-url); with
 // the flow backend a service that only wakes agents through Flow's local
-// agent runtime. --wake-backend flow requires --flow-runtime-url; when only
-// --local-mode chose flow, Hive starts without it (so that existing local
-// forts keep starting) and answers every wake with runtime_unavailable.
-func newWake(store domain.Store, replacements *replace.Service, localMode bool) (*replace.Service, error) {
+// agent runtime.
+//
+// --flow-runtime-url says where that is, or else, in local mode, the file
+// that the seed import saved at flowPeerPath. --wake-backend flow requires one
+// of them; when only --local-mode chose flow, Hive starts without (so that
+// existing local forts keep starting) and answers every wake with
+// runtime_unavailable. It does the same if the saved file is unusable.
+func newWake(store domain.Store, replacements *replace.Service, localMode bool, flowPeerPath string) (*replace.Service, error) {
 	backend, explicit, err := wakeBackend(localMode)
 	if err != nil {
 		return nil, err
@@ -66,21 +72,37 @@ func newWake(store domain.Store, replacements *replace.Service, localMode bool) 
 	if backend == wakeBackendNexus {
 		return replacements, nil
 	}
-	url := strings.TrimSpace(viper.GetString("flow-runtime-url"))
-	if url == "" && explicit {
-		return nil, errors.New("--wake-backend flow requires --flow-runtime-url (HIVE_FLOW_RUNTIME_URL)")
-	}
-	if url == "" {
-		log.Warn("local mode wakes persistent agents through Flow's local agent runtime, but no --flow-runtime-url (HIVE_FLOW_RUNTIME_URL) is configured; every wake answers runtime_unavailable")
-		return replace.New(replace.Config{Store: store, Runtime: replace.FlowRuntime{}, Timing: replace.DefaultTiming()}), nil
-	}
-	client, err := flowruntime.New(flowruntime.Config{
-		URL:        url,
+	unavailable := replace.New(replace.Config{Store: store, Runtime: replace.FlowRuntime{}, Timing: replace.DefaultTiming()})
+	cfg := flowruntime.Config{
+		URL:        strings.TrimSpace(viper.GetString("flow-runtime-url")),
 		ClientCert: strings.TrimSpace(viper.GetString("flow-runtime-client-cert")),
 		ClientKey:  strings.TrimSpace(viper.GetString("flow-runtime-client-key")),
 		CACert:     strings.TrimSpace(viper.GetString("flow-runtime-ca-cert")),
 		TokenFile:  strings.TrimSpace(viper.GetString("flow-runtime-token-file")),
-	})
+	}
+	if cfg.URL == "" && localMode {
+		peer, err := localseed.LoadFlowPeer(flowPeerPath)
+		switch {
+		case err == nil:
+			// The saved key goes only to the saved URL, and credentials from
+			// flags replace it.
+			cfg.URL = peer.BaseURL
+			if cfg.ClientCert == "" && cfg.ClientKey == "" && cfg.TokenFile == "" {
+				cfg.Token = peer.Key
+			}
+		case !errors.Is(err, fs.ErrNotExist):
+			log.Warn("the Flow runtime settings saved from the seed are unusable; every wake answers runtime_unavailable", "path", flowPeerPath, "err", err)
+			return unavailable, nil
+		}
+	}
+	if cfg.URL == "" && explicit {
+		return nil, errors.New("--wake-backend flow requires --flow-runtime-url (HIVE_FLOW_RUNTIME_URL)")
+	}
+	if cfg.URL == "" {
+		log.Warn("local mode wakes persistent agents through Flow's local agent runtime, but neither --flow-runtime-url (HIVE_FLOW_RUNTIME_URL) nor the imported seed names it; every wake answers runtime_unavailable")
+		return unavailable, nil
+	}
+	client, err := flowruntime.New(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("init flow runtime client: %w", err)
 	}

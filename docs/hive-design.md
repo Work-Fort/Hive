@@ -778,7 +778,7 @@ Flow like to Nexus: an mTLS client certificate or a Bearer token file.
 | Flag / environment | Meaning |
 |---|---|
 | `--wake-backend` / `HIVE_WAKE_BACKEND` | `nexus` or `flow`; default `flow` with `--local-mode`, else `nexus` |
-| `--flow-runtime-url` / `HIVE_FLOW_RUNTIME_URL` | Flow base URL for the `flow` backend. Hive does not start with `--wake-backend flow` and no URL; when only `--local-mode` chose `flow`, it starts, logs a warning and answers every wake `runtime_unavailable` |
+| `--flow-runtime-url` / `HIVE_FLOW_RUNTIME_URL` | Flow base URL for the `flow` backend. In local mode the default is the URL and key that the seed import saved (see `local-mode.md`). Without any URL Hive does not start with `--wake-backend flow`; when only `--local-mode` chose `flow`, it starts, logs a warning and answers every wake `runtime_unavailable` |
 | `--flow-runtime-client-cert`, `--flow-runtime-client-key`, `--flow-runtime-ca-cert` | mTLS identity and CA for Flow |
 | `--flow-runtime-token-file` | Bearer token file, as an alternative to mTLS |
 

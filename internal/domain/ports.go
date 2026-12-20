@@ -403,8 +403,10 @@ type LocalModeStore interface {
 	// policy. Emptying the policy does not reset it.
 	PolicyInitialized(ctx context.Context) (bool, error)
 	// ImportLocalSeed stores everything in s in one transaction, or returns
-	// ErrAlreadyInitialized when PolicyInitialized holds.
-	ImportLocalSeed(ctx context.Context, s *LocalSeed) error
+	// ErrAlreadyInitialized when PolicyInitialized holds. beforeCommit, if not
+	// nil, runs last in the transaction, while other importers wait; its error
+	// undoes the import.
+	ImportLocalSeed(ctx context.Context, s *LocalSeed, beforeCommit func() error) error
 	// GetLocalMode returns ErrNotFound when no seed was imported.
 	GetLocalMode(ctx context.Context) (*LocalMode, error)
 }
