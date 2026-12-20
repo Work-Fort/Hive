@@ -48,7 +48,10 @@ func (c *Client) DeleteRole(ctx context.Context, id string) error {
 // CreateRoleOwned creates a role that belongs to ownerTeamID ("" for none)
 // with the given lock setting ("" for inherit).
 func (c *Client) CreateRoleOwned(ctx context.Context, name, parentID, ownerTeamID, lock string) (*Role, error) {
-	body := map[string]string{"name": name, "parent_id": parentID, "owner_team_id": ownerTeamID, "lock": lock}
+	body := map[string]string{"name": name, "parent_id": parentID, "owner_team_id": ownerTeamID}
+	if lock != "" {
+		body["lock"] = lock
+	}
 	var out Role
 	return &out, c.do(ctx, http.MethodPost, "/v1/roles", body, &out)
 }
