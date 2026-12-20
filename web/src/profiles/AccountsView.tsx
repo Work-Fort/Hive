@@ -7,7 +7,7 @@ import { ACCOUNT_KINDS, Errors, credentialChoices, isACP, isEmpty, knownKind, si
 import { Choice, ConfirmDialog, ErrorAlert, FormDrawer, Text } from './shared';
 import { ProfilesStore, errorText } from './store';
 import { SIGN_IN_POLL_MS, SIGN_IN_PROVIDER, SignInDrawer, signInBridge, signInStateView } from './SignIn';
-import { ProgramSignInDrawer, canSeal } from './ProgramSignIn';
+import { ProgramSignInDrawer, canSeal, reasonText } from './ProgramSignIn';
 import { UseAccountDrawer } from './UseAccount';
 import { RowMenu } from '../ui';
 
@@ -40,6 +40,8 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
     const s = signIns.value()[name];
     return s !== undefined && s?.state !== 'connected' && s?.state !== 'waiting_for_receiver';
   };
+  /** A program account that had a sign-in, or whose renewal failed, is signed in to again. */
+  const again = (a: ProviderAccount) => startsSignIn(a) && ['connected', 'failed'].includes(signIns.value()[a.name]?.state ?? '');
   const connectedHere = (name: string) => signIns.value()[name]?.state === 'connected';
   const closeSignIn = () => {
     setSigningIn(undefined);
@@ -115,7 +117,7 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
                           <>
                             <void-state color={signInStateView(s().state).color}>{signInStateView(s().state).label}</void-state>
                             <Show when={s().state === 'failed' && s().reason}>
-                              <div data-void-type="caption">{s().reason}</div>
+                              <div data-void-type="caption">{startsSignIn(a) ? reasonText(s().reason) : s().reason}</div>
                             </Show>
                           </>
                         )}
@@ -137,8 +139,8 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
                     <td>
                       <void-actions>
                         <Show when={needsSignIn(a.name) || (startsSignIn(a) && signIns.value()[a.name] !== undefined && signIns.value()[a.name]?.state !== 'waiting_for_receiver')}>
-                          <void-button size="sm" aria-label={`${startsSignIn(a) && connectedHere(a.name) ? 'Sign in again to' : 'Sign in to'} ${a.name}`} ref={on('void-button', { 'void-click': () => setSigningIn({ account: a }) })}>
-                            {startsSignIn(a) && connectedHere(a.name) ? 'Sign in again' : 'Sign in'}
+                          <void-button size="sm" aria-label={`${again(a) ? 'Sign in again to' : 'Sign in to'} ${a.name}`} ref={on('void-button', { 'void-click': () => setSigningIn({ account: a }) })}>
+                            {again(a) ? 'Sign in again' : 'Sign in'}
                           </void-button>
                         </Show>
                         <Show when={unused(a)}>
@@ -153,7 +155,7 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
                           label={`More actions for ${a.name}`}
                           items={[
                             { value: 'agents', label: 'View agents', disabled: users(a.name) === 0 },
-                            ...(a.kind === SIGN_IN_PROVIDER || startsSignIn(a) ? [{ value: 'signin', label: startsSignIn(a) && connectedHere(a.name) ? 'Sign in again' : 'Sign in' }] : []),
+                            ...(a.kind === SIGN_IN_PROVIDER || startsSignIn(a) ? [{ value: 'signin', label: again(a) ? 'Sign in again' : 'Sign in' }] : []),
                             { value: 'use', label: 'Choose model and teams' },
                             { value: 'models', label: 'Models' },
                             { value: 'delete', label: 'Delete', destructive: true, separated: true },

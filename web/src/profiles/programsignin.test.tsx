@@ -239,6 +239,48 @@ describe('program sign-in, page behaviour', () => {
     expect(h.inputValue('Code from the Claude page') ?? '').toBe('');
   });
 
+  it('after the code is sent: says it is checking, offers no second answer, and shows a failure after 2 minutes as sent', async () => {
+    await started({ request: request() });
+    typeIn(h.drawer(), 'Code from the Claude page', ANSWER);
+    click(button('Send', h.drawer()));
+    await vi.waitFor(() => expect(h.text()).toContain('Checking the code. This can take up to 2 minutes.'));
+    expect(answerField()).toBeNull();
+    await h.advance(120_000);
+    expect(h.text()).toContain('Checking the code.');
+    expect(h.drawer().querySelector('[data-signin-slow]')).toBeNull();
+    h.signIns.claude = idle({ state: 'failed', reason: 'the login did not accept the answer; the code may be wrong or expired' });
+    await h.advance(SIGN_IN_POLL_MS);
+    expect(h.drawer().querySelector('[data-signin-reason]')!.textContent).toBe('The login did not accept the answer; the code may be wrong or expired');
+    expect(h.text()).not.toContain('Checking the code');
+    expect(button('Try again', h.drawer())).toBeTruthy();
+  });
+
+  it('shows an unknown reason as it is, and its own text for an empty one', async () => {
+    await started({ state: 'failed', reason: 'zzz something new' });
+    expect(h.drawer().querySelector('[data-signin-reason]')!.textContent).toBe('Zzz something new');
+    h.signIns.claude = idle({ state: 'failed', reason: '' });
+    await h.advance(SIGN_IN_POLL_MS);
+    expect(h.drawer().querySelector('[data-signin-reason]')!.textContent).toBe('The sign-in did not work. You can try again.');
+  });
+
+  it('refuses an answer with line breaks before sealing, without repeating it', async () => {
+    await started({ request: request() });
+    typeIn(h.drawer(), 'Code from the Claude page', `${ANSWER}\nsecond line`);
+    click(button('Send', h.drawer()));
+    await vi.waitFor(() => expect(h.text()).toContain('must be one line'));
+    expect(h.text()).not.toContain(ANSWER);
+    expect(h.seal).not.toHaveBeenCalled();
+    expect(h.posts('/v1/catalog/accounts/claude/sign-in/sealed')).toHaveLength(0);
+  });
+
+  it('a renewal that failed without a start shows in the list with "Sign in again"', async () => {
+    h.accounts = [account('claude')];
+    h.signIns.claude = idle({ state: 'failed', connected: false, reason: 'the sign-in could not be renewed; please sign in again' });
+    await h.open({ loginKeeper: 'login-keeper' });
+    await vi.waitFor(() => expect(button('Sign in again to claude', h.el)).toBeTruthy());
+    expect(h.el.querySelector('[data-signin-account="claude"]')!.textContent).toContain('The sign-in could not be renewed; please sign in again');
+  });
+
   it.each(['http://login.example.com/x', 'javascript:alert(1)', 'not a url', 'data:text/html,hi'])('does not show %s as a link', async (url) => {
     await started({ request: request({ url }) });
     expect(h.link()).toBeNull();

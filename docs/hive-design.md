@@ -811,6 +811,12 @@ Enforced in two places:
   409 on start or sealed reads the state again and explains; 403 names the missing permission. After `failed` the reason
   is shown, with "Your current sign-in still works." when `connected` is true, and "Try again" starts anew. After
   `connected` the drawer offers "Choose a model".
+  After the code is sent the drawer says "Checking the code. This can take up to 2 minutes." (a wrong code can take that
+  long) and offers no second answer; the 1 minute limit is only for waiting for the link, and a link stays open until
+  `expires_at` (up to 15 minutes). The answer must be one line: line breaks are refused before sealing. The keeper's
+  `reason` is shown as sent with a capital first letter, never compared, mapped or used to decide anything (an empty one
+  gets the page's own text); only `state`, `connected` and `request` decide. A failure without a start by the user (a
+  renewal) shows in the list and the drawer with "Sign in again".
   Adding any account ends with "Choose a model" and "Use it for": a drawer that looks for the account's models for up to a
   minute, preselects one, and saves it as the default profile of the chosen teams (`PUT /v1/teams/{id}/profile`, one
   request per team; only those that failed stay selected for another try). Only the local workers' team is preselected, and

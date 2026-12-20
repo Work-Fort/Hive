@@ -27,6 +27,12 @@ declare global {
 /** Whether this page can encrypt an answer. Checked every time: the app may set it late. */
 export const canSeal = (): boolean => typeof window !== 'undefined' && typeof window.__WORKFORT_SEAL__?.seal === 'function';
 
+/** The reason as the keeper sends it, with a capital first letter. Never compared or mapped: only shown. */
+export function reasonText(reason: string | undefined): string {
+  const r = (reason ?? '').trim();
+  return r ? r.charAt(0).toUpperCase() + r.slice(1) : '';
+}
+
 /** A link that is safe to show: https only. Null for anything else. */
 export function safeLink(url: string | undefined): string | null {
   if (!url) return null;
@@ -178,6 +184,11 @@ export function ProgramSignInDrawer(props: {
     const r = live();
     const value = answer().trim();
     if (!r || !value || locked || closed) return;
+    // The answer is one line of text; the message does not repeat it.
+    if (/[\r\n]/.test(value)) {
+      setFailure('The code must be one line. Remove the line breaks and send it again.');
+      return;
+    }
     const helper = window.__WORKFORT_SEAL__;
     if (typeof helper?.seal !== 'function') {
       setFailure(UPDATE_APP);
@@ -268,8 +279,8 @@ export function ProgramSignInDrawer(props: {
                 >
                   <void-state color={signInStateView(s().state).color}>{signInStateView(s().state).label}</void-state>
                   <div data-void-type="caption">
-                    <Show when={s().reason}>
-                      <div data-signin-reason>{s().reason}</div>
+                    <Show when={s().state === 'failed'}>
+                      <div data-signin-reason>{reasonText(s().reason) || 'The sign-in did not work. You can try again.'}</div>
                     </Show>
                     <Show when={s().state !== 'connected' && s().connected}>
                       <div data-signin-still-works>Your current sign-in still works.</div>
@@ -281,6 +292,11 @@ export function ProgramSignInDrawer(props: {
                 </Show>
               </div>
             )}
+          </Show>
+          <Show when={waiting()}>
+            <p role="status" data-signin-checking>
+              Checking the code. This can take up to 2 minutes.
+            </p>
           </Show>
           <Show when={note()}>
             <p role="status" data-signin-note>{note()}</p>
