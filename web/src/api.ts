@@ -304,6 +304,21 @@ export interface DiscoveredModel {
   hidden?: boolean;
 }
 
+/** A model in use that is no longer offered on its account (GET /v1/model-issues). */
+export interface ModelIssue {
+  id: string;
+  account: string;
+  model: string;
+  display_name?: string;
+  /** unavailable: gone from the provider's list; hidden: hidden by an admin. */
+  reason: 'unavailable' | 'hidden';
+  since: string;
+  /** The filtered list in Hive's pages (only when Hive knows its public address). */
+  url?: string;
+  teams: { id: string; name: string; inheriting_agents: number }[];
+  agents: { id: string; name: string; team_id: string }[];
+}
+
 export interface DiscoveredModelInput {
   id: string;
   display_name?: string;
@@ -632,6 +647,11 @@ export class HiveClient {
 
   createRoleDocument(roleID: string, body: MemoryInput): Promise<Document> {
     return this.request<Document>('POST', `/v1/roles/${encodeURIComponent(roleID)}/documents`, body);
+  }
+
+  async listModelIssues(): Promise<ModelIssue[]> {
+    const out = await this.get<{ issues?: ModelIssue[] }>('/v1/model-issues');
+    return out.issues ?? [];
   }
 
   listAgents(): Promise<Agent[]> {

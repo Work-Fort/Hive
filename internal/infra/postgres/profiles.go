@@ -141,14 +141,22 @@ func (s *Store) DeleteProviderAccount(ctx context.Context, name string) error {
 
 // --- model presets ---
 
-const modelPresetCols = "name, provider_pattern, model_pattern, priority, settings, description, hidden, created_at, updated_at"
+const modelPresetCols = "name, provider_pattern, model_pattern, priority, settings, description, hidden, hidden_since, created_at, updated_at"
 
 func scanModelPreset(row rowScanner) (*domain.ModelPreset, error) {
 	var p domain.ModelPreset
 	var settings string
+	var hiddenSince any
 	if err := row.Scan(&p.Name, &p.ProviderPattern, &p.ModelPattern, &p.Priority, &settings, &p.Description, &p.Hidden,
-		profileTime{&p.CreatedAt}, profileTime{&p.UpdatedAt}); err != nil {
+		&hiddenSince, profileTime{&p.CreatedAt}, profileTime{&p.UpdatedAt}); err != nil {
 		return nil, err
+	}
+	if hiddenSince != nil {
+		var t time.Time
+		if err := (profileTime{&t}).Scan(hiddenSince); err != nil {
+			return nil, fmt.Errorf("scan hidden_since of preset %q: %w", p.Name, err)
+		}
+		p.HiddenSince = &t
 	}
 	m, err := domain.DecodeSettings(settings)
 	if err != nil {
@@ -165,9 +173,15 @@ func (s *Store) CreateModelPreset(ctx context.Context, p *domain.ModelPreset) er
 	}
 	now := time.Now().UTC()
 	p.CreatedAt, p.UpdatedAt = now, now
+	var hiddenSince any
+	p.HiddenSince = nil
+	if p.Hidden {
+		hiddenSince = profileTS(now)
+		p.HiddenSince = &now
+	}
 	_, err = s.db.ExecContext(ctx, profileQ(
-		"INSERT INTO model_presets ("+modelPresetCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
-		p.Name, p.ProviderPattern, p.ModelPattern, p.Priority, settings, p.Description, p.Hidden, profileTS(now), profileTS(now))
+		"INSERT INTO model_presets ("+modelPresetCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+		p.Name, p.ProviderPattern, p.ModelPattern, p.Priority, settings, p.Description, p.Hidden, hiddenSince, profileTS(now), profileTS(now))
 	if err != nil {
 		if isUniqueViolation(err) {
 			return fmt.Errorf("%w: model preset %q", domain.ErrAlreadyExists, p.Name)
@@ -214,8 +228,11 @@ func (s *Store) UpdateModelPreset(ctx context.Context, p *domain.ModelPreset) er
 	p.UpdatedAt = time.Now().UTC()
 	res, err := s.db.ExecContext(ctx, profileQ(
 		`UPDATE model_presets SET provider_pattern = ?, model_pattern = ?, priority = ?, settings = ?,
-		 description = ?, hidden = ?, updated_at = ? WHERE name = ?`),
-		p.ProviderPattern, p.ModelPattern, p.Priority, settings, p.Description, p.Hidden, profileTS(p.UpdatedAt), p.Name)
+		 description = ?, hidden = ?,
+		 hidden_since = CASE WHEN ? THEN COALESCE(hidden_since, ?) ELSE NULL END,
+		 updated_at = ? WHERE name = ?`),
+		p.ProviderPattern, p.ModelPattern, p.Priority, settings, p.Description, p.Hidden,
+		p.Hidden, profileTS(p.UpdatedAt), profileTS(p.UpdatedAt), p.Name)
 	if err != nil {
 		return fmt.Errorf("update model preset: %w", err)
 	}

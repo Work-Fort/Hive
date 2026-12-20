@@ -56,11 +56,6 @@ describe('an agent on a model that is no longer offered', () => {
     expect(el.querySelector('tr[data-value="a2"] [data-model-retired]')).toBeNull();
   });
 
-  it('flags a team whose default model is no longer offered', async () => {
-    await open();
-    await vi.waitFor(() => expect(el.querySelector('void-alert[data-team-model-retired]')?.textContent).toContain('Team uses claude-opus-4-6 on one'));
-  });
-
   it('is told in the editor, which does not offer that model', async () => {
     await open();
     el.querySelector<HTMLElement>('tr[data-value="a1"] td:nth-child(2)')!.click();

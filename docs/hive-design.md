@@ -1545,3 +1545,22 @@ Systemd user service:
 - Database: `~/.local/state/hive/hive.db` (SQLite default)
 - Config: `~/.config/hive/config.yaml`
 - Logs: `$XDG_STATE_HOME/hive/debug.log`
+
+## Model issues
+
+`GET /v1/model-issues` lists every account and model that is no longer offered
+(`unavailable`: a complete report left it out; `hidden`: a hidden preset matches
+it, `unavailable` wins when both apply) and that an agent's own profile or a
+team's default profile uses. An entry has `id` (derived from account, model and
+`since`, so it stays while the model is not offered and is new after it came
+back and was dropped again), `since` (the earlier time when both apply; presets
+carry `hidden_since`, set when `hidden` is switched on and cleared when it is
+switched off), the `teams` that use it as default with `inheriting_agents`, and
+the `agents` whose own profile selects it. The answer is always 200 with an empty
+list when there is no issue; any failure is an error. `agent:manage`,
+`agent:configure` or `agent:read` on a team shows that team; a global
+`profile:resolve` shows all teams. With `--public-url` (`HIVE_PUBLIC_URL`, the
+address at which a person opens Hive's pages) each entry has `url`, which opens
+the filtered list at `<public-url>/model-issues/<id>`. Flow reads the endpoint
+and posts the Sharkfin notices; Hive sends no messages. CLI: `hive profile
+issues [--json]`.

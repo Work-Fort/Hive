@@ -533,3 +533,47 @@ func (c *Client) GetAgentCard(ctx context.Context, handle string) (*AgentCard, e
 	var out AgentCard
 	return &out, c.do(ctx, http.MethodGet, "/v1/agents/by-identity/"+url.PathEscape(handle)+"/card", nil, &out)
 }
+
+// ModelIssue is a model that is no longer offered on an account and that an
+// agent or a team uses.
+type ModelIssue struct {
+	ID          string `json:"id"`
+	Account     string `json:"account"`
+	Model       string `json:"model"`
+	DisplayName string `json:"display_name,omitempty"`
+	// Reason is "unavailable" (gone from the provider's list) or "hidden" (by
+	// an admin).
+	Reason string    `json:"reason"`
+	Since  time.Time `json:"since"`
+	// URL is the filtered list in Hive's pages (only when Hive knows its
+	// public address).
+	URL    string            `json:"url,omitempty"`
+	Teams  []ModelIssueTeam  `json:"teams"`
+	Agents []ModelIssueAgent `json:"agents"`
+}
+
+// ModelIssueTeam is a team whose default profile uses the model.
+type ModelIssueTeam struct {
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	InheritingAgents int    `json:"inheriting_agents"`
+}
+
+// ModelIssueAgent is an agent whose own profile selects the model.
+type ModelIssueAgent struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	TeamID string `json:"team_id"`
+}
+
+// ListModelIssues returns the models in use that are no longer offered, for
+// the teams the caller may read.
+func (c *Client) ListModelIssues(ctx context.Context) ([]ModelIssue, error) {
+	var out struct {
+		Issues []ModelIssue `json:"issues"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/v1/model-issues", nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Issues, nil
+}

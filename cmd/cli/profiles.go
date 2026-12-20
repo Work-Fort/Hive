@@ -612,6 +612,49 @@ func newProfileCmd() *cobra.Command {
 		},
 	}
 	resolveCmd.Flags().StringVar(&resolveModel, "model", "", "Canonical model override (default: the profile's canonical_model)")
-	cmd.AddCommand(getCmd, setCmd, clearCmd, teamGet, teamSet, cardCmd, resolveCmd)
+	issuesCmd := &cobra.Command{
+		Use:   "issues",
+		Short: "List models in use that are no longer offered",
+		Long: "Lists every account and model that is no longer offered (gone from the provider's list, or\n" +
+			"hidden by an admin) and that an agent's own profile or a team's default profile uses.\n" +
+			"Agents that inherit the model are counted on their team.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			issues, err := c.ListModelIssues(cmd.Context())
+			if err != nil {
+				return err
+			}
+			w := cmd.OutOrStdout()
+			if jsonOut {
+				return writeJSON(w, map[string]any{"issues": issues})
+			}
+			if len(issues) == 0 {
+				fmt.Fprintln(w, "no model in use is out of offer")
+				return nil
+			}
+			for _, is := range issues {
+				why := "gone from the provider's list"
+				if is.Reason == "hidden" {
+					why = "hidden by an admin"
+				}
+				fmt.Fprintf(w, "%s/%s no longer offered (%s) since %s\n", is.Account, is.Model, why, is.Since.Format(time.RFC3339))
+				for _, t := range is.Teams {
+					fmt.Fprintf(w, "  team %s (%s): default model, inherited by %d agents\n", t.Name, t.ID, t.InheritingAgents)
+				}
+				for _, a := range is.Agents {
+					fmt.Fprintf(w, "  agent %s (team %s)\n", a.Name, a.TeamID)
+				}
+				if is.URL != "" {
+					fmt.Fprintf(w, "  %s\n", is.URL)
+				}
+			}
+			return nil
+		},
+	}
+	cmd.AddCommand(getCmd, setCmd, clearCmd, teamGet, teamSet, cardCmd, resolveCmd, issuesCmd)
 	return cmd
 }

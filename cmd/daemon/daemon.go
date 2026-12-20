@@ -75,6 +75,8 @@ func NewCmd(version string) *cobra.Command {
 	flags.String("metrics-listen-addr", "", "Listen address of the unauthenticated Prometheus metrics listener, e.g. 127.0.0.1:9464 (default off)")
 	flags.String("default-keeper", "", "Principal that keeps the sign-in of new openai-chatgpt accounts that name no keeper")
 
+	flags.String("public-url", "", "Address at which a person opens Hive's pages in the browser, including any path in front of them (env HIVE_PUBLIC_URL); the link of a model issue")
+
 	addNexusFlags(flags)
 	addWakeFlags(flags)
 
@@ -82,7 +84,7 @@ func NewCmd(version string) *cobra.Command {
 		"bind", "port", "db", "sweeper-interval",
 		"oidc-issuer", "oidc-jwks-url", "oidc-client-id", "oidc-audiences", "oidc-groups-claim", "oidc-ca-cert", "jwks-cache-file",
 		"policy-file", "bootstrap-admin", "policy-poll-interval",
-		"local-mode", "seed-file", "default-keeper",
+		"local-mode", "seed-file", "default-keeper", "public-url",
 		"mtls-addr", "mtls-cert", "mtls-key", "mtls-client-ca", "mtls-san-suffix",
 	}, append(nexusKeys, wakeKeys...)...)
 	for _, k := range bindKeys {
@@ -125,6 +127,11 @@ func run(version string) error {
 		if err := domain.ValidatePrincipalName("--default-keeper", defaultKeeper); err != nil {
 			return err
 		}
+	}
+
+	publicURL, err := hiveDaemon.ValidatePublicURL(viper.GetString("public-url"))
+	if err != nil {
+		return err
 	}
 
 	health := hiveDaemon.NewHealthService()
@@ -325,6 +332,7 @@ func run(version string) error {
 		Rollouts:        rollouts,
 		Metrics:         mtr,
 		DefaultKeeper:   defaultKeeper,
+		PublicURL:       publicURL,
 	})
 	if err != nil {
 		return err

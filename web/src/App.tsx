@@ -1,7 +1,9 @@
 import { For, Show, createEffect, createMemo, createSignal, onSettled, untrack } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { on } from './events';
-import { APIError, Agent, Document, HealthReport, HiveClient, Role, Team } from './api';
+import { APIError, Agent, Document, HealthReport, HiveClient, ModelIssue, Role, Team } from './api';
+import { ModelIssuesView } from './profiles/ModelIssuesView';
+import { issueSummary, modelIssueFromRoute } from './profiles/issues';
 import { AccountsView } from './profiles/AccountsView';
 import { AgentsView } from './profiles/AgentsView';
 import { PresetsView } from './profiles/PresetsView';
@@ -15,7 +17,7 @@ import { TeamsDomain } from './teams/TeamsDomain';
 import { HIVE_CSS, plural } from './ui';
 
 /** The five domains of the sidebar. */
-export type HiveSection = 'agents' | 'teams' | 'roles' | 'memory' | 'accounts';
+export type HiveSection = 'agents' | 'teams' | 'roles' | 'memory' | 'accounts' | 'model-issues';
 
 export type AccountsTab = 'accounts' | 'presets';
 
@@ -48,6 +50,7 @@ export function sectionFromRoute(route?: string): HiveSection {
   // Its owner may be named like a domain.
   if (memoryScopeFromRoute(route)) return 'memory';
   const s = segmentsOf(route);
+  if (modelIssueFromRoute(route)) return 'model-issues';
   if (s.includes('accounts') || s.includes('presets')) return 'accounts';
   if (s.includes('base-prompts') || s.includes('prompts') || s.includes('roles') || s.includes('docs')) return 'roles';
   if (s.includes('memory')) return 'memory';
@@ -214,6 +217,11 @@ export function App(props: HiveAppProps) {
   const [teamsDenied, setTeamsDenied] = createSignal('');
   const [roles, setRoles] = createSignal<Role[]>([]);
   const [agents, setAgents] = createSignal<Agent[]>([]);
+  /** The models in use that are no longer offered, and whether they were read. */
+  const [modelIssues, setModelIssues] = createSignal<ModelIssue[]>([]);
+  const [issuesLoaded, setIssuesLoaded] = createSignal(false);
+  /** The issue a deep link opened. */
+  const [issueFocus, setIssueFocus] = createSignal<string | undefined>((prev) => modelIssueFromRoute(props.route)?.id ?? prev);
 
   const [openRole, setOpenRole] = createSignal('');
   // The deep-linked role document, opened in its role's drawer.
@@ -320,6 +328,11 @@ export function App(props: HiveAppProps) {
     }
     cancelLinks();
     setSection(sectionFromRoute(route));
+    const issue = modelIssueFromRoute(route);
+    if (issue) {
+      setIssueFocus(issue.id);
+      void refreshIssues();
+    }
     const scope = memoryScopeFromRoute(route);
     if (scope) {
       setMemoryFocus(scope);
@@ -399,7 +412,10 @@ export function App(props: HiveAppProps) {
   onSettled(() => {
     window.addEventListener('workfort:deep-link', onDeepLink);
     window.addEventListener('popstate', onPopState);
-    const poll = setInterval(() => void store.refreshReplacements(), REPLACEMENT_POLL_MS);
+    const poll = setInterval(() => {
+      void store.refreshReplacements();
+      void refreshIssues();
+    }, REPLACEMENT_POLL_MS);
     // Follows the shown rollout, or looks for one started elsewhere.
     const rolloutPoll = setInterval(() => void store.refreshRollout(), ROLLOUT_POLL_MS);
     return () => {
@@ -416,6 +432,27 @@ export function App(props: HiveAppProps) {
       return err.message;
     }
     return err instanceof Error ? err.message : 'Request failed';
+  };
+
+  /** Reads the model issues; a denied or failed read leaves the last answer. */
+  const refreshIssues = async () => {
+    try {
+      setModelIssues(await client().listModelIssues());
+      setIssuesLoaded(true);
+    } catch (err) {
+      // 403: the caller may read no team's agents, so there is nothing to show.
+      if (err instanceof APIError && err.status === 403) {
+        setModelIssues([]);
+        setIssuesLoaded(true);
+      }
+    }
+  };
+
+  const showIssues = () => {
+    cancelLinks();
+    setIssueFocus(undefined);
+    setSection('model-issues');
+    syncHistory('model-issues', 'push');
   };
 
   const refreshAll = async () => {
@@ -460,6 +497,7 @@ export function App(props: HiveAppProps) {
     () =>
       untrack(() => {
         void refreshAll();
+        void refreshIssues();
         void store.load();
         void store.refreshRollout(true);
       }),
@@ -485,6 +523,23 @@ export function App(props: HiveAppProps) {
 
   const alerts = (): JSX.Element => (
     <>
+      <Show when={modelIssues().length > 0 && shown() !== 'model-issues'}>
+        <void-alert color="warning" data-model-issues-banner="">
+          <void-alert-title>{issueSummary(modelIssues())}</void-alert-title>
+          <void-alert-description>
+            <a
+              href={hrefFor('model-issues')}
+              onClick={(ev) => {
+                ev.preventDefault();
+                showIssues();
+              }}
+            >
+              Show the list
+            </a>{' '}
+            and choose another model.
+          </void-alert-description>
+        </void-alert>
+      </Show>
       <Show when={linkError()} keyed>
         {(e) => (
           <void-alert
@@ -636,6 +691,22 @@ export function App(props: HiveAppProps) {
                 }}
               />
             </Show>
+          </Page>
+          <Page section="model-issues">
+            <ModelIssuesView
+              issues={modelIssues()}
+              loaded={issuesLoaded()}
+              focus={issueFocus()}
+              onOpenAgent={(id) => {
+                openAgent(id);
+                syncHistory('agents', 'push');
+              }}
+              onOpenTeams={() => {
+                cancelLinks();
+                setSection('teams');
+                syncHistory('teams', 'push');
+              }}
+            />
           </Page>
           <Page section="accounts">
             <Show when={accountsOpened() && store.state.catalogAdmin}>
