@@ -111,3 +111,48 @@ func TestCompleteModelReport(t *testing.T) {
 		t.Fatalf("concurrent = %v", got)
 	}
 }
+
+func TestCompleteReportKeepsMetadataAndHiddenPresetRoundTrips(t *testing.T) {
+	s := openPolicyTestStore(t)
+	ctx := context.Background()
+	if err := s.CreateProviderAccount(ctx, &domain.ProviderAccount{Name: "claude-work", Kind: domain.AccountKindClaudeACP, CredentialRef: "claude-work"}); err != nil {
+		t.Fatal(err)
+	}
+	full := domain.DiscoveredModel{ModelID: "m", DisplayName: "M", ContextWindow: 1000,
+		DefaultSettings: map[string]any{"temperature": 0.5}, Features: []string{"vision"}}
+	if _, err := s.ReportDiscoveredModels(ctx, "claude-work", []domain.DiscoveredModel{full}, 100, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReportDiscoveredModels(ctx, "claude-work", []domain.DiscoveredModel{{ModelID: "m"}}, 100, true); err != nil {
+		t.Fatal(err)
+	}
+	ms, err := s.ListDiscoveredModels(ctx, "claude-work")
+	if err != nil || len(ms) != 1 {
+		t.Fatalf("list = %v, %v", ms, err)
+	}
+	if m := ms[0]; m.DisplayName != "M" || m.ContextWindow != 1000 || m.DefaultSettings["temperature"] != 0.5 || len(m.Features) != 1 {
+		t.Fatalf("complete wiped metadata: %+v", m)
+	}
+	if _, err := s.ReportDiscoveredModels(ctx, "claude-work", []domain.DiscoveredModel{{ModelID: "m"}}, 100, false); err != nil {
+		t.Fatal(err)
+	}
+	if ms, _ = s.ListDiscoveredModels(ctx, "claude-work"); ms[0].DisplayName != "" || ms[0].ContextWindow != 0 {
+		t.Fatalf("additive kept metadata: %+v", ms[0])
+	}
+
+	p := &domain.ModelPreset{Name: "hide", ModelPattern: "m", Priority: 100, Hidden: true}
+	if err := s.CreateModelPreset(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetModelPreset(ctx, "hide")
+	if err != nil || !got.Hidden {
+		t.Fatalf("created = %+v, %v", got, err)
+	}
+	got.Hidden = false
+	if err := s.UpdateModelPreset(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = s.GetModelPreset(ctx, "hide"); got.Hidden {
+		t.Fatal("still hidden after update")
+	}
+}

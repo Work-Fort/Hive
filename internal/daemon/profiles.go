@@ -278,8 +278,9 @@ func (s *ProfileService) RestoreAgentProfile(ctx context.Context, agent *domain.
 	return err
 }
 
-// ModelUnavailable reports whether the model is known on the account and was
-// retired by a complete report.
+// ModelUnavailable reports whether the model is no longer offered on the
+// account: a complete report left it out, or a hidden preset matches it. A
+// model the account does not list is not flagged.
 func (s *ProfileService) ModelUnavailable(ctx context.Context, account, model string) (bool, error) {
 	if account == "" || model == "" {
 		return false, nil
@@ -288,16 +289,42 @@ func (s *ProfileService) ModelUnavailable(ctx context.Context, account, model st
 	if err != nil {
 		return false, err
 	}
+	var found *domain.DiscoveredModel
 	for _, m := range models {
 		if m.ModelID == model {
-			return m.Unavailable(), nil
+			found = m
+			break
 		}
 	}
-	return false, nil
+	if found == nil {
+		return false, nil
+	}
+	if found.Unavailable() {
+		return true, nil
+	}
+	return s.modelHidden(ctx, account, model)
+}
+
+// modelHidden reports whether any hidden preset matches the model on the
+// account's provider.
+func (s *ProfileService) modelHidden(ctx context.Context, account, model string) (bool, error) {
+	acct, err := s.store.GetProviderAccount(ctx, account)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	presets, err := s.store.ListModelPresets(ctx)
+	if err != nil {
+		return false, err
+	}
+	_, _, provider := acct.Effective()
+	return domain.ModelHidden(presets, provider, model), nil
 }
 
 // refuseNewUnavailable refuses a selection that is newly set (it differs from
-// the one before) to a model that was retired on its account.
+// the one before) to a model that is no longer offered on its account.
 func (s *ProfileService) refuseNewUnavailable(ctx context.Context, beforeAgent, beforeTeam, afterAgent, afterTeam *domain.ProfileSpec) error {
 	acct, model, _ := domain.MergedSelection(afterAgent, afterTeam)
 	pa, pm, _ := domain.MergedSelection(beforeAgent, beforeTeam)
@@ -309,12 +336,13 @@ func (s *ProfileService) refuseNewUnavailable(ctx context.Context, beforeAgent, 
 		return err
 	}
 	if gone {
-		return fmt.Errorf("%w: model %q is no longer available on account %q; choose another model", domain.ErrInvalidProfile, model, acct)
+		return fmt.Errorf("%w: model %q is no longer offered on account %q; choose another model", domain.ErrInvalidProfile, model, acct)
 	}
 	return nil
 }
 
-// UnavailableWarnings says when the resolved profile uses a retired model.
+// UnavailableWarnings says when the resolved profile uses a model that is no
+// longer offered.
 func (s *ProfileService) UnavailableWarnings(ctx context.Context, r *domain.ResolvedProfile) []string {
 	if r == nil {
 		return nil
@@ -323,7 +351,16 @@ func (s *ProfileService) UnavailableWarnings(ctx context.Context, r *domain.Reso
 	if err != nil || !gone {
 		return nil
 	}
-	return []string{fmt.Sprintf("model %q is no longer available on account %q: choose another model", r.Model, r.Account)}
+	return []string{fmt.Sprintf("model %q is no longer offered on account %q: choose another model", r.Model, r.Account)}
+}
+
+// SpecUnavailableWarnings is UnavailableWarnings for a stored spec (a team
+// default profile).
+func (s *ProfileService) SpecUnavailableWarnings(ctx context.Context, spec *domain.ProfileSpec) []string {
+	if spec == nil {
+		return nil
+	}
+	return s.UnavailableWarnings(ctx, &domain.ResolvedProfile{Account: spec.Account, Model: spec.Model})
 }
 
 func (s *ProfileService) saveAgentProfile(ctx context.Context, agent *domain.Agent, spec domain.ProfileSpec, applyImmediately, hook bool) (*domain.ResolvedProfile, error) {
@@ -525,12 +562,16 @@ func (s *ProfileService) ResolveCandidates(ctx context.Context, agent *domain.Ag
 		if !policy.AccountRoutable(acct) {
 			continue
 		}
+		_, _, provider := acct.Effective()
 		models, err := s.store.ListDiscoveredModels(ctx, acct.Name)
 		if err != nil {
 			return nil, err
 		}
 		for _, m := range models {
 			if m.EffectiveCanonicalModel() != canonical || m.Unavailable() {
+				continue
+			}
+			if domain.ModelHidden(presets, provider, m.ModelID) {
 				continue
 			}
 			// An explicit preset belongs to the pinned selection: other

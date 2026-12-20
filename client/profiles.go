@@ -104,8 +104,10 @@ type ModelPreset struct {
 	Priority        int            `json:"priority"`
 	Settings        map[string]any `json:"settings"`
 	Description     string         `json:"description,omitempty"`
-	CreatedAt       time.Time      `json:"created_at"`
-	UpdatedAt       time.Time      `json:"updated_at"`
+	// Hidden hides the models the preset matches (an admin's choice).
+	Hidden    bool      `json:"hidden"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // CreateModelPresetRequest is the body for CreateModelPreset (nil Priority = 100).
@@ -116,6 +118,7 @@ type CreateModelPresetRequest struct {
 	Priority        *int           `json:"priority,omitempty"`
 	Settings        map[string]any `json:"settings,omitempty"`
 	Description     string         `json:"description,omitempty"`
+	Hidden          bool           `json:"hidden,omitempty"`
 }
 
 // UpdateModelPresetRequest is the PATCH body; nil fields are unchanged and a
@@ -126,6 +129,7 @@ type UpdateModelPresetRequest struct {
 	Priority        *int           `json:"priority,omitempty"`
 	Settings        map[string]any `json:"settings,omitempty"`
 	Description     *string        `json:"description,omitempty"`
+	Hidden          *bool          `json:"hidden,omitempty"`
 }
 
 // DiscoveredModel is a catalog entry with its auto-matched preset.
@@ -145,6 +149,8 @@ type DiscoveredModel struct {
 	LastSeenAt     time.Time      `json:"last_seen_at"`
 	// UnavailableSince is set for a model a complete report left out.
 	UnavailableSince *time.Time `json:"unavailable_since,omitempty"`
+	// Hidden is set when a hidden preset matches the model.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // DiscoveredModelInput is one model reported to PutCatalogModels. It replaces

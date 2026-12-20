@@ -211,8 +211,12 @@ func newCatalogCmd() *cobra.Command {
 			}
 			for _, p := range all {
 				settings, _ := json.Marshal(p.Settings)
+				name := p.Name
+				if p.Hidden {
+					name += "\t[hidden]"
+				}
 				fmt.Fprintf(cmd.OutOrStdout(), "%s\tpriority=%d\tprovider=%q model=%q\t%s\n",
-					p.Name, p.Priority, p.ProviderPattern, p.ModelPattern, settings)
+					name, p.Priority, p.ProviderPattern, p.ModelPattern, settings)
 			}
 			return nil
 		},
@@ -220,6 +224,7 @@ func newCatalogCmd() *cobra.Command {
 	var presetReq client.CreateModelPresetRequest
 	var presetSettings string
 	var presetPriority int
+	var presetHidden bool
 	createPreset := &cobra.Command{
 		Use: "create <name>", Short: "Create a curated preset (agent:manage)", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -234,6 +239,7 @@ func newCatalogCmd() *cobra.Command {
 			if cmd.Flags().Changed("priority") {
 				presetReq.Priority = &presetPriority
 			}
+			presetReq.Hidden = presetHidden
 			p, err := c.CreateModelPreset(cmd.Context(), presetReq)
 			if err != nil {
 				return err
@@ -246,6 +252,7 @@ func newCatalogCmd() *cobra.Command {
 	createPreset.Flags().IntVar(&presetPriority, "priority", 100, "Match priority (lower wins)")
 	createPreset.Flags().StringVar(&presetSettings, "settings", "", "Settings JSON object")
 	createPreset.Flags().StringVar(&presetReq.Description, "description", "", "Description")
+	createPreset.Flags().BoolVar(&presetHidden, "hidden", false, "Hide the models this preset matches: not offered, resolved or newly selectable")
 	presets.AddCommand(createPreset, &cobra.Command{
 		Use: "delete <name>", Short: "Delete a curated preset (agent:manage)", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -258,15 +265,21 @@ func newCatalogCmd() *cobra.Command {
 	})
 
 	models := &cobra.Command{Use: "models", Short: "List or add discovered models for an account"}
-	printModels := func(w io.Writer, m *client.CatalogModels) error {
+	printModels := func(w io.Writer, m *client.CatalogModels, all bool) error {
 		if jsonOut {
 			return writeJSON(w, m)
 		}
 		for _, d := range m.Models {
+			if !all && (d.UnavailableSince != nil || d.Hidden) {
+				continue
+			}
 			settings, _ := json.Marshal(d.Settings)
 			id := d.ID
 			if d.UnavailableSince != nil {
 				id += "\t[unavailable since " + d.UnavailableSince.Format(time.RFC3339) + "]"
+			}
+			if d.Hidden {
+				id += "\t[hidden]"
 			}
 			fmt.Fprintf(w, "%s\tcanonical=%s group=%s\tpreset=%s\t%s\tfeatures=%s\n",
 				id, d.CanonicalModel, d.AllotGroup, d.Preset, settings, strings.Join(d.Features, ","))
@@ -280,7 +293,8 @@ func newCatalogCmd() *cobra.Command {
 		Use: "add <account> <model-id>...", Short: "Add discovered model IDs (additive)", Args: cobra.MinimumNArgs(2),
 		Long: "Add discovered model IDs. Models are never removed (with --complete the listed IDs are the\n" +
 			"account's whole current list and every other model is marked unavailable, not deleted), but the metadata of an ID that is\n" +
-			"already known is replaced: flags left out reset it. Flags apply to every listed ID.",
+			"already known is replaced: flags left out reset it (with --complete, flags left out keep the stored value).\n" +
+			"Flags apply to every listed ID.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newClient(cmd, &opts)
 			if err != nil {
@@ -299,16 +313,18 @@ func newCatalogCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printModels(cmd.OutOrStdout(), m)
+			return printModels(cmd.OutOrStdout(), m, true)
 		},
 	}
+	models.AddCommand(addModels)
 	addModels.Flags().BoolVar(&modelComplete, "complete", false, "The listed IDs are the account's whole current list: mark every other model unavailable")
 	addModels.Flags().Int64Var(&modelIn.ContextWindow, "context-window", 0, "Context window in tokens")
 	addModels.Flags().StringVar(&modelSettings, "default-settings", "", "Default settings JSON object")
 	addModels.Flags().StringSliceVar(&modelIn.Features, "features", nil, "Capability slugs (comma-separated)")
 	addModels.Flags().StringVar(&modelIn.CanonicalModel, "canonical-model", "", "Canonical (logical) model ID these native IDs serve (kept when omitted)")
 	addModels.Flags().StringVar(&modelIn.AllotGroup, "allot-group", "", "Allot quota group, e.g. 3p or gemini (kept when omitted)")
-	models.AddCommand(addModels, &cobra.Command{
+	var listAll bool
+	listModels := &cobra.Command{
 		Use: "list <account>", Short: "List discovered models", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newClient(cmd, &opts)
@@ -319,9 +335,11 @@ func newCatalogCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printModels(cmd.OutOrStdout(), m)
+			return printModels(cmd.OutOrStdout(), m, listAll)
 		},
-	})
+	}
+	listModels.Flags().BoolVar(&listAll, "all", false, "Also list unavailable and hidden models")
+	models.AddCommand(listModels)
 
 	credentials := &cobra.Command{
 		Use: "credentials", Aliases: []string{"credential"},

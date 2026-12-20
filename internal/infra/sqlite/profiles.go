@@ -141,12 +141,12 @@ func (s *Store) DeleteProviderAccount(ctx context.Context, name string) error {
 
 // --- model presets ---
 
-const modelPresetCols = "name, provider_pattern, model_pattern, priority, settings, description, created_at, updated_at"
+const modelPresetCols = "name, provider_pattern, model_pattern, priority, settings, description, hidden, created_at, updated_at"
 
 func scanModelPreset(row rowScanner) (*domain.ModelPreset, error) {
 	var p domain.ModelPreset
 	var settings string
-	if err := row.Scan(&p.Name, &p.ProviderPattern, &p.ModelPattern, &p.Priority, &settings, &p.Description,
+	if err := row.Scan(&p.Name, &p.ProviderPattern, &p.ModelPattern, &p.Priority, &settings, &p.Description, &p.Hidden,
 		profileTime{&p.CreatedAt}, profileTime{&p.UpdatedAt}); err != nil {
 		return nil, err
 	}
@@ -166,8 +166,8 @@ func (s *Store) CreateModelPreset(ctx context.Context, p *domain.ModelPreset) er
 	now := time.Now().UTC()
 	p.CreatedAt, p.UpdatedAt = now, now
 	_, err = s.db.ExecContext(ctx, profileQ(
-		"INSERT INTO model_presets ("+modelPresetCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
-		p.Name, p.ProviderPattern, p.ModelPattern, p.Priority, settings, p.Description, profileTS(now), profileTS(now))
+		"INSERT INTO model_presets ("+modelPresetCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+		p.Name, p.ProviderPattern, p.ModelPattern, p.Priority, settings, p.Description, p.Hidden, profileTS(now), profileTS(now))
 	if err != nil {
 		if isUniqueViolation(err) {
 			return fmt.Errorf("%w: model preset %q", domain.ErrAlreadyExists, p.Name)
@@ -214,8 +214,8 @@ func (s *Store) UpdateModelPreset(ctx context.Context, p *domain.ModelPreset) er
 	p.UpdatedAt = time.Now().UTC()
 	res, err := s.db.ExecContext(ctx, profileQ(
 		`UPDATE model_presets SET provider_pattern = ?, model_pattern = ?, priority = ?, settings = ?,
-		 description = ?, updated_at = ? WHERE name = ?`),
-		p.ProviderPattern, p.ModelPattern, p.Priority, settings, p.Description, profileTS(p.UpdatedAt), p.Name)
+		 description = ?, hidden = ?, updated_at = ? WHERE name = ?`),
+		p.ProviderPattern, p.ModelPattern, p.Priority, settings, p.Description, p.Hidden, profileTS(p.UpdatedAt), p.Name)
 	if err != nil {
 		return fmt.Errorf("update model preset: %w", err)
 	}
@@ -318,15 +318,16 @@ func (s *Store) ReportDiscoveredModels(ctx context.Context, account string, mode
 			   canonical_model, allot_group, discovered_at, last_seen_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT (account, model_id) DO UPDATE SET
-			   display_name = excluded.display_name,
-			   context_window = excluded.context_window,
-			   default_settings = excluded.default_settings,
-			   features = excluded.features,
+			   display_name = CASE WHEN ? AND excluded.display_name = '' THEN discovered_models.display_name ELSE excluded.display_name END,
+			   context_window = CASE WHEN ? AND excluded.context_window = 0 THEN discovered_models.context_window ELSE excluded.context_window END,
+			   default_settings = CASE WHEN ? AND excluded.default_settings = '{}' THEN discovered_models.default_settings ELSE excluded.default_settings END,
+			   features = CASE WHEN ? AND excluded.features = '[]' THEN discovered_models.features ELSE excluded.features END,
 			   canonical_model = CASE WHEN excluded.canonical_model = '' THEN discovered_models.canonical_model ELSE excluded.canonical_model END,
 			   allot_group = CASE WHEN excluded.allot_group = '' THEN discovered_models.allot_group ELSE excluded.allot_group END,
 			   last_seen_at = excluded.last_seen_at,
 			   unavailable_since = NULL`),
-			account, m.ModelID, m.DisplayName, m.ContextWindow, settings, features, m.CanonicalModel, m.AllotGroup, now, now); err != nil {
+			account, m.ModelID, m.DisplayName, m.ContextWindow, settings, features, m.CanonicalModel, m.AllotGroup, now, now,
+			complete, complete, complete, complete); err != nil {
 			return 0, fmt.Errorf("upsert discovered model: %w", err)
 		}
 	}

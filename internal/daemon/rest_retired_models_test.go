@@ -62,7 +62,7 @@ func TestRetiredModels_REST(t *testing.T) {
 	// newly selecting the retired model is refused.
 	prof := decodeJSON[agentProfileResponse](t, e.expect(http.StatusOK, http.MethodPut, "/v1/agents/hive-dev/profile", root,
 		map[string]any{"account": "claude-work", "model": "claude-opus-4-6", "settings": map[string]any{"temperature": 0.5}}))
-	if len(prof.Warnings) != 1 || !strings.Contains(prof.Warnings[0], "no longer available") {
+	if len(prof.Warnings) != 1 || !strings.Contains(prof.Warnings[0], "no longer offered") {
 		t.Errorf("warnings = %v", prof.Warnings)
 	}
 	if prof.Effective == nil || !prof.Effective.ModelUnavailable {
@@ -97,4 +97,101 @@ func TestRetiredModels_REST(t *testing.T) {
 	if got := list(); got["claude-opus-4-6"].UnavailableSince != nil || got["native-old"].UnavailableSince == nil {
 		t.Fatalf("after return = %+v", got)
 	}
+}
+
+func TestHiddenModels_REST(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	const root = "root-tok"
+	const path = "/v1/catalog/accounts/claude-work/models"
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/catalog/accounts", root,
+		map[string]any{"name": "claude-work", "kind": "claude-acp", "credential_ref": "claude-work"})
+	if err := e.store.CreateAgent(context.Background(), &domain.Agent{ID: "hive-dev", Name: "hive-dev", TeamID: e.teamA.ID}); err != nil {
+		t.Fatal(err)
+	}
+	report := func(complete bool, ms ...map[string]any) {
+		e.expect(http.StatusOK, http.MethodPut, path, root, map[string]any{"models": ms, "complete": complete})
+	}
+	list := func() map[string]discoveredModelResponse {
+		t.Helper()
+		cat := decodeJSON[catalogModelsResponse](t, e.expect(http.StatusOK, http.MethodGet, path, root, nil))
+		out := map[string]discoveredModelResponse{}
+		for _, m := range cat.Models {
+			out[m.ID] = m
+		}
+		return out
+	}
+
+	// Metadata survives a complete report that omits it; an additive report
+	// still replaces it.
+	report(false, map[string]any{"id": "m-old", "display_name": "Old", "context_window": 200000,
+		"default_settings": map[string]any{"temperature": 0.5}, "features": []string{"vision"}}, map[string]any{"id": "m-new"})
+	report(true, map[string]any{"id": "m-old"}, map[string]any{"id": "m-new", "display_name": "New"})
+	got := list()["m-old"]
+	if got.DisplayName != "Old" || got.ContextWindow != 200000 || got.DefaultSettings["temperature"] != 0.5 || len(got.Features) != 1 {
+		t.Fatalf("complete wiped metadata: %+v", got)
+	}
+	report(true, map[string]any{"id": "m-old", "display_name": "Older"}, map[string]any{"id": "m-new"})
+	if g := list(); g["m-old"].DisplayName != "Older" || g["m-old"].ContextWindow != 200000 || g["m-new"].DisplayName != "New" {
+		t.Fatalf("complete metadata = %+v", g)
+	}
+	report(false, map[string]any{"id": "m-old"})
+	if g := list()["m-old"]; g.DisplayName != "" || g.ContextWindow != 0 {
+		t.Fatalf("additive kept metadata: %+v", g)
+	}
+
+	// A model of the team's default profile and one of an agent.
+	e.expect(http.StatusOK, http.MethodPut, "/v1/teams/"+e.teamA.ID+"/profile", root,
+		map[string]any{"account": "claude-work", "model": "m-old"})
+	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/hive-dev/profile", root,
+		map[string]any{"account": "claude-work", "model": "m-new"})
+
+	// Hidden presets: a low-ranked one still hides; any priority.
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/catalog/presets", root,
+		map[string]any{"name": "all", "provider_pattern": "*", "model_pattern": "m-*", "priority": 1, "settings": map[string]any{}})
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/catalog/presets", root,
+		map[string]any{"name": "hide-old", "provider_pattern": "*", "model_pattern": "m-old", "priority": 900, "hidden": true})
+	g := list()
+	if !g["m-old"].Hidden || g["m-new"].Hidden || g["m-old"].Preset != "all" {
+		t.Fatalf("hidden = %+v", g)
+	}
+	// A complete report brings it back as reported, but it stays hidden.
+	report(true, map[string]any{"id": "m-old"}, map[string]any{"id": "m-new"})
+	if g := list(); !g["m-old"].Hidden || g["m-old"].UnavailableSince != nil {
+		t.Fatalf("after report = %+v", g["m-old"])
+	}
+
+	// The team is flagged and warned; a newly chosen hidden model is refused.
+	team := decodeJSON[teamProfileResponse](t, e.expect(http.StatusOK, http.MethodGet, "/v1/teams/"+e.teamA.ID+"/profile", root, nil))
+	if !team.ModelUnavailable {
+		t.Errorf("team not flagged: %+v", team)
+	}
+	saved := decodeJSON[teamProfileResponse](t, e.expect(http.StatusOK, http.MethodPut, "/v1/teams/"+e.teamA.ID+"/profile", root,
+		map[string]any{"account": "claude-work", "model": "m-old", "settings": map[string]any{"temperature": 0.2}}))
+	if len(saved.Warnings) != 1 || !strings.Contains(saved.Warnings[0], "no longer offered") {
+		t.Errorf("team warnings = %v", saved.Warnings)
+	}
+	e.expect(http.StatusUnprocessableEntity, http.MethodPut, "/v1/agents/hive-dev/profile", root,
+		map[string]any{"account": "claude-work", "model": "m-old"})
+
+	// resolve-candidates skips it.
+	e.expect(http.StatusOK, http.MethodPut, path, root, map[string]any{"models": []map[string]any{
+		{"id": "m-old", "canonical_model": "canon"}, {"id": "m-new", "canonical_model": "canon"}}})
+	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/hive-dev/profile", root,
+		map[string]any{"account": "claude-work", "model": "m-new", "canonical_model": "canon"})
+	res := decodeJSON[candidatesBody](t, e.expect(http.StatusOK, http.MethodPost, "/v1/profiles/resolve-candidates", root,
+		map[string]any{"agent": "hive-dev"}))
+	if candidateIDs(res) != "claude-work:m-new" {
+		t.Fatalf("candidates = %v", candidateIDs(res))
+	}
+
+	// Un-hiding brings it back.
+	p := decodeJSON[modelPresetResponse](t, e.expect(http.StatusOK, http.MethodPatch, "/v1/catalog/presets/hide-old", root, map[string]any{"hidden": false}))
+	if p.Hidden {
+		t.Fatalf("preset still hidden: %+v", p)
+	}
+	if g := list(); g["m-old"].Hidden {
+		t.Fatalf("still hidden: %+v", g["m-old"])
+	}
+	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/hive-dev/profile", root,
+		map[string]any{"account": "claude-work", "model": "m-old", "canonical_model": "canon"})
 }
