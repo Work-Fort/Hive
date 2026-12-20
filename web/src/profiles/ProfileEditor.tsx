@@ -486,47 +486,49 @@ export function ModelPicker(props: {
             : `Pick a model, or type an ID exactly as the provider names it.${refreshed()}`
       }
     >
-      <Show when={props.retired}>
-        {(id) => (
-          <void-alert color="warning" data-model-retired="">
-            <void-alert-title>Model no longer offered</void-alert-title>
-            <void-alert-description>
-              {id()} is no longer offered on this account. Choose another model below.
-            </void-alert-description>
-          </void-alert>
-        )}
-      </Show>
-      <void-combobox
-        allow-custom
-        value={value()}
-        placeholder={placeholder()}
-        ref={on('void-combobox', {
-          'void-input': (ev) => props.onDraft(ev.detail.value),
-          'void-change': (ev) => {
-            const field = ev.currentTarget as HTMLElement & { value: string };
-            props.onCommit(ev.detail.value);
-            flush();
-            // The field holds what was typed or the inherit option's value; show
-            // the model even if the form already had it.
-            field.value = value();
-          },
-          // Escape discards the text without a void-change.
-          'void-close': () => props.onDraft(undefined),
-        })}
-      >
-        <void-combobox-content>
-          <For each={props.groups}>
-            {(g) => (
-              <Show when={g.label} fallback={<ModelOptions options={g.options} />}>
-                <void-option-group>
-                  <void-option-group-label>{g.label}</void-option-group-label>
-                  <ModelOptions options={g.options} />
-                </void-option-group>
-              </Show>
-            )}
-          </For>
-        </void-combobox-content>
-      </void-combobox>
+      <void-stack gap="stack">
+        <Show when={props.retired}>
+          {(id) => (
+            <void-alert color="warning" data-model-retired="">
+              <void-alert-title>Model no longer offered</void-alert-title>
+              <void-alert-description>
+                {id()} is no longer offered on this account. Choose another model below.
+              </void-alert-description>
+            </void-alert>
+          )}
+        </Show>
+        <void-combobox
+          allow-custom
+          value={value()}
+          placeholder={placeholder()}
+          ref={on('void-combobox', {
+            'void-input': (ev) => props.onDraft(ev.detail.value),
+            'void-change': (ev) => {
+              const field = ev.currentTarget as HTMLElement & { value: string };
+              props.onCommit(ev.detail.value);
+              flush();
+              // The field holds what was typed or the inherit option's value; show
+              // the model even if the form already had it.
+              field.value = value();
+            },
+            // Escape discards the text without a void-change.
+            'void-close': () => props.onDraft(undefined),
+          })}
+        >
+          <void-combobox-content>
+            <For each={props.groups}>
+              {(g) => (
+                <Show when={g.label} fallback={<ModelOptions options={g.options} />}>
+                  <void-option-group>
+                    <void-option-group-label>{g.label}</void-option-group-label>
+                    <ModelOptions options={g.options} />
+                  </void-option-group>
+                </Show>
+              )}
+            </For>
+          </void-combobox-content>
+        </void-combobox>
+      </void-stack>
     </void-field>
   );
 }
