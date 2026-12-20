@@ -37,11 +37,12 @@ export function Choice(props: {
   helper?: string;
   error?: string;
   required?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <void-field label={props.label} helper={props.helper ?? ''} error={props.error ?? ''} required={!!props.required}>
       <void-select value={props.value} ref={on('void-select', { 'void-change': (ev) => props.onChange(ev.detail.value) })}>
-        <select>
+        <select disabled={!!props.disabled}>
           <For each={props.groups.filter((g) => g.options.length > 0)}>
             {(g) => (
               <Show when={g.label} fallback={<Options options={g.options} />}>
