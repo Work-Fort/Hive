@@ -182,6 +182,15 @@ func TestREST_PurgeDocumentRevisions(t *testing.T) {
 		e.expect(http.StatusNotFound, http.MethodPost, "/v1/document-revisions/purge", "root-tok",
 			map[string]any{"target": target("document", sec), "revisions": []int{9}})
 
+		// An unknown target is an error, not a purge of nothing. A known one
+		// without old versions is fine.
+		for kind, id := range map[string]string{"document": "doc_typo", "agent": "typo", "team": "typo", "project": "typo", "role": "typo"} {
+			purge(http.StatusNotFound, "root-tok", withTarget(target(kind, id)))
+		}
+		if res := purge(http.StatusOK, "root-tok", withTarget(target("agent", "temp"))); res.Revisions != 0 {
+			t.Errorf("second purge = %+v", res)
+		}
+
 		// Exactly one target and one rule.
 		for name, body := range map[string]map[string]any{
 			"no target":     {"keep_last": 1},
@@ -251,6 +260,19 @@ func TestMCP_RestoreAndPurgeMemoryRevisions(t *testing.T) {
 	e.grant(a.ID, "self", "history:purge")
 	if res := callTool(t, makePurgeMemoryRevisions(deps), c, map[string]any{"document": d.ID, "keep_last": 1, "dry_run": true}); res.IsError {
 		t.Fatal(resultText(t, res))
+	}
+	// Nothing is rounded, skipped or guessed, since a purge is final.
+	for name, bad := range map[string]map[string]any{
+		"fraction":       {"revisions": []any{2.7}},
+		"text in list":   {"revisions": []any{float64(1), "2"}},
+		"not a list":     {"revisions": "1,2"},
+		"keep fraction":  {"keep_last": 1.5},
+		"dry_run a word": {"keep_last": float64(1), "dry_run": "yes"},
+	} {
+		bad["document"] = d.ID
+		if res := callTool(t, makePurgeMemoryRevisions(deps), c, bad); !res.IsError {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 	var pr purgeResponse
 	unmarshalResult(t, callTool(t, makePurgeMemoryRevisions(deps), c, purgeArgs), &pr)

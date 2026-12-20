@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/charmbracelet/log"
 )
 
 // profileQ adapts a "?"-placeholder query to this dialect (no-op for SQLite).
@@ -56,9 +58,14 @@ const credentialInventoryLock = ""
 // toolSetImagesLock is empty for the same reason.
 const toolSetImagesLock = ""
 
-// afterPurge empties the write-ahead log, so that it no longer holds the
-// purged text. The database itself overwrites freed content (secure_delete).
+// afterPurge removes what is left of the purged text. The search index keeps
+// its own copy of every word, and words of changed or deleted documents stay
+// in its data until it is written anew. Then the write-ahead log is emptied.
+// The database itself overwrites freed content (secure_delete).
 func (s *Store) afterPurge(ctx context.Context) {
+	if _, err := s.db.ExecContext(ctx, "INSERT INTO documents_fts (documents_fts) VALUES ('rebuild')"); err != nil {
+		log.Warn("purge: the search index was not rebuilt and may still hold words of purged versions", "err", err)
+	}
 	// Best effort: the purge is committed; a busy reader only delays the
 	// truncation to a later checkpoint.
 	_, _ = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")

@@ -246,6 +246,59 @@ func authorizePurge(ctx context.Context, store domain.Store, authz *AuthzService
 	return teamID, nil
 }
 
+// purgeRevisions purges for an authorized caller and writes the audit entry. A
+// target that does not exist and has no versions left is ErrNotFound: a
+// mistyped ID must not look like a purge that worked.
+func purgeRevisions(ctx context.Context, store domain.Store, event, teamID string, target domain.PurgeTarget, rule domain.PurgeRule, actor domain.Actor, reason string, dryRun bool) (domain.PurgeResult, error) {
+	res, err := store.PurgeDocumentRevisions(ctx, target, rule, actor, dryRun)
+	if err != nil {
+		return res, err
+	}
+	if res.Revisions == 0 {
+		known, err := purgeTargetKnown(ctx, store, target)
+		if err != nil {
+			return res, err
+		}
+		if !known {
+			return res, fmt.Errorf("%w: no %s with the ID %q, and no versions left to purge", domain.ErrNotFound, target.Kind, target.ID)
+		}
+	}
+	if !dryRun {
+		name, value := "revisions", fmt.Sprint(rule.Revisions)
+		switch {
+		case rule.Before != nil:
+			name, value = "before", rule.Before.UTC().Format(time.RFC3339)
+		case rule.KeepLast > 0:
+			name, value = "keep_last", fmt.Sprint(rule.KeepLast)
+		}
+		auditTeam(ctx, event, teamID, "", "target", string(target.Kind), "target_id", target.ID,
+			"rule", name, "rule_value", value, "documents", res.Documents, "revisions", res.Revisions, "reason", reason)
+	}
+	return res, nil
+}
+
+// purgeTargetKnown reports whether the target exists, or for a document
+// whether it ever did.
+func purgeTargetKnown(ctx context.Context, store domain.Store, t domain.PurgeTarget) (bool, error) {
+	var doc domain.Document
+	switch t.Kind {
+	case domain.PurgeDocument:
+		last, err := store.ListDocumentRevisions(ctx, t.ID, 0, 1)
+		return len(last) > 0, err
+	case domain.PurgeAgent:
+		doc = domain.Document{Kind: domain.DocumentKindMemory, AgentID: t.ID}
+	case domain.PurgeTeam:
+		doc = domain.Document{Kind: domain.DocumentKindTeamMemory, TeamID: t.ID}
+	case domain.PurgeProject:
+		doc = domain.Document{Kind: domain.DocumentKindProjectMemory, ProjectID: t.ID}
+	case domain.PurgeRole:
+		doc = domain.Document{Kind: domain.DocumentKindRole, RoleID: t.ID}
+	default:
+		return true, nil
+	}
+	return documentOwnerExists(ctx, store, &doc)
+}
+
 func registerRevisionRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 	huma.Register(api, huma.Operation{
 		OperationID: "restore-document-revision",
@@ -275,7 +328,7 @@ func registerRevisionRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		Summary:     "Purge old versions of documents",
 		Description: "Removes the title and content of old versions for good; the rows stay, with their number, action, actor and time, and who purged them and when. " +
 			"Give one target and exactly one rule: before, keep_last or revisions. The current version of an existing document is never purged; " +
-			"naming it in revisions is refused. All versions of a deleted document may be purged. dry_run returns the counts without changing anything. " +
+			"naming it in revisions is refused. All versions of a deleted document may be purged. dry_run returns the counts without changing anything. An unknown target is 404. " +
 			"Needs history:purge on the team of the target; organization memory, roles and documents whose owner is gone need a team \"*\" grant.",
 		Tags: []string{"Documents"},
 	}, func(ctx context.Context, input *PurgeInput) (*PurgeOutput, error) {
@@ -298,20 +351,9 @@ func registerRevisionRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		res, err := store.PurgeDocumentRevisions(ctx, target, rule, callerActor(ctx), b.DryRun)
+		res, err := purgeRevisions(ctx, store, "document.revisions.purge", teamID, target, rule, callerActor(ctx), b.Reason, b.DryRun)
 		if err != nil {
 			return nil, mapDomainErr(err)
-		}
-		if !b.DryRun {
-			ruleName, ruleValue := "revisions", fmt.Sprint(rule.Revisions)
-			switch {
-			case rule.Before != nil:
-				ruleName, ruleValue = "before", rule.Before.UTC().Format(time.RFC3339)
-			case rule.KeepLast > 0:
-				ruleName, ruleValue = "keep_last", fmt.Sprint(rule.KeepLast)
-			}
-			auditTeam(ctx, "document.revisions.purge", teamID, "", "target", string(target.Kind), "target_id", target.ID,
-				"rule", ruleName, "rule_value", ruleValue, "documents", res.Documents, "revisions", res.Revisions, "reason", b.Reason)
 		}
 		return &PurgeOutput{Body: purgeResponse{Documents: res.Documents, Revisions: res.Revisions, DryRun: b.DryRun}}, nil
 	})

@@ -236,6 +236,7 @@ versions for good. The row stays (number, action, actor, time) and gets `purged_
 - The current version of an existing document is never purged; naming it in `revisions`
   is refused (422) with the advice to edit the document first. All versions of a
   deleted document, also its `delete` version, may be purged
+- An unknown target is 404, so a mistyped ID doesn't look like a purge that worked
 - A target covers the documents that were deleted as well. `agent` covers the agent's
   memory, `team` the team's shared memory, `project` the project's, `role` the role's
   documents, `org` the organization memory
@@ -256,7 +257,8 @@ versions for good. The row stays (number, action, actor, time) and gets `purged_
 **Is the purged text gone from the database file?** As far as the engine allows:
 
 - **SQLite**: Hive opens the database with `secure_delete`, so pages and cells that
-  held the text are overwritten with zeroes, and after a purge it truncates the
+  held the text are overwritten with zeroes. After a purge it rebuilds the search
+  index, which otherwise keeps words of earlier versions, and truncates the
   write-ahead log (`wal_checkpoint(TRUNCATE)`), unless a reader keeps the checkpoint
   from finishing; the next checkpoint does it. Copies made earlier (backups, snapshots,
   file copies) keep the text

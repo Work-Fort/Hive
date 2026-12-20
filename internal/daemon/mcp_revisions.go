@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -182,7 +183,32 @@ func makePurgeMemoryRevisions(deps MCPDeps) server.ToolHandlerFunc {
 				return errRes, nil
 			}
 		}
-		rule := domain.PurgeRule{Revisions: intsArg(request, "revisions"), KeepLast: request.GetInt("keep_last", 0)}
+		// A purge is final, so nothing is rounded, skipped or guessed.
+		var rule domain.PurgeRule
+		if v, ok := request.GetArguments()["revisions"]; ok {
+			list, isList := v.([]any)
+			if !isList {
+				return mcp.NewToolResultError("revisions must be a list of whole numbers from 1"), nil
+			}
+			for _, e := range list {
+				n, ok := wholeNumber(e)
+				if !ok {
+					return mcp.NewToolResultError("revisions must be a list of whole numbers from 1"), nil
+				}
+				rule.Revisions = append(rule.Revisions, n)
+			}
+		}
+		if v, ok := request.GetArguments()["keep_last"]; ok {
+			if rule.KeepLast, ok = wholeNumber(v); !ok {
+				return mcp.NewToolResultError("keep_last must be a whole number from 1"), nil
+			}
+		}
+		dryRun := false
+		if v, ok := request.GetArguments()["dry_run"]; ok {
+			if dryRun, ok = v.(bool); !ok {
+				return mcp.NewToolResultError("dry_run must be true or false"), nil
+			}
+		}
 		if v := request.GetString("before", ""); v != "" {
 			t, err := time.Parse(time.RFC3339, v)
 			if err != nil {
@@ -197,27 +223,22 @@ func makePurgeMemoryRevisions(deps MCPDeps) server.ToolHandlerFunc {
 		if err != nil {
 			return errResult("purge failed", err), nil
 		}
-		dryRun := request.GetBool("dry_run", false)
-		res, err := deps.Store.PurgeDocumentRevisions(ctx, target, rule, domain.ActorNamed(mcpCallerName(ctx, agent)), dryRun)
+		res, err := purgeRevisions(ctx, deps.Store, "mcp.document.revisions.purge", teamID, target, rule,
+			domain.ActorNamed(mcpCallerName(ctx, agent)), request.GetString("reason", ""), dryRun)
 		if err != nil {
 			return errResult("purge failed", err), nil
-		}
-		if !dryRun {
-			auditTeam(ctx, "mcp.document.revisions.purge", teamID, "", "target", string(target.Kind), "target_id", target.ID,
-				"documents", res.Documents, "revisions", res.Revisions, "reason", request.GetString("reason", ""))
 		}
 		return jsonResult(purgeResponse{Documents: res.Documents, Revisions: res.Revisions, DryRun: dryRun})
 	}
 }
 
-// intsArg reads an array of whole numbers argument.
-func intsArg(request mcp.CallToolRequest, name string) []int {
-	raw, _ := request.GetArguments()[name].([]any)
-	var out []int
-	for _, v := range raw {
-		if f, ok := v.(float64); ok {
-			out = append(out, int(f))
-		}
+// wholeNumber reads a JSON number that is a whole number from 1.
+func wholeNumber(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, n >= 1
+	case float64:
+		return int(n), n >= 1 && n <= math.MaxInt32 && n == math.Trunc(n)
 	}
-	return out
+	return 0, false
 }
