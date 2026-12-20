@@ -53,6 +53,21 @@ export const ACCOUNT_KINDS: AccountKind[] = [
   },
 ];
 
+/**
+ * Kinds that sign in from the account page with their provider's own program.
+ * Copilot is left out until the sign-in service supports it: add its line here.
+ */
+export const SIGN_IN_PROGRAMS: { kind: string; provider: string }[] = [
+  { kind: 'claude-acp', provider: 'Claude' },
+  { kind: 'agy-acp', provider: 'Antigravity' },
+];
+
+export const signInProgram = (kind: string) => SIGN_IN_PROGRAMS.find((p) => p.kind === kind);
+
+/** Whether the account page can sign in to the account itself: an offered kind, and a keeper that runs the program. */
+export const startsSignIn = (account: { kind: string; keeper?: string }): boolean =>
+  !!signInProgram(account.kind) && !!account.keeper;
+
 export const knownKind = (kind: string): AccountKind | undefined =>
   ACCOUNT_KINDS.find((k) => k.kind === kind);
 
