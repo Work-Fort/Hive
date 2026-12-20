@@ -183,11 +183,10 @@ describe('memory panel', () => {
   });
 
   it('keeps a failed level to itself and keeps the editor open on refusal', async () => {
-    routes['/v1/teams/t1/memory'] = { $status: 403, detail: 'no memory:read' };
+    routes['/v1/teams/t1/memory'] = { $status: 403, detail: 'lacks team:read' };
     routes['POST /v1/org/memory'] = { $status: 422, detail: 'invalid markdown' };
     level('team');
-    await vi.waitFor(() => expect(notice()?.textContent).toContain('Hive said: no memory:read'));
-    expect(notice()?.getAttribute('data-capability')).toBe('memory:read on the team (or team:read)');
+    await vi.waitFor(() => expect(notice()?.textContent).toContain('Hive said: lacks team:read'));
     expect(panel().textContent).not.toContain('No documents');
     level('org');
     await vi.waitFor(() => expect(titles()).toEqual(['Fresh note', 'Old note']));
@@ -198,11 +197,22 @@ describe('memory panel', () => {
     expect(busy(el)).toBe('true');
   });
 
-  it('names memory:read when organization memory is refused', async () => {
-    routes['/v1/org/memory'] = { $status: 403, detail: 'denied' };
+  it.each([
+    ['org', '/v1/org/memory', 'memory:read', 'this organization memory: it needs memory:read across all teams, or being a registered agent.'],
+    ['team', '/v1/teams/t1/memory', 'team:read', 'this team memory: it needs team:read on the team, or being a member of it.'],
+    [
+      'project',
+      '/v1/projects/pr1/memory',
+      'team:read',
+      "this project memory: it needs team:read on the project's team, being a member of that team, or being one of the project's agents.",
+    ],
+    ['agent', '/v1/agents/a1/memory', 'memory:read', "this agent memory: it needs memory:read on the agent's team."],
+  ])('names what grants reading %s memory when it is refused', async (name, url, capability, text) => {
+    routes[url] = { $status: 403, detail: 'denied' };
     click(button('Refresh', el));
-    await vi.waitFor(() => expect(notice()?.getAttribute('data-capability')).toBe('memory:read'));
-    expect(notice()?.textContent).toContain('organization memory');
+    level(name);
+    await vi.waitFor(() => expect(notice()?.textContent?.replace(/\s+/g, ' ')).toContain(`You may not read ${text}`));
+    expect(notice()?.getAttribute('data-capability')).toBe(capability);
   });
 
   it('says the team list was refused and offers the teams of the agents shown', async () => {
