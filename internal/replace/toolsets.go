@@ -253,6 +253,7 @@ func (s *Service) failImage(ctx context.Context, r *domain.AgentReplacement, rea
 	s.audit("tool_set.image_failed", r, "reason", reason)
 	for _, p := range pending {
 		s.audit("agent.replacement.failed", p)
+		s.failed()
 	}
 	return nil
 }

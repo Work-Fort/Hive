@@ -291,7 +291,12 @@ func TestToolSet_BadImage(t *testing.T) {
 		for _, f := range others {
 			f.calls = nil
 		}
+		failures := 0
+		e.svc.OnFailed(func() { failures++ })
 		roll(mediaV2, 3)
+		if failures != 3 { // rolled back, and two that never started
+			t.Errorf("OnFailed ran %d times, want 3", failures)
+		}
 		e.markedFailed(mediaV2, true)
 		e.config(mediaV1, oldSecret, false)
 		if r := e.latest(); r.State != domain.ReplacementFailed || !strings.Contains(r.Error, "credential folder") || !strings.Contains(r.Error, "returned to its previous") {

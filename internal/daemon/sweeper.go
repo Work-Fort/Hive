@@ -9,12 +9,14 @@ import (
 	"github.com/charmbracelet/log"
 
 	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/metrics"
 )
 
 // SweeperService periodically clears expired agent leases and uncollected
 // sign-in deliveries.
 type SweeperService struct {
-	store domain.Store
+	store   domain.Store
+	metrics *metrics.Metrics
 }
 
 // NewSweeperService constructs a SweeperService.
@@ -22,10 +24,16 @@ func NewSweeperService(store domain.Store) *SweeperService {
 	return &SweeperService{store: store}
 }
 
+// SetMetrics records lease sweeps in m. Call it before Start.
+func (s *SweeperService) SetMetrics(m *metrics.Metrics) {
+	s.metrics = m
+}
+
 // SweepOnce runs a single sweep pass. Returns the number of agents
 // whose claim was cleared. Logs one line per released agent.
 func (s *SweeperService) SweepOnce(ctx context.Context) (int, error) {
 	released, err := s.store.SweepExpiredLeases(ctx, time.Now().UTC())
+	s.metrics.LeaseSweep(len(released), err)
 	if err != nil {
 		return 0, err
 	}

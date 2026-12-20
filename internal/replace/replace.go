@@ -158,8 +158,10 @@ type Service struct {
 	// onRollBack runs when a replacement starts rolling back, before the VM is
 	// restored and started.
 	onRollBack func(ctx context.Context, r *domain.AgentReplacement)
-	mu         sync.Mutex
-	switching  map[string]chan struct{} // wakes the worker of each agent
+	// onFailed runs when a replacement ended as failed.
+	onFailed  func()
+	mu        sync.Mutex
+	switching map[string]chan struct{} // wakes the worker of each agent
 }
 
 // New creates a Service.
@@ -184,6 +186,18 @@ func (s *Service) log() *log.Logger {
 // before Run.
 func (s *Service) OnRollBack(hook func(ctx context.Context, r *domain.AgentReplacement)) {
 	s.onRollBack = hook
+}
+
+// OnFailed sets a hook that runs once for each replacement that ended as
+// failed. Call it before Run.
+func (s *Service) OnFailed(hook func()) {
+	s.onFailed = hook
+}
+
+func (s *Service) failed() {
+	if s.onFailed != nil {
+		s.onFailed()
+	}
 }
 
 // Request queues a replacement of agent. A pending one is reused.
@@ -1138,6 +1152,9 @@ func (s *Service) finish(ctx context.Context, r *domain.AgentReplacement, state 
 	r.Error = s.scrub(r, msg)
 	if err := s.advance(ctx, r, state); err != nil {
 		return err
+	}
+	if state == domain.ReplacementFailed {
+		s.failed()
 	}
 	r.PrevEnv = nil
 	s.unlock(ctx, r)

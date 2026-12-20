@@ -1206,6 +1206,58 @@ and periodically thereafter.
 - `degraded` — warnings present (e.g., deep role chains)
 - `unhealthy` — critical failures (e.g., database unreachable)
 
+## Prometheus Metrics
+
+Hive serves `GET /metrics` on a listener of its own, never on the API listeners.
+It is off by default. Set an address to turn it on:
+
+- flag `--metrics-listen-addr`
+- env `HIVE_METRICS_LISTEN_ADDR`
+- config file `metrics.listen_addr`
+
+The listener has no authentication or TLS, so bind it to localhost or a private
+address that only the scraper reaches (e.g. `127.0.0.1:9464`). If Hive cannot
+listen there, it exits.
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `hive_build_info{version}` | gauge | Always 1 |
+| `hive_up` | gauge | Always 1 while the daemon runs |
+| `hive_database_up` | gauge | 1 if the database answered a ping during the scrape, else 0 |
+| `hive_database_ping_duration_seconds` | gauge | Duration of that ping |
+| `hive_health_status` | gauge | Health service: 0 healthy, 1 degraded, 2 unhealthy. Its database check runs every 30s, so it can lag behind `hive_database_up` |
+| `hive_http_requests_total{route,method,code}` | counter | API requests, on both API listeners |
+| `hive_http_request_duration_seconds{route}` | histogram | API request duration. Event streams on `/mcp` count for as long as they are open |
+| `hive_provisioning_requests_total{result}` | counter | Provisioning resolutions over REST and MCP, `ok` or `error`. Requests refused before that are not counted |
+| `hive_agent_leases_active` | gauge | Agents with an unexpired lease |
+| `hive_lease_sweeper_runs_total{result}` | counter | Lease sweeper runs, `ok` or `error` |
+| `hive_agent_leases_expired_total` | counter | Expired leases the sweeper released |
+| `hive_replacement_queue_depth` | gauge | Unfinished agent replacements, including the one in progress |
+| `hive_replacement_failures_total` | counter | Replacements that ended as `failed`, including those rolled back |
+| `hive_authz_denials_total{capability}` | counter | REST requests answered `403` and MCP tool calls refused for a missing capability |
+
+- `route` is the route template (`/v1/agents/{id}`), or `unmatched`. Unknown
+  methods are `other`. Raw paths and IDs never become labels.
+- `capability` is the first one the request lacked when several would do, and
+  `other` for refusals that are not about a capability. Tools hidden from
+  `tools/list`, and REST documents reported as `404` because the caller may not
+  read them, are not denials.
+- Counters start at 0 when the daemon starts.
+- When the database does not answer, the lease and queue gauges are missing
+  instead of 0.
+
+Suggested alerts:
+
+```promql
+hive_database_up == 0
+hive_health_status == 2
+sum(rate(hive_http_requests_total{code=~"5..",route!="/v1/health"}[5m]))
+  / sum(rate(hive_http_requests_total{route!="/v1/health"}[5m])) > 0.05
+```
+
+`/v1/health` is left out of the 5xx rate because it answers `503` while Hive is
+unhealthy, which the second alert covers.
+
 ## Project Layout
 
 ```
@@ -1240,6 +1292,7 @@ hive/
 │   │   ├── provisioning.go       # Role composition + document resolution logic
 │   │   ├── session.go            # Agent session management
 │   │   └── health.go             # Health service + checks
+│   ├── metrics/                  # Prometheus metrics
 │   ├── replace/                  # Agent replacement and switch state machines
 │   └── infra/
 │       ├── open.go               # DSN → Store router
