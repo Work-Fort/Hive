@@ -28,7 +28,9 @@ const keepCapability = "account:keep"
 
 // --- types ---
 
-type signInRequestBody struct {
+// SignInRequestBody is a keeper's sign-in request. It is exported because Huma
+// omits embedded unexported structs from the schema.
+type SignInRequestBody struct {
 	Version   int       `json:"version" doc:"Request format version" minimum:"1" maximum:"1000"`
 	RequestID string    `json:"request_id" doc:"Request ID chosen by the keeper" minLength:"1" maxLength:"128"`
 	AccountID string    `json:"account_id" doc:"Must equal the account name" minLength:"1" maxLength:"64"`
@@ -40,7 +42,7 @@ type signInRequestBody struct {
 }
 
 type signInRequestResponse struct {
-	signInRequestBody
+	SignInRequestBody
 	CreatedAt time.Time `json:"created_at" doc:"When the request was opened"`
 }
 
@@ -58,7 +60,7 @@ type SignInOutput struct {
 
 type PutSignInRequestInput struct {
 	Account string `path:"account" doc:"Provider account name"`
-	Body    signInRequestBody
+	Body    SignInRequestBody
 }
 
 type PutSignInStateInput struct {
@@ -114,7 +116,7 @@ func signInToResponse(si *domain.AccountSignIn, now time.Time) signInResponse {
 	}
 	if req := si.OpenRequestAt(now); req != nil {
 		r.Request = &signInRequestResponse{
-			signInRequestBody: signInRequestBody{
+			SignInRequestBody: SignInRequestBody{
 				Version: req.Version, RequestID: req.RequestID, AccountID: req.AccountID, PublicKey: req.PublicKey,
 				HostID: req.HostID, ExpiresAt: req.ExpiresAt, ClientID: req.ClientID, Subject: req.Subject,
 			},

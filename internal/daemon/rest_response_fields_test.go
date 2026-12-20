@@ -13,49 +13,35 @@ import (
 	"time"
 
 	"github.com/charmbracelet/log"
-	"github.com/danielgtaylor/huma/v2"
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 )
 
-// Huma rebuilds a top-level response struct to add $schema and copies only its
-// exported fields. An embedded unexported struct counts as unexported, so all
-// its promoted fields silently disappear from the answer (the OpenAPI schema
-// still lists them). Nested structs are not rebuilt and keep their fields.
-func TestResponses_NoTopLevelUnexportedEmbed(t *testing.T) {
+// Huma skips unexported struct fields, and an embedded unexported struct counts
+// as one although encoding/json promotes its fields. The OpenAPI schema then
+// lacks those fields at any depth, and a top-level response body, which Huma
+// rebuilds to add $schema, loses them in the answer too.
+func TestSchemas_NoUnexportedEmbed(t *testing.T) {
 	_, api := buildAPI(ServerConfig{Health: NewHealthService()})
-	oapi := api.OpenAPI()
+	schemas := api.OpenAPI().Components.Schemas
 	checked := 0
-	for path, item := range oapi.Paths {
-		for _, op := range []*huma.Operation{item.Get, item.Put, item.Post, item.Delete, item.Options, item.Head, item.Patch, item.Trace} {
-			if op == nil {
-				continue
-			}
-			for status, resp := range op.Responses {
-				for _, content := range resp.Content {
-					if content.Schema == nil || content.Schema.Ref == "" {
-						continue
-					}
-					typ := oapi.Components.Schemas.TypeFromRef(content.Schema.Ref)
-					for typ != nil && typ.Kind() == reflect.Pointer {
-						typ = typ.Elem()
-					}
-					if typ == nil || typ.Kind() != reflect.Struct {
-						continue
-					}
-					checked++
-					for i := range typ.NumField() {
-						if f := typ.Field(i); f.Anonymous && !f.IsExported() {
-							t.Errorf("%s %s (%s): response type %s embeds unexported %s, whose fields Huma drops; embed an exported struct",
-								op.Method, path, status, typ, f.Name)
-						}
-					}
-				}
+	for name := range schemas.Map() {
+		typ := schemas.TypeFromRef("#/components/schemas/" + name)
+		for typ != nil && typ.Kind() == reflect.Pointer {
+			typ = typ.Elem()
+		}
+		if typ == nil || typ.Kind() != reflect.Struct {
+			continue
+		}
+		checked++
+		for i := range typ.NumField() {
+			if f := typ.Field(i); f.Anonymous && !f.IsExported() {
+				t.Errorf("schema %s: %s embeds unexported %s, whose fields Huma drops; embed an exported struct", name, typ, f.Name)
 			}
 		}
 	}
 	if checked == 0 {
-		t.Fatal("no response types checked")
+		t.Fatal("no schema types checked")
 	}
 }
 

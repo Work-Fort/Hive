@@ -25,8 +25,9 @@ type RefsInput struct {
 	}
 }
 
-// entityRef is the display metadata of one entity, for entity pills.
-type entityRef struct {
+// EntityRef is the display metadata of one entity, for entity pills. It is
+// exported because Huma omits embedded unexported structs from the schema.
+type EntityRef struct {
 	ID       string `json:"id"`
 	Kind     string `json:"kind" doc:"memory_doc or role_doc"`
 	Title    string `json:"title"`
@@ -38,7 +39,7 @@ type entityRef struct {
 
 type RefsOutput struct {
 	Body struct {
-		Refs map[string]entityRef `json:"refs"`
+		Refs map[string]EntityRef `json:"refs"`
 	}
 }
 
@@ -54,7 +55,7 @@ func registerRefRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		Tags: []string{"Refs"},
 	}, func(ctx context.Context, input *RefsInput) (*RefsOutput, error) {
 		out := &RefsOutput{}
-		out.Body.Refs = map[string]entityRef{}
+		out.Body.Refs = map[string]EntityRef{}
 
 		seen := make(map[string]bool, len(input.Body.IDs))
 		var ids []string
@@ -95,7 +96,7 @@ type ListDocumentsInput struct {
 
 // documentItem is a document search result: its entity ref and update time.
 type documentItem struct {
-	entityRef
+	EntityRef
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
@@ -149,7 +150,7 @@ func registerDocumentSearchRoute(api huma.API, store domain.Store, authz *AuthzS
 				break
 			}
 			if ref, ok := docRef(ctx, &names, m.doc); ok {
-				out.Body.Items = append(out.Body.Items, documentItem{entityRef: ref, UpdatedAt: m.doc.UpdatedAt.UTC()})
+				out.Body.Items = append(out.Body.Items, documentItem{EntityRef: ref, UpdatedAt: m.doc.UpdatedAt.UTC()})
 			}
 		}
 		return out, nil
@@ -173,8 +174,8 @@ func documentSearchRank(doc *domain.Document, q string) (int, bool) {
 }
 
 // docRef maps a document to its entity ref; false for unknown kinds.
-func docRef(ctx context.Context, names *ownerNames, doc *domain.Document) (entityRef, bool) {
-	ref := entityRef{ID: doc.ID, Kind: "memory_doc", Title: doc.Title, Tone: "neutral", URL: "/hive/documents/" + doc.ID}
+func docRef(ctx context.Context, names *ownerNames, doc *domain.Document) (EntityRef, bool) {
+	ref := EntityRef{ID: doc.ID, Kind: "memory_doc", Title: doc.Title, Tone: "neutral", URL: "/hive/documents/" + doc.ID}
 	switch doc.Kind {
 	case domain.DocumentKindOrgMemory:
 		ref.Status, ref.Subtitle = "org", "Organization memory"
@@ -187,7 +188,7 @@ func docRef(ctx context.Context, names *ownerNames, doc *domain.Document) (entit
 	case domain.DocumentKindRole:
 		ref.Kind, ref.Status, ref.Subtitle = "role_doc", "role", "Role: "+names.get(ctx, "role", doc.RoleID)
 	default:
-		return entityRef{}, false
+		return EntityRef{}, false
 	}
 	return ref, true
 }
