@@ -21,6 +21,35 @@ cat standards.md | hive docs create --role <role-id> --title "Coding Standards" 
 hive docs list --role <role-id>
 ```
 
+### Role owners and locks
+
+A role can belong to one team, so the team's lead can maintain it (and its
+documents) without write access to org-wide roles or base prompts. Roles without
+an owner, built-in roles and base prompts still need a `team: "*"` grant.
+
+```bash
+hive roles create team-dev --owner-team tm_abc          # needs role:write on that team
+hive roles owner rl_x tm_abc                            # move a role; "none" removes the owner
+hive roles lock rl_x locked                             # inherit | locked | unlocked
+hive teams update tm_abc --lock-roles=true              # lock the roles that follow the team
+```
+
+Policy for a team lead (`role:read` is checked against the caller's own team, so
+give it with `"*"`):
+
+```json
+{"team": "*",              "principals": ["showrunner-lead"], "capabilities": ["role:read"]},
+{"team": "showrunner",     "principals": ["showrunner-lead"], "capabilities": ["role:write"]}
+```
+
+While a role is locked (its own `locked`, or `inherit` in a team with locked
+roles) every write also needs `role:lock` for that team, and so does changing a
+lock, in either direction. Only holders of `*` have `role:lock` unless a rule
+grants it (to users or agents); an API key needs it in its scopes. A refusal
+names whether `role:write` or the lock is the reason. A role with an owner can
+only be the parent of roles of the same owner; a team that owns roles cannot be
+deleted.
+
 ### Team slugs, members and the directory
 
 - The slug is derived from the name unless you pass `--slug`. Choose it with care:

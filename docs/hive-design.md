@@ -89,7 +89,8 @@ and may be an explicit member (`team_members`) of others.
 ### Roles
 
 ```sql
-roles (id, name, parent_id NULLABLE REFERENCES roles, builtin, builtin_version, created_at, updated_at)
+roles (id, name, parent_id NULLABLE REFERENCES roles, builtin, builtin_version,
+       owner_team_id NULLABLE, lock_mode, created_at, updated_at)   -- 042: owner_team_id, lock_mode
 ```
 
 Reusable capability definitions with optional single-parent inheritance.
@@ -120,6 +121,42 @@ agents (id, name, team_id REFERENCES teams, nexus_vm_id, tool_set REFERENCES too
 A provisioned identity. Belongs to one team. `nexus_vm_id` (optional, unique, migration 017) registers the
 Nexus VM the agent runs in; see [Agent Replacement](#agent-replacement-migration-017). `enabled` and `switch_*` (migration 019) are
 described in [Agent Switch](#agent-switch-migration-019), `tool_set` in [Tool Sets](#tool-sets-migration-021).
+
+**Role owner and lock (migration 042).** A role can belong to one team
+(`owner_team_id`). `role:write` for the role, its documents, its creation and
+deletion is checked against the owning team; roles without an owner, built-in
+roles and base prompts keep needing a rule with `team: "*"`. Existing roles
+have no owner, so nothing changes until an owner is assigned. One function
+(`authorizeRoleWrite`) is used by every write path (role create, update,
+delete, owner, lock, and role document create, update, delete).
+
+The lock is a setting, not a fixed rule. Each team has `roles_locked`
+(default off), and each role has `lock_mode`: `inherit` (follow the owning
+team, the default), `locked` or `unlocked`. A role without an owner is locked
+only by its own `locked`. While a role is locked, every write to it and its
+documents also needs `role:lock` on the same team, and so does changing the
+lock itself (of a role or a team) in either direction. `role:lock` is held by
+`*` and by whoever a policy rule grants it to (users or agents alike: the code
+never asks what the caller is); an API key needs it in its scopes. In local
+mode the user holds `*`, Flow and workers do not. Built-in role updates by
+Hive itself ignore the lock.
+
+- Creating a role with a scoped grant only works with that team as the owner;
+  if the team's roles are locked (or `lock` is `locked`) it needs `role:lock`.
+- Changing the owner needs `role:write` for the old and the new owner (`"*"`
+  for "no owner"), and `role:lock` where the role is locked.
+- A role with an owner can only be the parent of roles with the same owner,
+  so one team's edit never changes another team's agents. A role may always
+  have a parent without an owner. Violations return 422.
+- A team that owns roles cannot be deleted (409) until they are moved or deleted.
+- A refusal says whether `role:write` or the lock is the reason, and that
+  holders of `role:lock` can help. Lock and owner changes are in the audit
+  log (`role.lock`, `role.owner`, `role.create`, `team.update`).
+- Export and import keep `owner` (team name) and `lock` of roles and
+  `roles_locked` of teams.
+
+Reading roles is unchanged: `role:read`, checked against the caller's own
+team, so a team lead needs a `role:read` rule too (for example with `"*"`).
 
 ### Agent-Role Assignments
 
@@ -283,7 +320,8 @@ Seeded permissions:
 | Permission | Description |
 |---|---|
 | `role:read` | Read role documents |
-| `role:write` | Edit role documents |
+| `role:write` | Edit role documents (on the owning team of the role) |
+| `role:lock` | Needed besides `role:write` to change a locked role, and to change a lock |
 | `memory:read` | Read memory documents |
 | `memory:write` | Edit memory documents |
 | `task:read` | Read tasks |
@@ -1091,6 +1129,13 @@ namespace returns `{}` with its current revision.
 - `GET /v1/roles/:id` — get role with documents
 - `PUT /v1/roles/:id` — update role
 - `DELETE /v1/roles/:id` — delete role
+- `PUT /v1/roles/:id/owner` — `{"owner_team_id": ""}` moves the role to a team (empty = no owner)
+- `PUT /v1/roles/:id/lock` — `{"lock": "inherit|locked|unlocked"}`
+
+Role responses also carry `owner_team_id`, `lock`, `locked` (writes need
+`role:lock` now) and `locked_reason`. Team responses carry `roles_locked`
+(`PATCH /v1/teams/:id` with `roles_locked`, which needs `role:lock` for the team
+besides `team:manage`). `POST /v1/roles` takes optional `owner_team_id` and `lock`.
 
 Role responses carry `builtin` and `builtin_version`. `PUT` and `DELETE` on a
 built-in role, and creating, changing or deleting one of its documents, return
