@@ -97,6 +97,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	registerProjectRoutes(api, cfg.Store, authz)
 	registerHandoffRoutes(api, cfg.Store, authz)
 	registerAgentRoutes(api, cfg.Store, cfg.Provisioning, authz)
+	registerLoadedDocumentsRoutes(api, cfg.Store, authz)
 	registerTaskRoutes(api, cfg.Store, authz)
 	registerPermissionRoutes(api, cfg.Store, authz)
 	registerPermissionEntityRoutes(api, cfg.Store, authz)

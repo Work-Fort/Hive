@@ -187,3 +187,25 @@ func (r *DocumentRevision) Document() *Document {
 	}
 	return d
 }
+
+// LoadedDocument is one document version that provisioning served to an agent.
+type LoadedDocument struct {
+	DocumentID string
+	Number     int
+	Kind       DocumentKind
+	Title      string // empty once the version was purged
+	// Purged is true when the title and content of the version were purged.
+	Purged bool
+	// OwnerID as in DocumentRevision.
+	OwnerID string
+	// Gone is true when the version row is missing altogether.
+	Gone bool
+}
+
+// LoadedSet is what provisioning served to an agent from RecordedAt until the
+// next set was recorded.
+type LoadedSet struct {
+	AgentID    string
+	RecordedAt time.Time
+	Documents  []LoadedDocument
+}

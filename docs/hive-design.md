@@ -294,6 +294,32 @@ versions for good. The row stays (number, action, actor, time) and gets `purged_
   CLI: `hive memory history|show|restore|purge` and the same under `hive docs` for role
   documents
 
+**What an agent had loaded.** Provisioning records which versions of which documents it
+served to an agent (role chain, organization, team, project and agent memory; reference
+documents and the synthetic current-project note are not served or not versioned, so not
+recorded):
+
+- Only document IDs and version numbers are kept, never content or titles, in
+  `agent_loaded_sets` (one row per change) and `agent_loaded_documents` (migration 043).
+  A set is recorded when it differs from the last one recorded for that agent, so the
+  growth follows changes, not provisioning calls; an empty set is recorded after a
+  non-empty one. Rows have no foreign keys: they outlive the agent and the documents, and
+  a purge does not touch them
+- Only what the agent fetches itself counts (REST or MCP). Someone else reading its
+  provisioning, such as the web UI's agent page, records nothing
+- Recording costs two small indexed reads per provisioning call, runs after the response
+  is built with a 2 s limit, and only logs a failure: provisioning never fails because
+  of it. The version number is read right after the documents, so a document edited in
+  between can be recorded one version ahead of what was served
+- `GET /v1/agents/{id}/loaded-documents?at=<RFC 3339 time>` (default now) returns the set
+  that held at that time: `RecordedAt`, and per document `DocumentID`, `Number`, `Kind`,
+  `Title` and `HasContent`. A purged version has `HasContent: false` and no title, never
+  its old one. Documents the caller may not read (as for reading their history) are left
+  out and counted in `Hidden`. 404 when nothing was recorded by then. Permissions are
+  those of `GET /v1/agents/{id}/provisioning`
+- CLI: `hive agents loaded-documents <id> [--at <date|time>]`; Go client:
+  `GetLoadedDocuments`
+
 **Is the purged text gone from the database file?** As far as the engine allows:
 
 - **SQLite**: Hive opens the database with `secure_delete`, so pages and cells that

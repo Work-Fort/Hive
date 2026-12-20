@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 // MemoryOption sets an optional field of a memory document create or update.
@@ -246,4 +247,17 @@ func (c *Client) UpdateProjectMemory(ctx context.Context, project, id, title, co
 // DeleteProjectMemory deletes a project memory document.
 func (c *Client) DeleteProjectMemory(ctx context.Context, project, id string) error {
 	return c.do(ctx, http.MethodDelete, projectMemoryPath(project)+"/"+url.PathEscape(id), nil, nil)
+}
+
+// GetLoadedDocuments returns the document versions provisioning served to an
+// agent at a time (the newest set recorded at or before it; zero means now).
+// Documents the caller may not read are left out and counted in Hidden.
+// ErrNotFound when nothing was recorded by then.
+func (c *Client) GetLoadedDocuments(ctx context.Context, agentID string, at time.Time) (*LoadedDocuments, error) {
+	path := "/v1/agents/" + url.PathEscape(agentID) + "/loaded-documents"
+	if !at.IsZero() {
+		path += "?" + url.Values{"at": {at.UTC().Format(time.RFC3339Nano)}}.Encode()
+	}
+	var out LoadedDocuments
+	return &out, c.do(ctx, http.MethodGet, path, nil, &out)
 }

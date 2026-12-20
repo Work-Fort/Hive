@@ -506,3 +506,24 @@ type PolicyImportResult struct {
 	TestFailures   []string               `json:"test_failures"`
 	StructuralDiff []string               `json:"structural_diff"`
 }
+
+// LoadedDocument is a document version provisioning served to an agent.
+type LoadedDocument struct {
+	DocumentID string `json:"DocumentID"`
+	Number     int    `json:"Number"`
+	Kind       string `json:"Kind,omitempty"`
+	// Title is empty when the version was purged.
+	Title string `json:"Title,omitempty"`
+	// HasContent is false for a purged version.
+	HasContent bool `json:"HasContent"`
+}
+
+// LoadedDocuments is what an agent had loaded at a time.
+type LoadedDocuments struct {
+	AgentID    string           `json:"AgentID"`
+	At         time.Time        `json:"At"`
+	RecordedAt time.Time        `json:"RecordedAt"`
+	Documents  []LoadedDocument `json:"Documents"`
+	// Hidden counts versions left out because the caller may not read them.
+	Hidden int `json:"Hidden"`
+}

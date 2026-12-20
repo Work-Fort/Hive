@@ -446,7 +446,50 @@ func newAgentsCmd() *cobra.Command {
 			return c.SwitchOnAgent(cmd.Context(), id)
 		})
 
-	cmd.AddCommand(disableCmd, enableCmd, meCmd, provCmd, listCmd, getCmd, createCmd, updateCmd, deleteCmd, setRolesCmd, replaceCmd, replacementsCmd, recoverCmd, verifiedCmd)
+	var loadedAt string
+	loadedCmd := &cobra.Command{
+		Use:   "loaded-documents <id>",
+		Short: "Show which document versions an agent had loaded at a time",
+		Long: "Provisioning records the versions of the documents it served to an agent whenever that set changes.\n" +
+			"Shows the set that held at --at (default now). A purged version has no title; documents you may not read are only counted.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var at time.Time
+			if loadedAt != "" {
+				t, err := parseWhen(loadedAt)
+				if err != nil {
+					return fmt.Errorf("invalid --at %q: use a date (2026-12-01) or an RFC 3339 time", loadedAt)
+				}
+				at = t
+			}
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			out, err := c.GetLoadedDocuments(cmd.Context(), strings.TrimSpace(args[0]), at)
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), out)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Recorded at %s\n", out.RecordedAt.UTC().Format(time.RFC3339))
+			for _, d := range out.Documents {
+				title := d.Title
+				if !d.HasContent {
+					title = "(purged)"
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "%s\tv%d\t%s\t%s\n", d.DocumentID, d.Number, d.Kind, title)
+			}
+			if out.Hidden > 0 {
+				fmt.Fprintf(cmd.OutOrStdout(), "%d more you may not read\n", out.Hidden)
+			}
+			return nil
+		},
+	}
+	loadedCmd.Flags().StringVar(&loadedAt, "at", "", "Date or RFC 3339 time (default now)")
+
+	cmd.AddCommand(loadedCmd, disableCmd, enableCmd, meCmd, provCmd, listCmd, getCmd, createCmd, updateCmd, deleteCmd, setRolesCmd, replaceCmd, replacementsCmd, recoverCmd, verifiedCmd)
 	cmd.AddCommand(newWakeCmds(&opts, &jsonOut)...)
 	return cmd
 }

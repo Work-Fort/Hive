@@ -718,7 +718,7 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if input.Project != "" || input.WorkItem != "" {
 			log.Info("provisioning requested", "agent_id", agent.ID, "project", input.Project, "work_item", input.WorkItem)
 		}
-		resp, err := provisioning.Resolve(ctx, agent.ID)
+		resp, err := provisioning.Serve(ctx, agent.ID)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -747,12 +747,16 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if err := authz.AuthorizeREST(ctx, "memory:read", agent.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
+		// Only what the agent itself fetches counts as loaded, not a look at it
+		// by someone else, such as on the agent's page in the web UI.
+		provision := provisioning.Serve
 		if id, ok := hiveauth.IdentityFromContext(ctx); ok && id.CanonicalName() != agent.ID {
 			if err := authz.AuthorizeREST(ctx, "agent:manage", agent.TeamID); err != nil {
 				return nil, mapDomainErr(err)
 			}
+			provision = provisioning.Resolve
 		}
-		resp, err := provisioning.Resolve(ctx, agent.ID)
+		resp, err := provision(ctx, agent.ID)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
