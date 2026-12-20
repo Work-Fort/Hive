@@ -101,6 +101,9 @@ type SignInReport struct {
 	Reason    string
 	// RequestID, when set, closes that request if it is the open one.
 	RequestID string
+	// StartID, when set, names the start the report is about (program kinds
+	// only): it ends the pending start, or closes the request that answered it.
+	StartID string
 }
 
 // AccountSignIn is the sign-in row of one account.
@@ -447,7 +450,9 @@ func (s *AccountSignIn) Deliver(requestID, sealed string, now time.Time) error {
 
 // Report records the keeper's state. With a RequestID equal to the open
 // request it closes that request and deletes its delivery; a report for an
-// older request leaves the newer one alone.
+// older request leaves the newer one alone. With a StartID it does the same
+// for that start, and fails for an older one. A report with neither, such as a
+// failed renewal, leaves a pending start and an open request alone.
 func (s *AccountSignIn) Report(r SignInReport, now time.Time) error {
 	switch r.State {
 	case SignInStateSignInRequired, SignInStateConnected, SignInStateFailed:
@@ -460,10 +465,24 @@ func (s *AccountSignIn) Report(r SignInReport, now time.Time) error {
 	if r.RequestID != "" && !signInIDRe.MatchString(r.RequestID) {
 		return invalidSignIn("request_id must match %s", signInIDRe)
 	}
+	if r.StartID != "" {
+		if !signInIDRe.MatchString(r.StartID) {
+			return invalidSignIn("start_id must match %s", signInIDRe)
+		}
+		answered := s.Request != nil && s.Request.StartID == r.StartID
+		if !answered && s.PendingStartAt(now) != r.StartID {
+			// The user has started again, or the start has expired: a late
+			// report must not replace the state of the newer attempt.
+			return conflictSignIn("start_id is neither the pending start nor the one of the open request")
+		}
+		if answered {
+			s.Request, s.Delivery = nil, nil
+		} else {
+			s.StartID, s.StartRequestedAt = "", time.Time{}
+		}
+	}
 	s.State, s.Connected, s.Reason = r.State, r.Connected, r.Reason
-	if s.Request != nil && (r.RequestID == s.Request.RequestID ||
-		// A failed attempt of a program kind closes its request.
-		(r.State == SignInStateFailed && r.RequestID == "" && s.Request.StartID != "")) {
+	if r.RequestID != "" && s.Request != nil && s.Request.RequestID == r.RequestID {
 		s.Request = nil
 		s.Delivery = nil
 	}

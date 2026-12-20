@@ -55,6 +55,9 @@ type SignInReport struct {
 	Connected bool   `json:"connected"`
 	Reason    string `json:"reason,omitempty"`
 	RequestID string `json:"request_id,omitempty"`
+	// StartID names the start the report is about (claude-acp, agy-acp and
+	// github-copilot only); a conflict means the user has started again.
+	StartID string `json:"start_id,omitempty"`
 }
 
 // SealedSignIn is an encrypted sign-in result: standard base64 of a binary
@@ -70,6 +73,7 @@ type KeptSignIn struct {
 	Account       string `json:"account"`
 	Kind          string `json:"kind"`
 	CredentialRef string `json:"credential_ref"`
+	BaseURL       string `json:"base_url,omitempty"`
 	State         string `json:"state"`
 	Connected     bool   `json:"connected"`
 	// StartID and StartRequestedAt are set while a start of a program kind waits for the keeper.

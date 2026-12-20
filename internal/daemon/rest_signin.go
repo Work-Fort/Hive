@@ -77,6 +77,7 @@ type PutSignInStateInput struct {
 		Connected bool   `json:"connected" doc:"Whether the keeper has a working sign-in"`
 		Reason    string `json:"reason,omitempty" doc:"Reason shown to the user" maxLength:"1024"`
 		RequestID string `json:"request_id,omitempty" doc:"Closes this request (and deletes its delivery) when it is the open one" maxLength:"128"`
+		StartID   string `json:"start_id,omitempty" doc:"The start this report is about (claude-acp, agy-acp, github-copilot only): ends that start, also before a request was opened, or closes its request; 409 when the user has started again or the start has expired" maxLength:"128"`
 	}
 }
 
@@ -438,7 +439,11 @@ func registerSignInRoutes(api huma.API, store domain.Store, authz *AuthzService,
 		Summary:     "Report the sign-in state (keeper)",
 		Description: "Only the account's keeper. With the open request's request_id, closes the request and deletes " +
 			"its encrypted data; a report for an older request leaves a newer one alone. connected stays as reported: " +
-			"it is true while the keeper has a working sign-in, also when a new attempt fails.",
+			"it is true while the keeper has a working sign-in, also when a new attempt fails. " +
+			"For claude-acp, agy-acp and github-copilot, start_id names the start the report is about: it ends that start, " +
+			"also when the program failed before a request was opened, or closes the request that answered it. 409, with " +
+			"nothing changed, when the user has started again or the start has expired. Other kinds refuse start_id (422). " +
+			"A report with neither ID only updates the state and leaves a pending start and an open request alone.",
 		Tags: tags,
 	}, func(ctx context.Context, input *PutSignInStateInput) (*SignInOutput, error) {
 		if err := authorizeKeeper(ctx, store, input.Account); err != nil {
@@ -446,8 +451,18 @@ func registerSignInRoutes(api huma.API, store domain.Store, authz *AuthzService,
 		}
 		now := signInNow()
 		b := input.Body
+		if b.StartID != "" {
+			acct, err := store.GetProviderAccount(ctx, input.Account)
+			if err != nil {
+				return nil, mapDomainErr(err)
+			}
+			if !acct.SignInStartedByUser() {
+				return nil, mapDomainErr(fmt.Errorf("%w: start_id is only for the kinds that sign in with their own program", domain.ErrInvalidSignIn))
+			}
+		}
 		si, err := store.UpdateAccountSignIn(ctx, input.Account, func(s *domain.AccountSignIn) error {
-			return s.Report(domain.SignInReport{State: b.State, Connected: b.Connected, Reason: b.Reason, RequestID: b.RequestID}, now)
+			return s.Report(domain.SignInReport{State: b.State, Connected: b.Connected, Reason: b.Reason,
+				RequestID: b.RequestID, StartID: b.StartID}, now)
 		})
 		if err != nil {
 			return nil, mapDomainErr(err)

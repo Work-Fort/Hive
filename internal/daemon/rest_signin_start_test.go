@@ -227,9 +227,10 @@ func TestSignInStart_FailedKeepsConnected(t *testing.T) {
 		base := "/v1/catalog/accounts/c/sign-in"
 		e.expect(http.StatusOK, http.MethodPut, base+"/state", "keeper-a-tok", map[string]any{"state": "connected", "connected": true})
 		e.start("c", http.StatusOK)
-		e.expect(http.StatusOK, http.MethodPut, base+"/request", "keeper-a-tok", e.startRequest("r1", "c", e.pendingStart("c"), nil))
+		sid := e.pendingStart("c")
+		e.expect(http.StatusOK, http.MethodPut, base+"/request", "keeper-a-tok", e.startRequest("r1", "c", sid, nil))
 		e.expect(http.StatusOK, http.MethodPut, base+"/state", "keeper-a-tok",
-			map[string]any{"state": "failed", "connected": true, "reason": "timed out"})
+			map[string]any{"state": "failed", "connected": true, "reason": "timed out", "start_id": sid})
 		st := e.state("c")
 		if st.State != "failed" || !st.Connected || st.Request != nil || st.Reason != "timed out" {
 			t.Fatalf("after failed = %+v", st)
@@ -239,6 +240,74 @@ func TestSignInStart_FailedKeepsConnected(t *testing.T) {
 		if e.state("c").Connected {
 			t.Error("connected not reported false")
 		}
+	})
+}
+
+func TestSignInStart_ReportNamesStart(t *testing.T) {
+	forEachTestStore(t, func(t *testing.T, store domain.Store) {
+		e := seedSignInEnv(t, newDBPolicyEnvOn(t, store, []string{"root-admin"}))
+		e.startAccount("c", domain.AccountKindAgyACP, nil)
+		base := "/v1/catalog/accounts/c/sign-in"
+		report := func(want int, state string, connected bool, reason, startID string) {
+			t.Helper()
+			e.expect(want, http.MethodPut, base+"/state", "keeper-a-tok",
+				map[string]any{"state": state, "connected": connected, "reason": reason, "start_id": startID})
+		}
+
+		// The program fails before it prints a link: the start ends at once.
+		e.start("c", http.StatusOK)
+		s1 := e.pendingStart("c")
+		report(http.StatusOK, "failed", false, "program not found", s1)
+		if st := e.state("c"); st.State != "failed" || st.Reason != "program not found" || st.StartRequestedAt != nil || e.pendingStart("c") != "" {
+			t.Fatalf("after an early failure = %+v", st)
+		}
+		e.expect(http.StatusConflict, http.MethodPut, base+"/request", "keeper-a-tok", e.startRequest("r1", "c", s1, nil))
+
+		// A late report about an older start changes nothing.
+		e.start("c", http.StatusOK)
+		s2 := e.pendingStart("c")
+		report(http.StatusConflict, "connected", true, "late", s1)
+		if st := e.state("c"); st.Reason != "program not found" || st.Connected || e.pendingStart("c") != s2 {
+			t.Fatalf("a late report changed the sign-in: %+v", st)
+		}
+
+		// After the link, it closes the request, and not one of a newer start.
+		e.expect(http.StatusOK, http.MethodPut, base+"/request", "keeper-a-tok", e.startRequest("r2", "c", s2, nil))
+		report(http.StatusConflict, "failed", false, "late", s1)
+		if e.state("c").Request == nil {
+			t.Fatal("a late report closed the newer request")
+		}
+		report(http.StatusOK, "connected", true, "", s2)
+		if st := e.state("c"); !st.Connected || st.State != "connected" || st.Request != nil {
+			t.Fatalf("after success = %+v", st)
+		}
+
+		// A report without an ID only updates the state: a failed renewal, or a
+		// login that succeeded just as the user started again.
+		plain := []map[string]any{{"state": "failed", "connected": false}, {"state": "connected", "connected": true}}
+		e.start("c", http.StatusOK)
+		sx := e.pendingStart("c")
+		for _, b := range plain {
+			e.expect(http.StatusOK, http.MethodPut, base+"/state", "keeper-a-tok", b)
+			if st := e.state("c"); e.pendingStart("c") != sx || st.State != b["state"] || st.Connected != b["connected"] {
+				t.Errorf("report %v: start pending %v, state %+v", b, e.pendingStart("c") == sx, st)
+			}
+		}
+		e.expect(http.StatusOK, http.MethodPut, base+"/request", "keeper-a-tok", e.startRequest("r3", "c", sx, nil))
+		for _, b := range plain {
+			e.expect(http.StatusOK, http.MethodPut, base+"/state", "keeper-a-tok", b)
+			if st := e.state("c"); st.Request == nil || st.Request.RequestID != "r3" || st.State != b["state"] {
+				t.Errorf("report %v closed the open request or kept the state: %+v", b, st)
+			}
+		}
+		e.start("c", http.StatusOK)
+		s3 := e.pendingStart("c")
+
+		// An expired start is a conflict, other kinds refuse the field.
+		*e.now = e.now.Add(domain.SignInStartTTL + time.Second)
+		report(http.StatusConflict, "failed", false, "late", s3)
+		e.expect(http.StatusUnprocessableEntity, http.MethodPut, "/v1/catalog/accounts/gpt-a/sign-in/state", "keeper-a-tok",
+			map[string]any{"state": "failed", "connected": false, "start_id": s3})
 	})
 }
 

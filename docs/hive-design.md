@@ -633,7 +633,11 @@ Enforced in two places:
   characters, `expires_at` at most 1 hour ahead. Opening the request uses the start up; the same request again for the
   same `start_id` succeeds. Other kinds refuse the four fields (422). `GET .../sign-in` returns `url`, `user_code` and
   `needs_input` in `request`; they are never logged and never in the keeper's list. `POST .../sealed` is 409 when
-  `needs_input` is false. A `failed` report closes the request; `connected` is whatever the keeper reports. A keeper set
+  `needs_input` is false. `connected` is whatever the keeper reports, also when an attempt failed.
+  `PUT .../state` takes an optional `start_id`, the start the report is about: it ends that start, also when the program
+  failed before it printed a link, or closes the request that answered it; 409 with nothing changed when the user has
+  started again or the start has expired, 422 for other kinds. A report with neither `start_id` nor `request_id`, such
+  as a failed renewal, only updates the state and leaves a pending start and an open request alone. A keeper set
   on an existing `claude-acp` or `agy-acp` account without changing its `credential_ref` skips the `auth_share` inventory
   check (its login folder is there); `github-copilot` gets the full check (without a keeper its `credential_ref` names a
   secret file). Another account's use of the name is 409 for all three. `--default-login-keeper` /
