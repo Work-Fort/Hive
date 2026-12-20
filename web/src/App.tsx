@@ -637,6 +637,8 @@ export function App(props: HiveAppProps) {
                 teams={teams()}
                 teamsDenied={teamsDenied()}
                 agents={agents()}
+                roles={roles()}
+                onRolesChanged={() => void refreshAll()}
                 refresh={refreshCount()}
                 onShowAgents={(teamID) => {
                   setTeamFilter(teamID);
@@ -663,6 +665,7 @@ export function App(props: HiveAppProps) {
                   if (!id) setHighlightDocID('');
                 }}
                 highlightDocID={highlightDocID()}
+                onChanged={() => void refreshAll()}
               />
             </Show>
           </Page>

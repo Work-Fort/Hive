@@ -1,13 +1,16 @@
-import { For, Show, createSignal } from 'solid-js';
+import { For, Show, createEffect, createSignal } from 'solid-js';
 import { toast } from '@voidable/ui';
 import { on } from '../events';
-import type { Agent, HiveClient, Team } from '../api';
+import type { Agent, HiveClient, Role, RoleLock, Team } from '../api';
 import { ProjectsCard } from '../projects/ProjectsCard';
 import { EditorTarget, ProfileEditor } from '../profiles/ProfileEditor';
-import { ConfirmDialog, PermissionNotice } from '../profiles/shared';
+import { ConfirmDialog, ErrorAlert, PermissionNotice } from '../profiles/shared';
+import { errorText } from '../profiles/store';
+import { EXEMPT_HELP, LOCK_HELP, LOCK_LABELS, lockOf } from '../roles/access';
 import type { ProfilesStore, TeamRow } from '../profiles/store';
 import { SettingsSummary } from '../profiles/TeamsView';
-import { RowMenu } from '../ui';
+import { createReload } from '../reactive';
+import { RowMenu, plural } from '../ui';
 
 /** Teams with their default profile and their projects, in one place. */
 export function TeamsDomain(props: {
@@ -17,6 +20,9 @@ export function TeamsDomain(props: {
   /** Why Hive refused the team list, or '' when it was listed. */
   teamsDenied?: string;
   agents: Agent[];
+  roles?: Role[];
+  /** Called after a lock changed, to reload teams and roles. */
+  onRolesChanged?: () => void;
   refresh: number;
   onShowAgents: (teamID: string) => void;
 }) {
@@ -151,6 +157,14 @@ export function TeamsDomain(props: {
         </Show>
       </void-section>
 
+      <RoleLocks
+        client={props.client}
+        teams={props.teams}
+        roles={props.roles ?? []}
+        refresh={props.refresh}
+        onChanged={() => props.onRolesChanged?.()}
+      />
+
       <ProjectsCard client={props.client} teams={teamList()} refresh={props.refresh} teamID={focus()} agents={props.agents} />
 
       <Show when={editing()} keyed>
@@ -169,5 +183,154 @@ export function TeamsDomain(props: {
         )}
       </Show>
     </>
+  );
+}
+
+/** Locks a team's roles as a whole, or sets the lock of each role it owns. */
+function RoleLocks(props: { client: HiveClient; teams: Team[]; roles: Role[]; refresh: number; onChanged: () => void }) {
+  const [error, setError] = createSignal('');
+  const [busy, setBusy] = createSignal('');
+  const owned = (t: Team) => props.roles.filter((r) => r.owner_team_id === t.ID && !r.builtin);
+  const may = createReload(
+    () => [props.client, props.teams, props.refresh],
+    async () => {
+      const out = new Map<string, { team: boolean; roles: boolean }>();
+      const can = (cap: string, id: string) => props.client.can(cap, id).catch(() => false);
+      await Promise.all(
+        props.teams.map(async (t) => {
+          const [lock, manage, write] = await Promise.all([can('role:lock', t.ID), can('team:manage', t.ID), can('role:write', t.ID)]);
+          out.set(t.ID, { team: lock && manage, roles: lock && write });
+        }),
+      );
+      return out;
+    },
+    new Map<string, { team: boolean; roles: boolean }>(),
+  );
+  /** The switches' new positions until the teams are read again; a refused one goes back. */
+  const [pending, setPending] = createSignal<Record<string, boolean>>({});
+  createEffect(
+    () => props.teams,
+    () => {
+      setPending({});
+    },
+  );
+  const [confirming, setConfirming] = createSignal<{ team: Team; lock: RoleLock }>();
+  const run = async (key: string, what: string, change: () => Promise<unknown>) => {
+    setBusy(key);
+    setError('');
+    try {
+      await change();
+      toast({ color: 'success', description: what });
+      props.onChanged();
+    } catch (err) {
+      setError(errorText(err));
+      setPending({});
+    } finally {
+      setBusy('');
+    }
+  };
+  const toChange = (t: Team, lock: RoleLock) => owned(t).filter((r) => lockOf(r) !== lock);
+  /** Changes one role after the other. A failure says how many were changed before it. */
+  const setAll = async (t: Team, lock: RoleLock) => {
+    const roles = toChange(t, lock);
+    let done = 0;
+    try {
+      for (const r of roles) {
+        await props.client.setRoleLock(r.ID, lock);
+        done++;
+      }
+      toast({ color: 'success', description: `${t.Name}: ${plural(done, 'role')} set to "${LOCK_LABELS[lock]}".` });
+    } catch (err) {
+      throw new Error(`${done} of ${plural(roles.length, 'role')} changed before this failed. ${errorText(err)}`);
+    } finally {
+      if (done > 0) props.onChanged();
+    }
+  };
+
+  return (
+    <void-section aria-label="Role locks">
+      <void-section-head>
+        <h2>Role locks</h2>
+        <p>{LOCK_HELP} {EXEMPT_HELP}</p>
+      </void-section-head>
+      <ErrorAlert title="Nothing was changed" message={error()} />
+      <Show when={props.teams.length > 0} fallback={<p data-void-type="caption">No teams to show.</p>}>
+        <void-table stack="48rem" aria-label="Role locks by team">
+          <table>
+            <thead>
+              <tr>
+                <th data-stack="title">Team</th>
+                <th data-align="end">Roles</th>
+                <th>Lock the team's roles</th>
+                <th>All roles of the team</th>
+              </tr>
+            </thead>
+            <tbody>
+              <For each={props.teams}>
+                {(t) => {
+                  const mayLockTeam = () => may.value().get(t.ID)?.team === true;
+                  const mayLockRoles = () => may.value().get(t.ID)?.roles === true;
+                  return (
+                    <tr data-team-lock={t.ID}>
+                      <td><strong>{t.Name}</strong></td>
+                      <td data-align="end">{owned(t).length}</td>
+                      <td>
+                        <void-switch
+                          size="sm"
+                          aria-label={`${t.Name} roles locked`}
+                          checked={pending()[t.ID] ?? !!t.roles_locked}
+                          disabled={!mayLockTeam() || busy() === t.ID}
+                          ref={on('void-switch', {
+                            'void-change': (ev) => {
+                              const next = !!(ev.target as HTMLInputElement & { checked: boolean }).checked;
+                              if (next === !!t.roles_locked) return;
+                              setPending({ ...pending(), [t.ID]: next });
+                              void run(t.ID, `${t.Name}: roles ${next ? 'locked' : 'unlocked'}.`, () => props.client.setTeamRolesLocked(t.ID, next));
+                            },
+                          })}
+                        />
+                        <div data-void-type="caption">
+                          {t.roles_locked ? 'Locked, except roles set to "Unlocked".' : 'Not locked, except roles set to "Locked".'}
+                          {mayLockTeam() ? '' : " You don't have permission to change this."}
+                        </div>
+                      </td>
+                      <td>
+                        <void-actions>
+                          <For each={Object.keys(LOCK_LABELS) as RoleLock[]}>
+                            {(k) => (
+                              <void-button
+                                size="sm"
+                                variant="ghost"
+                                aria-label={`Set all ${t.Name} roles to ${LOCK_LABELS[k]}`}
+                                disabled={!mayLockRoles() || toChange(t, k).length === 0}
+                                ref={on('void-button', { 'void-click': () => setConfirming({ team: t, lock: k }) })}
+                              >
+                                {LOCK_LABELS[k]}
+                              </void-button>
+                            )}
+                          </For>
+                        </void-actions>
+                      </td>
+                    </tr>
+                  );
+                }}
+              </For>
+            </tbody>
+          </table>
+        </void-table>
+      </Show>
+      <Show when={confirming()} keyed>
+        {(c) => (
+          <ConfirmDialog
+            title={`Set ${plural(toChange(c.team, c.lock).length, 'role')} of ${c.team.Name} to "${LOCK_LABELS[c.lock]}"?`}
+            description="This replaces the lock setting of each of these roles."
+            action="Change the roles"
+            failure="Not all roles were changed"
+            onConfirm={() => setAll(c.team, c.lock)}
+            onClose={() => setConfirming(undefined)}
+          />
+        )}
+      </Show>
+    </void-section>
   );
 }

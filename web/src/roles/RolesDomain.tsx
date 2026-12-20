@@ -1,11 +1,15 @@
-import { For, Show, createMemo } from 'solid-js';
+import { For, Show, createMemo, createSignal } from 'solid-js';
+import { toast } from '@voidable/ui';
 import { on } from '../events';
-import type { Document, HiveClient, Role, Team } from '../api';
+import type { Document, HiveClient, Role, RoleLock, Team } from '../api';
 import { DocumentList, MemoryOps } from '../memory/MemoryList';
 import { mapLimit } from '../profiles/model';
 import { BasePromptsPanel } from '../prompts/BasePromptsPanel';
 import { createReload } from '../reactive';
+import { Choice, ErrorAlert } from '../profiles/shared';
+import { errorText } from '../profiles/store';
 import { plural } from '../ui';
+import { EXEMPT_HELP, LOCK_HELP, LOCK_LABELS, RoleAccess, lockOf, lockSummary, roleAccess, teamName, whyReadOnly } from './access';
 
 export type RolesView = 'roles' | 'prompts';
 
@@ -43,7 +47,10 @@ export function RolesDomain(props: {
   onOpenRole: (roleID: string) => void;
   /** A deep-linked role document to open in the drawer. */
   highlightDocID: string;
+  /** Called after an owner or a lock changed, to reload roles and teams. */
+  onChanged?: () => void;
 }) {
+  const [teamFilter, setTeamFilter] = createSignal('');
   const docCounts = createReload(
     () => [props.client, props.roles, props.refresh],
     async () => {
@@ -56,7 +63,9 @@ export function RolesDomain(props: {
     new Map<string, number | undefined>(),
   );
   const sorted = createMemo(() =>
-    [...props.roles].sort((a, b) => {
+    [...props.roles]
+      .filter((r) => !teamFilter() || (teamFilter() === 'none' ? !r.owner_team_id : r.owner_team_id === teamFilter()))
+      .sort((a, b) => {
       const pa = roleChain(props.roles, a.ID).map((r) => r.Name).join('/');
       const pb = roleChain(props.roles, b.ID).map((r) => r.Name).join('/');
       return pa.localeCompare(pb);
@@ -91,7 +100,23 @@ export function RolesDomain(props: {
         <void-section aria-label="Roles">
           <void-section-head>
             <h2>Roles</h2>
-            <p>Select a role for its documents and the documents it inherits.</p>
+            <p>Select a role for its documents, its team and its lock.</p>
+            <void-actions>
+              <Choice
+                label="Team"
+                value={teamFilter()}
+                onChange={setTeamFilter}
+                groups={[
+                  {
+                    options: [
+                      { value: '', label: 'All teams' },
+                      { value: 'none', label: 'No owner' },
+                      ...props.teams.map((t) => ({ value: t.ID, label: t.Name })),
+                    ],
+                  },
+                ]}
+              />
+            </void-actions>
           </void-section-head>
           <Show
             when={sorted().length > 0}
@@ -107,6 +132,8 @@ export function RolesDomain(props: {
                   <tr>
                     <th data-stack="title">Role</th>
                     <th>Inherits from</th>
+                    <th>Team</th>
+                    <th>Lock</th>
                     <th data-align="end">Docs</th>
                     <th data-stack="actions">Actions</th>
                   </tr>
@@ -130,6 +157,12 @@ export function RolesDomain(props: {
                         </td>
                         <td>
                           <span data-void-type="caption">{parentText(role) || '—'}</span>
+                        </td>
+                        <td>
+                          <span data-void-type="caption">{teamName(props.teams, role.owner_team_id) || '—'}</span>
+                        </td>
+                        <td>
+                          <void-state color={role.locked ? 'warning' : undefined}>{lockSummary(role)}</void-state>
                         </td>
                         <td data-align="end">{docCounts.value().get(role.ID) ?? '—'}</td>
                         <td>
@@ -157,6 +190,8 @@ export function RolesDomain(props: {
           <RoleDrawer
             client={props.client}
             roles={props.roles}
+            teams={props.teams}
+            onChanged={() => props.onChanged?.()}
             role={role}
             refresh={props.refresh}
             highlightDocID={props.highlightDocID}
@@ -175,6 +210,8 @@ export function RolesDomain(props: {
 function RoleDrawer(props: {
   client: HiveClient;
   roles: Role[];
+  teams: Team[];
+  onChanged: () => void;
   role: Role;
   refresh: number;
   highlightDocID: string;
@@ -183,6 +220,12 @@ function RoleDrawer(props: {
 }) {
   const chain = () => roleChain(props.roles, props.role.ID);
   const ancestors = () => chain().slice(0, -1).reverse();
+  const access = createReload(
+    () => [props.client, props.role.ID, props.role.owner_team_id, props.role.locked, props.refresh],
+    () => roleAccess(props.client, props.role),
+    undefined as RoleAccess | undefined,
+  );
+  const readOnlyWhy = () => whyReadOnly(props.role, access.value(), props.teams);
   return (
     <void-drawer open size="lg" aria-label={`Role ${props.role.Name}`} ref={on('void-drawer', { 'void-close': () => props.onClose() })}>
       <void-drawer-title>{props.role.Name}</void-drawer-title>
@@ -211,7 +254,16 @@ function RoleDrawer(props: {
       </void-drawer-description>
       <void-drawer-body>
         <void-stack gap="section">
+          <RoleAccessCard
+            client={props.client}
+            role={props.role}
+            teams={props.teams}
+            access={access.value()}
+            readOnlyWhy={readOnlyWhy()}
+            onChanged={props.onChanged}
+          />
           <DocumentList
+            readOnly={!!readOnlyWhy()}
             ops={roleDocOps(props.client, props.role.ID)}
             deps={() => [props.client, props.role.ID, props.refresh]}
             name={`${props.role.Name} documents`}
@@ -248,5 +300,91 @@ function RoleDrawer(props: {
         </void-button>
       </void-drawer-actions>
     </void-drawer>
+  );
+}
+
+/** The team and the lock of a role: shown to everyone, changed by those who may. */
+function RoleAccessCard(props: {
+  client: HiveClient;
+  role: Role;
+  teams: Team[];
+  access: RoleAccess | undefined;
+  readOnlyWhy: string;
+  onChanged: () => void;
+}) {
+  const [error, setError] = createSignal('');
+  const [busy, setBusy] = createSignal(false);
+  /** What was chosen until the role is read again; a refused choice goes back. */
+  const [chosen, setChosen] = createSignal<{ owner?: string; lock?: string }>({});
+  const run = async (what: string, change: () => Promise<unknown>) => {
+    setBusy(true);
+    setError('');
+    try {
+      await change();
+      toast({ color: 'success', description: `${props.role.Name}: ${what}.` });
+      props.onChanged();
+    } catch (err) {
+      setError(errorText(err));
+      setChosen({});
+    } finally {
+      setBusy(false);
+    }
+  };
+  const mayChange = () => !props.role.builtin && !!props.access?.write && !!props.access?.lock;
+  const lockHelp = () =>
+    props.role.locked
+      ? `${LOCK_HELP} ${props.role.locked_reason ? `It is locked because: ${props.role.locked_reason}` : ''}`
+      : 'Not locked now. ' + EXEMPT_HELP;
+  return (
+    <void-card data-role-access="">
+      <void-card-header>
+        <void-card-title>Team and lock</void-card-title>
+      </void-card-header>
+      <void-card-body>
+        <void-stack gap="stack">
+          <ErrorAlert title="Nothing was changed" message={error()} />
+          <Show when={props.readOnlyWhy}>
+            <void-alert color="info" aria-label="Read-only">
+              <void-alert-title>Read-only</void-alert-title>
+              <void-alert-description>{props.readOnlyWhy}</void-alert-description>
+            </void-alert>
+          </Show>
+          <Choice
+            label="Team"
+            disabled={!mayChange() || busy()}
+            value={chosen().owner ?? props.role.owner_team_id ?? ''}
+            helper="The team that owns this role. Without one, only people or agents who may edit all roles can change it."
+            groups={[{ options: [{ value: '', label: 'No owner' }, ...props.teams.map((t) => ({ value: t.ID, label: t.Name }))] }]}
+            onChange={(v) => {
+              if (v === (props.role.owner_team_id ?? '')) return;
+              setChosen({ owner: v });
+              void run(v ? `owner is now ${teamName(props.teams, v)}` : 'owner removed', () => props.client.setRoleOwner(props.role.ID, v));
+            }}
+          />
+          <Choice
+            label="Lock"
+            disabled={!mayChange() || busy()}
+            value={chosen().lock ?? lockOf(props.role)}
+            helper={lockHelp()}
+            groups={[
+              {
+                options: (Object.keys(LOCK_LABELS) as RoleLock[]).map((k) => ({ value: k, label: LOCK_LABELS[k] })),
+              },
+            ]}
+            onChange={(v) => {
+              if (v === lockOf(props.role)) return;
+              setChosen({ lock: v });
+              void run(`lock set to ${LOCK_LABELS[v as RoleLock]}`, () => props.client.setRoleLock(props.role.ID, v as RoleLock));
+            }}
+          />
+          <Show when={!mayChange() && !!props.access && !props.readOnlyWhy}>
+            <p data-void-type="caption">You can edit this role, but not its team or lock: that also needs the permission to lock roles (role:lock).</p>
+          </Show>
+          <Show when={busy()}>
+            <p data-void-type="caption">Saving...</p>
+          </Show>
+        </void-stack>
+      </void-card-body>
+    </void-card>
   );
 }

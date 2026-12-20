@@ -12,14 +12,26 @@ export interface HealthReport {
 export interface Team {
   ID: string;
   Name: string;
+  /** True when the team's roles are locked. Older servers omit it. */
+  roles_locked?: boolean;
   CreatedAt: string;
   UpdatedAt: string;
 }
+
+/** How a role is locked: follow its team, or override it. */
+export type RoleLock = 'inherit' | 'locked' | 'unlocked';
 
 export interface Role {
   ID: string;
   Name: string;
   ParentID: string;
+  builtin?: boolean;
+  /** The team that owns the role; empty or missing without an owner. */
+  owner_team_id?: string;
+  lock?: RoleLock;
+  /** True while writes to the role also need role:lock. */
+  locked?: boolean;
+  locked_reason?: string;
   CreatedAt: string;
   UpdatedAt: string;
 }
@@ -695,6 +707,26 @@ export class HiveClient {
 
   listTeams(): Promise<Team[]> {
     return this.get<Team[]>('/v1/teams');
+  }
+
+  setRoleOwner(roleID: string, ownerTeamID: string): Promise<Role> {
+    return this.request<Role>('PUT', `/v1/roles/${encodeURIComponent(roleID)}/owner`, { owner_team_id: ownerTeamID });
+  }
+
+  setRoleLock(roleID: string, lock: RoleLock): Promise<Role> {
+    return this.request<Role>('PUT', `/v1/roles/${encodeURIComponent(roleID)}/lock`, { lock });
+  }
+
+  setTeamRolesLocked(teamID: string, locked: boolean): Promise<Team> {
+    return this.request<Team>('PATCH', `/v1/teams/${encodeURIComponent(teamID)}`, { roles_locked: locked });
+  }
+
+  /** Whether the signed-in user holds the capability, on a team or globally. */
+  async can(capability: string, teamID?: string): Promise<boolean> {
+    const body: Record<string, unknown> = { capability };
+    if (teamID) body.resource = { type: 'team', team: teamID };
+    const out = await this.request<{ allowed: boolean }>('POST', '/v1/authz/check', body);
+    return out.allowed;
   }
 
   listRoles(): Promise<Role[]> {

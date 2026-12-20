@@ -32,7 +32,8 @@ export function fakeHive(routes: Record<string, unknown>) {
   });
   return {
     calls,
-    writes: () => calls.filter((c) => c.method !== 'GET'),
+    // The authorization check is a POST that only reads.
+    writes: () => calls.filter((c) => c.method !== 'GET' && c.url !== '/v1/authz/check'),
   };
 }
 
