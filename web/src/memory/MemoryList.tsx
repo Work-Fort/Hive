@@ -87,12 +87,18 @@ export const LEVEL_NAMES: Record<MemoryLevel, string> = {
   agent: 'Agent',
 };
 
-/** What grants reading the memory of each level (see internal/daemon/authz.go). */
-export const MEMORY_READ: Record<MemoryLevel, string> = {
-  org: 'memory:read',
-  team: 'memory:read on the team (or team:read)',
-  project: 'memory:read on its team (or team:read)',
-  agent: 'memory:read',
+/**
+ * The narrowest capability that grants reading the memory of each level, and
+ * where it must be held or what else grants it: the read rules in
+ * internal/daemon/authz.go, and memory:read on the agent's team for agents.
+ * Wider capabilities (team:manage; agent:read and agent:manage for the
+ * organization) are left out, as nobody should ask for more than needed.
+ */
+export const MEMORY_READ: Record<MemoryLevel, { capability: string; scope: string }> = {
+  org: { capability: 'memory:read', scope: 'across all teams, or being a registered agent' },
+  team: { capability: 'team:read', scope: 'on the team, or being a member of it' },
+  project: { capability: 'team:read', scope: "on the project's team, being a member of that team, or being one of the project's agents" },
+  agent: { capability: 'memory:read', scope: "on the agent's team" },
 };
 
 /** The memory documents of one scope, with create, view, edit and delete. */
@@ -118,7 +124,7 @@ export function MemoryList(props: {
       open={props.open?.docID}
       viewIn={props.viewIn}
       onChanged={props.onChanged}
-      denied={{ what: `${LEVEL_NAMES[props.scope.level].toLowerCase()} memory`, capability: MEMORY_READ[props.scope.level] }}
+      denied={{ what: `${LEVEL_NAMES[props.scope.level].toLowerCase()} memory`, ...MEMORY_READ[props.scope.level] }}
       loads
     />
   );
@@ -139,8 +145,8 @@ export function DocumentList(props: {
   viewIn?: 'drawer' | 'pane';
   /** Hides create, edit and delete. */
   readOnly?: boolean;
-  /** Named when Hive refuses the list: what it is and the capability that grants it. */
-  denied?: { what: string; capability: string };
+  /** Named when Hive refuses the list: what it is, the capability that grants it and where. */
+  denied?: { what: string; capability: string; scope?: string };
   /** Memory: shows each document's load (badge, filter, editor field). */
   loads?: boolean;
   /** Called after a document was created, updated or deleted. */
@@ -209,7 +215,7 @@ export function DocumentList(props: {
         keyed
         fallback={<ErrorAlert title="Documents could not be loaded" message={docs.error() ? errorText(docs.error()) : ''} />}
       >
-        {(err) => <PermissionNotice what={`this ${props.denied!.what}`} capability={props.denied!.capability} detail={err.message} />}
+        {(err) => <PermissionNotice what={`this ${props.denied!.what}`} capability={props.denied!.capability} scope={props.denied!.scope} detail={err.message} />}
       </Show>
       <Show
         when={listed().length > 0}

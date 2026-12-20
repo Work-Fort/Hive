@@ -152,6 +152,8 @@ export function PermissionNotice(props: {
   what: string;
   /** The capability that grants it, such as "team:read". */
   capability: string;
+  /** Where it must be held or what else grants it, such as "on the team". */
+  scope?: string;
   /** What is shown instead, if anything. */
   instead?: string;
   /** The reason Hive gave. */
@@ -161,7 +163,8 @@ export function PermissionNotice(props: {
     <void-alert color="warning" aria-label="Permission denied" data-capability={props.capability}>
       <void-alert-title>Permission denied</void-alert-title>
       <void-alert-description>
-        You may not read {props.what}: it needs <span data-void-type="code">{props.capability}</span>.
+        You may not read {props.what}: it needs <span data-void-type="code">{props.capability}</span>
+        {props.scope ? ` ${props.scope}` : ''}.
         {props.instead ? ` ${props.instead}` : ''}
         <Show when={props.detail}>
           <span data-void-type="caption"> Hive said: {props.detail}</span>

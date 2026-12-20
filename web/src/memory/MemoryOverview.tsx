@@ -3,16 +3,8 @@ import { on } from '../events';
 import type { MemoryCounts, MemoryLevelCount, MemoryLevelName } from '../api';
 import { ErrorAlert } from '../profiles/shared';
 import { plural } from '../ui';
-import { LEVEL_NAMES } from './MemoryList';
+import { LEVEL_NAMES, MEMORY_READ } from './MemoryList';
 import { MEMORY_LEVELS, levelCount, total } from './counts';
-
-/** What grants reading every owner of a level (see internal/daemon/authz.go); members also read their own team. */
-const READS_ALL: Record<MemoryLevelName, string> = {
-  org: 'memory:read',
-  team: 'team:read',
-  project: 'team:read',
-  agent: 'memory:read',
-};
 
 interface OwnerRow {
   level: MemoryLevelName;
@@ -45,7 +37,7 @@ export function MemoryOverview(props: {
   const figure = (level: MemoryLevelName) => {
     const count = () => levelCount(props.counts, level);
     const holders = (l: MemoryLevelCount) => l.owners.filter((o) => total(o) > 0).length;
-    const needs = () => <span data-void-type="code">{READS_ALL[level]}</span>;
+    const needs = () => <span data-void-type="code">{MEMORY_READ[level].capability}</span>;
     return (
       <void-figure data-level={level} data-access={count()?.access}>
         <span data-void-type="label">{LEVEL_NAMES[level]}</span>
