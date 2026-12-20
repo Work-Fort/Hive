@@ -607,12 +607,20 @@ Enforced in two places:
   A new `credential_ref`, generated or explicit, is refused (409) when another account uses it or the `auth_share`
   inventory lists it, because the keeper stores each sign-in in a folder of that name next to other logins.
   Other updates fill in nothing, so existing accounts keep their values.
-- **Sign-in** (`/v1/catalog/accounts/{account}/sign-in`, kind `openai-chatgpt` only): the keeper (Adjutant)
+- **Sign-in** (`/v1/catalog/accounts/{account}/sign-in`, kinds `openai-chatgpt`, and `anthropic-api`, `google-api` and `openai-compatible` that name a `keeper`): the keeper (Adjutant)
   creates the request and key pair and stores and renews the sign-in; the WorkFort desktop app signs the user
   in and encrypts the result to the request's `age` key; Hive passes the encrypted data on and never sees a
   token. The optional account field `keeper` (set with global `agent:manage`) names the one principal whose
   canonical name may make the keeper calls; no policy grant is needed and it gives no other access, and a
   scoped API key needs `account:keep`. Changing `keeper` or the kind deletes the sign-in.
+  The three API key kinds are opt-in: `--default-keeper` is never filled in for them, on creation or on a kind change,
+  and an account without a keeper behaves as before (the key is a file in the agents' secrets directory, credential
+  source `secret`). With a keeper the same encrypted delivery carries an API key
+  (`{"version":1,"kind":"api-key","request_id","account_id","host_id","api_key"}`; Hive never checks the content), the
+  credential source is `auth_share`, an empty `credential_ref` becomes the account name, and a new or newly kept
+  `credential_ref` gets the same 409 check as ChatGPT. `GET /v1/catalog/sign-ins` lists these accounts too and adds
+  `base_url` (omitted when empty) so the keeper can try a key before storing it. `domain.KindHasSignIn` and
+  `ProviderAccount.HasSignIn` are the one place that says which accounts have a sign-in.
   One principal may keep many accounts: `GET /v1/catalog/sign-ins` returns the caller's, and no others, as
   `[{account, kind, credential_ref, state, connected}]`. Deleted and reassigned accounts drop off it; a failure is an
   error, never a shorter list, so a keeper may remove a stored sign-in after a successful answer without the account.
@@ -646,7 +654,7 @@ Enforced in two places:
   `context_window`, `default_settings` or `features` keeps the stored value (Adjutant's Claude reports carry
   only `id` and `display_name`). One invalid entry rejects the whole request (422).
   **Reporters.** An account has one reporter: an identity with `agent:configure` (cluster) or the account's
-  `keeper` (single host; set explicitly, kinds `openai-chatgpt` and `claude-acp`). The keeper of a `claude-acp`
+  `keeper` (single host; set explicitly, kinds `openai-chatgpt`, `anthropic-api`, `google-api`, `openai-compatible` and `claude-acp`). The keeper of a `claude-acp`
   account may report and read that account's models and nothing else: no sign-in route accepts a `claude-acp`
   account and `GET /v1/catalog/sign-ins` leaves it out. The default keeper still applies to `openai-chatgpt`
   alone. Ordinary agents do not report. The keeper (or any reader) may `GET` the models of its own account; the

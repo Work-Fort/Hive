@@ -39,7 +39,7 @@ type providerAccountResponse struct {
 	Routable      bool      `json:"routable" doc:"Whether the account is a candidate in dynamic routing (pinned profiles work either way)"`
 	AllotProvider string    `json:"allot_provider" doc:"Effective Allot provider slug (explicit, or derived from the kind)"`
 	AllotAccount  string    `json:"allot_account" doc:"Effective Allot fleet account slug (explicit, or the account name)"`
-	Keeper        string    `json:"keeper,omitempty" doc:"Principal that may act as the sign-in keeper (openai-chatgpt: keeps the sign-in; claude-acp: reports and reads the models; admins only)"`
+	Keeper        string    `json:"keeper,omitempty" doc:"Principal that may act as the sign-in keeper (openai-chatgpt, anthropic-api, google-api, openai-compatible: keeps the sign-in; claude-acp: reports and reads the models; admins only)"`
 	CreatedAt     time.Time `json:"created_at" doc:"Creation timestamp"`
 	UpdatedAt     time.Time `json:"updated_at" doc:"Last update timestamp"`
 }
@@ -70,7 +70,7 @@ type CreateProviderAccountInput struct {
 		Routable      *bool  `json:"routable,omitempty" doc:"Candidate in dynamic routing (default true)"`
 		AllotProvider string `json:"allot_provider,omitempty" doc:"Allot provider slug (default derived from the kind: claude-acp -> claude, agy-acp -> agy, otherwise the kind)"`
 		AllotAccount  string `json:"allot_account,omitempty" doc:"Allot fleet account slug (default: the account name)"`
-		Keeper        string `json:"keeper,omitempty" doc:"Canonical name of the one principal that may act as the sign-in keeper (openai-chatgpt only; default: the configured default keeper)" maxLength:"256"`
+		Keeper        string `json:"keeper,omitempty" doc:"Canonical name of the one principal that may act as the sign-in keeper (openai-chatgpt, anthropic-api, google-api, openai-compatible; only openai-chatgpt defaults to the configured default keeper)" maxLength:"256"`
 	}
 }
 
@@ -88,7 +88,7 @@ type UpdateProviderAccountInput struct {
 		Routable      *bool   `json:"routable,omitempty" doc:"Candidate in dynamic routing"`
 		AllotProvider *string `json:"allot_provider,omitempty" doc:"Allot provider slug (empty restores the kind default)"`
 		AllotAccount  *string `json:"allot_account,omitempty" doc:"Allot fleet account slug (empty restores the account name)"`
-		Keeper        *string `json:"keeper,omitempty" doc:"Keeper principal (openai-chatgpt, claude-acp; empty clears). Changing the keeper or the kind deletes the sign-in" maxLength:"256"`
+		Keeper        *string `json:"keeper,omitempty" doc:"Keeper principal (openai-chatgpt, anthropic-api, google-api, openai-compatible, claude-acp; empty clears). Changing the keeper or the kind deletes the sign-in" maxLength:"256"`
 	}
 }
 
@@ -643,8 +643,8 @@ func lookupAgentByHandle(ctx context.Context, store domain.Store, handle string)
 // account whose credential name is new: just created (old is nil), changed to
 // this kind, or renamed. Anything else keeps the name it has.
 func checkSignInCredential(ctx context.Context, store domain.Store, a, old *domain.ProviderAccount) error {
-	if a.Kind != domain.AccountKindOpenAIChatGPT ||
-		(old != nil && old.Kind == a.Kind && old.CredentialRef == a.CredentialRef) {
+	if !a.HasSignIn() ||
+		(old != nil && old.HasSignIn() && old.CredentialRef == a.CredentialRef) {
 		return nil
 	}
 	accounts, err := store.ListProviderAccounts(ctx)
@@ -707,7 +707,7 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		Path:        "/v1/catalog/accounts",
 		Summary:     "Create a provider account (admin)",
 		Description: "Stores a keyless account: credential_ref is a bare secret name resolved by the runtime; Hive never stores raw keys or contacts the provider. " +
-			"For openai-chatgpt an empty credential_ref becomes the account name and an empty keeper becomes the configured default keeper; 409 when another account or the auth_share inventory already has that credential_ref.",
+			"For openai-chatgpt an empty credential_ref becomes the account name and an empty keeper becomes the configured default keeper; anthropic-api, google-api and openai-compatible get no default keeper, but with a keeper an empty credential_ref becomes the account name; 409 when another account or the auth_share inventory already has that credential_ref.",
 		DefaultStatus: http.StatusCreated,
 		Tags:          tags,
 	}, func(ctx context.Context, input *CreateProviderAccountInput) (*ProviderAccountOutput, error) {
@@ -761,7 +761,7 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		Path:        "/v1/catalog/accounts/{account}",
 		Summary:     "Update a provider account (admin)",
 		Description: "Partial update; omitted fields are unchanged. The name is immutable. Changing the kind or the keeper deletes the account's sign-in. " +
-			"Changing the kind to openai-chatgpt fills an empty credential_ref and keeper as on creation. A new credential_ref of an openai-chatgpt account is refused (409) like on creation.",
+			"Changing the kind to openai-chatgpt fills an empty credential_ref and keeper as on creation. A new credential_ref of an account with a sign-in (openai-chatgpt, or an API key kind with a keeper, also when the keeper is set later) is refused (409) like on creation.",
 		Tags: tags,
 	}, func(ctx context.Context, input *UpdateProviderAccountInput) (*ProviderAccountOutput, error) {
 		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
@@ -788,6 +788,8 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		}
 		if a.Kind != old.Kind {
 			domain.ApplySignInDefaults(a, defaultKeeper)
+		} else if a.Keeper != old.Keeper && a.CredentialRef == "" && a.HasSignIn() {
+			a.CredentialRef = a.Name // A keeper set later names a folder in the auth share.
 		}
 		if err := domain.ValidateProviderAccount(a); err != nil {
 			return nil, mapDomainErr(err)

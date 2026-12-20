@@ -259,7 +259,7 @@ func NewRoutingCandidate(acct *ProviderAccount, r *ResolvedProfile, allotGroup s
 	return RoutingCandidate{
 		ID:               CandidateID(acct.Name, r.Model),
 		Tier:             acct.EffectiveTier(),
-		CredentialSource: CredentialSourceOfKind(acct.Kind),
+		CredentialSource: acct.CredentialSource(),
 		Allot: AllotRef{
 			Provider: acct.EffectiveAllotProvider(),
 			Account:  acct.EffectiveAllotAccount(),

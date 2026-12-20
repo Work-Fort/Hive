@@ -222,6 +222,10 @@ explicit `--keeper` and `--credential-ref` values win, but a credential name tha
 inventory already has is refused (409). Without a default keeper the page says sign-in isn't available.
 The last step sets a model on the account as the default profile of the chosen teams; until a team or agent selects the
 account, nothing runs on it.
+`anthropic-api`, `google-api` and `openai-compatible` accounts can use the same sign-in to take an API key through the
+keeper, but only when you set `--keeper` (the default keeper is never applied to them). Without a keeper they keep
+reading the key from the agents' secrets directory. With one, the credential is a folder in the auth share named by
+`--credential-ref` (default: the account name; 409 when taken). `claude-acp` keepers only report and read models.
 The keeper lists its accounts with `GET /v1/catalog/sign-ins` and may push their models.
 Changing the keeper or the kind signs the account out. A scoped API key for the keeper needs
 `account:keep`.

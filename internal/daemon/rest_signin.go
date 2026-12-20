@@ -92,6 +92,7 @@ type keptSignIn struct {
 	Account       string `json:"account" doc:"Provider account name"`
 	Kind          string `json:"kind" doc:"Account kind"`
 	CredentialRef string `json:"credential_ref" doc:"Bare credential name the keeper stores the sign-in under"`
+	BaseURL       string `json:"base_url,omitempty" doc:"Base URL of the account, empty when it has none; the keeper uses it to try an API key before storing it"`
 	State         string `json:"state" doc:"sign_in_required, connected, failed or waiting_for_receiver" enum:"sign_in_required,connected,failed,waiting_for_receiver"`
 	Connected     bool   `json:"connected" doc:"Whether the keeper has a working sign-in"`
 }
@@ -102,7 +103,7 @@ type ListSignInsOutput struct {
 
 type SignInSettingsOutput struct {
 	Body struct {
-		DefaultKeeper string `json:"default_keeper" doc:"Keeper of new openai-chatgpt accounts that name none; empty when none is configured"`
+		DefaultKeeper string `json:"default_keeper" doc:"Keeper of new openai-chatgpt accounts that name none (never applied to API key kinds); empty when none is configured"`
 		// LocalWorkerTeamID lets the app offer a new account to the local workers.
 		LocalWorkerTeamID string `json:"local_worker_team_id" doc:"Team that local workers join; empty outside local mode"`
 	}
@@ -145,12 +146,12 @@ func keeperIdentity(ctx context.Context) (string, error) {
 
 // keeps reports whether the principal name keeps the sign-in of acct.
 func keeps(name string, acct *domain.ProviderAccount) bool {
-	return acct.Kind == domain.AccountKindOpenAIChatGPT && acct.Keeper != "" && acct.Keeper == name
+	return acct.HasSignIn() && acct.Keeper != "" && acct.Keeper == name
 }
 
 // authorizeModelKeeper allows the keeper of the account, of any kind that
 // has one, to report and read its models and nothing else. Sign-in routes
-// keep using authorizeKeeper, which is ChatGPT only.
+// keep using authorizeKeeper, which needs an account with a sign-in.
 func authorizeModelKeeper(ctx context.Context, store domain.Store, account string) error {
 	name, err := keeperIdentity(ctx)
 	if err != nil {
@@ -201,7 +202,7 @@ func authorizeSignInApp(ctx context.Context, store domain.Store, authz *AuthzSer
 	if err != nil {
 		return err
 	}
-	if acct.Kind != domain.AccountKindOpenAIChatGPT {
+	if !acct.HasSignIn() {
 		return fmt.Errorf("%w: account %q of kind %q has no sign-in", domain.ErrInvalidSignIn, account, acct.Kind)
 	}
 	return nil
@@ -261,7 +262,7 @@ func registerSignInRoutes(api huma.API, store domain.Store, authz *AuthzService,
 			if err != nil {
 				return nil, mapDomainErr(err)
 			}
-			out = append(out, keptSignIn{Account: a.Name, Kind: a.Kind, CredentialRef: a.CredentialRef,
+			out = append(out, keptSignIn{Account: a.Name, Kind: a.Kind, CredentialRef: a.CredentialRef, BaseURL: a.BaseURL,
 				State: si.DisplayState(now), Connected: si.Connected})
 		}
 		return &ListSignInsOutput{Body: out}, nil

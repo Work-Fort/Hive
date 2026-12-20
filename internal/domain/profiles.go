@@ -106,8 +106,9 @@ type ProviderAccount struct {
 	// AllotAccount overrides the Allot fleet account slug (default: Name).
 	AllotAccount string
 	// Keeper is the canonical name of the one principal that may act as the
-	// keeper of the account (kinds openai-chatgpt, where it keeps the sign-in,
-	// and claude-acp, where it only reports and reads the models; "" = none).
+	// keeper of the account (kind openai-chatgpt and, when set, the API key
+	// kinds, where it keeps the sign-in; claude-acp, where it only reports and
+	// reads the models; "" = none).
 	Keeper    string
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -345,14 +346,17 @@ type AppliedProfile struct {
 // ResolvedProfile is the effective profile delivered to a runtime in the
 // provisioning response (frozen contract, #adjutant#237).
 type ResolvedProfile struct {
-	Account                  string         `json:"account"`
-	AccountKind              string         `json:"account_kind"`
-	Runtime                  string         `json:"runtime"`
-	Harness                  string         `json:"harness"`
-	Provider                 string         `json:"provider"`
-	Model                    string         `json:"model"`
-	BaseURL                  string         `json:"base_url,omitempty"`
-	CredentialRef            string         `json:"credential_ref,omitempty"`
+	Account       string `json:"account"`
+	AccountKind   string `json:"account_kind"`
+	Runtime       string `json:"runtime"`
+	Harness       string `json:"harness"`
+	Provider      string `json:"provider"`
+	Model         string `json:"model"`
+	BaseURL       string `json:"base_url,omitempty"`
+	CredentialRef string `json:"credential_ref,omitempty"`
+	// CredentialSource is where the account's credential_ref is resolved
+	// (CredentialSourceOfAccount); internal, not delivered.
+	CredentialSource         string         `json:"-"`
 	Settings                 map[string]any `json:"settings"`
 	ProfileRevision          int64          `json:"profile_revision"`
 	RestartRequestedRevision int64          `json:"restart_requested_revision"`
@@ -429,17 +433,18 @@ func ComputeProfile(agent, team *ProfileSpec, acct *ProviderAccount, presets []*
 	}
 
 	r := &ResolvedProfile{
-		Account:       acct.Name,
-		AccountKind:   acct.Kind,
-		Runtime:       runtime,
-		Harness:       harness,
-		Provider:      provider,
-		Model:         model,
-		BaseURL:       acct.BaseURL,
-		CredentialRef: acct.CredentialRef,
-		Settings:      settings,
-		AllotProvider: acct.EffectiveAllotProvider(),
-		AllotAccount:  acct.EffectiveAllotAccount(),
+		Account:          acct.Name,
+		AccountKind:      acct.Kind,
+		Runtime:          runtime,
+		Harness:          harness,
+		Provider:         provider,
+		Model:            model,
+		BaseURL:          acct.BaseURL,
+		CredentialRef:    acct.CredentialRef,
+		CredentialSource: acct.CredentialSource(),
+		Settings:         settings,
+		AllotProvider:    acct.EffectiveAllotProvider(),
+		AllotAccount:     acct.EffectiveAllotAccount(),
 	}
 	if preset != nil {
 		r.Preset = preset.Name
@@ -671,8 +676,9 @@ func ValidateProviderAccount(a *ProviderAccount) error {
 		return invalid("description must be at most 1024 characters")
 	}
 	if a.Keeper != "" {
-		if a.Kind != AccountKindOpenAIChatGPT && a.Kind != AccountKindClaudeACP {
-			return invalid("keeper is only supported for kinds %q and %q", AccountKindOpenAIChatGPT, AccountKindClaudeACP)
+		if !KindHasSignIn(a.Kind) && a.Kind != AccountKindClaudeACP {
+			return invalid("keeper is only supported for kinds %q, %q, %q, %q and %q", AccountKindOpenAIChatGPT,
+				AccountKindAnthropicAPI, AccountKindGoogleAPI, AccountKindOpenAICompatible, AccountKindClaudeACP)
 		}
 		if err := ValidatePrincipalName("keeper", a.Keeper); err != nil {
 			return err

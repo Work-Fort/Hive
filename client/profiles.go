@@ -76,7 +76,7 @@ type CreateProviderAccountRequest struct {
 	Routable      *bool  `json:"routable,omitempty"`
 	AllotProvider string `json:"allot_provider,omitempty"`
 	AllotAccount  string `json:"allot_account,omitempty"`
-	// Keeper is the sign-in keeper principal (openai-chatgpt only).
+	// Keeper is the sign-in keeper principal (kinds with a sign-in, and claude-acp for models).
 	Keeper string `json:"keeper,omitempty"`
 }
 

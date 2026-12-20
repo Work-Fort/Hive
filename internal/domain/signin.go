@@ -10,7 +10,8 @@ import (
 	"time"
 )
 
-// Sign-in of subscription accounts (kind openai-chatgpt). The keeper (the
+// Sign-in of accounts of kind openai-chatgpt, and of the API key kinds that
+// name a keeper (anthropic-api, google-api, openai-compatible). The keeper (the
 // one principal named by ProviderAccount.Keeper) opens a request with an age
 // public key; the WorkFort app signs the user in and delivers the result
 // encrypted to that key; the keeper collects and reports. Hive only passes
@@ -99,15 +100,47 @@ type AccountSignIn struct {
 // credential name or keeper empty: the credential is named after the account
 // and defaultKeeper ("" = none) keeps it. Explicit values stay.
 func ApplySignInDefaults(a *ProviderAccount, defaultKeeper string) {
-	if a.Kind != AccountKindOpenAIChatGPT {
+	if !KindHasSignIn(a.Kind) {
 		return
 	}
-	if a.Keeper == "" {
+	// The default keeper is only for ChatGPT; the API key kinds are opt-in.
+	if a.Kind == AccountKindOpenAIChatGPT && a.Keeper == "" {
 		a.Keeper = defaultKeeper
 	}
-	if a.CredentialRef == "" {
+	if a.CredentialRef == "" && a.HasSignIn() {
 		a.CredentialRef = a.Name
 	}
+}
+
+// KindHasSignIn reports whether accounts of the kind can have a sign-in: the
+// ChatGPT subscription and the API key kinds (when they have a keeper).
+func KindHasSignIn(kind string) bool {
+	switch kind {
+	case AccountKindOpenAIChatGPT, AccountKindAnthropicAPI, AccountKindGoogleAPI, AccountKindOpenAICompatible:
+		return true
+	}
+	return false
+}
+
+// HasSignIn reports whether the account has a sign-in: its kind allows one
+// and, for the API key kinds, it has a keeper. A ChatGPT account always has
+// one. Without a keeper an API key account keeps its key in the agents'
+// secrets directory.
+func (a *ProviderAccount) HasSignIn() bool {
+	if a.Kind == AccountKindOpenAIChatGPT {
+		return true
+	}
+	return KindHasSignIn(a.Kind) && a.Keeper != ""
+}
+
+// CredentialSource returns where the runtime resolves the account's
+// credential_ref: the auth_share for an account with a sign-in, else by kind
+// ("" when the kind does not tell).
+func (a *ProviderAccount) CredentialSource() string {
+	if a.HasSignIn() {
+		return CredentialSourceAuthShare
+	}
+	return CredentialSourceOfKind(a.Kind)
 }
 
 // CheckSignInCredential refuses a credential name that is already taken: the

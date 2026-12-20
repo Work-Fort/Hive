@@ -48,6 +48,10 @@ type signInEnv struct {
 
 func newSignInEnv(t *testing.T) *signInEnv {
 	e := newDBPolicyEnv(t, []string{"root-admin"})
+	return seedSignInEnv(t, e)
+}
+
+func seedSignInEnv(t *testing.T, e *dbPolicyEnv) *signInEnv {
 	now := time.Now().UTC().Truncate(time.Second)
 	setSignInClock(t, &now)
 	e.tokens["keeper-a-tok"] = hiveauth.Identity{Subject: "keeper-a", Username: "keeper-a", AuthMethod: "mtls"}
@@ -93,9 +97,9 @@ func TestSignIn_KeeperAuthorization(t *testing.T) {
 	e := newSignInEnv(t)
 	base := "/v1/catalog/accounts/gpt-a/sign-in"
 
-	// The keeper is an admin-only account field, on its kind only.
+	// The keeper is an admin-only account field, on the kinds with a sign-in.
 	e.expect(http.StatusUnprocessableEntity, http.MethodPost, "/v1/catalog/accounts", "root-tok",
-		map[string]any{"name": "c2", "kind": "openai-compatible", "credential_ref": "c2", "keeper": "keeper-a"})
+		map[string]any{"name": "c2", "kind": "agy-acp", "credential_ref": "c2", "keeper": "keeper-a"})
 	e.expect(http.StatusForbidden, http.MethodPatch, "/v1/catalog/accounts/gpt-a", "keeper-a-tok", map[string]any{"keeper": "keeper-b"})
 	if raw := string(e.expect(http.StatusOK, http.MethodGet, "/v1/catalog/accounts/gpt-a", "root-tok", nil)); !strings.Contains(raw, `"keeper":"keeper-a"`) {
 		t.Errorf("admin account view lacks keeper: %s", raw)
@@ -267,8 +271,8 @@ func TestSignIn_EncryptedDataRemoval(t *testing.T) {
 	e.sealed(k, http.StatusForbidden)
 	e.expect(http.StatusOK, http.MethodPatch, "/v1/catalog/accounts/gpt-a", root, map[string]any{"keeper": "keeper-a"})
 	deliver("r3")
-	e.expect(http.StatusUnprocessableEntity, http.MethodPatch, "/v1/catalog/accounts/gpt-a", root, map[string]any{"kind": "anthropic-api"})
-	e.expect(http.StatusOK, http.MethodPatch, "/v1/catalog/accounts/gpt-a", root, map[string]any{"kind": "anthropic-api", "keeper": ""})
+	e.expect(http.StatusUnprocessableEntity, http.MethodPatch, "/v1/catalog/accounts/gpt-a", root, map[string]any{"kind": "agy-acp"})
+	e.expect(http.StatusOK, http.MethodPatch, "/v1/catalog/accounts/gpt-a", root, map[string]any{"kind": "agy-acp", "keeper": ""})
 	if _, err := e.store.GetAccountSignIn(ctx, "gpt-a"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("sign-in after kind change err = %v", err)
 	}
