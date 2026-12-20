@@ -19,7 +19,10 @@ import (
 	"github.com/Work-Fort/Hive/internal/policy"
 )
 
-var testKey = "hvk_" + strings.Repeat("0a1b2c3d", 8)
+var (
+	testKey     = "hvk_" + strings.Repeat("0a1b2c3d", 8)
+	testFlowKey = "flk_" + strings.Repeat("4e5f6a7b", 8)
+)
 
 func validSeed() map[string]any {
 	return map[string]any{
@@ -70,7 +73,7 @@ func TestApply_FirstStart(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
 	logs := captureLog(t)
-	if err := Apply(ctx, s, writeSeed(t, validSeed())); err != nil {
+	if err := Apply(ctx, s, writeSeed(t, validSeed()), flowPath(t)); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(logs.String(), testKey[4:]) {
@@ -125,21 +128,23 @@ func TestApply_InitializedDoesNotReadSeed(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
 	logs := captureLog(t)
-	if err := Apply(ctx, s, writeSeed(t, validSeed())); err != nil {
+	if err := Apply(ctx, s, writeSeed(t, validSeed()), flowPath(t)); err != nil {
 		t.Fatal(err)
 	}
 	// Even a wiped policy must not let a later seed regain access.
 	if _, err := s.ReplacePolicy(ctx, &domain.PolicySnapshot{}); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/nonexistent/seed.json", writeSeed(t, "garbage"), writeSeed(t, validSeed())} {
+	for _, path := range []string{"/nonexistent/seed.json", writeSeed(t, "garbage"), writeSeed(t, withFlow("http://flow:17200", testFlowKey))} {
 		logs.Reset()
-		if err := Apply(ctx, s, path); err != nil {
+		saved := flowPath(t)
+		if err := Apply(ctx, s, path, saved); err != nil {
 			t.Errorf("Apply(%s) on an initialized database: %v", path, err)
 		}
 		if !strings.Contains(logs.String(), "seed ignored: already initialized") {
 			t.Errorf("log = %q", logs.String())
 		}
+		expectNoFiles(t, saved)
 	}
 	if snap, err := s.GetPolicySnapshot(ctx); err != nil || len(snap.Rules) != 0 {
 		t.Errorf("the seed was imported again: %+v, %v", snap, err)
@@ -162,6 +167,9 @@ func TestApply_RejectsBadSeed(t *testing.T) {
 	}
 	ident := func(name, typ, role string, keys ...any) map[string]any {
 		return map[string]any{"username": name, "type": typ, "role": role, "keys": keys}
+	}
+	flowPeer := func(url, key any) func(map[string]any) {
+		return set("peers", map[string]any{"flow": map[string]any{"base_url": url, "key": key}})
 	}
 	idents := func(list ...any) func(map[string]any) { return set("identities", list) }
 	for _, c := range []struct {
@@ -191,6 +199,19 @@ func TestApply_RejectsBadSeed(t *testing.T) {
 		{"short key", "identities[0].keys[0] is not a valid", idents(ident("flow", "service", "admin", testKey[:67]))},
 		{"foreign key", "identities[0].keys[0] is not a valid", idents(ident("flow", "service", "admin", "sfk_"+testKey[4:]))},
 		{"duplicate key", "identities[1].keys[0] is a duplicate", idents(ident("flow", "service", "admin", testKey), ident("b", "service", "admin", testKey))},
+		{"peers type", "wrong JSON type", set("peers", "x")},
+		{"flow peer type", "wrong JSON type", set("peers", map[string]any{"flow": testFlowKey})},
+		{"empty flow peer", "peers.flow: base_url", flowPeer(nil, nil)},
+		{"no flow URL", "peers.flow: base_url", flowPeer(nil, testFlowKey)},
+		{"flow URL scheme", "peers.flow: base_url", flowPeer("ftp://flow", testFlowKey)},
+		{"flow URL host", "peers.flow: base_url", flowPeer("http://:17200", testFlowKey)},
+		{"flow URL credentials", "peers.flow: base_url", flowPeer("http://u:"+testFlowKey+"@flow", testFlowKey)},
+		{"flow URL query", "peers.flow: base_url", flowPeer("http://flow?k="+testFlowKey, testFlowKey)},
+		{"no flow key", "peers.flow: key", flowPeer("http://flow", nil)},
+		{"short flow key", "peers.flow: key", flowPeer("http://flow", testFlowKey[:67])},
+		{"uppercase flow key", "peers.flow: key", flowPeer("http://flow", "flk_"+strings.ToUpper(testFlowKey[4:]))},
+		{"foreign flow key", "peers.flow: key", flowPeer("http://flow", testKey)},
+		{"flow key with newline", "peers.flow: key", flowPeer("http://flow", testFlowKey+"\n")},
 		{"wrong type", "wrong JSON type", set("identities", testKey)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -217,11 +238,13 @@ func expectRejected(t *testing.T, path, want string) {
 	t.Helper()
 	ctx := context.Background()
 	s := openStore(t)
-	err := Apply(ctx, s, path)
+	saved := flowPath(t)
+	err := Apply(ctx, s, path, saved)
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("err = %v, want %q", err, want)
 	}
-	if strings.Contains(err.Error(), testKey[4:60]) {
+	expectNoFiles(t, saved)
+	if strings.Contains(err.Error(), testKey[4:60]) || strings.Contains(err.Error(), testFlowKey[4:60]) {
 		t.Errorf("the error contains a key: %v", err)
 	}
 	if done, err := s.PolicyInitialized(ctx); err != nil || done {
@@ -234,7 +257,7 @@ func TestApply_LocalWorkerIdentity(t *testing.T) {
 	s := openStore(t)
 	m := validSeed()
 	m["identities"] = []any{map[string]any{"username": "helper", "type": "agent", "role": "local-worker", "keys": []any{testKey}}}
-	if err := Apply(ctx, s, writeSeed(t, m)); err != nil {
+	if err := Apply(ctx, s, writeSeed(t, m), flowPath(t)); err != nil {
 		t.Fatal(err)
 	}
 	if a, err := s.GetAgent(ctx, "helper"); err != nil || a.TeamID == "" {

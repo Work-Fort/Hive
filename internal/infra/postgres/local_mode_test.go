@@ -39,7 +39,8 @@ func TestImportLocalSeed(t *testing.T) {
 	// The key is written last but one, so its conflict must undo the rest.
 	broken := testSeed("1")
 	broken.Keys = append(broken.Keys, &domain.APIKey{ID: "ak_other", KeyHash: "hash"})
-	if err := s.ImportLocalSeed(ctx, broken); !errors.Is(err, domain.ErrAlreadyExists) {
+	unexpected := func() error { t.Error("beforeCommit ran for a broken import"); return nil }
+	if err := s.ImportLocalSeed(ctx, broken, unexpected); !errors.Is(err, domain.ErrAlreadyExists) {
 		t.Fatalf("broken import: %v", err)
 	}
 	snap, err := s.GetPolicySnapshot(ctx)
@@ -56,8 +57,19 @@ func TestImportLocalSeed(t *testing.T) {
 		t.Errorf("PolicyInitialized after failed import = %v, %v", done, err)
 	}
 
+	// So does an error of beforeCommit, which runs only for a good import.
+	errSave := errors.New("save failed")
+	if err := s.ImportLocalSeed(ctx, testSeed("1"), func() error { return errSave }); !errors.Is(err, errSave) {
+		t.Errorf("import with a failing beforeCommit: %v", err)
+	}
+	if done, err := s.PolicyInitialized(ctx); err != nil || done {
+		t.Errorf("PolicyInitialized after a failing beforeCommit = %v, %v", done, err)
+	}
+
 	seed := testSeed("1")
-	if err := s.ImportLocalSeed(ctx, seed); err != nil {
+	calls := 0
+	count := func() error { calls++; return nil }
+	if err := s.ImportLocalSeed(ctx, seed, count); err != nil {
 		t.Fatalf("import: %v", err)
 	}
 	if got, err := s.GetLocalMode(ctx); err != nil || *got != seed.LocalMode {
@@ -74,8 +86,11 @@ func TestImportLocalSeed(t *testing.T) {
 	if done, err := s.PolicyInitialized(ctx); err != nil || !done {
 		t.Errorf("PolicyInitialized with an emptied policy = %v, %v", done, err)
 	}
-	if err := s.ImportLocalSeed(ctx, testSeed("2")); !errors.Is(err, domain.ErrAlreadyInitialized) {
+	if err := s.ImportLocalSeed(ctx, testSeed("2"), count); !errors.Is(err, domain.ErrAlreadyInitialized) {
 		t.Errorf("second import: %v", err)
+	}
+	if calls != 1 {
+		t.Errorf("beforeCommit ran %d times, want 1", calls)
 	}
 }
 
@@ -87,7 +102,7 @@ func TestPolicyInitialized_WithoutSeed(t *testing.T) {
 	if _, err := s.ReplacePolicy(ctx, &domain.PolicySnapshot{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ImportLocalSeed(ctx, testSeed("1")); !errors.Is(err, domain.ErrAlreadyInitialized) {
+	if err := s.ImportLocalSeed(ctx, testSeed("1"), nil); !errors.Is(err, domain.ErrAlreadyInitialized) {
 		t.Errorf("import: %v", err)
 	}
 }
@@ -97,7 +112,7 @@ func TestImportLocalSeed_Concurrent(t *testing.T) {
 	errs := make([]error, 8)
 	var wg sync.WaitGroup
 	for i := range errs {
-		wg.Go(func() { errs[i] = s.ImportLocalSeed(context.Background(), testSeed("1")) })
+		wg.Go(func() { errs[i] = s.ImportLocalSeed(context.Background(), testSeed("1"), nil) })
 	}
 	wg.Wait()
 	imported := 0

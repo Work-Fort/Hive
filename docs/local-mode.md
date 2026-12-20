@@ -14,14 +14,15 @@ hive daemon --local-mode --seed-file /seed/seed.json
 | `--seed-file` | `HIVE_SEED_FILE` | `/seed/seed.json` | Seed to import. An error without `--local-mode` |
 | `--oidc-jwks-url` | `HIVE_OIDC_JWKS_URL` | none | Fetch signing keys from here instead of through discovery |
 | `--wake-backend` | `HIVE_WAKE_BACKEND` | `flow` with `--local-mode`, else `nexus` | Agent runtime that wakes persistent agents |
-| `--flow-runtime-url` | `HIVE_FLOW_RUNTIME_URL` | none | Flow's local agent runtime; required with the `flow` backend |
+| `--flow-runtime-url` | `HIVE_FLOW_RUNTIME_URL` | from the seed | Flow's local agent runtime; the `flow` backend needs it from here or the seed |
 | `--default-keeper` | `HIVE_DEFAULT_KEEPER` | none | Identity of the service that keeps ChatGPT sign-ins. Without it the Add account form says that ChatGPT sign-in isn't available |
 
 In local mode Flow's local runtime runs persistent agents and plays Nexus's
 part: `POST /v1/agents/{id}/wake` asks Flow to start the agent (see *Waking
-Persistent Agents* in `hive-design.md`). Without `--flow-runtime-url` Hive
-still starts, logs a warning and answers every wake `runtime_unavailable`; with
-an explicit `--wake-backend flow` it refuses to start. A wake spec needs no
+Persistent Agents* in `hive-design.md`). Its URL and key come from the seed (see
+*Flow's URL and key*) or from `--flow-runtime-url`. Without either Hive still
+starts, logs a warning and answers every wake `runtime_unavailable`; with an
+explicit `--wake-backend flow` it refuses to start. A wake spec needs no
 `node_url` in local mode: there is no Nexus node, and Flow ignores the field.
 
 `--local-mode` cannot be combined with `--policy-file` or `--bootstrap-admin`,
@@ -40,11 +41,41 @@ which would override the seeded policy.
 
 Hive refuses a seed with another `schema` or `service`, one that the group or
 others can access, and malformed or duplicate keys. Unknown fields are ignored.
-Keys are stored as hashes, and logs and errors never contain any.
+The database stores keys as hashes, and logs and errors never contain any.
 
 The seed's issuer, JWKS URL and audience are saved in the database. Each applies
 only with `--local-mode`, and only if its flag is not set: `--oidc-issuer`,
 `--oidc-jwks-url`, and for the audience `--oidc-client-id` or `--oidc-audiences`.
+
+## Flow's URL and key
+
+The seed can say how to reach Flow's local agent runtime:
+
+```json
+"peers": {"flow": {"base_url": "http://flow:17200", "key": "flk_<64 lowercase hex digits>"}}
+```
+
+The seed is gone after the first start, so the import saves these two values,
+and nothing else from the seed, in plaintext in a file with mode `0600`:
+
+| Database | File |
+|---|---|
+| SQLite | `<database file>.flow-runtime.json`, next to the database |
+| PostgreSQL | `flow-runtime.json` in Hive's state directory (`$XDG_STATE_HOME/hive`), which must survive restarts |
+
+- The file is written just before the import commits. If the import then fails,
+  the next start replaces the file. Later starts read only the file.
+- A malformed `peers.flow` refuses the whole seed: `base_url` must be an http or
+  https URL without credentials, query or fragment.
+- If the saved file is malformed, or the group or others can access it, Hive
+  logs a warning, does not use it, and answers every wake `runtime_unavailable`.
+- `--flow-runtime-url` replaces the file. The saved key is never sent to a URL
+  from a flag, so set credentials for that URL too. `--flow-runtime-token-file`
+  or a client certificate without `--flow-runtime-url` replaces only the key.
+- Daemons that share a PostgreSQL database but not a state directory: only the
+  one that imported the seed has the file. Give the others the flags.
+- A database that was set up before the seed had `peers.flow` gets no file. Set
+  the flags, or start over with a new database.
 
 ## Access
 

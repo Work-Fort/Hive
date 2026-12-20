@@ -115,12 +115,15 @@ type Config struct {
 	CACert     string
 	// TokenFile holds a Bearer token; it is read again for every request.
 	TokenFile string
+	// Token is the Bearer token itself, instead of TokenFile.
+	Token string
 }
 
 // Client calls Flow's local agent runtime.
 type Client struct {
 	base      string
 	tokenFile string
+	token     string
 	http      *http.Client
 }
 
@@ -132,6 +135,9 @@ func New(cfg Config) (*Client, error) {
 	}
 	if (cfg.ClientCert == "") != (cfg.ClientKey == "") {
 		return nil, errors.New("flow runtime client certificate and key must be set together")
+	}
+	if cfg.Token != "" && cfg.TokenFile != "" {
+		return nil, errors.New("flow runtime token and token file must not be set together")
 	}
 	hc, err := hiveauth.NewHTTPClient(cfg.CACert, requestTimeout)
 	if err != nil {
@@ -154,7 +160,7 @@ func New(cfg Config) (*Client, error) {
 		hc.Transport.(*http.Transport).TLSClientConfig.GetClientCertificate =
 			func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return load() }
 	}
-	return &Client{base: strings.TrimRight(cfg.URL, "/"), tokenFile: cfg.TokenFile, http: hc}, nil
+	return &Client{base: strings.TrimRight(cfg.URL, "/"), tokenFile: cfg.TokenFile, token: cfg.Token, http: hc}, nil
 }
 
 // Start asks Flow to run the agent. An error is a transport failure: Flow
@@ -180,6 +186,9 @@ func (c *Client) post(ctx context.Context, op, agentID string, body any) (*Answe
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
 	if c.tokenFile != "" {
 		tok, err := os.ReadFile(c.tokenFile)
 		if err != nil {

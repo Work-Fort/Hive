@@ -31,6 +31,11 @@ var localFlowKey = "hvk_" + strings.Repeat("0a1b2c3d", 8)
 // writeLocalSeed writes a workfort.local-seed/v1 file as Pylon does.
 func writeLocalSeed(t *testing.T, jwksURL string) string {
 	t.Helper()
+	return writeLocalSeedWithPeers(t, jwksURL, map[string]any{})
+}
+
+func writeLocalSeedWithPeers(t *testing.T, jwksURL string, peers map[string]any) string {
+	t.Helper()
 	seed, err := json.Marshal(map[string]any{
 		"schema": "workfort.local-seed/v1", "service": "hive", "generated_at": "2026-12-14T00:00:00Z",
 		"oidc":  map[string]any{"issuer": localIssuer, "jwks_url": jwksURL, "audience": "workfort-local", "client_id": "workfort-app"},
@@ -39,7 +44,7 @@ func writeLocalSeed(t *testing.T, jwksURL string) string {
 			"username": "flow", "type": "service", "display_name": "Flow", "role": "admin", "keys": []string{localFlowKey},
 		}},
 		"worker_policy": map[string]any{"principal_prefix": "local-worker-", "role": "local-worker"},
-		"peers":         map[string]any{}, "config": map[string]any{},
+		"peers":         peers, "config": map[string]any{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -81,11 +86,18 @@ type localDaemon struct {
 // harness it keeps the log and does not wait for the daemon to become healthy.
 func startLocalDaemon(t *testing.T, dsn string, args ...string) *localDaemon {
 	t.Helper()
+	return startLocalDaemonIn(t, t.TempDir(), dsn, args...)
+}
+
+// startLocalDaemonIn is startLocalDaemon with a state directory that can
+// outlive the daemon.
+func startLocalDaemonIn(t *testing.T, stateDir, dsn string, args ...string) *localDaemon {
+	t.Helper()
 	port, err := freePort()
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &localDaemon{t: t, url: fmt.Sprintf("http://127.0.0.1:%d", port), stateDir: t.TempDir()}
+	d := &localDaemon{t: t, url: fmt.Sprintf("http://127.0.0.1:%d", port), stateDir: stateDir}
 	d.cmd = exec.Command(hiveBin, append([]string{"daemon", "--port", fmt.Sprint(port), "--db", dsn}, args...)...)
 	d.cmd.Env = append(os.Environ(), "XDG_STATE_HOME="+d.stateDir, "XDG_CONFIG_HOME="+t.TempDir())
 	d.cmd.Stdout, d.cmd.Stderr = &d.out, &d.out

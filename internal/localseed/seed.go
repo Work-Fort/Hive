@@ -12,12 +12,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
-	"os"
 	"regexp"
 	"strings"
-	"syscall"
 	"unicode"
 
 	"github.com/charmbracelet/log"
@@ -75,6 +72,10 @@ type seed struct {
 		PrincipalPrefix string `json:"principal_prefix"`
 		Role            string `json:"role"`
 	} `json:"worker_policy"`
+	Peers struct {
+		// Flow is optional.
+		Flow *FlowPeer `json:"flow"`
+	} `json:"peers"`
 }
 
 // Store is what the importer needs from the database.
@@ -83,7 +84,12 @@ type Store = domain.LocalModeStore
 // Apply imports the seed at path on the first start. Once the database has, or
 // ever had, a policy, the file is not read. An uninitialized database without a
 // valid seed is an error: local mode never runs without a policy.
-func Apply(ctx context.Context, store Store, path string) error {
+//
+// The seed's Flow peer goes to the file flowPath, not to the database, which
+// holds no plaintext keys. It is written just before the import commits, so an
+// initialized database never lacks it; a file left by an import that then
+// failed is replaced by the next one.
+func Apply(ctx context.Context, store Store, path, flowPath string) error {
 	done, err := store.PolicyInitialized(ctx)
 	if err != nil {
 		return err
@@ -100,7 +106,12 @@ func Apply(ctx context.Context, store Store, path string) error {
 		if err != nil {
 			return fmt.Errorf("seed file %s: %w", path, err)
 		}
-		err = store.ImportLocalSeed(ctx, imp)
+		err = store.ImportLocalSeed(ctx, imp, func() error {
+			if err := saveFlowPeer(flowPath, s.Peers.Flow); err != nil {
+				return fmt.Errorf("save the Flow runtime settings: %w", err)
+			}
+			return nil
+		})
 		if err == nil {
 			log.Info("seed imported", "path", path, "keys", len(imp.Keys))
 			return nil
@@ -117,29 +128,9 @@ func Apply(ctx context.Context, store Store, path string) error {
 // load reads and checks the seed at path. The error wraps fs.ErrNotExist if
 // there is none.
 func load(path string) (*seed, error) {
-	// O_NONBLOCK keeps a named pipe from blocking the start.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	data, err := readPrivate(path, maxBytes)
 	if err != nil {
 		return nil, err
-	}
-	defer f.Close()
-
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, errors.New("not a regular file")
-	}
-	if perm := info.Mode().Perm(); perm&0o077 != 0 {
-		return nil, fmt.Errorf("mode is %04o, but the group and others must have no access", perm)
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > maxBytes {
-		return nil, fmt.Errorf("larger than %d bytes", maxBytes)
 	}
 
 	var s seed
@@ -193,6 +184,12 @@ func (s *seed) validate() error {
 	}
 	if s.Human.Role != roleSuperAdmin {
 		return fmt.Errorf("human.role must be %q", roleSuperAdmin)
+	}
+
+	if s.Peers.Flow != nil {
+		if err := s.Peers.Flow.validate(); err != nil {
+			return fmt.Errorf("peers.flow: %w", err)
+		}
 	}
 
 	if s.Identities == nil {

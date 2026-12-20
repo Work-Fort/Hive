@@ -154,11 +154,12 @@ func run(version string) error {
 		return fmt.Errorf("seed permissions: %w", err)
 	}
 
+	flowPeerPath := localseed.FlowPeerPath(dsn, config.GlobalPaths.StateDir)
 	if localMode {
 		if seedFile == "" {
 			seedFile = localseed.DefaultPath
 		}
-		if err := localseed.Apply(context.Background(), store, seedFile); err != nil {
+		if err := localseed.Apply(context.Background(), store, seedFile, flowPeerPath); err != nil {
 			return fmt.Errorf("local mode: %w", err)
 		}
 	}
@@ -294,7 +295,7 @@ func run(version string) error {
 	if err != nil {
 		return err
 	}
-	wake, err := newWake(store, replacements, localMode)
+	wake, err := newWake(store, replacements, localMode, flowPeerPath)
 	if err != nil {
 		return err
 	}
