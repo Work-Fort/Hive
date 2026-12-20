@@ -54,6 +54,12 @@ var KnownCapabilities = map[string]struct{}{
 	// authz:check lets a service (Nexus) ask POST /v1/authz/check on behalf
 	// of another principal. Checking oneself needs no capability.
 	"authz:check": {},
+	// history:purge lets a caller purge the old versions of documents (their
+	// title and content are removed for good). It is checked against the
+	// team of the target; organization memory, roles and documents whose
+	// owner is gone need a team "*" grant. No default grant; "*" holders
+	// have it.
+	"history:purge": {},
 	// Policy administration (Decision 0047).
 	"policy:read":   {},
 	"policy:manage": {},

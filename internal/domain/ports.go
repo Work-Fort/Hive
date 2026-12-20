@@ -116,6 +116,17 @@ type DocumentStore interface {
 	ListDocumentRevisions(ctx context.Context, documentID string, before, limit int) ([]*DocumentRevision, error)
 	// GetDocumentRevision returns one revision with its content.
 	GetDocumentRevision(ctx context.Context, documentID string, number int) (*DocumentRevision, error)
+	// RestoreDocumentRevision writes the title, content and load of a version
+	// as a new version, never rewriting history. A deleted document comes
+	// back under its ID. ErrNotFound for an unknown version and
+	// ErrRestoreConflict for a purged one, or when the owner of a deleted
+	// document is gone or its title is taken.
+	RestoreDocumentRevision(ctx context.Context, documentID string, number int, actor Actor) (*Document, error)
+	// PurgeDocumentRevisions removes the title and content of the versions
+	// the rule picks, keeping their rows, and says who purged them and when.
+	// The current version of an existing document is never purged; with
+	// Revisions, naming it is ErrInvalidPurge. A dry run changes nothing.
+	PurgeDocumentRevisions(ctx context.Context, target PurgeTarget, rule PurgeRule, actor Actor, dryRun bool) (PurgeResult, error)
 
 	ListRoleDocuments(ctx context.Context, roleID string) ([]*Document, error)
 	ListAgentMemory(ctx context.Context, agentID string) ([]*Document, error)

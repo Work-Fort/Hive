@@ -68,7 +68,7 @@ func lockOwner(ctx context.Context, tx *sql.Tx, table, col, value string) error 
 }
 
 func (s *Store) ListDocumentRevisions(ctx context.Context, documentID string, before, limit int) ([]*domain.DocumentRevision, error) {
-	query, args := "SELECT document_id, number, kind, owner_id, title, load_mode, action, actor, created_at FROM document_revisions WHERE document_id = ?", []any{documentID}
+	query, args := "SELECT document_id, number, kind, owner_id, title, load_mode, action, actor, created_at, purged_at, purged_by FROM document_revisions WHERE document_id = ?", []any{documentID}
 	if before > 0 {
 		query, args = query+" AND number < ?", append(args, before)
 	}
@@ -79,26 +79,51 @@ func (s *Store) ListDocumentRevisions(ctx context.Context, documentID string, be
 	defer rows.Close()
 	var out []*domain.DocumentRevision
 	for rows.Next() {
-		var r domain.DocumentRevision
-		if err := rows.Scan(&r.DocumentID, &r.Number, &r.Kind, &r.OwnerID, &r.Title, &r.Load, &r.Action, &r.Actor, &r.CreatedAt); err != nil {
+		var r revisionRow
+		var purgedAt sql.NullTime
+		var purgedBy sql.NullString
+		if err := rows.Scan(&r.DocumentID, &r.Number, &r.Kind, &r.OwnerID, &r.Title, &r.Load, &r.Action, &r.Actor, &r.CreatedAt, &purgedAt, &purgedBy); err != nil {
 			return nil, fmt.Errorf("scan document revision: %w", err)
 		}
-		out = append(out, &r)
+		r.setPurged(purgedAt, purgedBy)
+		out = append(out, &r.DocumentRevision)
 	}
 	return out, rows.Err()
 }
 
 func (s *Store) GetDocumentRevision(ctx context.Context, documentID string, number int) (*domain.DocumentRevision, error) {
-	var r domain.DocumentRevision
-	err := s.db.QueryRowContext(ctx, policySQL(
-		"SELECT document_id, number, kind, owner_id, title, content, load_mode, action, actor, created_at FROM document_revisions WHERE document_id = ? AND number = ?"),
+	return getRevision(ctx, s.db, documentID, number)
+}
+
+type revisionQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func getRevision(ctx context.Context, q revisionQuerier, documentID string, number int) (*domain.DocumentRevision, error) {
+	var r revisionRow
+	var purgedAt sql.NullTime
+	var purgedBy sql.NullString
+	err := q.QueryRowContext(ctx, policySQL(
+		"SELECT document_id, number, kind, owner_id, title, content, load_mode, action, actor, created_at, purged_at, purged_by FROM document_revisions WHERE document_id = ? AND number = ?"),
 		documentID, number).
-		Scan(&r.DocumentID, &r.Number, &r.Kind, &r.OwnerID, &r.Title, &r.Content, &r.Load, &r.Action, &r.Actor, &r.CreatedAt)
+		Scan(&r.DocumentID, &r.Number, &r.Kind, &r.OwnerID, &r.Title, &r.Content, &r.Load, &r.Action, &r.Actor, &r.CreatedAt, &purgedAt, &purgedBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: revision %d of document %q", domain.ErrNotFound, number, documentID)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get document revision: %w", err)
 	}
-	return &r, nil
+	r.setPurged(purgedAt, purgedBy)
+	return &r.DocumentRevision, nil
+}
+
+// revisionRow adds the scan of the purge columns to a revision.
+type revisionRow struct{ domain.DocumentRevision }
+
+func (r *revisionRow) setPurged(at sql.NullTime, by sql.NullString) {
+	if at.Valid {
+		t := at.Time.UTC()
+		r.PurgedAt = &t
+		r.PurgedBy = by.String
+	}
 }

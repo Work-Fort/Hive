@@ -385,6 +385,7 @@ func newMemoryCmd() *cobra.Command {
 	searchCmd.Flags().IntVar(&searchLimit, "limit", 0, "Maximum number of results, 1 to 100 (default 20)")
 
 	cmd.AddCommand(listCmd, getCmd, createCmd, updateCmd, deleteCmd, searchCmd)
+	cmd.AddCommand(newHistoryCmds(&opts, &jsonOut, "memory")...)
 	return cmd
 }
 
