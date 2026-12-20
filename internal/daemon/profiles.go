@@ -279,8 +279,8 @@ func (s *ProfileService) RestoreAgentProfile(ctx context.Context, agent *domain.
 }
 
 // ModelUnavailable reports whether the model is no longer offered on the
-// account: a complete report left it out, or a hidden preset matches it. A
-// model the account does not list is not flagged.
+// account: a complete report left it out, or a hidden preset matches it, also
+// when the account does not list the model. Any other unlisted model is fine.
 func (s *ProfileService) ModelUnavailable(ctx context.Context, account, model string) (bool, error) {
 	if account == "" || model == "" {
 		return false, nil
@@ -289,18 +289,10 @@ func (s *ProfileService) ModelUnavailable(ctx context.Context, account, model st
 	if err != nil {
 		return false, err
 	}
-	var found *domain.DiscoveredModel
 	for _, m := range models {
-		if m.ModelID == model {
-			found = m
-			break
+		if m.ModelID == model && m.Unavailable() {
+			return true, nil
 		}
-	}
-	if found == nil {
-		return false, nil
-	}
-	if found.Unavailable() {
-		return true, nil
 	}
 	return s.modelHidden(ctx, account, model)
 }

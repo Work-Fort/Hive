@@ -2,7 +2,7 @@
 package postgres
 
 // NOTE: shared verbatim (modulo package clause) with
-// internal/infra/postgres/models_complete_test.go.
+// internal/infra/sqlite/models_complete_test.go.
 
 import (
 	"context"

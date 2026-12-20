@@ -149,7 +149,7 @@ func TestHiddenModels_REST(t *testing.T) {
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/catalog/presets", root,
 		map[string]any{"name": "all", "provider_pattern": "*", "model_pattern": "m-*", "priority": 1, "settings": map[string]any{}})
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/catalog/presets", root,
-		map[string]any{"name": "hide-old", "provider_pattern": "*", "model_pattern": "m-old", "priority": 900, "hidden": true})
+		map[string]any{"name": "hide-old", "provider_pattern": "*", "model_pattern": "m-old|m-ghost", "priority": 900, "hidden": true})
 	g := list()
 	if !g["m-old"].Hidden || g["m-new"].Hidden || g["m-old"].Preset != "all" {
 		t.Fatalf("hidden = %+v", g)
@@ -172,6 +172,12 @@ func TestHiddenModels_REST(t *testing.T) {
 	}
 	e.expect(http.StatusUnprocessableEntity, http.MethodPut, "/v1/agents/hive-dev/profile", root,
 		map[string]any{"account": "claude-work", "model": "m-old"})
+	// A hidden model is refused even when the account does not list it; any
+	// other unlisted ID can still be typed.
+	e.expect(http.StatusUnprocessableEntity, http.MethodPut, "/v1/agents/hive-dev/profile", root,
+		map[string]any{"account": "claude-work", "model": "m-ghost"})
+	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/hive-dev/profile", root,
+		map[string]any{"account": "claude-work", "model": "m-unlisted"})
 
 	// resolve-candidates skips it.
 	e.expect(http.StatusOK, http.MethodPut, path, root, map[string]any{"models": []map[string]any{
