@@ -157,6 +157,12 @@ func KindSignInStartedByUser(kind string) bool {
 	return false
 }
 
+// KindHasLoginFolder reports whether accounts of the kind have a login folder
+// in the auth share before they get a keeper (claude-acp, agy-acp).
+func KindHasLoginFolder(kind string) bool {
+	return kind == AccountKindClaudeACP || kind == AccountKindAgyACP
+}
+
 // SignInStartedByUser reports whether the account has a sign-in that the
 // user starts: one of those kinds, with a keeper.
 func (a *ProviderAccount) SignInStartedByUser() bool {

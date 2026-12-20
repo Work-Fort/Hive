@@ -655,9 +655,10 @@ func checkSignInCredential(ctx context.Context, store domain.Store, a, old *doma
 	if err != nil {
 		return err
 	}
-	// An account of a program kind already has its login folder, which is in
-	// the inventory under its own credential_ref.
-	ownFolder := old != nil && domain.KindSignInStartedByUser(old.Kind) && domain.KindSignInStartedByUser(a.Kind) &&
+	// An account of kind claude-acp or agy-acp already has its login folder,
+	// which is in the inventory under its own credential_ref. github-copilot
+	// does not: without a keeper its credential_ref names a secret file.
+	ownFolder := old != nil && domain.KindHasLoginFolder(old.Kind) && domain.KindHasLoginFolder(a.Kind) &&
 		old.CredentialRef == a.CredentialRef
 	return domain.CheckSignInCredential(a, accounts, shared, ownFolder)
 }

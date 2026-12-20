@@ -229,8 +229,8 @@ reading the key from the agents' secrets directory. With one, the credential is 
 `claude-acp`, `agy-acp` and `github-copilot` accounts with a `--keeper` sign in with their own program, run by the
 keeper: the user's click calls `POST /v1/catalog/accounts/{account}/sign-in/start` (global `agent:manage`), the keeper
 sees `start_id` in `GET /v1/catalog/sign-ins` and answers with `PUT .../sign-in/request` carrying `start_id` and the
-link `url`. A start expires after 5 minutes. Setting a keeper on such an existing account keeps its `credential_ref`
-(its login folder is already in the inventory). `--default-login-keeper` / `HIVE_DEFAULT_LOGIN_KEEPER` is only shown
+link `url`. A start expires after 5 minutes. Setting a keeper on an existing `claude-acp` or `agy-acp` account keeps its `credential_ref`
+(its login folder is already in the inventory); `github-copilot` gets the full 409 check. `--default-login-keeper` / `HIVE_DEFAULT_LOGIN_KEEPER` is only shown
 to the app (`default_login_keeper`); Hive never fills it in. Without a keeper nothing changes, and a keeper may still
 report and read the account's models.
 The keeper lists its accounts with `GET /v1/catalog/sign-ins` and may push their models.

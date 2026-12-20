@@ -322,6 +322,11 @@ func TestSignInStart_CredentialNames(t *testing.T) {
 			if _, err := store.ReplaceCredentialInventory(ctx, domain.CredentialSourceAuthShare, []string{"folder-" + name, "taken"}, *e.now); err != nil {
 				t.Fatal(err)
 			}
+			if kind == domain.AccountKindGitHubCopilot {
+				// Without a keeper its credential_ref names a secret file: full check.
+				e.expect(http.StatusConflict, http.MethodPatch, "/v1/catalog/accounts/"+name, "root-tok", map[string]any{"keeper": "keeper-a"})
+				continue
+			}
 			a := e.account(http.MethodPatch, "/"+name, http.StatusOK, map[string]any{"keeper": "keeper-a"})
 			if a.CredentialRef != "folder-"+name || a.Keeper != "keeper-a" {
 				t.Fatalf("%s: %+v", kind, a)

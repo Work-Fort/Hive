@@ -634,8 +634,9 @@ Enforced in two places:
   same `start_id` succeeds. Other kinds refuse the four fields (422). `GET .../sign-in` returns `url`, `user_code` and
   `needs_input` in `request`; they are never logged and never in the keeper's list. `POST .../sealed` is 409 when
   `needs_input` is false. A `failed` report closes the request; `connected` is whatever the keeper reports. A keeper set
-  on an existing account without changing its `credential_ref` skips the `auth_share` inventory check (its login folder
-  is there), but another account's use of the name is still 409. `--default-login-keeper` /
+  on an existing `claude-acp` or `agy-acp` account without changing its `credential_ref` skips the `auth_share` inventory
+  check (its login folder is there); `github-copilot` gets the full check (without a keeper its `credential_ref` names a
+  secret file). Another account's use of the name is 409 for all three. `--default-login-keeper` /
   `HIVE_DEFAULT_LOGIN_KEEPER` is returned as `default_login_keeper` in `GET /v1/catalog/sign-in-settings`; Hive never
   fills it in. The keeper of a program account may also report and read its models.
   One principal may keep many accounts: `GET /v1/catalog/sign-ins` returns the caller's, and no others, as
