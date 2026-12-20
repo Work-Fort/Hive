@@ -283,7 +283,7 @@ type profileSpecInput struct {
 	Model    string         `json:"model,omitempty" doc:"Model ID; free text allowed"`
 	Settings map[string]any `json:"settings,omitempty" doc:"Setting overrides; null clears an inherited key. A value that the resolved account's kind does not support is refused"`
 	RoutingFields
-	ApplyImmediately bool `json:"apply_immediately,omitempty" doc:"Request a runtime restart (bumps restart_requested_revision) and, when the agent has a nexus_vm_id and Nexus is configured, queue its replacement. Refused (422) when the agent's running VM reports that the resolved credential_ref is not mounted. Without it the change is staged: running agents pick up compatible same-runtime model, settings and mounted-credential changes at their next turn, while a runtime change, a different ACP harness or an unmounted credential_ref needs apply_immediately or a replacement (agent saves then return warnings)"`
+	ApplyImmediately bool `json:"apply_immediately,omitempty" doc:"Request a runtime restart (bumps restart_requested_revision) and, when the agent has a nexus_vm_id and Nexus is configured, queue its replacement. Refused (422) when the agent's running VM reports that the resolved credential_ref is not mounted, unless Hive can attach the login folder during the restart (--nexus-auth-share). Without it the change is staged: running agents pick up compatible same-runtime model, settings and mounted-credential changes at their next turn, while a runtime change, a different ACP harness or an unmounted credential_ref needs apply_immediately or a replacement (agent saves then return warnings)"`
 }
 
 type PutAgentProfileInput struct {

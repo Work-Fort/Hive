@@ -71,6 +71,8 @@ type VMs interface {
 	SetImage(ctx context.Context, id, image string) error
 	PatchEnv(ctx context.Context, id string, set map[string]string, unset []string) error
 	HasImage(ctx context.Context, nodeID, ref string) (bool, error)
+	PatchShares(ctx context.Context, id string, add, remove []string) error
+	CheckPatchShares(ctx context.Context, id string) error
 }
 
 // Store is the persistence used by the Service.
@@ -141,6 +143,10 @@ type Config struct {
 	// CredentialSource classifies the credential_ref of account kinds that
 	// Hive does not know. Nil: such a ref may be mounted either way.
 	CredentialSource CredentialSourceFunc
+	// AuthShare is the Nexus share whose folders are the accounts' shared
+	// logins. Hive attaches AuthShare/<credential_ref> when an agent moves to
+	// an account whose folder is not mounted. Empty: never change shares.
+	AuthShare string
 	// NewID generates replacement IDs.
 	NewID  func() string
 	Timing Timing
@@ -455,7 +461,7 @@ func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *
 	if err != nil {
 		return false, err
 	}
-	r.TargetImage = image
+	r.TargetImage, r.TargetShare = image, ""
 	if r.Source == domain.ReplacementSourceToolSet && (image == "" || !fromSet) {
 		r.TargetImage = ""
 		return true, nil
@@ -477,10 +483,8 @@ func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *
 		return true, nil
 	}
 	// The restarted agent could not start without its credential.
-	if err := s.checkCredential(ctx, vm.ID, st, prof); err != nil {
-		return false, err
-	}
-	return false, nil
+	r.TargetShare, err = s.shareToAttach(ctx, vm.ID, st, prof)
+	return false, err
 }
 
 // CheckVMAgent returns an error unless vm's saved environment says that the
@@ -601,6 +605,9 @@ func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
 		case vm.State != nexus.StateRunning:
 			r.PrevImage, r.NodeID = vm.Image, vm.NodeID
 			r.PrevEnv = s.changedEnv(r.TargetRuntime, vm.Env)
+			if r.TargetShare != "" {
+				r.PrevShares = accountShares(r, vm)
+			}
 			return s.advance(ctx, r, domain.ReplacementUpdating)
 		case vm.Draining: // wait for the stop to finish
 		default:
@@ -653,6 +660,12 @@ func (s *Service) update(ctx context.Context, r *domain.AgentReplacement) error 
 	}
 	changed := false // the image, or at least Nexus tried to
 	err := s.attempt(ctx, r, func() error {
+		// First, so that a refused folder does not count against the image.
+		if r.TargetShare != "" {
+			if err := s.setAccountShares(ctx, r, []string{r.TargetShare}); err != nil {
+				return fmt.Errorf("attach the account's login folder: %w", err)
+			}
+		}
 		if r.TargetImage != "" {
 			if r.NodeID == "" { // Hive was restarted
 				vm, err := s.VMs.GetVM(ctx, r.NexusVMID)
@@ -730,7 +743,8 @@ func (s *Service) advanceOrRollBack(ctx context.Context, r *domain.AgentReplacem
 	if err == nil {
 		return s.advance(ctx, r, next)
 	}
-	if r.Source == domain.ReplacementSourceToolSet && r.TargetImage != "" {
+	// With a new login folder, the image may not be what failed.
+	if r.Source == domain.ReplacementSourceToolSet && r.TargetImage != "" && r.TargetShare == "" {
 		if err := s.failImage(ctx, r, s.scrub(r, what+": "+err.Error())); err != nil {
 			return err
 		}
@@ -774,6 +788,7 @@ func (s *Service) verify(ctx context.Context, r *domain.AgentReplacement) error 
 				// Record the verified state first, so whoever sees the
 				// replacement applied sees its new baseline too.
 				s.recordVerifiedReplacement(ctx, r, prof)
+				s.updateWakeShares(ctx, r)
 				if err := s.finish(ctx, r, domain.ReplacementApplied, ""); err != nil {
 					return err
 				}
@@ -862,10 +877,10 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 				slices.Sort(keys)
 				s.log().Error("ALERT replacement: rollback failed, the agent may be stopped", "replacement_id", r.ID, "agent_id", r.AgentID, "nexus_vm_id", r.NexusVMID)
 				return s.finish(ctx, r, domain.ReplacementFailed, fmt.Sprintf(
-					"Rollback failed and the VM may be stopped. An operator must check image %s and environment keys %v. %s Last error: %s", r.PrevImage, keys, r.Error, err))
+					"Rollback failed and the VM may be stopped. An operator must check image %s and environment keys %v%s. %s Last error: %s", r.PrevImage, keys, sharesHint(r), r.Error, err))
 			}
 		case vm.Draining: // wait for the stop to finish
-		case vm.Image == r.PrevImage && envMatches(vm.Env, r.PrevEnv):
+		case vm.Image == r.PrevImage && envMatches(vm.Env, r.PrevEnv) && sharesMatch(r, vm):
 			// Nothing was changed, or a rollback finished before Hive restarted.
 			if !profileDone {
 				if err := s.restoreProfile(ctx, r); err != nil {
@@ -963,10 +978,22 @@ func (s *Service) tryRestoreProfile(ctx context.Context, r *domain.AgentReplacem
 	return nil
 }
 
-// restore sets the previous image and environment. The image is always set:
+// restore sets the previous shares, image and environment. Shares that cannot
+// be restored do not keep the image and environment from being restored.
+func (s *Service) restore(ctx context.Context, r *domain.AgentReplacement) error {
+	var sharesErr error
+	if r.TargetShare != "" {
+		if sharesErr = s.setAccountShares(ctx, r, r.PrevShares); sharesErr != nil {
+			sharesErr = fmt.Errorf("restore the previous login folder: %w", sharesErr)
+		}
+	}
+	return errors.Join(s.restoreImage(ctx, r), sharesErr)
+}
+
+// restoreImage sets the previous image and environment. The image is always set:
 // Nexus deletes the old container before it creates the new one, so after a
 // failed change it reports the previous image without having a container.
-func (s *Service) restore(ctx context.Context, r *domain.AgentReplacement) error {
+func (s *Service) restoreImage(ctx context.Context, r *domain.AgentReplacement) error {
 	if err := s.VMs.SetImage(ctx, r.NexusVMID, r.PrevImage); err != nil {
 		return err
 	}
@@ -1194,7 +1221,7 @@ func scrubValues(msg string, values []string) string {
 func (s *Service) audit(action string, r *domain.AgentReplacement, extra ...any) {
 	s.log().Info("audit", append([]any{
 		"actor", r.Actor, "action", action, "replacement_id", r.ID, "agent_id", r.AgentID, "nexus_vm_id", r.NexusVMID,
-		"target_revision", r.TargetRevision, "target_image", r.TargetImage, "source", r.Source, "outcome", string(r.State), "error", r.Error,
+		"target_revision", r.TargetRevision, "target_image", r.TargetImage, "target_share", r.TargetShare, "source", r.Source, "outcome", string(r.State), "error", r.Error,
 		"timestamp", time.Now().UTC().Format(time.RFC3339Nano),
 	}, extra...)...)
 }

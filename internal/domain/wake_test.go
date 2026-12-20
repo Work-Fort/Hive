@@ -33,21 +33,29 @@ func TestAgentWakeSpecNormalize(t *testing.T) {
 	}
 
 	for name, change := range map[string]func(*AgentWakeSpec){
-		"bad scheme":    func(s *AgentWakeSpec) { s.NodeURL = "ftp://node" },
-		"credentials":   func(s *AgentWakeSpec) { s.NodeURL = "https://u:p@node" },
-		"no cores":      func(s *AgentWakeSpec) { s.Cores = 0 },
-		"no memory":     func(s *AgentWakeSpec) { s.MemoryGiB = -1 },
-		"no agent tag":  func(s *AgentWakeSpec) { s.Tags = []string{"dev"} },
-		"do-not-reap":   func(s *AgentWakeSpec) { s.Tags = []string{"agent", "do-not-reap"} },
-		"bad env key":   func(s *AgentWakeSpec) { s.Env = map[string]string{"A=B": "secret-ish-value"} },
-		"reserved env":  func(s *AgentWakeSpec) { s.Env = map[string]string{"adjutant_agent_name": "secret-ish-value"} },
-		"bad restart":   func(s *AgentWakeSpec) { s.RestartPolicy = "sometimes" },
-		"negative ttl":  func(s *AgentWakeSpec) { s.StoppedTTLSec = -1 },
-		"same drives":   func(s *AgentWakeSpec) { s.StateDrive, s.SecretsDrive = "d", "d" },
-		"bad drive":     func(s *AgentWakeSpec) { s.StateDrive = "../x" },
-		"bad root size": func(s *AgentWakeSpec) { s.RootSize = "big" },
-		"bad share":     func(s *AgentWakeSpec) { s.Shares = []string{"a b"} },
-		"negative idle": func(s *AgentWakeSpec) { s.MaxIdleMinutes = -5 },
+		"bad scheme":     func(s *AgentWakeSpec) { s.NodeURL = "ftp://node" },
+		"credentials":    func(s *AgentWakeSpec) { s.NodeURL = "https://u:p@node" },
+		"no cores":       func(s *AgentWakeSpec) { s.Cores = 0 },
+		"no memory":      func(s *AgentWakeSpec) { s.MemoryGiB = -1 },
+		"no agent tag":   func(s *AgentWakeSpec) { s.Tags = []string{"dev"} },
+		"do-not-reap":    func(s *AgentWakeSpec) { s.Tags = []string{"agent", "do-not-reap"} },
+		"bad env key":    func(s *AgentWakeSpec) { s.Env = map[string]string{"A=B": "secret-ish-value"} },
+		"reserved env":   func(s *AgentWakeSpec) { s.Env = map[string]string{"adjutant_agent_name": "secret-ish-value"} },
+		"bad restart":    func(s *AgentWakeSpec) { s.RestartPolicy = "sometimes" },
+		"negative ttl":   func(s *AgentWakeSpec) { s.StoppedTTLSec = -1 },
+		"same drives":    func(s *AgentWakeSpec) { s.StateDrive, s.SecretsDrive = "d", "d" },
+		"bad drive":      func(s *AgentWakeSpec) { s.StateDrive = "../x" },
+		"bad root size":  func(s *AgentWakeSpec) { s.RootSize = "big" },
+		"bad share":      func(s *AgentWakeSpec) { s.Shares = []string{"a b"} },
+		"share parent":   func(s *AgentWakeSpec) { s.Shares = []string{"/work"} },
+		"share no name":  func(s *AgentWakeSpec) { s.Shares = []string{"auth/"} },
+		"share dots":     func(s *AgentWakeSpec) { s.Shares = []string{"auth/.."} },
+		"share traverse": func(s *AgentWakeSpec) { s.Shares = []string{"auth/a..b"} },
+		"share two deep": func(s *AgentWakeSpec) { s.Shares = []string{"auth/a/b"} },
+		"share case":     func(s *AgentWakeSpec) { s.Shares = []string{"auth/Work"} },
+		"share long":     func(s *AgentWakeSpec) { s.Shares = []string{"auth/" + strings.Repeat("a", 129)} },
+		"tag with slash": func(s *AgentWakeSpec) { s.Tags = []string{"agent", "a/b"} },
+		"negative idle":  func(s *AgentWakeSpec) { s.MaxIdleMinutes = -5 },
 	} {
 		s := validWakeSpec()
 		change(s)
@@ -56,6 +64,40 @@ func TestAgentWakeSpecNormalize(t *testing.T) {
 			t.Errorf("%s: err = %v", name, err)
 		} else if strings.Contains(err.Error(), "secret-ish-value") {
 			t.Errorf("%s: error echoes an env value: %v", name, err)
+		}
+	}
+}
+
+func TestWakeSpecShareFolders(t *testing.T) {
+	s := validWakeSpec()
+	long := "auth/" + strings.Repeat("a", 128)
+	s.Shares = []string{"models", " workfort-auth/claude-work ", "workfort-auth/claude-work", long}
+	if err := s.Normalize(); err != nil || !slices.Equal(s.Shares, []string{"models", "workfort-auth/claude-work", long}) {
+		t.Errorf("shares = %v, %v", s.Shares, err)
+	}
+}
+
+func TestAccountShare(t *testing.T) {
+	if got, ok := AccountShare("auth", "work"); !ok || got != "auth/work" {
+		t.Errorf("share = %q, %t", got, ok)
+	}
+	// Never the bare parent, and nothing without one.
+	for _, c := range [][2]string{{"", "work"}, {"auth", ""}, {"auth", ".."}, {"auth", "a..b"}, {"auth", "a/b"}, {"auth", "."}} {
+		if got, ok := AccountShare(c[0], c[1]); ok || got != "" {
+			t.Errorf("%v: share = %q", c, got)
+		}
+	}
+	for share, want := range map[string]bool{"auth/work": true, "auth": false, "auth/": false, "auth/a/b": false, "auth-work": false, "auth2/work": false, "work": false} {
+		if IsAccountShare("auth", share) != want {
+			t.Errorf("%s: want %t", share, want)
+		}
+	}
+	if IsAccountShare("", "/work") {
+		t.Error("account share without a parent")
+	}
+	for v, ok := range map[string]bool{"": true, "workfort-auth": true, "a/b": false, "a b": false, "..": false} {
+		if (ValidateAuthShare(v) == nil) != ok {
+			t.Errorf("auth share %q: want ok=%t", v, ok)
 		}
 	}
 }

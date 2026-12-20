@@ -3,6 +3,7 @@ package replace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -76,20 +77,81 @@ func CheckMountedCredential(vmID string, st *nexus.DrainStatus, source, ref stri
 		domain.ErrCredentialNotMounted, ref, vmID, domain.CredentialPath(source, ref))
 }
 
+// shareToAttach returns the share with the login folder that prof needs when
+// it is not mounted in VM vmID but Hive can attach it, and "" when the shares
+// can stay. The error says why the agent cannot be restarted with prof.
+func (s *Service) shareToAttach(ctx context.Context, vmID string, st *nexus.DrainStatus, prof *domain.ResolvedProfile) (string, error) {
+	err := s.checkCredential(ctx, vmID, st, prof)
+	if s.AuthShare == "" || !errors.Is(err, domain.ErrCredentialNotMounted) {
+		return "", err
+	}
+	source, serr := s.credentialSource(ctx, prof)
+	if serr != nil || source != domain.CredentialSourceAuthShare {
+		return "", err
+	}
+	share, ok := domain.AccountShare(s.AuthShare, prof.CredentialRef)
+	if !ok {
+		return "", err
+	}
+	if cerr := s.VMs.CheckPatchShares(ctx, vmID); cerr != nil {
+		return "", fmt.Errorf("%w: credential_ref %q is not mounted in VM %s and Hive cannot attach it: %w",
+			domain.ErrCredentialNotMounted, prof.CredentialRef, vmID, cerr)
+	}
+	return share, nil
+}
+
 // PreflightCredential checks, before a profile change is saved or an agent is
 // restarted, that the credential of prof is mounted in the agent's running
-// VM. It passes when Hive has no Nexus, the agent has no VM or is switched
-// off, the VM is not running, or its state cannot be read: the replacement
-// checks again before it drains the agent.
+// VM, or that Hive can attach it (see Config.AuthShare). It passes when Hive
+// has no Nexus, the agent has no VM or is switched off, the VM is not running,
+// or its state cannot be read: the replacement checks again before it drains
+// the agent.
 func (s *Service) PreflightCredential(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) error {
 	if s == nil || agent.NexusVMID == "" || !agent.Switch.Enabled {
 		return nil
 	}
-	return s.preflightCredential(ctx, agent, prof)
+	_, err := s.preflightShare(ctx, agent, prof)
+	return err
 }
 
-// preflightCredential is PreflightCredential without the switch check.
-func (s *Service) preflightCredential(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) error {
+// StagingWarning says what a profile saved without a restart waits for, when
+// its credential is not mounted in the agent's running VM; "" otherwise.
+func (s *Service) StagingWarning(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) string {
+	if s == nil || agent.NexusVMID == "" || !agent.Switch.Enabled {
+		return ""
+	}
+	share, err := s.preflightShare(ctx, agent, prof)
+	switch {
+	case err != nil:
+		return err.Error()
+	case share != "":
+		return fmt.Sprintf("the login folder of credential_ref %q is not mounted yet; Hive attaches it when the change is applied, which restarts the agent", prof.CredentialRef)
+	}
+	return ""
+}
+
+// preflightShare is shareToAttach for the agent's running VM.
+func (s *Service) preflightShare(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) (string, error) {
+	var share string
+	err := s.withRunningVM(ctx, agent, prof, func(ctx context.Context, vmID string, st *nexus.DrainStatus) (err error) {
+		share, err = s.shareToAttach(ctx, vmID, st, prof)
+		return err
+	})
+	return share, err
+}
+
+// mountedCredential checks that prof's credential is mounted already, for an
+// agent that goes on without a replacement.
+func (s *Service) mountedCredential(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) error {
+	return s.withRunningVM(ctx, agent, prof, func(ctx context.Context, vmID string, st *nexus.DrainStatus) error {
+		return s.checkCredential(ctx, vmID, st, prof)
+	})
+}
+
+// withRunningVM calls check with the status of the agent's VM. It returns nil
+// when prof needs no credential or the VM cannot tell what is mounted.
+func (s *Service) withRunningVM(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile,
+	check func(ctx context.Context, vmID string, st *nexus.DrainStatus) error) error {
 	if prof == nil || prof.CredentialRef == "" || agent.NexusVMID == "" {
 		return nil
 	}
@@ -106,5 +168,5 @@ func (s *Service) preflightCredential(ctx context.Context, agent *domain.Agent, 
 	if err != nil {
 		return nil
 	}
-	return s.checkCredential(ctx, vm.ID, st, prof)
+	return check(ctx, vm.ID, st)
 }

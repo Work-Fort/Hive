@@ -64,3 +64,15 @@ func TestRuntimeConfig(t *testing.T) {
 		t.Errorf("unset = %v, %v", m, err)
 	}
 }
+
+func TestNexusAuthShare(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	for v, ok := range map[string]bool{"": true, " workfort-auth ": true, "workfort-auth/claude": false, "../auth": false} {
+		viper.Reset()
+		viper.Set("nexus-auth-share", v)
+		share, err := nexusAuthShare()
+		if (err == nil) != ok || (ok && share != strings.TrimSpace(v)) {
+			t.Errorf("%q: %q, %v", v, share, err)
+		}
+	}
+}

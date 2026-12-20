@@ -45,6 +45,19 @@ func TestAgentWakeSpecStore(t *testing.T) {
 		t.Fatalf("spec = %+v", got)
 	}
 
+	// Changing the shares keeps everything else.
+	if err := s.SetAgentWakeSpecShares(ctx, "a1", []string{"models", "workfort-auth/work"}, "lee"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.GetAgentWakeSpec(ctx, "a1")
+	if !slices.Equal(got.Shares, []string{"models", "workfort-auth/work"}) || got.UpdatedBy != "lee" || got.NodeURL != w.NodeURL ||
+		!maps.Equal(got.Env, w.Env) || !got.CreatedAt.Equal(w.CreatedAt) {
+		t.Fatalf("spec after a share change = %+v", got)
+	}
+	if err := s.SetAgentWakeSpecShares(ctx, "a2", nil, "lee"); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("shares of a missing spec err = %v", err)
+	}
+
 	// Replacing keeps the creation time.
 	w2 := &domain.AgentWakeSpec{AgentID: "a1", NodeURL: "https://node-2:8377", Cores: 1, MemoryGiB: 1, Tags: []string{"agent"}, StoppedTTLSec: 60}
 	if err := s.PutAgentWakeSpec(ctx, w2); err != nil {

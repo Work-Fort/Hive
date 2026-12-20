@@ -103,6 +103,26 @@ func (s *Store) PutAgentWakeSpec(ctx context.Context, w *domain.AgentWakeSpec) e
 	return nil
 }
 
+// SetAgentWakeSpecShares changes only the shares of the agent's wake spec.
+func (s *Store) SetAgentWakeSpecShares(ctx context.Context, agentID string, shares []string, actor string) error {
+	if shares == nil {
+		shares = []string{}
+	}
+	b, err := json.Marshal(shares)
+	if err != nil {
+		return errors.New("encode wake spec")
+	}
+	res, err := s.db.ExecContext(ctx, profileQ("UPDATE agent_wake_specs SET shares = ?, updated_by = ?, updated_at = ? WHERE agent_id = ?"),
+		string(b), actor, profileTS(time.Now()), agentID)
+	if err != nil {
+		return fmt.Errorf("set agent wake spec shares: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("%w: wake spec of agent %q", domain.ErrNotFound, agentID)
+	}
+	return nil
+}
+
 // DeleteAgentWakeSpec deletes the agent's wake spec.
 func (s *Store) DeleteAgentWakeSpec(ctx context.Context, agentID string) error {
 	res, err := s.db.ExecContext(ctx, profileQ("DELETE FROM agent_wake_specs WHERE agent_id = ?"), agentID)

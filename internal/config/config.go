@@ -118,6 +118,7 @@ func InitViper() {
 	viper.SetDefault("nexus-client-key", "")
 	viper.SetDefault("nexus-ca-cert", "")
 	viper.SetDefault("nexus-token-file", "")
+	viper.SetDefault("nexus-auth-share", "")
 	viper.SetDefault("runtime-images", "")
 	viper.SetDefault("runtime-env", "")
 

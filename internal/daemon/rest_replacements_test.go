@@ -283,6 +283,14 @@ func (f *bootFailVM) PatchEnv(context.Context, string, map[string]string, []stri
 
 func (f *bootFailVM) HasImage(context.Context, string, string) (bool, error) { return true, nil }
 
+func (f *bootFailVM) PatchShares(context.Context, string, []string, []string) error {
+	return nexus.ErrSharesUnsupported
+}
+
+func (f *bootFailVM) CheckPatchShares(context.Context, string) error {
+	return nexus.ErrSharesUnsupported
+}
+
 // newBootFailEnv has agent-alpha on a VM that cannot boot, the accounts openai
 // and agy-gemini, and a replacement service that restores profiles.
 func newBootFailEnv(t *testing.T) (*dbPolicyEnv, *replace.Service, *ProvisioningService) {

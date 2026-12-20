@@ -207,6 +207,17 @@ hive agents replacements hive-dev                   # progress, failure reasons 
 - Daemon settings: `--nexus-client-cert`, `--nexus-client-key` and `--nexus-ca-cert` (or `--nexus-token-file`),
   `--runtime-images`, and `--runtime-env` for variables a runtime needs. `--runtime-env` must not contain
   `ADJUTANT_AGENT_NAME`.
+- `--nexus-auth-share <share>` (`HIVE_NEXUS_AUTH_SHARE`, for example `workfort-auth`) lets Hive attach an account's login
+  folder when an agent moves to an account that its VM does not mount: the restart adds `<share>/<credential_ref>`
+  read-only and removes the previous account's folder. Other shares stay, and a failed start puts the old folder back.
+  It needs a Nexus newer than `v0.56.0`, `allow_subpaths: true` (best with `subpaths_only: true`) on that share in Nexus,
+  and `vm:launch` on the agents' VMs for Hive's identity. Empty (default): Hive never changes shares, and an operator
+  mounts each account. It is only for shared logins; API key secrets still need to be mounted by an operator.
+- "this Nexus cannot change the shares of a VM": update Nexus, or mount the folder yourself. The agent was left as it was.
+- An agent whose account changed while it was switched off may fail to start because the folder is not mounted. Run
+  `hive agents replace <agent>`, which attaches it.
+- In a wake spec, name one account's folder as `<share>/<credential_ref>`. The bare auth share is refused, because it holds
+  every account's login. Hive updates the folder there after a successful switch.
 - `--runtime-images` maps runtime to variant to image. Give the images with the same tools the same variant name
   under each runtime, and list every image agents run on:
   `'{"adjutant-acp":{"sharkfin":"localhost/adjutant-acp-sharkfin:v1","allot":"localhost/adjutant-acp-allot:v1"},"adjutant-native":{"sharkfin":"localhost/adjutant-native-sharkfin:v1"}}'`.

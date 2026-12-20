@@ -281,3 +281,32 @@ func TestForNode(t *testing.T) {
 		t.Fatalf("node client = %+v, %v", n, err)
 	}
 }
+
+func TestPatchShares(t *testing.T) {
+	ctx := context.Background()
+	c, got := serve(t, map[string]reply{"PATCH /v1/vms/vm1/shares": {200, `{"id":"vm1"}`}})
+	if err := c.PatchShares(ctx, "vm1", []string{"auth/new"}, []string{"auth/old"}); err != nil {
+		t.Fatal(err)
+	}
+	if (*got)[0] != `PATCH /v1/vms/vm1/shares {"add":["auth/new"],"remove":["auth/old"]}` {
+		t.Errorf("request = %s", (*got)[0])
+	}
+	// The check asks for no change at all.
+	if err := c.CheckPatchShares(ctx, "vm1"); err != nil || (*got)[1] != `PATCH /v1/vms/vm1/shares {}` {
+		t.Errorf("check = %v, %s", err, (*got)[1])
+	}
+	for status, want := range map[int]struct{ supported, unsupported bool }{
+		409: {true, false}, 400: {true, false}, 422: {true, false}, 404: {false, true}, 405: {false, true}, 403: {}, 500: {},
+	} {
+		c, _ := serve(t, map[string]reply{"PATCH /v1/vms/vm1/shares": {status, `{"detail":"no"}`}})
+		err := c.CheckPatchShares(ctx, "vm1")
+		if (err == nil) != want.supported || errors.Is(err, ErrSharesUnsupported) != want.unsupported {
+			t.Errorf("check with HTTP %d: %v", status, err)
+		}
+		err = c.PatchShares(ctx, "vm1", []string{"auth/new"}, nil)
+		var ae *APIError
+		if !errors.As(err, &ae) || ae.Status != status || errors.Is(err, ErrSharesUnsupported) != want.unsupported {
+			t.Errorf("patch with HTTP %d: %v", status, err)
+		}
+	}
+}

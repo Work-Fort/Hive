@@ -81,6 +81,52 @@ func ValidNodeURL(raw string) error {
 	return nil
 }
 
+// validShareFolder reports whether v may name a folder of a share: the
+// characters of a credential name, and no "..".
+func validShareFolder(v string) bool {
+	return len(v) <= maxWakeRef && slugRe.MatchString(v) && !strings.Contains(v, "..")
+}
+
+// checkName is checkRef for a required value.
+func checkName(field, v string) error { return checkRef(field, v, true) }
+
+// ValidateAuthShare checks the name of the share that holds the accounts'
+// login folders; empty means that there is none.
+func ValidateAuthShare(v string) error {
+	if len(v) > maxWakeRef || (v != "" && !nexusRefRe.MatchString(v)) {
+		return fmt.Errorf("must be the name of one share, at most %d letters, digits, '.', '_', ':' or '-'", maxWakeRef)
+	}
+	return nil
+}
+
+// AccountShare returns the Nexus share of the login folder ref below the share
+// parent. ok is false when there is no parent or ref cannot name a folder, so
+// the result is never the bare parent.
+func AccountShare(parent, ref string) (share string, ok bool) {
+	if parent == "" || !validShareFolder(ref) {
+		return "", false
+	}
+	return parent + "/" + ref, true
+}
+
+// IsAccountShare reports whether share is <parent>/<one segment>.
+func IsAccountShare(parent, share string) bool {
+	folder, ok := strings.CutPrefix(share, parent+"/")
+	return ok && parent != "" && folder != "" && !strings.Contains(folder, "/")
+}
+
+// checkShare accepts <share> and <share>/<folder>.
+func checkShare(field, v string) error {
+	share, folder, sub := strings.Cut(v, "/")
+	if err := checkRef(field, share, true); err != nil {
+		return err
+	}
+	if sub && !validShareFolder(folder) {
+		return fmt.Errorf("%w: %s may name one folder of a share, as <share>/<folder>: at most %d lowercase letters, digits, '.', '_' or '-', without '..'", ErrInvalidWakeSpec, field, maxWakeRef)
+	}
+	return nil
+}
+
 func checkRef(field, v string, required bool) error {
 	if v == "" {
 		if required {
@@ -130,12 +176,12 @@ func (s *AgentWakeSpec) Normalize() error {
 	if s.RootSize != "" && (len(s.RootSize) > 32 || !rootSizeRe.MatchString(s.RootSize)) {
 		return fmt.Errorf("%w: root_size must be a size such as 10G or 500M", ErrInvalidWakeSpec)
 	}
-	shares, err := cleanList("shares", s.Shares)
+	shares, err := cleanList("shares", s.Shares, checkShare)
 	if err != nil {
 		return err
 	}
 	s.Shares = shares
-	tags, err := cleanList("tags", s.Tags)
+	tags, err := cleanList("tags", s.Tags, checkName)
 	if err != nil {
 		return err
 	}
@@ -174,14 +220,14 @@ func (s *AgentWakeSpec) Normalize() error {
 }
 
 // cleanList trims, drops empty and duplicate entries, and checks each.
-func cleanList(field string, in []string) ([]string, error) {
+func cleanList(field string, in []string, check func(field, v string) error) ([]string, error) {
 	out := []string{}
 	for _, v := range in {
 		v = strings.TrimSpace(v)
 		if v == "" || slices.Contains(out, v) {
 			continue
 		}
-		if err := checkRef(field, v, true); err != nil {
+		if err := check(field, v); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
