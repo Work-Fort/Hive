@@ -119,7 +119,7 @@ func (s *Service) checkSwitchOn(ctx context.Context, agent *domain.Agent) error 
 	if err != nil {
 		return nil // the worker reports a profile that does not resolve
 	}
-	return s.preflightCredential(ctx, agent, prof)
+	return s.mountedCredential(ctx, agent, prof)
 }
 
 // checkStop returns an error unless Hive may stop vm and keep it stopped.

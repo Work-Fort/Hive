@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -50,6 +51,10 @@ type fakeVMs struct {
 	// authRefs and secretRefs are the mounted credentials; nil: not reported.
 	authRefs, secretRefs []string
 	images               []string
+	// needRef is the login folder without which the agent cannot start.
+	needRef  string
+	oldNexus bool     // without PATCH /v1/vms/{id}/shares
+	patches  []string // accepted share changes
 
 	polls      int   // status polls until a drain completes; <0 = never
 	stopPolls  int   // VM reads that still show an accepted stop as draining
@@ -72,7 +77,7 @@ func (f *fakeVMs) call(op, id string) (func(), error) {
 		hook(op)
 	}
 	f.mu.Lock()
-	if op != "get" && op != "status" {
+	if op != "get" && op != "status" && op != "probe" {
 		f.calls = append(f.calls, op)
 	}
 	if id != f.vm.ID || f.gone {
@@ -104,7 +109,7 @@ func (f *fakeVMs) GetVM(_ context.Context, id string) (*nexus.VM, error) {
 		}
 	}
 	vm := f.vm
-	vm.Env = maps.Clone(f.vm.Env)
+	vm.Env, vm.Shares = maps.Clone(f.vm.Env), slices.Clone(f.vm.Shares)
 	return &vm, nil
 }
 
@@ -186,7 +191,13 @@ func (f *fakeVMs) Start(_ context.Context, id string) error {
 	}
 	f.vm.State, f.vm.ExitReason, f.drain = "running", "", "running"
 	f.ready, f.rev, f.bootError, f.unhealthy = true, f.bootRev, "", ""
-	if f.brokenBoot[f.vm.Image] {
+	if f.authRefs != nil && f.vm.Shares != nil {
+		f.authRefs = []string{}
+		for _, share := range f.vm.Shares {
+			f.authRefs = append(f.authRefs, path.Base(share))
+		}
+	}
+	if f.brokenBoot[f.vm.Image] || (f.needRef != "" && !slices.Contains(f.authRefs, f.needRef)) {
 		f.ready, f.rev, f.bootError, f.unhealthy = false, 0, "credential folder is not mounted", ReasonStartFailed
 	}
 	return nil
@@ -220,6 +231,38 @@ func (f *fakeVMs) PatchEnv(_ context.Context, id string, set map[string]string, 
 		for _, k := range unset {
 			delete(f.vm.Env, k)
 		}
+	}
+	return err
+}
+
+func (f *fakeVMs) PatchShares(_ context.Context, id string, add, remove []string) error {
+	done, err := f.call("shares", id)
+	defer done()
+	switch {
+	case err != nil:
+		return err
+	case f.oldNexus:
+		return nexus.ErrSharesUnsupported
+	case f.vm.State == "running":
+		return errState
+	}
+	for _, share := range remove {
+		i := slices.Index(f.vm.Shares, share)
+		if i < 0 { // Nexus would ignore it, but Hive must never ask for it here.
+			return &nexus.APIError{Op: "patch shares", Status: 422, Detail: "not attached"}
+		}
+		f.vm.Shares = slices.Delete(f.vm.Shares, i, i+1)
+	}
+	f.vm.Shares = append(f.vm.Shares, add...)
+	f.patches = append(f.patches, fmt.Sprintf("+%v -%v", add, remove))
+	return nil
+}
+
+func (f *fakeVMs) CheckPatchShares(_ context.Context, id, _ string) error {
+	done, err := f.call("probe", id)
+	defer done()
+	if err == nil && f.oldNexus {
+		err = nexus.ErrSharesUnsupported
 	}
 	return err
 }

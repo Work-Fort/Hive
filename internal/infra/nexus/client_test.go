@@ -281,3 +281,32 @@ func TestForNode(t *testing.T) {
 		t.Fatalf("node client = %+v, %v", n, err)
 	}
 }
+
+func TestPatchShares(t *testing.T) {
+	ctx := context.Background()
+	c, got := serve(t, map[string]reply{"PATCH /v1/vms/vm1/shares": {200, `{"id":"vm1"}`}})
+	if err := c.PatchShares(ctx, "vm1", []string{"auth/new"}, []string{"auth/old"}); err != nil {
+		t.Fatal(err)
+	}
+	if (*got)[0] != `PATCH /v1/vms/vm1/shares {"add":["auth/new"],"remove":["auth/old"]}` {
+		t.Errorf("request = %s", (*got)[0])
+	}
+	// The check only asks to detach a share that is not attached.
+	if err := c.CheckPatchShares(ctx, "vm1", "auth/new"); err != nil || (*got)[1] != `PATCH /v1/vms/vm1/shares {"remove":["auth/new"]}` {
+		t.Errorf("check = %v, %s", err, (*got)[1])
+	}
+	for status, want := range map[int]struct{ supported, unsupported bool }{
+		409: {true, false}, 404: {false, true}, 405: {false, true}, 400: {}, 403: {}, 422: {}, 500: {},
+	} {
+		c, _ := serve(t, map[string]reply{"PATCH /v1/vms/vm1/shares": {status, `{"detail":"no"}`}})
+		err := c.CheckPatchShares(ctx, "vm1", "auth/new")
+		if (err == nil) != want.supported || errors.Is(err, ErrSharesUnsupported) != want.unsupported {
+			t.Errorf("check with HTTP %d: %v", status, err)
+		}
+		err = c.PatchShares(ctx, "vm1", []string{"auth/new"}, nil)
+		var ae *APIError
+		if !errors.As(err, &ae) || ae.Status != status || errors.Is(err, ErrSharesUnsupported) != want.unsupported {
+			t.Errorf("patch with HTTP %d: %v", status, err)
+		}
+	}
+}

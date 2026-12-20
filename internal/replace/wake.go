@@ -392,6 +392,9 @@ func (s *Service) wakeImage(ctx context.Context, agent *domain.Agent, runtime, n
 // registers it and starts it. Whatever fails, the new VM is removed again, so
 // that no stopped VM holds quota.
 func (s *Service) recreate(ctx context.Context, node WakeVMs, agent *domain.Agent, spec *domain.AgentWakeSpec) (*WakeResult, string, error) {
+	if err := s.CheckWakeShares(spec); err != nil {
+		return nil, "", &WakeError{Status: WakeNotWakeable, Err: err}
+	}
 	prof, err := s.Resolve(ctx, agent)
 	if err != nil {
 		return nil, "", &WakeError{Status: WakeNotWakeable, Err: fmt.Errorf("the agent's profile does not resolve: %w", err)}

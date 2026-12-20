@@ -47,6 +47,7 @@ func newPreflightEnv(t *testing.T) (*replaceEnv, *refsVM) {
 	prov.Profiles().OnPreflight(func(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) error {
 		return svc.PreflightCredential(ctx, agent, prof)
 	})
+	prov.Profiles().OnStagingWarning(svc.StagingWarning)
 	prov.Profiles().OnObserveApplied(svc.ObserveApplied)
 	e.srv = NewServer(ServerConfig{
 		OIDCValidator: e.tokens, Policy: e.prov, BootstrapAdmins: []string{"root-admin"},

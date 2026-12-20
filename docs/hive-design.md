@@ -500,7 +500,7 @@ Enforced in two places:
 - **Staged changes** (no `apply_immediately`): running agents re-fetch provisioning at each turn boundary and
   reload compatible same-runtime model, settings and mounted-credential changes in place. A runtime change, a
   different ACP harness or a `credential_ref` the running VM does not mount needs `apply_immediately` or a
-  replacement; `PUT`/`DELETE /v1/agents/{id}/profile` still save such a change but return advisory `warnings`.
+  replacement (which can [attach the login folder](#attaching-an-accounts-login-folder-migration-037)); `PUT`/`DELETE /v1/agents/{id}/profile` still save such a change but return advisory `warnings`.
 - **Applied revision** (migration 029): Adjutant reports what it runs with
   `PUT /v1/agents/me/applied-profile` (`applied_profile_revision`, optional `runtime`, `harness`, `model`) on a ready
   boot and after a turn-boundary reload; the answer carries `profile_revision` and `in_sync`. For older Adjutant
@@ -605,10 +605,10 @@ all agents, which a unique index enforces, and stores every step in `agent_repla
 | `pending` | Waits for its turn and the agent's lock. Then checks, while the agent still works: the VM exists, its saved `ADJUTANT_AGENT_NAME` is the agent's ID, it runs, reports its profile, and its node has the target image |
 | `draining` | `adjutant drain`, then reads the status once a minute. After 35 minutes it cancels the drain and fails |
 | `stopping` | Checks again that the agent is drained (it resumes by itself after 15 minutes), then stops the VM with 10 s grace and waits until it is `stopped` |
-| `updating` | `PUT /image` and `PATCH /env`, only for what differs. Checks right before that the node still has the image, because Nexus deletes the old container first; if not, it rolls back |
+| `updating` | `PATCH /shares` (only to attach an account's login folder), `PUT /image` and `PATCH /env`, only for what differs. Checks right before that the node still has the image, because Nexus deletes the old container first; if not, it rolls back |
 | `starting` | Starts the VM |
 | `verifying` | Waits up to 10 minutes for `ready == true` and `profile_revision >= target_revision` |
-| `rolling_back` | Drains the agent first if it may be in a turn. Restores the previous own profile (see below), image and environment, starts the VM, and keeps trying while Nexus is unreachable |
+| `rolling_back` | Drains the agent first if it may be in a turn. Restores the previous own profile (see below), login folder, image and environment, starts the VM, and keeps trying while Nexus is unreachable |
 | `applied`, `failed` | Final. `error` says why it failed |
 
 Hive saves each step before it acts and every step can be repeated, so a restarted Hive continues where it
@@ -670,8 +670,38 @@ stopped. A failure before the stop leaves the agent running as it was.
 | `--nexus-url` | Nexus base URL; enables the feature |
 | `--nexus-client-cert`, `--nexus-client-key`, `--nexus-ca-cert` | mTLS identity (`service-hive`) and CA |
 | `--nexus-token-file` | Bearer token file, as an alternative to mTLS |
+| `--nexus-auth-share` | Nexus share whose folders are the accounts' logins, for example `workfort-auth` (see below). Empty, the default: Hive never changes a VM's shares |
 | `--runtime-images` | Runtime to variant to image, as a JSON object or a map in the config file |
 | `--runtime-env` | JSON object of runtime to the VM environment variables it needs. Hive does not start if it contains `ADJUTANT_AGENT_NAME` |
+
+#### Attaching an account's login folder (migration 037)
+
+An account whose `credential_ref` is a shared login (`auth_share`) needs the folder `/run/workfort-auth/<credential_ref>`
+in the agent's VM. With `--nexus-auth-share <parent>` set, a replacement, also one of an account rollout, attaches it
+when it is missing:
+
+- **Preflight**: when the running Adjutant reports that the folder is not mounted, Hive checks that Nexus can change
+  shares and lets Hive do it: it asks to detach that folder, which changes nothing. If so, the change is accepted. Otherwise it is
+  refused before anything is saved or drained: an older Nexus (404 or 405) with a message that names the release needed,
+  a missing permission with Nexus's answer. Secrets, and refs whose source is unknown, are refused as before. A change
+  saved without a restart touches no shares; its warning says that applying it restarts the agent.
+- **Change**: in `updating`, before the image, one `PATCH` adds `<parent>/<credential_ref>` and removes the other shares of
+  the form `<parent>/<one segment>`, which are the previous account's. Every other share stays, including older fixed
+  shares per account. When the new account's folder is mounted already, however it got there, the shares do not change.
+  Nexus answers 409 while the VM is not stopped; Hive tries three times and then rolls back.
+- **Rollback**: `target_share` and `prev_shares` are stored with the replacement, so a restarted Hive can also restore the
+  previous folders, together with the profile, image and environment. If the folders cannot be restored, the image and
+  environment still are, and `error` names the folders to check.
+- **Tool sets**: a `tool_set` replacement that also attached a folder does not mark its image as failed, because the
+  folder may be the cause.
+- **Wake spec**: once the agent is verified, the new folder replaces the previous one in its wake spec. Wake specs accept
+  `<share>/<folder>` with one extra segment (the characters of a `credential_ref`, without `..`).
+- **Never the parent**: the bare `<parent>` holds every account's login. Hive never attaches it, refuses it in a wake spec
+  (422) and does not recreate a VM from an older spec that has it (`not_wakeable`).
+- **Not covered**: switching an agent on and waking its stopped VM do not change shares. An agent whose account changed
+  while it was off fails to start with "not mounted"; Replace then attaches the folder.
+- **Requirements**: Nexus `v0.57.0` or later, with `PATCH /v1/vms/{id}/shares` and folders of a share allowed
+  on the parent (`allow_subpaths`, best with `subpaths_only`), and `vm:launch` on the agents' VMs for Hive's identity.
 
 ### Agent Switch (migration 019)
 

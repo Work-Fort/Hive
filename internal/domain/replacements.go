@@ -80,6 +80,12 @@ type AgentReplacement struct {
 	// TargetImage is empty when the image does not change. While a tool_set
 	// replacement is pending, it is the image it was queued for.
 	TargetImage string
+	// TargetShare is the Nexus share <parent>/<account> with the login folder
+	// that the replacement attaches; empty when the shares do not change.
+	TargetShare string `json:"-"`
+	// PrevShares are the VM's shares of that form from before the change, for
+	// a rollback. It is nil until the VM was stopped.
+	PrevShares []string `json:"-"`
 	// Error is safe to show: it never holds environment values.
 	Error          string
 	Actor          string

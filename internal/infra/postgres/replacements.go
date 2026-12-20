@@ -15,7 +15,7 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
-const replacementCols = "id, agent_id, nexus_vm_id, target_revision, target_runtime, state, prev_image, prev_env, target_image, error, actor, source, prev_profile, prev_profile_saved, version, drain_started_at, drained_at, created_at, updated_at"
+const replacementCols = "id, agent_id, nexus_vm_id, target_revision, target_runtime, state, prev_image, prev_env, target_image, error, actor, source, prev_profile, prev_profile_saved, target_share, prev_shares, version, drain_started_at, drained_at, created_at, updated_at"
 
 // replacementTime scans a nullable timestamp; NULL leaves *t unchanged.
 type replacementTime struct{ t *time.Time }
@@ -37,9 +37,9 @@ func replacementTS(t time.Time) any {
 
 func scanReplacement(row interface{ Scan(dest ...any) error }) (*domain.AgentReplacement, error) {
 	var r domain.AgentReplacement
-	var prevEnv, prevProfile sql.NullString
+	var prevEnv, prevProfile, prevShares sql.NullString
 	if err := row.Scan(&r.ID, &r.AgentID, &r.NexusVMID, &r.TargetRevision, &r.TargetRuntime, &r.State, &r.PrevImage, &prevEnv,
-		&r.TargetImage, &r.Error, &r.Actor, &r.Source, &prevProfile, &r.PrevProfileSaved, &r.Version, replacementTime{&r.DrainStartedAt}, replacementTime{&r.DrainedAt},
+		&r.TargetImage, &r.Error, &r.Actor, &r.Source, &prevProfile, &r.PrevProfileSaved, &r.TargetShare, &prevShares, &r.Version, replacementTime{&r.DrainStartedAt}, replacementTime{&r.DrainedAt},
 		replacementTime{&r.CreatedAt}, replacementTime{&r.UpdatedAt}); err != nil {
 		return nil, err
 	}
@@ -55,6 +55,9 @@ func scanReplacement(row interface{ Scan(dest ...any) error }) (*domain.AgentRep
 			return nil, fmt.Errorf("replacement %s: prev_profile is corrupt", r.ID)
 		}
 		r.PrevProfile = spec.toSpec()
+	}
+	if prevShares.Valid && json.Unmarshal([]byte(prevShares.String), &r.PrevShares) != nil {
+		return nil, fmt.Errorf("replacement %s: prev_shares is corrupt", r.ID)
 	}
 	return &r, nil
 }
@@ -149,13 +152,21 @@ func (s *Store) UpdateAgentReplacement(ctx context.Context, r *domain.AgentRepla
 		}
 		prevEnv = string(b)
 	}
+	var prevShares any
+	if r.PrevShares != nil {
+		b, err := json.Marshal(r.PrevShares)
+		if err != nil {
+			return fmt.Errorf("replacement %s: encode prev_shares failed", r.ID)
+		}
+		prevShares = string(b)
+	}
 	now := time.Now().UTC()
 	res, err := s.db.ExecContext(ctx, profileQ(
 		`UPDATE agent_replacements SET nexus_vm_id = ?, target_revision = ?, target_runtime = ?, state = ?, prev_image = ?,
-		 prev_env = ?, target_image = ?, error = ?, drain_started_at = ?, drained_at = ?, updated_at = ?, version = version + 1
+		 prev_env = ?, target_image = ?, target_share = ?, prev_shares = ?, error = ?, drain_started_at = ?, drained_at = ?, updated_at = ?, version = version + 1
 		 WHERE id = ? AND version = ?`),
 		r.NexusVMID, r.TargetRevision, r.TargetRuntime, string(r.State), r.PrevImage,
-		prevEnv, r.TargetImage, r.Error, replacementTS(r.DrainStartedAt), replacementTS(r.DrainedAt), profileTS(now),
+		prevEnv, r.TargetImage, r.TargetShare, prevShares, r.Error, replacementTS(r.DrainStartedAt), replacementTS(r.DrainedAt), profileTS(now),
 		r.ID, r.Version)
 	if err != nil {
 		if isUniqueViolation(err) {

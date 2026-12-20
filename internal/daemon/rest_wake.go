@@ -129,7 +129,7 @@ type PutWakeSpecInput struct {
 		StateDrive           string            `json:"state_drive,omitempty" maxLength:"128" doc:"Drive attached writable"`
 		SecretsDrive         string            `json:"secrets_drive,omitempty" maxLength:"128" doc:"Drive with the agent's secrets"`
 		SecretsDriveReadOnly *bool             `json:"secrets_drive_read_only,omitempty" doc:"Attach the secrets drive read-only (default true)"`
-		Shares               []string          `json:"shares,omitempty" maxItems:"32" doc:"Allowlisted read-only host shares"`
+		Shares               []string          `json:"shares,omitempty" maxItems:"32" doc:"Allowlisted read-only host shares, each <share> or <share>/<folder>. A replacement that attaches another account's login folder updates it here"`
 		NetworkID            string            `json:"network_id,omitempty" maxLength:"128"`
 		Cores                int               `json:"cores" doc:"CPU cores, greater than 0"`
 		MemoryGiB            int               `json:"memory_gib" doc:"Memory in GiB, greater than 0"`
@@ -248,6 +248,9 @@ func registerWakeRoutes(api huma.API, store domain.Store, svc *replace.Service, 
 			w.Tags = []string{domain.WakeSpecAgentTag}
 		}
 		if err := w.Normalize(); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if err := svc.CheckWakeShares(w); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		if err := store.PutAgentWakeSpec(ctx, w); err != nil {

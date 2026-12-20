@@ -353,6 +353,9 @@ type WakeSpecStore interface {
 	// PutAgentWakeSpec creates or replaces the agent's spec and fills in its
 	// timestamps. Returns ErrNotFound when the agent does not exist.
 	PutAgentWakeSpec(ctx context.Context, s *AgentWakeSpec) error
+	// SetAgentWakeSpecShares changes only the shares of the agent's spec.
+	// Returns ErrNotFound when it has none.
+	SetAgentWakeSpecShares(ctx context.Context, agentID string, shares []string, actor string) error
 	// DeleteAgentWakeSpec returns ErrNotFound when the agent has none.
 	DeleteAgentWakeSpec(ctx context.Context, agentID string) error
 	// SetAgentNexusVMID registers the VM the agent runs in now (empty: none).

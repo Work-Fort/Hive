@@ -19,7 +19,7 @@ import (
 )
 
 var nexusKeys = []string{
-	"nexus-url", "nexus-client-cert", "nexus-client-key", "nexus-ca-cert", "nexus-token-file", "runtime-images", "runtime-env",
+	"nexus-url", "nexus-client-cert", "nexus-client-key", "nexus-ca-cert", "nexus-token-file", "nexus-auth-share", "runtime-images", "runtime-env",
 }
 
 func addNexusFlags(flags *pflag.FlagSet) {
@@ -28,6 +28,7 @@ func addNexusFlags(flags *pflag.FlagSet) {
 	flags.String("nexus-client-key", "", "Path to Hive's client private key PEM for Nexus mTLS")
 	flags.String("nexus-ca-cert", "", "Path to CA bundle PEM for verifying Nexus")
 	flags.String("nexus-token-file", "", "Path to a file with Hive's Bearer token for Nexus")
+	flags.String("nexus-auth-share", "", "Nexus share whose folders are the accounts' shared logins, e.g. workfort-auth; lets Hive attach <share>/<credential_ref> when an agent switches account (empty: never change a VM's shares)")
 	flags.String("runtime-images", "", `JSON object of runtime to variant to image, e.g. {"adjutant-acp":{"sharkfin":"localhost/adjutant-acp-sharkfin:v1"}}. List every image agents run on`)
 	flags.String("runtime-env", "", `JSON object of runtime to the VM environment variables it needs, e.g. {"adjutant-acp":{"KEY":"value"}}`)
 }
@@ -81,6 +82,15 @@ func runtimeEnv() (map[string]map[string]string, error) {
 	return env, nil
 }
 
+// nexusAuthShare reads nexus-auth-share.
+func nexusAuthShare() (string, error) {
+	share := strings.TrimSpace(viper.GetString("nexus-auth-share"))
+	if err := domain.ValidateAuthShare(share); err != nil {
+		return "", fmt.Errorf("nexus-auth-share %w", err)
+	}
+	return share, nil
+}
+
 // newReplacements builds the replacement service, or returns nil without a
 // nexus-url. Profile changes with apply_immediately then only raise
 // restart_requested_revision.
@@ -113,6 +123,10 @@ func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaem
 	if err != nil {
 		return nil, err
 	}
+	authShare, err := nexusAuthShare()
+	if err != nil {
+		return nil, err
+	}
 	svc := replace.New(replace.Config{
 		Store: store, VMs: client, Resolve: profiles.Resolve, RestoreProfile: profiles.RestoreAgentProfile,
 		Images: images, Env: env,
@@ -124,6 +138,7 @@ func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaem
 			return node, nil
 		},
 		CredentialSource: hiveDaemon.CredentialSourceFromInventory(store),
+		AuthShare:        authShare,
 		NewID:            func() string { return hiveDaemon.NewID("rp") },
 		Timing:           replace.DefaultTiming(),
 	})
@@ -131,6 +146,7 @@ func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaem
 	profiles.OnPreflight(func(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) error {
 		return svc.PreflightCredential(ctx, agent, prof)
 	})
+	profiles.OnStagingWarning(svc.StagingWarning)
 	profiles.OnObserveApplied(svc.ObserveApplied)
 	return svc, nil
 }

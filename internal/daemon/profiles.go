@@ -26,6 +26,9 @@ type ProfileService struct {
 	// preflight, if set, checks a profile before a change with
 	// apply_immediately saves it.
 	preflight PreflightHook
+	// stagingWarning, if set, says what a staged profile's credential waits
+	// for.
+	stagingWarning StagingWarningHook
 	// observe, if set, asks a single agent's running VM which profile
 	// revision it runs (fallback for older Adjutant releases).
 	observe ObserveAppliedHook
@@ -50,6 +53,16 @@ type PreflightHook func(ctx context.Context, agent *domain.Agent, prof *domain.R
 // immediately. Call it before the service is used.
 func (s *ProfileService) OnPreflight(hook PreflightHook) {
 	s.preflight = hook
+}
+
+// StagingWarningHook returns why prof, saved without a restart, cannot be
+// picked up by the running agent because of its credential, or "".
+type StagingWarningHook func(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) string
+
+// OnStagingWarning sets the hook that checks the credential of staged
+// profiles. Call it before the service is used.
+func (s *ProfileService) OnStagingWarning(hook StagingWarningHook) {
+	s.stagingWarning = hook
 }
 
 // PrevProfile is an agent's own profile from before a change. Saved is false
@@ -587,9 +600,9 @@ func (s *ProfileService) StagingWarnings(ctx context.Context, agent *domain.Agen
 			}
 		}
 	}
-	if s.preflight != nil {
-		if err := s.preflight(ctx, agent, after); errors.Is(err, domain.ErrCredentialNotMounted) {
-			warnings = append(warnings, err.Error()+tail)
+	if s.stagingWarning != nil {
+		if msg := s.stagingWarning(ctx, agent, after); msg != "" {
+			warnings = append(warnings, msg+tail)
 		}
 	}
 	return warnings

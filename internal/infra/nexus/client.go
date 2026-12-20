@@ -33,6 +33,10 @@ const StateRunning = "running"
 // ErrVMNotFound is returned when Nexus has no VM with the registered ID.
 var ErrVMNotFound = errors.New("nexus has no VM with this ID")
 
+// ErrSharesUnsupported is returned by a Nexus that cannot change the shares of
+// an existing VM.
+var ErrSharesUnsupported = errors.New("this Nexus cannot change the shares of a VM; it needs v0.57.0 or later, with PATCH /v1/vms/{id}/shares")
+
 // The only commands Hive ever runs in a VM. Never build these from input.
 var (
 	cmdDrain       = []string{"adjutant", "drain"}
@@ -58,6 +62,9 @@ type VM struct {
 	Image      string            `json:"image"`
 	Env        map[string]string `json:"env"`
 	Tags       []string          `json:"tags"`
+	// Shares are the names of the attached host shares, <share> or
+	// <share>/<folder>.
+	Shares []string `json:"shares"`
 	// StoppedTTLSec is how long Nexus keeps the stopped VM; 0 is forever.
 	StoppedTTLSec int `json:"stopped_ttl_sec"`
 	// Health is Nexus' restart supervision of the VM; nil for Nexus releases
@@ -355,6 +362,40 @@ func (c *Client) PatchEnv(ctx context.Context, id string, set map[string]string,
 		body["unset"] = unset
 	}
 	return c.do(ctx, "patch env", http.MethodPatch, vmPath(id, "/env"), true, body, nil)
+}
+
+// PatchShares attaches and detaches single host shares of a stopped VM and
+// keeps the others. It applies at the next start. A Nexus without the endpoint
+// fails with ErrSharesUnsupported; one that says the VM is not stopped with
+// HTTP 409.
+func (c *Client) PatchShares(ctx context.Context, id string, add, remove []string) error {
+	body := map[string]any{}
+	if len(add) > 0 {
+		body["add"] = add
+	}
+	if len(remove) > 0 {
+		body["remove"] = remove
+	}
+	err := c.do(ctx, "patch shares", http.MethodPatch, vmPath(id, "/shares"), false, body, nil)
+	var ae *APIError
+	if errors.As(err, &ae) && (ae.Status == http.StatusNotFound || ae.Status == http.StatusMethodNotAllowed) {
+		return fmt.Errorf("%w: %w", ErrSharesUnsupported, err)
+	}
+	return err
+}
+
+// CheckPatchShares reports whether Hive may change the shares of the running VM
+// id. It asks to detach share, which must not be attached, so it changes
+// nothing even if the VM has just stopped. Nexus checks the permission before
+// it refuses a running VM with 409; an empty change would get its 400 before
+// that.
+func (c *Client) CheckPatchShares(ctx context.Context, id, share string) error {
+	err := c.PatchShares(ctx, id, nil, []string{share})
+	var ae *APIError
+	if errors.As(err, &ae) && ae.Status == http.StatusConflict {
+		return nil
+	}
+	return err
 }
 
 // CreateVMRequest is the VM Hive creates to wake an agent. Owner is never
