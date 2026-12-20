@@ -621,6 +621,23 @@ Enforced in two places:
   `credential_ref` gets the same 409 check as ChatGPT. `GET /v1/catalog/sign-ins` lists these accounts too and adds
   `base_url` (omitted when empty) so the keeper can try a key before storing it. `domain.KindHasSignIn` and
   `ProviderAccount.HasSignIn` are the one place that says which accounts have a sign-in.
+  **Program kinds** (migration 044): `claude-acp`, `agy-acp` and `github-copilot` with a `keeper` sign in with their
+  own program, run by the keeper. The link exists only while it runs, so the user's click starts it:
+  `POST .../sign-in/start` (global `agent:manage`; 422 for other kinds and without a keeper;
+  `domain.KindSignInStartedByUser`) stores a random `start_id` and `start_requested_at`, drops an open request and an
+  uncollected delivery (an old link is never shown) and keeps `state`, `connected` and `reason`. A start expires after
+  5 minutes. `GET /v1/catalog/sign-ins` carries `start_id` and `start_requested_at` while a start is pending;
+  `GET .../sign-in` carries `start_requested_at` (null when none). The keeper answers with `PUT .../request`, which
+  takes `start_id` and `url` (required; `start_id` must be the pending start, else 409) and optional `user_code` and
+  `needs_input`; the URL is https with a host and no user info (4096 characters), `user_code` at most 64 printable
+  characters, `expires_at` at most 1 hour ahead. Opening the request uses the start up; the same request again for the
+  same `start_id` succeeds. Other kinds refuse the four fields (422). `GET .../sign-in` returns `url`, `user_code` and
+  `needs_input` in `request`; they are never logged and never in the keeper's list. `POST .../sealed` is 409 when
+  `needs_input` is false. A `failed` report closes the request; `connected` is whatever the keeper reports. A keeper set
+  on an existing account without changing its `credential_ref` skips the `auth_share` inventory check (its login folder
+  is there), but another account's use of the name is still 409. `--default-login-keeper` /
+  `HIVE_DEFAULT_LOGIN_KEEPER` is returned as `default_login_keeper` in `GET /v1/catalog/sign-in-settings`; Hive never
+  fills it in. The keeper of a program account may also report and read its models.
   One principal may keep many accounts: `GET /v1/catalog/sign-ins` returns the caller's, and no others, as
   `[{account, kind, credential_ref, state, connected}]`. Deleted and reassigned accounts drop off it; a failure is an
   error, never a shorter list, so a keeper may remove a stored sign-in after a successful answer without the account.
@@ -654,9 +671,9 @@ Enforced in two places:
   `context_window`, `default_settings` or `features` keeps the stored value (Adjutant's Claude reports carry
   only `id` and `display_name`). One invalid entry rejects the whole request (422).
   **Reporters.** An account has one reporter: an identity with `agent:configure` (cluster) or the account's
-  `keeper` (single host; set explicitly, kinds `openai-chatgpt`, `anthropic-api`, `google-api`, `openai-compatible` and `claude-acp`). The keeper of a `claude-acp`
-  account may report and read that account's models and nothing else: no sign-in route accepts a `claude-acp`
-  account and `GET /v1/catalog/sign-ins` leaves it out. The default keeper still applies to `openai-chatgpt`
+  `keeper` (single host; set explicitly, kinds `openai-chatgpt`, `anthropic-api`, `google-api`, `openai-compatible` and `claude-acp`, `agy-acp`, `github-copilot`). The keeper of a program account
+  may report and read that account's models; with a keeper those accounts also have the sign-in described above (before
+  that, no sign-in route accepted them). The default keeper still applies to `openai-chatgpt`
   alone. Ordinary agents do not report. The keeper (or any reader) may `GET` the models of its own account; the
   response carries the account's `kind`, since a keeper cannot list accounts.
   **Complete reports** (migration 039): `complete: true` says the body is the account's whole current list. In

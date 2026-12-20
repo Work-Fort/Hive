@@ -99,7 +99,7 @@ func TestSignIn_KeeperAuthorization(t *testing.T) {
 
 	// The keeper is an admin-only account field, on the kinds with a sign-in.
 	e.expect(http.StatusUnprocessableEntity, http.MethodPost, "/v1/catalog/accounts", "root-tok",
-		map[string]any{"name": "c2", "kind": "agy-acp", "credential_ref": "c2", "keeper": "keeper-a"})
+		map[string]any{"name": "c2", "kind": "mistral-api", "runtime": "adjutant-native", "harness": "openai-loop", "provider": "mistral", "credential_ref": "c2", "keeper": "keeper-a"})
 	e.expect(http.StatusForbidden, http.MethodPatch, "/v1/catalog/accounts/gpt-a", "keeper-a-tok", map[string]any{"keeper": "keeper-b"})
 	if raw := string(e.expect(http.StatusOK, http.MethodGet, "/v1/catalog/accounts/gpt-a", "root-tok", nil)); !strings.Contains(raw, `"keeper":"keeper-a"`) {
 		t.Errorf("admin account view lacks keeper: %s", raw)
@@ -271,14 +271,14 @@ func TestSignIn_EncryptedDataRemoval(t *testing.T) {
 	e.sealed(k, http.StatusForbidden)
 	e.expect(http.StatusOK, http.MethodPatch, "/v1/catalog/accounts/gpt-a", root, map[string]any{"keeper": "keeper-a"})
 	deliver("r3")
-	e.expect(http.StatusUnprocessableEntity, http.MethodPatch, "/v1/catalog/accounts/gpt-a", root, map[string]any{"kind": "agy-acp"})
-	e.expect(http.StatusOK, http.MethodPatch, "/v1/catalog/accounts/gpt-a", root, map[string]any{"kind": "agy-acp", "keeper": ""})
+	e.expect(http.StatusUnprocessableEntity, http.MethodPatch, "/v1/catalog/accounts/gpt-a", root, map[string]any{"kind": "mistral-api", "runtime": "adjutant-native", "harness": "openai-loop", "provider": "mistral"})
+	e.expect(http.StatusOK, http.MethodPatch, "/v1/catalog/accounts/gpt-a", root, map[string]any{"kind": "mistral-api", "runtime": "adjutant-native", "harness": "openai-loop", "provider": "mistral", "keeper": ""})
 	if _, err := e.store.GetAccountSignIn(ctx, "gpt-a"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("sign-in after kind change err = %v", err)
 	}
 
 	// Deleting the account deletes the sign-in.
-	e.expect(http.StatusOK, http.MethodPatch, "/v1/catalog/accounts/gpt-a", root, map[string]any{"kind": "openai-chatgpt", "keeper": "keeper-a"})
+	e.expect(http.StatusOK, http.MethodPatch, "/v1/catalog/accounts/gpt-a", root, map[string]any{"kind": "openai-chatgpt", "keeper": "keeper-a", "runtime": "", "harness": "", "provider": ""})
 	deliver("r4")
 	e.expect(http.StatusNoContent, http.MethodDelete, "/v1/catalog/accounts/gpt-a", root, nil)
 	if _, err := e.store.GetAccountSignIn(ctx, "gpt-a"); !errors.Is(err, domain.ErrNotFound) {
@@ -467,7 +467,7 @@ func TestSignIn_KeeperReportsModels(t *testing.T) {
 	e.expect(http.StatusForbidden, http.MethodGet, "/v1/catalog/accounts/gpt-a/models", "agent-tok", nil)
 }
 
-func TestSignIn_ClaudeKeeperReportsModelsOnly(t *testing.T) {
+func TestSignIn_ClaudeKeeperReportsModels(t *testing.T) {
 	e := newSignInEnv(t)
 	e.tokens["keeper-c-tok"] = hiveauth.Identity{Subject: "keeper-c", Username: "keeper-c", AuthMethod: "mtls"}
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/catalog/accounts", "root-tok",
@@ -488,13 +488,8 @@ func TestSignIn_ClaudeKeeperReportsModelsOnly(t *testing.T) {
 	e.expect(http.StatusForbidden, http.MethodGet, "/v1/catalog/accounts/claude/models", "keeper-c-tok", nil)
 	e.expect(http.StatusForbidden, http.MethodPut, m, "agent-tok", body)
 	e.expect(http.StatusForbidden, http.MethodGet, m, "agent-tok", nil)
-	// Not the sign-in: every route refuses a Claude account, and the list
-	// leaves it out.
+	// The keeper's sign-in routes work too now: claude-acp signs in through
+	// the keeper (see rest_signin_start_test.go).
 	base := "/v1/catalog/accounts/claude-k/sign-in"
-	e.expect(http.StatusForbidden, http.MethodPut, base+"/request", "keeper-c-tok", e.request("r1", map[string]any{"account_id": "claude-k"}))
-	e.expect(http.StatusForbidden, http.MethodGet, base+"/sealed", "keeper-c-tok", nil)
-	e.expect(http.StatusForbidden, http.MethodPut, base+"/state", "keeper-c-tok", map[string]any{"state": "connected", "connected": true})
-	if raw := string(e.expect(http.StatusOK, http.MethodGet, "/v1/catalog/sign-ins", "keeper-c-tok", nil)); strings.Contains(raw, "claude-k") {
-		t.Errorf("sign-ins lists a Claude account: %s", raw)
-	}
+	e.expect(http.StatusOK, http.MethodPut, base+"/state", "keeper-c-tok", map[string]any{"state": "connected", "connected": true})
 }

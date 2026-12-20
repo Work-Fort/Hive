@@ -125,7 +125,7 @@ func newCatalogCmd() *cobra.Command {
 	createAcct.Flags().BoolVar(&acctRoutable, "routable", true, "Candidate in dynamic multi-account routing")
 	createAcct.Flags().StringVar(&acctReq.AllotProvider, "allot-provider", "", "Allot provider slug (default derived from the kind)")
 	createAcct.Flags().StringVar(&acctReq.AllotAccount, "allot-account", "", "Allot fleet account slug (default: the account name)")
-	createAcct.Flags().StringVar(&acctReq.Keeper, "keeper", "", "Sign-in keeper principal (openai-chatgpt, anthropic-api, google-api, openai-compatible; default for openai-chatgpt only: the daemon's --default-keeper)")
+	createAcct.Flags().StringVar(&acctReq.Keeper, "keeper", "", "Sign-in keeper principal (openai-chatgpt, anthropic-api, google-api, openai-compatible, claude-acp, agy-acp, github-copilot; default for openai-chatgpt only: the daemon's --default-keeper; never defaulted for the others, see --default-login-keeper)")
 	_ = createAcct.MarkFlagRequired("kind")
 
 	var upd struct {
@@ -182,7 +182,7 @@ func newCatalogCmd() *cobra.Command {
 	updateAcct.Flags().BoolVar(&upd.routable, "routable", true, "Candidate in dynamic multi-account routing (--routable=false excludes it)")
 	updateAcct.Flags().StringVar(&upd.allotProvider, "allot-provider", "", "Allot provider slug (empty restores the kind default)")
 	updateAcct.Flags().StringVar(&upd.allotAccount, "allot-account", "", "Allot fleet account slug (empty restores the account name)")
-	updateAcct.Flags().StringVar(&upd.keeper, "keeper", "", "Sign-in keeper principal (openai-chatgpt, anthropic-api, google-api, openai-compatible, claude-acp; empty clears; deletes the sign-in)")
+	updateAcct.Flags().StringVar(&upd.keeper, "keeper", "", "Sign-in keeper principal (openai-chatgpt, anthropic-api, google-api, openai-compatible, claude-acp, agy-acp, github-copilot; empty clears; deletes the sign-in)")
 	accounts.AddCommand(createAcct, updateAcct, &cobra.Command{
 		Use: "delete <name>", Short: "Delete a provider account (agent:manage)", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

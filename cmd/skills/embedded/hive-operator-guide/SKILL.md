@@ -225,7 +225,14 @@ account, nothing runs on it.
 `anthropic-api`, `google-api` and `openai-compatible` accounts can use the same sign-in to take an API key through the
 keeper, but only when you set `--keeper` (the default keeper is never applied to them). Without a keeper they keep
 reading the key from the agents' secrets directory. With one, the credential is a folder in the auth share named by
-`--credential-ref` (default: the account name; 409 when taken). `claude-acp` keepers only report and read models.
+`--credential-ref` (default: the account name; 409 when taken).
+`claude-acp`, `agy-acp` and `github-copilot` accounts with a `--keeper` sign in with their own program, run by the
+keeper: the user's click calls `POST /v1/catalog/accounts/{account}/sign-in/start` (global `agent:manage`), the keeper
+sees `start_id` in `GET /v1/catalog/sign-ins` and answers with `PUT .../sign-in/request` carrying `start_id` and the
+link `url`. A start expires after 5 minutes. Setting a keeper on such an existing account keeps its `credential_ref`
+(its login folder is already in the inventory). `--default-login-keeper` / `HIVE_DEFAULT_LOGIN_KEEPER` is only shown
+to the app (`default_login_keeper`); Hive never fills it in. Without a keeper nothing changes, and a keeper may still
+report and read the account's models.
 The keeper lists its accounts with `GET /v1/catalog/sign-ins` and may push their models.
 Changing the keeper or the kind signs the account out. A scoped API key for the keeper needs
 `account:keep`.

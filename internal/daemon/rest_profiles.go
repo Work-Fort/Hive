@@ -655,7 +655,11 @@ func checkSignInCredential(ctx context.Context, store domain.Store, a, old *doma
 	if err != nil {
 		return err
 	}
-	return domain.CheckSignInCredential(a, accounts, shared)
+	// An account of a program kind already has its login folder, which is in
+	// the inventory under its own credential_ref.
+	ownFolder := old != nil && domain.KindSignInStartedByUser(old.Kind) && domain.KindSignInStartedByUser(a.Kind) &&
+		old.CredentialRef == a.CredentialRef
+	return domain.CheckSignInCredential(a, accounts, shared, ownFolder)
 }
 
 // authorizeModelReport allows the callers that may read the catalog, and the

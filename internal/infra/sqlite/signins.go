@@ -16,14 +16,14 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
-const accountSignInCols = "account, state, connected, reason, request, sealed_request_id, sealed, sealed_at, updated_at"
+const accountSignInCols = "account, state, connected, reason, request, sealed_request_id, sealed, sealed_at, updated_at, start_id, start_requested_at"
 
 func scanAccountSignIn(row rowScanner) (*domain.AccountSignIn, error) {
 	var s domain.AccountSignIn
-	var request, sealedRequestID, sealed sql.NullString
+	var request, sealedRequestID, sealed, startID sql.NullString
 	var sealedAt time.Time
 	if err := row.Scan(&s.Account, &s.State, &s.Connected, &s.Reason, &request, &sealedRequestID, &sealed,
-		replacementTime{&sealedAt}, profileTime{&s.UpdatedAt}); err != nil {
+		replacementTime{&sealedAt}, profileTime{&s.UpdatedAt}, &startID, replacementTime{&s.StartRequestedAt}); err != nil {
 		return nil, err
 	}
 	if request.Valid {
@@ -33,6 +33,7 @@ func scanAccountSignIn(row rowScanner) (*domain.AccountSignIn, error) {
 		}
 		s.Request = &r
 	}
+	s.StartID = startID.String
 	if sealed.Valid {
 		s.Delivery = &domain.SignInDelivery{RequestID: sealedRequestID.String, Sealed: sealed.String, DeliveredAt: sealedAt}
 	}
@@ -80,8 +81,11 @@ func (s *Store) UpdateAccountSignIn(ctx context.Context, account string, fn func
 	if si.UpdatedAt.IsZero() {
 		si.UpdatedAt = time.Now().UTC()
 	}
-	var request, sealedRequestID, sealed any
+	var request, sealedRequestID, sealed, startID any
 	var sealedAt time.Time
+	if si.StartID != "" {
+		startID = si.StartID
+	}
 	if si.Request != nil {
 		b, err := json.Marshal(si.Request)
 		if err != nil {
@@ -93,12 +97,13 @@ func (s *Store) UpdateAccountSignIn(ctx context.Context, account string, fn func
 		sealedRequestID, sealed, sealedAt = si.Delivery.RequestID, si.Delivery.Sealed, si.Delivery.DeliveredAt
 	}
 	if _, err := tx.ExecContext(ctx, profileQ(
-		"INSERT INTO account_sign_ins ("+accountSignInCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		"INSERT INTO account_sign_ins ("+accountSignInCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (account) DO UPDATE SET state = excluded.state, connected = excluded.connected,
 		 reason = excluded.reason, request = excluded.request, sealed_request_id = excluded.sealed_request_id,
-		 sealed = excluded.sealed, sealed_at = excluded.sealed_at, updated_at = excluded.updated_at`),
+		 sealed = excluded.sealed, sealed_at = excluded.sealed_at, updated_at = excluded.updated_at,
+		 start_id = excluded.start_id, start_requested_at = excluded.start_requested_at`),
 		account, si.State, si.Connected, si.Reason, request, sealedRequestID, sealed,
-		replacementTS(sealedAt), profileTS(si.UpdatedAt)); err != nil {
+		replacementTS(sealedAt), profileTS(si.UpdatedAt), startID, replacementTS(si.StartRequestedAt)); err != nil {
 		// Never wrap the driver error with the values: sealed is secret.
 		return nil, fmt.Errorf("save account sign-in of %q failed", account)
 	}

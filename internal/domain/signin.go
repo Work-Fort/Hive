@@ -2,16 +2,23 @@
 package domain
 
 import (
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Sign-in of accounts of kind openai-chatgpt, and of the API key kinds that
-// name a keeper (anthropic-api, google-api, openai-compatible). The keeper (the
+// name a keeper (anthropic-api, google-api, openai-compatible). The program
+// kinds claude-acp, agy-acp and github-copilot sign in with their own program,
+// run by the keeper when the user clicks: the app starts it (Start), the
+// keeper answers with the link (OpenRequest with a start_id and url). The keeper (the
 // one principal named by ProviderAccount.Keeper) opens a request with an age
 // public key; the WorkFort app signs the user in and delivers the result
 // encrypted to that key; the keeper collects and reports. Hive only passes
@@ -36,6 +43,13 @@ const (
 	SignInMaxSealedBytes = 64 << 10
 	// SignInMaxReasonLen caps the reported reason.
 	SignInMaxReasonLen = 1024
+	// SignInStartTTL is how long a start waits for the keeper's request.
+	SignInStartTTL = 5 * time.Minute
+	// SignInMaxStartRequestLifetime caps a request of a started sign-in.
+	SignInMaxStartRequestLifetime = time.Hour
+	// SignInMaxURLLen and SignInMaxUserCodeLen cap the link and its code.
+	SignInMaxURLLen      = 4096
+	SignInMaxUserCodeLen = 64
 )
 
 var (
@@ -64,6 +78,12 @@ type SignInRequest struct {
 	ClientID  string    `json:"client_id,omitempty"`
 	Subject   string    `json:"subject,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
+	// The next four belong to the program kinds (see KindSignInStartedByUser).
+	// URL and UserCode belong to one sign-in: never log them.
+	StartID    string `json:"start_id,omitempty"`
+	URL        string `json:"url,omitempty"`
+	UserCode   string `json:"user_code,omitempty"`
+	NeedsInput bool   `json:"needs_input,omitempty"`
 }
 
 // SignInDelivery is an encrypted sign-in result waiting for the keeper.
@@ -94,6 +114,10 @@ type AccountSignIn struct {
 	Request   *SignInRequest
 	Delivery  *SignInDelivery
 	UpdatedAt time.Time
+	// StartID and StartRequestedAt are set while a start waits for the
+	// keeper's request (program kinds only).
+	StartID          string
+	StartRequestedAt time.Time
 }
 
 // ApplySignInDefaults completes an account of the sign-in kind that leaves its
@@ -119,7 +143,24 @@ func KindHasSignIn(kind string) bool {
 	case AccountKindOpenAIChatGPT, AccountKindAnthropicAPI, AccountKindGoogleAPI, AccountKindOpenAICompatible:
 		return true
 	}
+	return KindSignInStartedByUser(kind)
+}
+
+// KindSignInStartedByUser reports whether the sign-in of the kind is started
+// by the user's click: the kind signs in with its own program, run by the
+// keeper (claude-acp, agy-acp, github-copilot).
+func KindSignInStartedByUser(kind string) bool {
+	switch kind {
+	case AccountKindClaudeACP, AccountKindAgyACP, AccountKindGitHubCopilot:
+		return true
+	}
 	return false
+}
+
+// SignInStartedByUser reports whether the account has a sign-in that the
+// user starts: one of those kinds, with a keeper.
+func (a *ProviderAccount) SignInStartedByUser() bool {
+	return KindSignInStartedByUser(a.Kind) && a.Keeper != ""
 }
 
 // HasSignIn reports whether the account has a sign-in: its kind allows one
@@ -146,13 +187,17 @@ func (a *ProviderAccount) CredentialSource() string {
 // CheckSignInCredential refuses a credential name that is already taken: the
 // keeper stores each sign-in in a folder of that name, in a share that also
 // holds other logins. A name is taken when another account uses it or when the
-// auth_share inventory (shared) lists it.
-func CheckSignInCredential(a *ProviderAccount, accounts []*ProviderAccount, shared []*CredentialRefEntry) error {
+// auth_share inventory (shared) lists it. ownFolder skips the inventory: the
+// account already owns that folder (a program kind that gets a keeper).
+func CheckSignInCredential(a *ProviderAccount, accounts []*ProviderAccount, shared []*CredentialRefEntry, ownFolder bool) error {
 	for _, other := range accounts {
 		if other.Name != a.Name && other.CredentialRef == a.CredentialRef {
 			return fmt.Errorf("%w: credential name %q is used by account %q; choose another name",
 				ErrAlreadyExists, a.CredentialRef, other.Name)
 		}
+	}
+	if ownFolder {
+		return nil
 	}
 	for _, e := range shared {
 		if e.Source == CredentialSourceAuthShare && e.Ref == a.CredentialRef {
@@ -259,16 +304,102 @@ func (s *AccountSignIn) DisplayState(now time.Time) string {
 	return s.State
 }
 
+// PendingStartAt returns the pending start's ID, or "" when none is pending
+// or it has expired.
+func (s *AccountSignIn) PendingStartAt(now time.Time) string {
+	if s.StartID == "" || s.StartRequestedAt.IsZero() || !now.Before(s.StartRequestedAt.Add(SignInStartTTL)) {
+		return ""
+	}
+	return s.StartID
+}
+
+// Start records a new start by the user. It drops an open request and an
+// uncollected delivery, so an old link is never shown; state, connected and
+// reason stay.
+func (s *AccountSignIn) Start(now time.Time) error {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Errorf("start id: %w", err)
+	}
+	s.StartID = hex.EncodeToString(b[:])
+	s.StartRequestedAt = now
+	s.Request = nil
+	s.Delivery = nil
+	s.UpdatedAt = now
+	return nil
+}
+
+// validateStartedRequest checks the fields of a program kind's request.
+func validateStartedRequest(r *SignInRequest, now time.Time) error {
+	if !signInIDRe.MatchString(r.StartID) {
+		return invalidSignIn("start_id must match %s", signInIDRe)
+	}
+	if r.URL == "" {
+		return invalidSignIn("url is required")
+	}
+	if len(r.URL) > SignInMaxURLLen {
+		return invalidSignIn("url must be at most %d characters", SignInMaxURLLen)
+	}
+	u, err := url.Parse(r.URL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		return invalidSignIn("url must be an https link with a host and no user info")
+	}
+	if len(r.UserCode) > SignInMaxUserCodeLen {
+		return invalidSignIn("user_code must be at most %d characters", SignInMaxUserCodeLen)
+	}
+	for _, c := range r.UserCode {
+		if !unicode.IsPrint(c) {
+			return invalidSignIn("user_code must be printable characters")
+		}
+	}
+	if r.ExpiresAt.After(now.Add(SignInMaxStartRequestLifetime)) {
+		return invalidSignIn("expires_at must be at most %s from now for this kind", SignInMaxStartRequestLifetime)
+	}
+	return nil
+}
+
 // OpenRequest opens or replaces the request. Replacing drops an uncollected
-// delivery.
-func (s *AccountSignIn) OpenRequest(r SignInRequest, now time.Time) error {
+// delivery. For a program kind (startedByUser) the request answers the pending
+// start: start_id and url are required, start_id must be the pending start
+// (409), and opening the request uses the start up. The same request sent
+// again for the same start_id succeeds and keeps its delivery. For the other
+// kinds the program fields are refused.
+func (s *AccountSignIn) OpenRequest(r SignInRequest, now time.Time, startedByUser bool) error {
 	if err := ValidateSignInRequest(s.Account, &r, now); err != nil {
 		return err
 	}
+	if !startedByUser {
+		if r.StartID != "" || r.URL != "" || r.UserCode != "" || r.NeedsInput {
+			return invalidSignIn("start_id, url, user_code and needs_input are only for the kinds that sign in with their own program")
+		}
+		r.ExpiresAt = r.ExpiresAt.UTC()
+		r.CreatedAt = now
+		s.Request = &r
+		s.Delivery = nil
+		s.UpdatedAt = now
+		return nil
+	}
+	if err := validateStartedRequest(&r, now); err != nil {
+		return err
+	}
 	r.ExpiresAt = r.ExpiresAt.UTC()
+	if open := s.OpenRequestAt(now); open != nil && open.StartID == r.StartID {
+		// A retry after a lost answer.
+		if open.RequestID != r.RequestID {
+			return conflictSignIn("start_id was already used by another request")
+		}
+		r.CreatedAt = open.CreatedAt
+		s.Request = &r
+		s.UpdatedAt = now
+		return nil
+	}
+	if pending := s.PendingStartAt(now); pending == "" || pending != r.StartID {
+		return conflictSignIn("start_id is not the pending start")
+	}
 	r.CreatedAt = now
 	s.Request = &r
 	s.Delivery = nil
+	s.StartID, s.StartRequestedAt = "", time.Time{}
 	s.UpdatedAt = now
 	return nil
 }
@@ -298,6 +429,8 @@ func (s *AccountSignIn) Deliver(requestID, sealed string, now time.Time) error {
 		return conflictSignIn("request_id is not the open request")
 	case open == nil:
 		return conflictSignIn("the request has expired")
+	case s.Request.StartID != "" && !s.Request.NeedsInput:
+		return conflictSignIn("the request takes no answer (needs_input is false)")
 	case s.Delivery != nil:
 		return conflictSignIn("a delivery is already waiting for the keeper")
 	}
@@ -322,7 +455,9 @@ func (s *AccountSignIn) Report(r SignInReport, now time.Time) error {
 		return invalidSignIn("request_id must match %s", signInIDRe)
 	}
 	s.State, s.Connected, s.Reason = r.State, r.Connected, r.Reason
-	if r.RequestID != "" && s.Request != nil && s.Request.RequestID == r.RequestID {
+	if s.Request != nil && (r.RequestID == s.Request.RequestID ||
+		// A failed attempt of a program kind closes its request.
+		(r.State == SignInStateFailed && r.RequestID == "" && s.Request.StartID != "")) {
 		s.Request = nil
 		s.Delivery = nil
 	}

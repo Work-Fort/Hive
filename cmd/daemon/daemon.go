@@ -75,6 +75,8 @@ func NewCmd(version string) *cobra.Command {
 	flags.String("metrics-listen-addr", "", "Listen address of the unauthenticated Prometheus metrics listener, e.g. 127.0.0.1:9464 (default off)")
 	flags.String("default-keeper", "", "Principal that keeps the sign-in of new openai-chatgpt accounts that name no keeper")
 
+	flags.String("default-login-keeper", "", "Principal the app offers as keeper of claude-acp, agy-acp and github-copilot accounts (env HIVE_DEFAULT_LOGIN_KEEPER); never filled in by Hive")
+
 	flags.String("public-url", "", "Address at which a person opens Hive's pages in the browser, including any path in front of them (env HIVE_PUBLIC_URL); the link of a model issue")
 
 	addNexusFlags(flags)
@@ -84,7 +86,7 @@ func NewCmd(version string) *cobra.Command {
 		"bind", "port", "db", "sweeper-interval",
 		"oidc-issuer", "oidc-jwks-url", "oidc-client-id", "oidc-audiences", "oidc-groups-claim", "oidc-ca-cert", "jwks-cache-file",
 		"policy-file", "bootstrap-admin", "policy-poll-interval",
-		"local-mode", "seed-file", "default-keeper", "public-url",
+		"local-mode", "seed-file", "default-keeper", "default-login-keeper", "public-url",
 		"mtls-addr", "mtls-cert", "mtls-key", "mtls-client-ca", "mtls-san-suffix",
 	}, append(nexusKeys, wakeKeys...)...)
 	for _, k := range bindKeys {
@@ -125,6 +127,13 @@ func run(version string) error {
 	defaultKeeper := strings.TrimSpace(viper.GetString("default-keeper"))
 	if defaultKeeper != "" {
 		if err := domain.ValidatePrincipalName("--default-keeper", defaultKeeper); err != nil {
+			return err
+		}
+	}
+
+	defaultLoginKeeper := strings.TrimSpace(viper.GetString("default-login-keeper"))
+	if defaultLoginKeeper != "" {
+		if err := domain.ValidatePrincipalName("--default-login-keeper", defaultLoginKeeper); err != nil {
 			return err
 		}
 	}
@@ -313,26 +322,27 @@ func run(version string) error {
 	}
 
 	mainSrv, mtlsSrv, err := hiveDaemon.NewServers(hiveDaemon.ServerConfig{
-		Bind:            bind,
-		Port:            port,
-		Version:         version,
-		OIDCValidator:   oidcValidator,
-		APIKeyValidator: apiKeyValidator,
-		MTLSConfig:      mtlsCfg,
-		Policy:          policyProvider,
-		BootstrapAdmins: bootstrapAdmins,
-		LocalHumanSub:   localHumanSub,
-		LocalWorkers:    localWorkers,
-		Health:          health,
-		Store:           store,
-		Provisioning:    provisioning,
-		UIAssets:        web.Assets(),
-		Replacements:    replacements,
-		Wake:            wake,
-		Rollouts:        rollouts,
-		Metrics:         mtr,
-		DefaultKeeper:   defaultKeeper,
-		PublicURL:       publicURL,
+		Bind:               bind,
+		Port:               port,
+		Version:            version,
+		OIDCValidator:      oidcValidator,
+		APIKeyValidator:    apiKeyValidator,
+		MTLSConfig:         mtlsCfg,
+		Policy:             policyProvider,
+		BootstrapAdmins:    bootstrapAdmins,
+		LocalHumanSub:      localHumanSub,
+		LocalWorkers:       localWorkers,
+		Health:             health,
+		Store:              store,
+		Provisioning:       provisioning,
+		UIAssets:           web.Assets(),
+		Replacements:       replacements,
+		Wake:               wake,
+		Rollouts:           rollouts,
+		Metrics:            mtr,
+		DefaultKeeper:      defaultKeeper,
+		DefaultLoginKeeper: defaultLoginKeeper,
+		PublicURL:          publicURL,
 	})
 	if err != nil {
 		return err

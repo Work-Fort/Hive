@@ -55,6 +55,9 @@ type ServerConfig struct {
 	// DefaultKeeper is the canonical name of the sign-in keeper of new
 	// subscription accounts that name none ("" = none).
 	DefaultKeeper string
+	// DefaultLoginKeeper is the keeper the app offers for claude-acp, agy-acp
+	// and github-copilot accounts ("" = none). Hive never fills it in.
+	DefaultLoginKeeper string
 	// PublicURL is the address at which a person opens Hive's pages (validated,
 	// no trailing slash; "" = unset): the base of the url of a model issue.
 	PublicURL string
@@ -105,7 +108,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	registerAPIKeyRoutes(api, cfg.Store, authz)
 	registerPolicyRoutes(api, cfg.Store, authz)
 	registerCatalogRoutes(api, cfg.Store, authz, cfg.DefaultKeeper)
-	registerSignInRoutes(api, cfg.Store, authz, cfg.DefaultKeeper)
+	registerSignInRoutes(api, cfg.Store, authz, cfg.DefaultKeeper, cfg.DefaultLoginKeeper)
 	profiles := NewProfileService(cfg.Store)
 	if cfg.Provisioning != nil {
 		profiles = cfg.Provisioning.Profiles()
