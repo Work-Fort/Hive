@@ -139,6 +139,14 @@ describe('choosing a model and the teams of an account', () => {
     expect(puts()[0].body).not.toHaveProperty('settings.context_window');
   });
 
+  it('never offers or preselects a model that is no longer offered', async () => {
+    models = [model('claude-haiku-5-5'), { ...model('claude-opus-5-5'), unavailable_since: '2026-12-20T09:00:00Z' } as ReturnType<typeof model>];
+    await open();
+    await vi.waitFor(() => expect(chosenModel()).toBe('claude-haiku-5-5'));
+    const options = [...drawer().querySelectorAll('void-combobox void-option')].map((o) => o.getAttribute('value'));
+    expect(options).toEqual(['claude-haiku-5-5']);
+  });
+
   it('does not preselect a team outside local mode', async () => {
     await open({ '/v1/catalog/sign-in-settings': { default_keeper: '', local_worker_team_id: '' } });
     await vi.waitFor(() => expect(chosenModel()).toBe('claude-opus-5-5'));

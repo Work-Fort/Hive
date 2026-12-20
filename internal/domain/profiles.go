@@ -106,7 +106,8 @@ type ProviderAccount struct {
 	// AllotAccount overrides the Allot fleet account slug (default: Name).
 	AllotAccount string
 	// Keeper is the canonical name of the one principal that may act as the
-	// sign-in keeper of the account (kind openai-chatgpt only; "" = none).
+	// keeper of the account (kinds openai-chatgpt, where it keeps the sign-in,
+	// and claude-acp, where it only reports and reads the models; "" = none).
 	Keeper    string
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -140,8 +141,12 @@ type ModelPreset struct {
 	Priority    int
 	Settings    map[string]any
 	Description string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// Hidden hides every model the preset matches (an admin's choice): the
+	// model is not offered, resolved or newly selectable. Any matching hidden
+	// preset hides, whatever the priorities.
+	Hidden    bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Matches reports whether the preset applies to provider/model. Unlike
@@ -174,9 +179,19 @@ func MatchPreset(presets []*ModelPreset, provider, model string) *ModelPreset {
 	return sorted[0]
 }
 
-// DiscoveredModel is a model ID reported as available on an account. The
-// catalog is additive-only: entries are inserted or refreshed, never removed
-// through the discovery API.
+// ModelHidden reports whether any preset matching provider/model is hidden.
+func ModelHidden(presets []*ModelPreset, provider, model string) bool {
+	for _, p := range presets {
+		if p != nil && p.Hidden && p.Matches(provider, model) {
+			return true
+		}
+	}
+	return false
+}
+
+// DiscoveredModel is a model ID reported as available on an account. Entries
+// are inserted or refreshed and never removed through the discovery API; a
+// complete report marks the models it leaves out as unavailable.
 type DiscoveredModel struct {
 	Account       string
 	ModelID       string
@@ -194,7 +209,13 @@ type DiscoveredModel struct {
 	AllotGroup   string
 	DiscoveredAt time.Time
 	LastSeenAt   time.Time
+	// UnavailableSince is set when a complete report left the model out: it
+	// is retired. Nothing is deleted, and a later report clears it.
+	UnavailableSince *time.Time
 }
+
+// Unavailable reports whether the model was retired. Safe on nil.
+func (m *DiscoveredModel) Unavailable() bool { return m != nil && m.UnavailableSince != nil }
 
 // MaxModelFeatures caps the features of one discovered model.
 const MaxModelFeatures = 32
@@ -647,8 +668,8 @@ func ValidateProviderAccount(a *ProviderAccount) error {
 		return invalid("description must be at most 1024 characters")
 	}
 	if a.Keeper != "" {
-		if a.Kind != AccountKindOpenAIChatGPT {
-			return invalid("keeper is only supported for kind %q", AccountKindOpenAIChatGPT)
+		if a.Kind != AccountKindOpenAIChatGPT && a.Kind != AccountKindClaudeACP {
+			return invalid("keeper is only supported for kinds %q and %q", AccountKindOpenAIChatGPT, AccountKindClaudeACP)
 		}
 		if err := ValidatePrincipalName("keeper", a.Keeper); err != nil {
 			return err

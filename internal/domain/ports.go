@@ -262,6 +262,12 @@ type ProfileStore interface {
 	// account would exceed maxTotal models, nothing is written and
 	// ErrInvalidProfile is returned. Returns the number of new IDs.
 	AddDiscoveredModels(ctx context.Context, account string, models []DiscoveredModel, maxTotal int) (int, error)
+	// ReportDiscoveredModels is AddDiscoveredModels. With complete, models is
+	// the account's whole current list: in the same transaction every other
+	// model is marked unavailable (kept, with unavailable_since). A reported
+	// model is available again. complete with no models returns
+	// ErrInvalidProfile and changes nothing.
+	ReportDiscoveredModels(ctx context.Context, account string, models []DiscoveredModel, maxTotal int, complete bool) (int, error)
 	ListDiscoveredModels(ctx context.Context, account string) ([]*DiscoveredModel, error)
 
 	// ReplaceCredentialInventory atomically replaces every entry of source

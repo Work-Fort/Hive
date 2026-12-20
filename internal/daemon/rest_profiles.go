@@ -39,7 +39,7 @@ type providerAccountResponse struct {
 	Routable      bool      `json:"routable" doc:"Whether the account is a candidate in dynamic routing (pinned profiles work either way)"`
 	AllotProvider string    `json:"allot_provider" doc:"Effective Allot provider slug (explicit, or derived from the kind)"`
 	AllotAccount  string    `json:"allot_account" doc:"Effective Allot fleet account slug (explicit, or the account name)"`
-	Keeper        string    `json:"keeper,omitempty" doc:"Principal that may act as the sign-in keeper (openai-chatgpt only; admins only)"`
+	Keeper        string    `json:"keeper,omitempty" doc:"Principal that may act as the sign-in keeper (openai-chatgpt: keeps the sign-in; claude-acp: reports and reads the models; admins only)"`
 	CreatedAt     time.Time `json:"created_at" doc:"Creation timestamp"`
 	UpdatedAt     time.Time `json:"updated_at" doc:"Last update timestamp"`
 }
@@ -88,7 +88,7 @@ type UpdateProviderAccountInput struct {
 		Routable      *bool   `json:"routable,omitempty" doc:"Candidate in dynamic routing"`
 		AllotProvider *string `json:"allot_provider,omitempty" doc:"Allot provider slug (empty restores the kind default)"`
 		AllotAccount  *string `json:"allot_account,omitempty" doc:"Allot fleet account slug (empty restores the account name)"`
-		Keeper        *string `json:"keeper,omitempty" doc:"Sign-in keeper principal (openai-chatgpt only; empty clears). Changing the keeper or the kind deletes the sign-in" maxLength:"256"`
+		Keeper        *string `json:"keeper,omitempty" doc:"Keeper principal (openai-chatgpt, claude-acp; empty clears). Changing the keeper or the kind deletes the sign-in" maxLength:"256"`
 	}
 }
 
@@ -99,6 +99,7 @@ type modelPresetResponse struct {
 	Priority        int            `json:"priority" doc:"Match priority (lower wins)"`
 	Settings        map[string]any `json:"settings" doc:"Settings applied to matching models"`
 	Description     string         `json:"description,omitempty" doc:"Free-form description"`
+	Hidden          bool           `json:"hidden" doc:"Models this preset matches are hidden: not offered, resolved or newly selectable (any matching hidden preset hides, whatever the priorities)"`
 	CreatedAt       time.Time      `json:"created_at" doc:"Creation timestamp"`
 	UpdatedAt       time.Time      `json:"updated_at" doc:"Last update timestamp"`
 }
@@ -123,6 +124,7 @@ type CreateModelPresetInput struct {
 		Priority        *int           `json:"priority,omitempty" doc:"Match priority (default 100)"`
 		Settings        map[string]any `json:"settings,omitempty" doc:"Settings (context_window, temperature, top_p, echo_reasoning_content, extra_body, ...)"`
 		Description     string         `json:"description,omitempty" doc:"Free-form description"`
+		Hidden          bool           `json:"hidden,omitempty" doc:"Hide the models this preset matches"`
 	}
 }
 
@@ -134,25 +136,29 @@ type UpdateModelPresetInput struct {
 		Priority        *int           `json:"priority,omitempty" doc:"Match priority"`
 		Settings        map[string]any `json:"settings,omitempty" doc:"Replacement settings"`
 		Description     *string        `json:"description,omitempty" doc:"Free-form description"`
+		Hidden          *bool          `json:"hidden,omitempty" doc:"Hide (or show again) the models this preset matches"`
 	}
 }
 
 type discoveredModelResponse struct {
-	ID              string         `json:"id" doc:"Model ID"`
-	DisplayName     string         `json:"display_name,omitempty" doc:"Display name"`
-	ContextWindow   int64          `json:"context_window,omitempty" doc:"Reported context window"`
-	DefaultSettings map[string]any `json:"default_settings,omitempty" doc:"Reported default settings (lowest settings layer)"`
-	Features        []string       `json:"features,omitempty" doc:"Reported capabilities"`
-	CanonicalModel  string         `json:"canonical_model" doc:"Effective canonical (logical) model ID: the mapped ID, or the native ID"`
-	AllotGroup      string         `json:"allot_group,omitempty" doc:"Allot quota group / model family filter"`
-	Preset          string         `json:"preset,omitempty" doc:"Auto-matched curated preset"`
-	Settings        map[string]any `json:"settings" doc:"Settings from discovery metadata and the matched preset that the account's kind supports"`
-	DiscoveredAt    time.Time      `json:"discovered_at" doc:"First discovery"`
-	LastSeenAt      time.Time      `json:"last_seen_at" doc:"Last report"`
+	ID               string         `json:"id" doc:"Model ID"`
+	DisplayName      string         `json:"display_name,omitempty" doc:"Display name"`
+	ContextWindow    int64          `json:"context_window,omitempty" doc:"Reported context window"`
+	DefaultSettings  map[string]any `json:"default_settings,omitempty" doc:"Reported default settings (lowest settings layer)"`
+	Features         []string       `json:"features,omitempty" doc:"Reported capabilities"`
+	CanonicalModel   string         `json:"canonical_model" doc:"Effective canonical (logical) model ID: the mapped ID, or the native ID"`
+	AllotGroup       string         `json:"allot_group,omitempty" doc:"Allot quota group / model family filter"`
+	Preset           string         `json:"preset,omitempty" doc:"Auto-matched curated preset"`
+	Settings         map[string]any `json:"settings" doc:"Settings from discovery metadata and the matched preset that the account's kind supports"`
+	DiscoveredAt     time.Time      `json:"discovered_at" doc:"First discovery"`
+	LastSeenAt       time.Time      `json:"last_seen_at" doc:"Last report"`
+	UnavailableSince *time.Time     `json:"unavailable_since,omitempty" doc:"Set when a complete report left the model out: it is no longer offered or resolved. A later report of the ID clears it"`
+	Hidden           bool           `json:"hidden,omitempty" doc:"A hidden preset matches the model (an admin's choice): it is not offered or resolved, and is still returned so a reporter keeps reporting it"`
 }
 
 type catalogModelsResponse struct {
 	Account string                    `json:"account" doc:"Provider account name"`
+	Kind    string                    `json:"kind" doc:"Account kind (a keeper cannot list accounts)"`
 	Added   int                       `json:"added" doc:"New model IDs added by this request (PUT only)"`
 	Models  []discoveredModelResponse `json:"models" doc:"Discovered models"`
 }
@@ -174,7 +180,8 @@ type discoveredModelInput struct {
 type PutCatalogModelsInput struct {
 	Account string `path:"account" doc:"Provider account name"`
 	Body    struct {
-		Models []discoveredModelInput `json:"models" doc:"Models to add (additive; metadata of existing IDs is replaced)" maxItems:"200"`
+		Models   []discoveredModelInput `json:"models" doc:"Models to report (metadata of existing IDs is replaced)" maxItems:"200"`
+		Complete bool                   `json:"complete,omitempty" doc:"The models are the account's whole current list: every other model of the account is marked unavailable (kept, not deleted). Refused (422) with an empty list"`
 	}
 }
 
@@ -211,6 +218,7 @@ type PutCredentialsOutput struct {
 }
 
 type effectiveProfileResponse struct {
+	ModelUnavailable         bool           `json:"model_unavailable,omitempty" doc:"The model was retired on the account (a complete report left it out): choose another"`
 	Account                  string         `json:"account"`
 	AccountKind              string         `json:"account_kind"`
 	Runtime                  string         `json:"runtime"`
@@ -271,6 +279,10 @@ type AgentProfileListOutput struct {
 type teamProfileResponse struct {
 	TeamID  string               `json:"team_id"`
 	Profile *profileSpecResponse `json:"profile,omitempty"`
+	// ModelUnavailable is set when the default profile's model is no longer
+	// offered on its account (a complete report left it out, or it is hidden).
+	ModelUnavailable bool     `json:"model_unavailable,omitempty" doc:"The default profile's model is no longer offered on its account: choose another"`
+	Warnings         []string `json:"warnings,omitempty" doc:"Advisory warnings of the save"`
 }
 
 type TeamProfileOutput struct {
@@ -454,7 +466,7 @@ func presetToResponse(p *domain.ModelPreset) modelPresetResponse {
 	}
 	return modelPresetResponse{
 		Name: p.Name, ProviderPattern: p.ProviderPattern, ModelPattern: p.ModelPattern,
-		Priority: p.Priority, Settings: settings, Description: p.Description,
+		Priority: p.Priority, Settings: settings, Description: p.Description, Hidden: p.Hidden,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 	}
 }
@@ -653,7 +665,7 @@ func authorizeModelReport(ctx context.Context, store domain.Store, authz *AuthzS
 	if !errors.Is(err, domain.ErrPermissionDenied) {
 		return err
 	}
-	keeperErr := authorizeKeeper(ctx, store, account)
+	keeperErr := authorizeModelKeeper(ctx, store, account)
 	if errors.Is(keeperErr, domain.ErrPermissionDenied) {
 		return err
 	}
@@ -825,7 +837,7 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 			return nil, mapDomainErr(err)
 		}
 		_, _, provider := acct.Effective()
-		resp := catalogModelsResponse{Account: account, Added: added, Models: make([]discoveredModelResponse, len(models))}
+		resp := catalogModelsResponse{Account: account, Kind: acct.Kind, Added: added, Models: make([]discoveredModelResponse, len(models))}
 		for i, m := range models {
 			layers := m.SettingsLayers()
 			dm := discoveredModelResponse{
@@ -833,6 +845,8 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 				DefaultSettings: m.DefaultSettings, Features: m.Features,
 				CanonicalModel: m.EffectiveCanonicalModel(), AllotGroup: m.AllotGroup,
 				DiscoveredAt: m.DiscoveredAt, LastSeenAt: m.LastSeenAt,
+				UnavailableSince: m.UnavailableSince,
+				Hidden:           domain.ModelHidden(presets, provider, m.ModelID),
 			}
 			if p := domain.MatchPreset(presets, provider, m.ModelID); p != nil {
 				dm.Preset = p.Name
@@ -849,10 +863,10 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		Method:      http.MethodGet,
 		Path:        "/v1/catalog/accounts/{account}/models",
 		Summary:     "List discovered models for an account",
-		Description: "Each model carries the auto-matched curated preset (by provider and model pattern) and the resulting settings.",
+		Description: "Each model carries the auto-matched curated preset (by provider and model pattern) and the resulting settings. Unavailable models (unavailable_since) and hidden ones (hidden) are always included so a reporter can keep reporting them. The account's keeper may read its own account.",
 		Tags:        tags,
 	}, func(ctx context.Context, input *AccountPathInput) (*CatalogModelsOutput, error) {
-		if err := authorizeAnyTeam(ctx, store, authz, readCaps...); err != nil {
+		if err := authorizeModelReport(ctx, store, authz, input.Account, readCaps...); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		return catalogModels(ctx, input.Account, 0)
@@ -863,8 +877,8 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		Method:      http.MethodPut,
 		Path:        "/v1/catalog/accounts/{account}/models",
 		Summary:     "Add discovered models for an account",
-		Description: fmt.Sprintf("Additive only: new IDs are inserted and no model is deleted. The reported metadata (display_name, context_window, "+
-			"default_settings, features) of an existing ID is replaced, so omitted fields are reset; "+
+		Description: fmt.Sprintf("Additive unless complete is true: new IDs are inserted and no model is ever deleted. With complete, the body is the account's whole current list and every other model is marked unavailable (unavailable_since) in the same transaction; a reported model is available again; an empty list is refused with 422. The reported metadata (display_name, context_window, "+
+			"default_settings, features) of an existing ID is replaced, so omitted fields are reset, except with complete: an omitted display_name, context_window, default_settings or features keeps the stored value; "+
 			"canonical_model and allot_group are kept when omitted. "+
 			"At most %d models per request and %d per account. Never modifies accounts, presets, base_url or credential_ref. "+
 			"The account's keeper may call this without a policy grant.",
@@ -877,6 +891,9 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		if len(input.Body.Models) > MaxDiscoveredModelsPerRequest {
 			return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("at most %d models per request", MaxDiscoveredModelsPerRequest))
 		}
+		if input.Body.Complete && len(input.Body.Models) == 0 {
+			return nil, huma.Error422UnprocessableEntity("a complete report needs at least one model")
+		}
 		models := make([]domain.DiscoveredModel, len(input.Body.Models))
 		for i, m := range input.Body.Models {
 			models[i] = domain.DiscoveredModel{
@@ -888,7 +905,7 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 				return nil, mapDomainErr(err)
 			}
 		}
-		added, err := store.AddDiscoveredModels(ctx, input.Account, models, MaxDiscoveredModelsPerAccount)
+		added, err := store.ReportDiscoveredModels(ctx, input.Account, models, MaxDiscoveredModelsPerAccount, input.Body.Complete)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -972,7 +989,7 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		in := input.Body
 		p := &domain.ModelPreset{
 			Name: in.Name, ProviderPattern: in.ProviderPattern, ModelPattern: in.ModelPattern,
-			Priority: defaultModelPresetPriority, Settings: in.Settings, Description: in.Description,
+			Priority: defaultModelPresetPriority, Settings: in.Settings, Description: in.Description, Hidden: in.Hidden,
 		}
 		if in.Priority != nil {
 			p.Priority = *in.Priority
@@ -1037,6 +1054,9 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		}
 		if in.Description != nil {
 			p.Description = *in.Description
+		}
+		if in.Hidden != nil {
+			p.Hidden = *in.Hidden
 		}
 		if err := domain.ValidateModelPreset(p); err != nil {
 			return nil, mapDomainErr(err)
@@ -1111,6 +1131,9 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 			effective = r
 		}
 		resp.Effective = effectiveToResponse(effective, isProfileAdmin(ctx, authz, agent.TeamID))
+		if resp.Effective != nil {
+			resp.Effective.ModelUnavailable, _ = profiles.ModelUnavailable(ctx, resp.Effective.Account, resp.Effective.Model)
+		}
 		if resp.Effective != nil {
 			applied, err := profiles.Applied(ctx, agent, effective, observe)
 			if err != nil {
@@ -1212,6 +1235,9 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 			}
 			resp.Effective = effectiveToResponse(effective, reveal(agent.TeamID))
 			if resp.Effective != nil {
+				resp.Effective.ModelUnavailable, _ = profiles.ModelUnavailable(ctx, resp.Effective.Account, resp.Effective.Model)
+			}
+			if resp.Effective != nil {
 				// Stored state only: never ask the VMs of a whole fleet.
 				applied, err := profiles.Applied(ctx, agent, effective, false)
 				if err != nil {
@@ -1261,6 +1287,9 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		out, err := agentProfileView(ctx, agent, r, true, false)
 		if err == nil && !input.Body.ApplyImmediately {
 			out.Body.Warnings = profiles.StagingWarnings(ctx, agent, before, r)
+		}
+		if err == nil {
+			out.Body.Warnings = append(out.Body.Warnings, profiles.UnavailableWarnings(ctx, r)...)
 		}
 		return out, err
 	})
@@ -1357,6 +1386,7 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		resp := teamProfileResponse{TeamID: teamID}
 		if tp, err := store.GetTeamProfile(ctx, teamID); err == nil {
 			resp.Profile = specToResponse(&tp.ProfileSpec)
+			resp.ModelUnavailable, _ = profiles.ModelUnavailable(ctx, tp.Account, tp.Model)
 		} else if !errors.Is(err, domain.ErrNotFound) {
 			return nil, mapDomainErr(err)
 		}
@@ -1396,7 +1426,14 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		if err := profiles.SaveTeamProfile(ctx, input.ID, specFromInput(input.Body, callerName(ctx)), input.Body.ApplyImmediately); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return teamProfileView(ctx, input.ID)
+		out, err := teamProfileView(ctx, input.ID)
+		if err != nil {
+			return nil, err
+		}
+		if out.Body.ModelUnavailable {
+			out.Body.Warnings = append(out.Body.Warnings, profiles.SpecUnavailableWarnings(ctx, &domain.ProfileSpec{Account: out.Body.Profile.Account, Model: out.Body.Profile.Model})...)
+		}
+		return out, nil
 	})
 
 	huma.Register(api, huma.Operation{

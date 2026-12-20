@@ -148,6 +148,27 @@ func keeps(name string, acct *domain.ProviderAccount) bool {
 	return acct.Kind == domain.AccountKindOpenAIChatGPT && acct.Keeper != "" && acct.Keeper == name
 }
 
+// authorizeModelKeeper allows the keeper of the account, of any kind that
+// has one, to report and read its models and nothing else. Sign-in routes
+// keep using authorizeKeeper, which is ChatGPT only.
+func authorizeModelKeeper(ctx context.Context, store domain.Store, account string) error {
+	name, err := keeperIdentity(ctx)
+	if err != nil {
+		return err
+	}
+	acct, err := store.GetProviderAccount(ctx, account)
+	if errors.Is(err, domain.ErrNotFound) {
+		return fmt.Errorf("%w: not the keeper of account %q", domain.ErrPermissionDenied, account)
+	}
+	if err != nil {
+		return err
+	}
+	if acct.Keeper == "" || acct.Keeper != name {
+		return fmt.Errorf("%w: not the keeper of account %q", domain.ErrPermissionDenied, account)
+	}
+	return nil
+}
+
 // authorizeKeeper allows only the keeper of the account: the caller's
 // canonical name must equal the account's keeper. No policy grant is needed
 // and none suffices; a scoped API key needs account:keep. An unknown account

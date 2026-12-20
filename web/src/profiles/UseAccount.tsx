@@ -54,9 +54,10 @@ export function UseAccountDrawer(props: { store: ProfilesStore; account: Provide
   // Only says which team to preselect, so a failed read is no problem.
   const settings = createLoad(() => store.client().getSignInSettings().catch(() => undefined));
 
-  const groups = createMemo(() =>
-    modelOptionGroups(modelChoices(account, store.state.presets, catalog.value(), store.modelsInUse(account.name))),
+  const choices = createMemo(() =>
+    modelChoices(account, store.state.presets, catalog.value(), store.modelsInUse(account.name)),
   );
+  const groups = createMemo(() => modelOptionGroups(choices()));
   /** The model the user chose; until then a suggested one. */
   const [picked, setPicked] = createSignal<string>();
   const [draft, setDraft] = createSignal<string>();
@@ -159,6 +160,7 @@ export function UseAccountDrawer(props: { store: ProfilesStore; account: Provide
         groups={groups()}
         error={submitted() && modelError() ? 'Choose a model.' : undefined}
         loading={false}
+        refreshedAt={choices().refreshedAt}
         onDraft={setDraft}
         onCommit={(text) => {
           setPicked(fromText(text));

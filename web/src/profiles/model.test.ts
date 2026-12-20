@@ -317,7 +317,7 @@ describe('profile form', () => {
 
   it('groups model options and leaves out empty groups', () => {
     const groups = (c: object, inherited?: string) =>
-      modelOptionGroups({ curated: [], discovered: [], inUse: [], ...c }, inherited).map((g) => [
+      modelOptionGroups({ curated: [], discovered: [], inUse: [], retired: [], ...c }, inherited).map((g) => [
         g.label,
         ...g.options.map((o) => o.label),
       ]);

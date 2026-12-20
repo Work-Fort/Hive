@@ -95,7 +95,7 @@ func TestSignIn_KeeperAuthorization(t *testing.T) {
 
 	// The keeper is an admin-only account field, on its kind only.
 	e.expect(http.StatusUnprocessableEntity, http.MethodPost, "/v1/catalog/accounts", "root-tok",
-		map[string]any{"name": "c2", "kind": "claude-acp", "credential_ref": "c2", "keeper": "keeper-a"})
+		map[string]any{"name": "c2", "kind": "openai-compatible", "credential_ref": "c2", "keeper": "keeper-a"})
 	e.expect(http.StatusForbidden, http.MethodPatch, "/v1/catalog/accounts/gpt-a", "keeper-a-tok", map[string]any{"keeper": "keeper-b"})
 	if raw := string(e.expect(http.StatusOK, http.MethodGet, "/v1/catalog/accounts/gpt-a", "root-tok", nil)); !strings.Contains(raw, `"keeper":"keeper-a"`) {
 		t.Errorf("admin account view lacks keeper: %s", raw)
@@ -450,6 +450,47 @@ func TestSignIn_KeeperReportsModels(t *testing.T) {
 	}
 	put("gpt-a", "keeper-a-other-key-tok", http.StatusForbidden)
 	put("gpt-a", "agent-tok", http.StatusForbidden)
-	// Reporting is all: the keeper still cannot read the catalog.
-	e.expect(http.StatusForbidden, http.MethodGet, "/v1/catalog/accounts/gpt-a/models", "keeper-a-tok", nil)
+	// The keeper reads its own account's models, with the kind, and no other.
+	got := decodeJSON[catalogModelsResponse](t, e.expect(http.StatusOK, http.MethodGet, "/v1/catalog/accounts/gpt-a/models", "keeper-a-tok", nil))
+	if got.Kind != "openai-chatgpt" || len(got.Models) != 1 {
+		t.Errorf("keeper read = %+v", got)
+	}
+	e.expect(http.StatusOK, http.MethodGet, "/v1/catalog/accounts/gpt-a/models", "keeper-a-key-tok", nil)
+	e.expect(http.StatusForbidden, http.MethodGet, "/v1/catalog/accounts/gpt-a/models", "keeper-a-other-key-tok", nil)
+	for _, account := range []string{"gpt-b", "nobody", "claude", "missing"} {
+		e.expect(http.StatusForbidden, http.MethodGet, "/v1/catalog/accounts/"+account+"/models", "keeper-a-tok", nil)
+	}
+	e.expect(http.StatusForbidden, http.MethodGet, "/v1/catalog/accounts/gpt-a/models", "agent-tok", nil)
+}
+
+func TestSignIn_ClaudeKeeperReportsModelsOnly(t *testing.T) {
+	e := newSignInEnv(t)
+	e.tokens["keeper-c-tok"] = hiveauth.Identity{Subject: "keeper-c", Username: "keeper-c", AuthMethod: "mtls"}
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/catalog/accounts", "root-tok",
+		map[string]any{"name": "claude-k", "kind": "claude-acp", "credential_ref": "claude-k", "keeper": "keeper-c"})
+	// An explicit keeper only: nothing is defaulted for claude-acp.
+	if raw := string(e.expect(http.StatusOK, http.MethodGet, "/v1/catalog/accounts/claude", "root-tok", nil)); strings.Contains(raw, `"keeper"`) {
+		t.Errorf("claude account got a keeper: %s", raw)
+	}
+	m := "/v1/catalog/accounts/claude-k/models"
+	body := map[string]any{"complete": true, "models": []map[string]any{{"id": "claude-sonnet-5-5"}}}
+	e.expect(http.StatusOK, http.MethodPut, m, "keeper-c-tok", body)
+	got := decodeJSON[catalogModelsResponse](t, e.expect(http.StatusOK, http.MethodGet, m, "keeper-c-tok", nil))
+	if got.Kind != "claude-acp" || len(got.Models) != 1 {
+		t.Errorf("claude keeper read = %+v", got)
+	}
+	// Not another account, not an ordinary agent.
+	e.expect(http.StatusForbidden, http.MethodPut, "/v1/catalog/accounts/claude/models", "keeper-c-tok", body)
+	e.expect(http.StatusForbidden, http.MethodGet, "/v1/catalog/accounts/claude/models", "keeper-c-tok", nil)
+	e.expect(http.StatusForbidden, http.MethodPut, m, "agent-tok", body)
+	e.expect(http.StatusForbidden, http.MethodGet, m, "agent-tok", nil)
+	// Not the sign-in: every route refuses a Claude account, and the list
+	// leaves it out.
+	base := "/v1/catalog/accounts/claude-k/sign-in"
+	e.expect(http.StatusForbidden, http.MethodPut, base+"/request", "keeper-c-tok", e.request("r1", map[string]any{"account_id": "claude-k"}))
+	e.expect(http.StatusForbidden, http.MethodGet, base+"/sealed", "keeper-c-tok", nil)
+	e.expect(http.StatusForbidden, http.MethodPut, base+"/state", "keeper-c-tok", map[string]any{"state": "connected", "connected": true})
+	if raw := string(e.expect(http.StatusOK, http.MethodGet, "/v1/catalog/sign-ins", "keeper-c-tok", nil)); strings.Contains(raw, "claude-k") {
+		t.Errorf("sign-ins lists a Claude account: %s", raw)
+	}
 }

@@ -122,7 +122,7 @@ A 404 means that the document is unknown or that you may not read it.
 ## 2. Agents and Role Composition
 
 ```bash
-hive agents create --id agent-eng-worker --name agent-eng-worker --team <team-id> --model claude-sonnet-4-6
+hive agents create --id agent-eng-worker --name agent-eng-worker --team <team-id> --model claude-sonnet-5-5
 hive agents set-roles agent-eng-worker --role <backend-role-id>:1 --role <base-role-id>:2
 hive agents get agent-eng-worker --json
 hive get-provisioning --agent agent-eng-worker --json
@@ -182,6 +182,9 @@ hive catalog accounts create local --kind openai-compatible --base-url http://12
 hive catalog accounts create chatgpt --kind openai-chatgpt   # default keeper and credential name
 hive catalog presets create kimi --provider openai-compatible --model '*kimi*' --settings '{"echo_reasoning_content":true}'
 hive catalog models add local moonshot/kimi-k3
+hive catalog models add claude-work claude-sonnet-5-5 --complete   # the whole current list: others become unavailable
+hive catalog presets create hide-old --model 'claude-haiku-4-5' --hidden   # an admin hides a model; a report cannot bring it back
+hive catalog models list claude-work --all   # also unavailable and hidden models
 hive profile set hive-dev --account claude-work --model claude-opus-5-5 --settings '{"context_window":200000}' --apply-now
 hive profile get hive-dev
 hive profile card hive-dev                      # public view, no base_url/credential_ref
