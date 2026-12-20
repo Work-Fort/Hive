@@ -215,14 +215,12 @@ func registerRoleRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		resp := make([]roleResponse, len(roles))
 		teams := map[string]*domain.Team{}
 		for i, r := range roles {
-			var team *domain.Team
-			if r.OwnerTeamID != "" {
-				if team = teams[r.OwnerTeamID]; team == nil {
-					if team, err = store.GetTeam(ctx, r.OwnerTeamID); err != nil {
-						return nil, mapDomainErr(err)
-					}
-					teams[r.OwnerTeamID] = team
+			team, seen := teams[r.OwnerTeamID]
+			if !seen {
+				if team, err = roleOwnerTeam(ctx, store, r); err != nil {
+					return nil, mapDomainErr(err)
 				}
+				teams[r.OwnerTeamID] = team
 			}
 			resp[i] = roleToResponse(r, team)
 		}
@@ -244,7 +242,7 @@ func registerRoleRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		if !domain.ValidRoleLockMode(role.LockMode) {
 			return nil, mapDomainErr(fmt.Errorf("%w: lock mode %q", domain.ErrInvalidRole, role.LockMode))
 		}
-		if err := authorizeRoleWrite(ctx, store, authz, role); err != nil {
+		if err := authorizeRoleEntry(ctx, store, authz, role); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		if err := store.CreateRole(ctx, role); err != nil {

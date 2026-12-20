@@ -81,6 +81,7 @@ func newRoleLockEnv(t *testing.T, store domain.Store) *roleLockEnv {
 	    {"team": "team-a", "principals": ["locker-a"], "capabilities": ["role:write", "role:lock"]},
 	    {"team": "team-a", "principals": ["mgr-a"], "capabilities": ["team:manage", "role:write"]},
 	    {"team": "*", "principals": ["scoped"], "capabilities": ["*"]},
+	    {"team": "*", "principals": ["lead-ab"], "capabilities": ["role:read", "role:write"]},
 	  ],
 	}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -97,6 +98,7 @@ func newRoleLockEnv(t *testing.T, store domain.Store) *roleLockEnv {
 		"admin":        {Subject: "adm", Username: "adm", Groups: []string{"admin"}, AuthMethod: "oidc"},
 		"lead-a":       id("lead-a"),
 		"lead-b":       id("lead-b"),
+		"lead-ab":      id("lead-ab"),
 		"mgr-a":        id("mgr-a"),
 		"locker-a":     id("locker-a"),
 		"scoped-write": id("scoped", "role:read", "role:write"),
@@ -143,6 +145,10 @@ func TestRoleOwnerAndLock(t *testing.T) {
 			e.want(403, "POST", "/v1/roles", "lead-a", map[string]string{"name": "new-b", "owner_team_id": e.teamB})
 			e.want(403, "POST", "/v1/roles", "lead-a", map[string]string{"name": "new-none"})
 			e.want(403, "POST", "/v1/roles", "lead-a", map[string]string{"name": "new-locked", "owner_team_id": e.teamA, "lock": "locked"}, "role:lock")
+			// An unlocked role is exempt from its team's lock, so it takes role:lock, also while the team isn't locked.
+			e.want(403, "POST", "/v1/roles", "lead-a", map[string]string{"name": "new-open", "owner_team_id": e.teamA, "lock": "unlocked"}, "role:lock")
+			e.want(201, "POST", "/v1/roles", "locker-a", map[string]string{"name": "new-open", "owner_team_id": e.teamA, "lock": "unlocked"})
+			e.want(404, "POST", "/v1/roles", "admin", map[string]string{"name": "new-typo", "owner_team_id": "tm_nope"})
 			e.want(403, "POST", "/v1/base-prompts", "lead-a", map[string]any{"name": "bp", "content": "x", "provider_pattern": "*", "runtime_pattern": "*", "model_pattern": "*"})
 		})
 
@@ -212,6 +218,24 @@ func TestRoleOwnerAndLock(t *testing.T) {
 			}
 			e.want(200, "PUT", "/v1/roles/"+ra+"/owner", "admin", map[string]string{"owner_team_id": e.teamA})
 			e.want(404, "PUT", "/v1/roles/"+ra+"/owner", "admin", map[string]string{"owner_team_id": "tm_nope"})
+		})
+
+		t.Run("a move into a team respects its lock", func(t *testing.T) {
+			mv := role("r-move", e.teamB)
+			move := func(code int, token, to string, contains ...string) {
+				t.Helper()
+				e.want(code, "PUT", "/v1/roles/"+mv+"/owner", token, map[string]string{"owner_team_id": to}, contains...)
+			}
+			e.want(200, "PUT", "/v1/roles/"+mv+"/lock", "admin", map[string]string{"lock": "unlocked"})
+			move(403, "lead-ab", e.teamA, "role:lock")
+			e.want(200, "PUT", "/v1/roles/"+mv+"/lock", "admin", map[string]string{"lock": "inherit"})
+			e.want(200, "PATCH", "/v1/teams/"+e.teamA, "admin", map[string]any{"roles_locked": true})
+			move(403, "lead-ab", e.teamA, "role:lock")
+			e.want(403, "POST", "/v1/roles", "lead-ab", map[string]string{"name": "in-locked", "owner_team_id": e.teamA}, "role:lock")
+			e.want(403, "POST", "/v1/roles", "lead-ab", map[string]string{"name": "in-locked", "owner_team_id": e.teamA, "lock": "unlocked"}, "role:lock")
+			e.want(200, "PATCH", "/v1/teams/"+e.teamA, "admin", map[string]any{"roles_locked": false})
+			move(200, "lead-ab", e.teamA)
+			e.want(204, "DELETE", "/v1/roles/"+mv, "lead-a", nil)
 		})
 
 		t.Run("parents", func(t *testing.T) {

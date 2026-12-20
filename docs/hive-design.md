@@ -142,7 +142,9 @@ mode the user holds `*`, Flow and workers do not. Built-in role updates by
 Hive itself ignore the lock.
 
 - Creating a role with a scoped grant only works with that team as the owner;
-  if the team's roles are locked (or `lock` is `locked`) it needs `role:lock`.
+  if the team's roles are locked, or `lock` is `locked` or `unlocked`, it needs
+  `role:lock`. An unlocked role is exempt from its team's lock, so moving one to
+  another team needs `role:lock` there too.
 - Changing the owner needs `role:write` for the old and the new owner (`"*"`
   for "no owner"), and `role:lock` where the role is locked.
 - A role with an owner can only be the parent of roles with the same owner,
@@ -153,7 +155,8 @@ Hive itself ignore the lock.
   holders of `role:lock` can help. Lock and owner changes are in the audit
   log (`role.lock`, `role.owner`, `role.create`, `team.update`).
 - Export and import keep `owner` (team name) and `lock` of roles and
-  `roles_locked` of teams.
+  `roles_locked` of teams. Files of older exports don't have them; an import then
+  leaves the owner and the locks of existing roles and teams as they are.
 
 Reading roles is unchanged: `role:read`, checked against the caller's own
 team, so a team lead needs a `role:read` rule too (for example with `"*"`).

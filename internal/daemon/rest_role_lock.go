@@ -28,12 +28,26 @@ type SetRoleLockInput struct {
 	}
 }
 
-// roleOwnerTeam returns the team that owns role, or nil without an owner.
+// roleOwnerTeam returns the team that owns role, or nil without an owner. A
+// team that no longer exists counts as no owner, so such a role needs a "*"
+// grant and one bad row doesn't break the list of all roles.
 func roleOwnerTeam(ctx context.Context, store domain.Store, role *domain.Role) (*domain.Team, error) {
 	if role.OwnerTeamID == "" {
 		return nil, nil
 	}
-	return store.GetTeam(ctx, role.OwnerTeamID)
+	team, err := store.GetTeam(ctx, role.OwnerTeamID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, nil
+	}
+	return team, err
+}
+
+// teamScope is the team a grant is checked against; "" needs a "*" grant.
+func teamScope(team *domain.Team) string {
+	if team == nil {
+		return ""
+	}
+	return team.ID
 }
 
 func scopeLabel(team *domain.Team) string {
@@ -51,7 +65,7 @@ func authorizeRoleWrite(ctx context.Context, store domain.Store, authz *AuthzSer
 	if err != nil {
 		return err
 	}
-	if err := authz.AuthorizeREST(ctx, "role:write", role.OwnerTeamID); err != nil {
+	if err := authz.AuthorizeREST(ctx, "role:write", teamScope(team)); err != nil {
 		return fmt.Errorf("%w: role:write on %s is needed to change role %q; ask a holder of role:write for it (%v)",
 			domain.ErrPermissionDenied, scopeLabel(team), role.Name, err)
 	}
@@ -61,8 +75,30 @@ func authorizeRoleWrite(ctx context.Context, store domain.Store, authz *AuthzSer
 	return nil
 }
 
+// authorizeRoleEntry guards a role that a team gets, by creation or by a move.
+// A role that is explicitly unlocked is exempt from the team's lock, so
+// bringing one in takes role:lock like changing the lock does.
+func authorizeRoleEntry(ctx context.Context, store domain.Store, authz *AuthzService, role *domain.Role) error {
+	if role.OwnerTeamID != "" {
+		if _, err := store.GetTeam(ctx, role.OwnerTeamID); err != nil {
+			return err
+		}
+	}
+	if err := authorizeRoleWrite(ctx, store, authz, role); err != nil {
+		return err
+	}
+	if role.LockMode != domain.RoleLockUnlocked {
+		return nil
+	}
+	team, err := roleOwnerTeam(ctx, store, role)
+	if err != nil {
+		return err
+	}
+	return requireRoleLock(ctx, authz, role, team, "an unlocked role is exempt from the lock of its team")
+}
+
 func requireRoleLock(ctx context.Context, authz *AuthzService, role *domain.Role, team *domain.Team, why string) error {
-	if err := authz.AuthorizeREST(ctx, "role:lock", role.OwnerTeamID); err != nil {
+	if err := authz.AuthorizeREST(ctx, "role:lock", teamScope(team)); err != nil {
 		return fmt.Errorf("%w: %s, so role:lock on %s is needed besides role:write to change role %q; ask a holder of role:lock (%v)",
 			domain.ErrPermissionDenied, why, scopeLabel(team), role.Name, err)
 	}
@@ -76,7 +112,7 @@ func authorizeRoleLockChange(ctx context.Context, store domain.Store, authz *Aut
 	if err != nil {
 		return err
 	}
-	if err := authz.AuthorizeREST(ctx, "role:write", role.OwnerTeamID); err != nil {
+	if err := authz.AuthorizeREST(ctx, "role:write", teamScope(team)); err != nil {
 		return fmt.Errorf("%w: role:write on %s is needed to change role %q; ask a holder of role:write for it (%v)",
 			domain.ErrPermissionDenied, scopeLabel(team), role.Name, err)
 	}
@@ -94,7 +130,7 @@ func authorizeRoleOwnerChange(ctx context.Context, store domain.Store, authz *Au
 	}
 	moved := *role
 	moved.OwnerTeamID = newOwner
-	return authorizeRoleWrite(ctx, store, authz, &moved)
+	return authorizeRoleEntry(ctx, store, authz, &moved)
 }
 
 // loadRoleForWrite returns the role id for a write. A missing role is only

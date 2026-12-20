@@ -588,8 +588,8 @@ func importTeam(ctx context.Context, ds DataSource, tf TeamFile, opts ImportOpti
 			if tf.SharkfinHandle != "" {
 				u.SharkfinHandle = &tf.SharkfinHandle
 			}
-			if tf.RolesLocked != existing.RolesLocked {
-				u.RolesLocked = &tf.RolesLocked
+			if tf.RolesLocked != nil && *tf.RolesLocked != existing.RolesLocked {
+				u.RolesLocked = tf.RolesLocked
 			}
 			if err := ds.UpdateTeam(ctx, existing.ID, u); err != nil {
 				return "", false, err
@@ -603,7 +603,7 @@ func importTeam(ctx context.Context, ds DataSource, tf TeamFile, opts ImportOpti
 	id := newID("tm")
 	if !opts.DryRun {
 		t := &domain.Team{
-			ID: id, Name: tf.Name, Slug: tf.Slug, DisplayName: tf.DisplayName, SharkfinHandle: tf.SharkfinHandle, RolesLocked: tf.RolesLocked,
+			ID: id, Name: tf.Name, Slug: tf.Slug, DisplayName: tf.DisplayName, SharkfinHandle: tf.SharkfinHandle, RolesLocked: tf.RolesLocked != nil && *tf.RolesLocked,
 			CreatedAt: tf.CreatedAt, UpdatedAt: tf.UpdatedAt,
 		}
 		if err := ds.CreateTeam(ctx, t); err != nil {
@@ -645,13 +645,14 @@ func importRole(ctx context.Context, ds DataSource, rf RoleFile, parentID string
 			if err != nil {
 				return "", false, err
 			}
-			if err := ds.UpdateRole(ctx, existing.ID, rf.Name, parentID); err != nil {
-				return "", false, err
-			}
-			if ownerID != existing.OwnerTeamID {
+			// The owner first: the parent may belong to the same team.
+			if ownerID != "" && ownerID != existing.OwnerTeamID {
 				if err := ds.SetRoleOwner(ctx, existing.ID, ownerID); err != nil {
 					return "", false, err
 				}
+			}
+			if err := ds.UpdateRole(ctx, existing.ID, rf.Name, parentID); err != nil {
+				return "", false, err
 			}
 			if lock := rf.Lock; lock != "" && lock != existing.LockMode {
 				if err := ds.SetRoleLock(ctx, existing.ID, lock); err != nil {
