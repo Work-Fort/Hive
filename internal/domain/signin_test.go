@@ -168,6 +168,10 @@ func TestValidateProviderAccount_Keeper(t *testing.T) {
 		t.Fatalf("bad keeper err = %v", err)
 	}
 	b := &ProviderAccount{Name: "c", Kind: AccountKindClaudeACP, CredentialRef: "c", Keeper: "adjutant-keeper"}
+	if err := ValidateProviderAccount(b); err != nil {
+		t.Fatalf("keeper on claude-acp err = %v", err)
+	}
+	b = &ProviderAccount{Name: "c", Kind: AccountKindOpenAICompatible, CredentialRef: "c", Keeper: "adjutant-keeper"}
 	if err := ValidateProviderAccount(b); !errors.Is(err, ErrInvalidProfile) {
 		t.Fatalf("keeper on another kind err = %v", err)
 	}
