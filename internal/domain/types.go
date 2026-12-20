@@ -211,6 +211,15 @@ type MemorySearchHit struct {
 	Snippet string
 }
 
+// MemoryCount is how many memory documents of one kind an owner has.
+type MemoryCount struct {
+	Kind DocumentKind
+	// OwnerID is the team, project or agent; "" for organization memory.
+	OwnerID   string
+	Always    int
+	Reference int
+}
+
 // Task is a work item belonging to a team, optionally assigned to an agent.
 type Task struct {
 	ID          string

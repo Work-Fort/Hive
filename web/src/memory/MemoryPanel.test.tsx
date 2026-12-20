@@ -125,7 +125,7 @@ describe('memory panel', () => {
   it('writes project memory and shows the project team', async () => {
     level('project');
     await vi.waitFor(() => expect(titles()).toEqual(['Project doc']));
-    expect(panel().querySelector('void-section')?.getAttribute('aria-label')).toBe('Project memory: hive (Team Two)');
+    expect(panel().querySelector('void-section[aria-label^="Project memory"]')?.getAttribute('aria-label')).toBe('Project memory: hive (Team Two)');
     expect(await crud('Project doc')).toEqual([
       ['POST', '/v1/projects/pr1/memory', { title: 'New doc', content: '# New' }],
       ['PUT', '/v1/projects/pr1/memory/pd1', { title: 'Project doc', content: 'changed' }],

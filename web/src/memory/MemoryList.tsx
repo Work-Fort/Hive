@@ -1,13 +1,13 @@
 import { For, Show, createSignal } from 'solid-js';
 import { toast } from '@voidable/ui';
 import { on } from '../events';
-import type { Document, HiveClient, MemoryInput, MemoryLoad } from '../api';
+import type { Document, HiveClient, MemoryInput, MemoryLevelName, MemoryLoad } from '../api';
 import { createReload } from '../reactive';
 import { Choice, ConfirmDialog, ErrorAlert, FormDrawer, PermissionNotice, Text, TextArea, formatTime, isDenied } from '../profiles/shared';
 import { errorText } from '../profiles/store';
 import { DocumentBody, RowMenu } from '../ui';
 
-export type MemoryLevel = 'org' | 'team' | 'project' | 'agent';
+export type MemoryLevel = MemoryLevelName;
 
 /** Whose memory: the organization, or one team, project or agent. */
 export interface MemoryScope {
@@ -18,12 +18,13 @@ export interface MemoryScope {
   label: string;
 }
 
-/** A document to open, such as the target of a deep link. */
+/** What to show, such as the target of a deep link: a level, an owner or a document. */
 export interface MemoryFocus {
   level: MemoryLevel;
-  /** The team, project or agent ID; unused for the organization. */
+  /** The team, project or agent ID; empty for the organization or for any owner. */
   ownerID: string;
-  docID: string;
+  /** The document to open, if any. */
+  docID?: string;
 }
 
 export interface MemoryOps {
@@ -79,7 +80,7 @@ export function sortDocuments(docs: Document[]): Document[] {
   return [...docs].sort((a, b) => (b.UpdatedAt ?? '').localeCompare(a.UpdatedAt ?? '') || a.Title.localeCompare(b.Title));
 }
 
-const LEVEL_NAMES: Record<MemoryLevel, string> = {
+export const LEVEL_NAMES: Record<MemoryLevel, string> = {
   org: 'Organization',
   team: 'Team',
   project: 'Project',
@@ -103,6 +104,8 @@ export function MemoryList(props: {
   open?: MemoryFocus;
   /** Where a document opens: a drawer (default) or a pane under the list. */
   viewIn?: 'drawer' | 'pane';
+  /** Called after a document was created, updated or deleted. */
+  onChanged?: () => void;
 }) {
   const name = () => `${LEVEL_NAMES[props.scope.level]} memory${props.scope.label ? `: ${props.scope.label}` : ''}`;
   return (
@@ -114,6 +117,7 @@ export function MemoryList(props: {
       deleteWarning="The document is removed for every agent that reads this memory. This cannot be undone."
       open={props.open?.docID}
       viewIn={props.viewIn}
+      onChanged={props.onChanged}
       denied={{ what: `${LEVEL_NAMES[props.scope.level].toLowerCase()} memory`, capability: MEMORY_READ[props.scope.level] }}
       loads
     />
@@ -139,6 +143,8 @@ export function DocumentList(props: {
   denied?: { what: string; capability: string };
   /** Memory: shows each document's load (badge, filter, editor field). */
   loads?: boolean;
+  /** Called after a document was created, updated or deleted. */
+  onChanged?: () => void;
 }) {
   const docs = createReload(props.deps, async () => sortDocuments((await props.ops.list()) ?? []), [] as Document[]);
   const [loadFilter, setLoadFilter] = createSignal<LoadFilter>('all');
@@ -153,6 +159,7 @@ export function DocumentList(props: {
     toast({ color: 'success', description: `Deleted ${doc.Title}.` });
     if (viewing() === doc.ID) setViewing('');
     void docs.reload();
+    props.onChanged?.();
   };
 
   const detail = (doc: Document) => (
@@ -335,6 +342,7 @@ export function DocumentList(props: {
               const saved = e.doc ? await props.ops.update(e.doc.ID, body) : await props.ops.create(body);
               toast({ color: 'success', description: `Saved ${saved?.Title ?? body.title}.` });
               void docs.reload();
+              props.onChanged?.();
             }}
             onClose={() => setEditing(undefined)}
           />
