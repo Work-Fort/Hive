@@ -6,6 +6,7 @@ import { Choice, ErrorAlert, PermissionNotice } from '../profiles/shared';
 import { errorText } from '../profiles/store';
 import { MEMORY_READ, MemoryFocus, MemoryLevel, MemoryList } from './MemoryList';
 import { MemoryOverview } from './MemoryOverview';
+import { DeletedDocuments } from '../history/DeletedDocuments';
 import { defaultLevel, levelCount, ownerLabel, total } from './counts';
 
 type Owner = { ID: string; Name: string };
@@ -166,6 +167,14 @@ export function MemoryPanel(props: {
         onOpen={choose}
         rolesHref={props.rolesHref}
         onShowRoles={props.onShowRoles}
+      />
+      <DeletedDocuments
+        client={props.client}
+        refresh={props.refresh}
+        ownerName={(kind, id) =>
+          kind === 'team_memory' ? ownerName('team', id) : kind === 'project_memory' ? ownerName('project', id) : kind === 'memory' ? ownerName('agent', id) : id
+        }
+        onRestored={() => void counts.reload()}
       />
       <void-toolbar>
         <void-segmented-control
