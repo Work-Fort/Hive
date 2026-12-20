@@ -40,7 +40,9 @@ func TestREST_ListDeletedDocuments(t *testing.T) {
 			d := decode[documentResponse](t, e.expect(http.StatusCreated, http.MethodPost, path, "root-tok", map[string]any{"title": "T", "content": "v1"}))
 			return d.ID
 		}
-		del := func(id string) { e.expect(http.StatusNoContent, http.MethodDelete, "/v1/documents/"+id, "root-tok", nil) }
+		del := func(id string) {
+			e.expect(http.StatusNoContent, http.MethodDelete, "/v1/documents/"+id, "root-tok", nil)
+		}
 
 		live := made("/v1/teams/" + e.teamA.ID + "/memory")
 		if got := list("root-tok", ""); len(got.Documents) != 0 {
