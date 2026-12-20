@@ -4,6 +4,7 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
@@ -19,6 +20,9 @@ import (
 // ignored.
 var docRefIDPattern = regexp.MustCompile(`^doc_[0-9a-f]{16}$`)
 
+// issueRefIDPattern matches the model issue ids POST /v1/refs looks up.
+var issueRefIDPattern = regexp.MustCompile(`^mi_[0-9a-f]{16}$`)
+
 type RefsInput struct {
 	Body struct {
 		IDs []string `json:"ids" maxItems:"100" doc:"Entity IDs to resolve; unknown, malformed or unauthorized IDs are omitted"`
@@ -29,10 +33,10 @@ type RefsInput struct {
 // exported because Huma omits embedded unexported structs from the schema.
 type EntityRef struct {
 	ID       string `json:"id"`
-	Kind     string `json:"kind" doc:"memory_doc or role_doc"`
+	Kind     string `json:"kind" doc:"memory_doc, role_doc or model_issue"`
 	Title    string `json:"title"`
 	Subtitle string `json:"subtitle"`
-	Status   string `json:"status" doc:"org, team, project, agent or role"`
+	Status   string `json:"status" doc:"Documents: org, team, project, agent or role. Model issues: no longer offered or hidden"`
 	Tone     string `json:"tone"`
 	URL      string `json:"url" doc:"Service-rooted deep link"`
 }
@@ -50,7 +54,9 @@ func registerRefRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		Method:      http.MethodPost,
 		Path:        "/v1/refs",
 		Summary:     "Resolve entity IDs to display metadata",
-		Description: "Resolves up to 100 document IDs to titles and deep links. " +
+		Description: "Resolves up to 100 document IDs (doc_) and model issue IDs (mi_) to titles and deep links. " +
+			"A model issue resolves while the model is still not offered and someone in a team the caller may read uses it (same permissions as GET /v1/model-issues); " +
+			"its url is /hive/model-issues/<id>. " +
 			"Unknown, malformed and unauthorized IDs are silently omitted.",
 		Tags: []string{"Refs"},
 	}, func(ctx context.Context, input *RefsInput) (*RefsOutput, error) {
@@ -58,13 +64,41 @@ func registerRefRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		out.Body.Refs = map[string]EntityRef{}
 
 		seen := make(map[string]bool, len(input.Body.IDs))
-		var ids []string
+		var ids, issueIDs []string
 		for _, id := range input.Body.IDs {
-			if seen[id] || !docRefIDPattern.MatchString(id) {
+			if seen[id] {
+				continue
+			}
+			switch {
+			case docRefIDPattern.MatchString(id):
+				ids = append(ids, id)
+			case issueRefIDPattern.MatchString(id):
+				issueIDs = append(issueIDs, id)
+			default:
 				continue
 			}
 			seen[id] = true
-			ids = append(ids, id)
+		}
+		if len(issueIDs) > 0 {
+			canRead, readableAny, err := modelIssueReader(ctx, store, authz)
+			if err != nil {
+				return nil, mapDomainErr(err)
+			}
+			if readableAny {
+				issues, err := ModelIssues(ctx, store, canRead, "")
+				if err != nil {
+					return nil, mapDomainErr(err)
+				}
+				want := make(map[string]bool, len(issueIDs))
+				for _, id := range issueIDs {
+					want[id] = true
+				}
+				for _, is := range issues {
+					if want[is.ID] {
+						out.Body.Refs[is.ID] = modelIssueRef(is)
+					}
+				}
+			}
 		}
 		if len(ids) == 0 {
 			return out, nil
@@ -86,6 +120,43 @@ func registerRefRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		}
 		return out, nil
 	})
+}
+
+// modelIssueRef maps a model issue to its entity ref. The affected count is
+// the agents with their own choice plus the inheriting agents, as in the web
+// UI's warning, and the teams that use the model as their default.
+func modelIssueRef(is modelIssue) EntityRef {
+	agents := len(is.Agents)
+	for _, t := range is.Teams {
+		agents += t.InheritingAgents
+	}
+	var who []string
+	if agents > 0 {
+		who = append(who, plural(agents, "agent"))
+	}
+	if len(is.Teams) > 0 {
+		who = append(who, plural(len(is.Teams), "team"))
+	}
+	title := is.DisplayName
+	if title == "" {
+		title = is.Model
+	}
+	status := "no longer offered"
+	if is.Reason == ModelIssueHidden {
+		status = "hidden"
+	}
+	return EntityRef{
+		ID: is.ID, Kind: "model_issue", Title: title,
+		Subtitle: is.Account + " \u00b7 " + strings.Join(who, ", "),
+		Status:   status, Tone: "warning", URL: "/hive/model-issues/" + is.ID,
+	}
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
 }
 
 type ListDocumentsInput struct {
