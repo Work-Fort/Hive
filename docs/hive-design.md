@@ -850,7 +850,9 @@ Enforced in two places:
   minute, preselects one, and saves it as the default profile of the chosen teams (`PUT /v1/teams/{id}/profile`, one
   request per team; only those that failed stay selected for another try). Only the local workers' team is preselected, and
   only while it has no default. A replaced default keeps the settings that the account supports, except the old model's `context_window` and
-  `max_output_tokens`, and loses its routing rules.
+  `max_output_tokens`, and loses its routing rules. The keeper reports no models for Antigravity accounts, so while such an
+  account's list is empty the drawer suggests the `fallbackModel` from `SIGN_IN_PROGRAMS` and says so; a list that
+  arrives replaces the suggestion. Hive cannot check whether the account may use that model.
   "Finish later" leaves a "Choose a model" button on the account's row until a team or agent uses the account. The accounts list shows each sign-in state, with a "Sign in" button unless it is connected or
   waiting for confirmation.
   `settings.compact_threshold` (above 0, up to 1; API accounts only) is left out when blank, so the runtime's

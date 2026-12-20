@@ -57,9 +57,14 @@ export const ACCOUNT_KINDS: AccountKind[] = [
  * Kinds that sign in from the account page with their provider's own program.
  * Copilot is left out until the sign-in service supports it: add its line here.
  */
-export const SIGN_IN_PROGRAMS: { kind: string; provider: string }[] = [
+export const SIGN_IN_PROGRAMS: {
+  kind: string;
+  provider: string;
+  /** Suggested while the account's model list is empty, where the sign-in service reports no models. */
+  fallbackModel?: string;
+}[] = [
   { kind: 'claude-acp', provider: 'Claude' },
-  { kind: 'agy-acp', provider: 'Antigravity' },
+  { kind: 'agy-acp', provider: 'Antigravity', fallbackModel: 'gemini-helium-medium' },
 ];
 
 export const signInProgram = (kind: string) => SIGN_IN_PROGRAMS.find((p) => p.kind === kind);
