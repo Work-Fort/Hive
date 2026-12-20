@@ -312,6 +312,8 @@ function RoleAccessCard(props: {
 }) {
   const [error, setError] = createSignal('');
   const [busy, setBusy] = createSignal(false);
+  /** What was chosen until the role is read again; a refused choice goes back. */
+  const [chosen, setChosen] = createSignal<{ owner?: string; lock?: string }>({});
   const run = async (what: string, change: () => Promise<unknown>) => {
     setBusy(true);
     setError('');
@@ -321,6 +323,7 @@ function RoleAccessCard(props: {
       props.onChanged();
     } catch (err) {
       setError(errorText(err));
+      setChosen({});
     } finally {
       setBusy(false);
     }
@@ -347,18 +350,19 @@ function RoleAccessCard(props: {
           <Choice
             label="Team"
             disabled={!mayChange() || busy()}
-            value={props.role.owner_team_id ?? ''}
-            helper="The team that owns this role. Without one, only a rule for all teams may edit it."
+            value={chosen().owner ?? props.role.owner_team_id ?? ''}
+            helper="The team that owns this role. Without one, only people or agents who may edit all roles can change it."
             groups={[{ options: [{ value: '', label: 'No owner' }, ...props.teams.map((t) => ({ value: t.ID, label: t.Name }))] }]}
             onChange={(v) => {
-              if (v !== (props.role.owner_team_id ?? ''))
-                void run(v ? `owner is now ${teamName(props.teams, v)}` : 'owner removed', () => props.client.setRoleOwner(props.role.ID, v));
+              if (v === (props.role.owner_team_id ?? '')) return;
+              setChosen({ owner: v });
+              void run(v ? `owner is now ${teamName(props.teams, v)}` : 'owner removed', () => props.client.setRoleOwner(props.role.ID, v));
             }}
           />
           <Choice
             label="Lock"
             disabled={!mayChange() || busy()}
-            value={lockOf(props.role)}
+            value={chosen().lock ?? lockOf(props.role)}
             helper={lockHelp()}
             groups={[
               {
@@ -366,11 +370,13 @@ function RoleAccessCard(props: {
               },
             ]}
             onChange={(v) => {
-              if (v !== lockOf(props.role)) void run(`lock set to ${LOCK_LABELS[v as RoleLock]}`, () => props.client.setRoleLock(props.role.ID, v as RoleLock));
+              if (v === lockOf(props.role)) return;
+              setChosen({ lock: v });
+              void run(`lock set to ${LOCK_LABELS[v as RoleLock]}`, () => props.client.setRoleLock(props.role.ID, v as RoleLock));
             }}
           />
           <Show when={!mayChange() && !!props.access && !props.readOnlyWhy}>
-            <p data-void-type="caption">Changing the team or the lock needs role:write and role:lock{props.role.owner_team_id ? ' for the team' : ''}.</p>
+            <p data-void-type="caption">You can edit this role, but not its team or lock: that also needs the permission to lock roles (role:lock).</p>
           </Show>
           <Show when={busy()}>
             <p data-void-type="caption">Saving...</p>

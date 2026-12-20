@@ -34,8 +34,8 @@ export function whyReadOnly(role: Role, access: RoleAccess | undefined, teams: T
   if (!access) return '';
   if (role.builtin) return 'This role ships inside Hive. Create a child role to change it.';
   const where = role.owner_team_id ? ` for ${teamName(teams, role.owner_team_id)}` : '';
-  if (!access.write) return `You lack role:write${where}.`;
-  if (role.locked && !access.lock) return `This role is locked (${role.locked_reason || 'by its settings'}) and you lack role:lock${where}.`;
+  if (!access.write) return `You don't have permission to edit roles${where} (role:write).`;
+  if (role.locked && !access.lock) return `This role is locked (${role.locked_reason || 'by its settings'}), and you don't have permission to edit locked roles${where} (role:lock).`;
   return '';
 }
 
