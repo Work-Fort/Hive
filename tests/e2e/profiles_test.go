@@ -3,6 +3,7 @@ package e2e_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -123,5 +124,21 @@ func TestCatalogCredentials_CLI(t *testing.T) {
 	}
 	if out, err := runHiveAs(t, h, tok, "catalog", "credentials", "sync", "openai"); err == nil {
 		t.Fatalf("sync without --source must fail: %s", out)
+	}
+}
+
+func TestDefaultKeeper(t *testing.T) {
+	h := newHarnessWithOpts(t, harnessOptions{ExtraArgs: []string{"--default-keeper", "e2e-keeper"}})
+	a, err := h.Client.CreateProviderAccount(ctx(), client.CreateProviderAccountRequest{Name: "chatgpt", Kind: "openai-chatgpt"})
+	if err != nil || a.CredentialRef != "chatgpt" || a.Keeper != "e2e-keeper" {
+		t.Fatalf("create = %+v, %v", a, err)
+	}
+	keeper := client.New(fmt.Sprintf("http://127.0.0.1:%d", h.port), h.SignJWT("11111111-1111-1111-1111-111111111111", "e2e-keeper", "Keeper", nil))
+	kept, err := keeper.ListSignIns(ctx())
+	if err != nil || len(kept) != 1 || kept[0].Account != "chatgpt" || kept[0].CredentialRef != "chatgpt" {
+		t.Fatalf("keeper's list = %+v, %v", kept, err)
+	}
+	if kept, err := h.Client.ListSignIns(ctx()); err != nil || len(kept) != 0 {
+		t.Fatalf("admin's list = %+v, %v", kept, err)
 	}
 }

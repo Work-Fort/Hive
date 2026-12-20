@@ -36,6 +36,7 @@ import {
   rowProvider,
   settingsToForm,
   specToForm,
+  suggestName,
   unsupportedSettings,
   usesSharedLogin,
   validateAccount,
@@ -390,7 +391,18 @@ describe('provider accounts', () => {
     expect(Object.keys(validateAccount('a', input({ kind: 'mistral-api' }))).sort()).toEqual(['harness', 'provider', 'runtime']);
     expect(validateAccount('a', input({ kind: 'github-copilot' }))).toEqual({});
     expect(validateAccount('a', input({ kind: 'github-copilot', credential_ref: 'copilot-token' }))).toEqual({});
+    // Hive names the credential when an account becomes a ChatGPT account, not later.
+    expect(validateAccount('a', input({ kind: 'openai-chatgpt' }))).toEqual({});
+    expect(validateAccount('a', input({ kind: 'openai-chatgpt' }), claude)).toEqual({});
+    expect(validateAccount('a', input({ kind: 'openai-chatgpt' }), chatgpt).credential_ref).toBeTruthy();
     expect(validateAccount('Bad Name', input({ kind: 'agy-acp' })).name).toBeTruthy();
+  });
+
+  it('suggests a name that no account or credential uses', () => {
+    expect(suggestName('chatgpt', [])).toBe('chatgpt');
+    expect(suggestName('chatgpt', [{ name: 'chatgpt' }, { name: 'own', credential_ref: 'chatgpt-2' }])).toBe('chatgpt-3');
+    const listed: Credential[] = [{ source: 'auth_share', ref: 'chatgpt' }, { source: 'secret', ref: 'chatgpt-2' }];
+    expect(suggestName('chatgpt', [], listed)).toBe('chatgpt-2');
   });
 
   it('offers shared logins first for ACP and secrets first for API accounts', () => {

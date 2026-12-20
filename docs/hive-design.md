@@ -435,13 +435,22 @@ Enforced in two places:
   and the two are aliases both ways.
   Custom kinds supply `runtime`, `harness` and `provider`. `base_url` is any http(s) URL (no allowlist,
   no embedded credentials); required for `openai-compatible`.
-  `openai-chatgpt` requires `credential_ref` and refuses `base_url`, `runtime`, `harness` and `provider` (422).
+  `openai-chatgpt` refuses `base_url`, `runtime`, `harness` and `provider` (422). On creation, or when an account changes
+  to this kind, an empty `credential_ref` becomes the account name and an empty `keeper` becomes the daemon's `--default-keeper`.
+  A new `credential_ref`, generated or explicit, is refused (409) when another account uses it or the `auth_share`
+  inventory lists it, because the keeper stores each sign-in in a folder of that name next to other logins.
+  Other updates fill in nothing, so existing accounts keep their values.
 - **Sign-in** (`/v1/catalog/accounts/{account}/sign-in`, kind `openai-chatgpt` only): the keeper (Adjutant)
   creates the request and key pair and stores and renews the sign-in; the WorkFort desktop app signs the user
   in and encrypts the result to the request's `age` key; Hive passes the encrypted data on and never sees a
   token. The optional account field `keeper` (set with global `agent:manage`) names the one principal whose
   canonical name may make the keeper calls; no policy grant is needed and it gives no other access, and a
   scoped API key needs `account:keep`. Changing `keeper` or the kind deletes the sign-in.
+  One principal may keep many accounts: `GET /v1/catalog/sign-ins` returns the caller's, and no others, as
+  `[{account, kind, credential_ref, state, connected}]`. Deleted and reassigned accounts drop off it; a failure is an
+  error, never a shorter list, so a keeper may remove a stored sign-in after a successful answer without the account.
+  `--default-keeper` / `HIVE_DEFAULT_KEEPER` names the keeper of new accounts (none by default);
+  `GET /v1/catalog/sign-in-settings` (global `agent:manage`) returns it as `{default_keeper}`.
   Keeper: `PUT /request` (open or replace; `account_id` = account name, `public_key` `age1...`, expiry at
   most 48 h; replacing drops an uncollected delivery), `GET /sealed` (`{request_id, sealed}` or 204; reading
   does not delete), `PUT /state` (`sign_in_required`, `connected` or `failed` with `connected`, `reason` and
@@ -456,7 +465,8 @@ Enforced in two places:
 - **Curated presets** (`/v1/catalog/presets`) match `(provider, model)` globs (`*` also spans `/`);
   the lowest-priority match applies unless a profile names a preset explicitly.
 - **Discovered models** (`PUT /v1/catalog/accounts/{account}/models`) are additive only, capped at
-  200 per request and 1000 per account, and never touch accounts or presets. Besides `display_name` and
+  200 per request and 1000 per account, and never touch accounts or presets. An account's
+  keeper may push them too, for the accounts it keeps only. Besides `display_name` and
   `context_window`, an entry may report `default_settings` (migration 013; the same knobs as any settings
   object, e.g. `max_output_tokens`, `temperature`, `extra_body`) and `features` (up to 32 slugs of at most
   64 characters). `max_output_tokens` exists only inside settings; `context_window` is top-level only and
@@ -468,7 +478,8 @@ Enforced in two places:
   `auth_share` (ACP/OAuth directories, `/run/workfort-auth/<ref>`). `GET` takes an optional `?source=`.
   `PUT {"source", "refs"}` atomically replaces that source only (max 500 refs, deduplicated; `[]` clears
   it). Hive never receives secret values, and errors name a rejected ref by index, not by value.
-  The inventory is informational: accounts may reference names that are not listed.
+  Accounts may reference names that are not listed; only a new `openai-chatgpt` credential must not be listed under
+  `auth_share` (see above).
 - **Profiles**: `/v1/agents/{id}/profile` (the `<project>-dev` agent's profile is the project's default
   worker profile) layered over the optional `/v1/teams/{id}/profile` default. `GET /v1/agent-profiles` (optional
   `?team_id=`) returns the same view for every agent the caller may read in one request. Settings merge
@@ -545,12 +556,18 @@ Enforced in two places:
   every `credential_ref`.
   The account form offers names from `GET /v1/catalog/credentials` (shared logins first for ACP kinds and
   `openai-chatgpt`, secrets first for API kinds) and takes any other name as free text, which is all it shows when that list is empty or 404.
-  Accounts of kind `openai-chatgpt` have a "Sign in" drawer: it shows the state and reason, reads the state every
-  3 seconds, and its "Continue with ChatGPT" button calls `window.__WORKFORT_PROVIDER_SIGNIN__.start({provider:
-  "openai-chatgpt", account})` when the desktop app's bridge lists `openai-chatgpt` (otherwise it says the desktop app
-  is needed). The button is disabled while no request is open (the keeper is not running) and while a delivery waits:
-  `delivered` is not `connected`, so the drawer keeps reading until the keeper reports; `cancelled` and `failed`
-  allow another try.
+  Adding an `openai-chatgpt` account starts with the sign-in: the form suggests a free name, shows a taken one on the Name field, keeps Credential and Keeper
+  under Advanced, and "Continue with ChatGPT" creates the account and opens its "Sign in" drawer. Before anything is
+  created, the form says when the installation has no default keeper (`GET /v1/catalog/sign-in-settings`) or when the
+  page is open outside the desktop app; then only an account with an explicit credential or keeper can be saved.
+  The drawer shows the state and reason, reads the state every 3 seconds, and calls
+  `window.__WORKFORT_PROVIDER_SIGNIN__.start({provider: "openai-chatgpt", account})` when the desktop app's bridge lists
+  `openai-chatgpt`. For a new account it does so by itself once the keeper opens the request, for up to a minute;
+  otherwise its "Continue with ChatGPT" button does. The button is disabled while no request is open and while a
+  delivery waits: `delivered` is not `connected`, so the drawer keeps reading until the keeper reports. `cancelled` and
+  `failed` allow another try, closing the drawer calls the bridge's `cancel()`, and `connected` leads on to the
+  account's models. The accounts list shows each sign-in state, with a "Sign in" button unless it is connected or
+  waiting for confirmation.
   `settings.compact_threshold` (above 0, up to 1; API accounts only) is left out when blank, so the runtime's
   `ADJUTANT_COMPACT_THRESHOLD` (normally 0.75) applies.
 - `GET /v1/agents/by-identity/{handle}/card` (`agent:read`) returns the public card with the resolved

@@ -85,7 +85,7 @@ describe('ChatGPT sign-in', () => {
     expect(signInStateView('sign_in_required').label).toBe('Sign-in required');
     expect(signInStateView('connected').label).toBe('Connected');
     expect(signInStateView('failed').label).toBe('Sign-in failed');
-    expect(signInStateView('waiting_for_receiver').label).toBe('Waiting for the keeper');
+    expect(signInStateView('waiting_for_receiver').label).toBe('Waiting for confirmation');
   });
 
   it('says the desktop app is needed without it', async () => {
@@ -108,7 +108,7 @@ describe('ChatGPT sign-in', () => {
     desktopApp(async () => ({ status: 'delivered' }));
     await open(state({ request: null }));
     expect(shownState()).toBe('sign_in_required');
-    expect(notice()).toContain('the keeper is not running');
+    expect(notice()).toContain('the sign-in service is not running');
     expect(continueButton().disabled).toBe(true);
   });
 
@@ -124,7 +124,7 @@ describe('ChatGPT sign-in', () => {
     click('Continue with ChatGPT');
     expect(start).toHaveBeenCalledWith({ provider: 'openai-chatgpt', account: 'gpt' });
     await vi.waitFor(() => expect(shownState()).toBe('waiting_for_receiver'));
-    expect(notice()).toContain('Waiting for the keeper to confirm');
+    expect(notice()).toContain('Waiting for confirmation');
     expect(continueButton().disabled).toBe(true);
 
     // Still waiting: delivered is not connected.
@@ -136,7 +136,9 @@ describe('ChatGPT sign-in', () => {
     signIn = state({ state: 'connected', connected: true, request: null });
     vi.advanceTimersByTime(SIGN_IN_POLL_MS);
     await vi.waitFor(() => expect(shownState()).toBe('connected'));
-    expect(notice()).toContain('the keeper is not running');
+    expect(notice()).toContain('You are signed in.');
+    expect(button('Continue with ChatGPT')).toBeUndefined();
+    expect(button('Choose a model')).toBeTruthy();
   });
 
   it('allows another try after a cancel or a failure', async () => {

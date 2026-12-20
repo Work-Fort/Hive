@@ -131,13 +131,17 @@ agent whose lead is them, including `<project>-dev` (the project's default
 worker profile). Saving bumps `profile_revision`; `--apply-now` also requests
 a runtime restart.
 
-`openai-chatgpt` (a ChatGPT subscription) needs `--credential-ref` and refuses a base URL and
+`openai-chatgpt` (a ChatGPT subscription) refuses a base URL and
 runtime, harness or provider overrides. Its profiles take `context_window`, `compact_threshold`,
 `reasoning_effort` and `compact_reasoning_effort`, and refuse `temperature`, `top_p`,
 `max_output_tokens`, `echo_reasoning_content` and `extra_body`.
 
-Its sign-in is kept by one principal named in `--keeper` (for example the Adjutant keeper); users
-sign in with "Continue with ChatGPT" on the account in Hive's page, inside the WorkFort desktop app.
+Users add one in Hive's page, inside the WorkFort desktop app: Accounts & Models > Add account > ChatGPT >
+"Continue with ChatGPT". Its sign-in is kept by one principal, the account's `--keeper`. New accounts get the daemon's
+`--default-keeper` / `HIVE_DEFAULT_KEEPER` (for example the Adjutant keeper) and a credential named after the account;
+explicit `--keeper` and `--credential-ref` values win, but a credential name that another account or the `auth_share`
+inventory already has is refused (409). Without a default keeper the page says sign-in isn't available.
+The keeper lists its accounts with `GET /v1/catalog/sign-ins` and may push their models.
 Changing the keeper or the kind signs the account out. A scoped API key for the keeper needs
 `account:keep`.
 
@@ -150,7 +154,7 @@ hive catalog accounts create claude-work --kind claude-acp --credential-ref clau
 hive catalog accounts create copilot --kind github-copilot --credential-ref copilot-token   # PAT secret
 hive catalog accounts create copilot-shared --kind github-copilot --credential-ref copilot-login  # shared login
 hive catalog accounts create local --kind openai-compatible --base-url http://127.0.0.1:8000/v1
-hive catalog accounts create chatgpt --kind openai-chatgpt --credential-ref chatgpt --keeper adjutant-keeper
+hive catalog accounts create chatgpt --kind openai-chatgpt   # default keeper and credential name
 hive catalog presets create kimi --provider openai-compatible --model '*kimi*' --settings '{"echo_reasoning_content":true}'
 hive catalog models add local moonshot/kimi-k3
 hive profile set hive-dev --account claude-work --model claude-opus-5-5 --settings '{"context_window":200000}' --apply-now

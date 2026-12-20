@@ -73,6 +73,7 @@ func NewCmd(version string) *cobra.Command {
 	flags.String("mtls-san-suffix", "", "Expected DNS SAN suffix on agent/service client certs")
 
 	flags.String("metrics-listen-addr", "", "Listen address of the unauthenticated Prometheus metrics listener, e.g. 127.0.0.1:9464 (default off)")
+	flags.String("default-keeper", "", "Principal that keeps the sign-in of new openai-chatgpt accounts that name no keeper")
 
 	addNexusFlags(flags)
 	addWakeFlags(flags)
@@ -81,7 +82,7 @@ func NewCmd(version string) *cobra.Command {
 		"bind", "port", "db", "sweeper-interval",
 		"oidc-issuer", "oidc-jwks-url", "oidc-client-id", "oidc-audiences", "oidc-groups-claim", "oidc-ca-cert", "jwks-cache-file",
 		"policy-file", "bootstrap-admin", "policy-poll-interval",
-		"local-mode", "seed-file",
+		"local-mode", "seed-file", "default-keeper",
 		"mtls-addr", "mtls-cert", "mtls-key", "mtls-client-ca", "mtls-san-suffix",
 	}, append(nexusKeys, wakeKeys...)...)
 	for _, k := range bindKeys {
@@ -117,6 +118,13 @@ func run(version string) error {
 	localMode, err := parseLocalMode(viper.GetString("local-mode"), seedFile, policyFile, bootstrapAdmins)
 	if err != nil {
 		return err
+	}
+
+	defaultKeeper := strings.TrimSpace(viper.GetString("default-keeper"))
+	if defaultKeeper != "" {
+		if err := domain.ValidatePrincipalName("--default-keeper", defaultKeeper); err != nil {
+			return err
+		}
 	}
 
 	health := hiveDaemon.NewHealthService()
@@ -315,6 +323,7 @@ func run(version string) error {
 		Wake:            wake,
 		Rollouts:        rollouts,
 		Metrics:         mtr,
+		DefaultKeeper:   defaultKeeper,
 	})
 	if err != nil {
 		return err

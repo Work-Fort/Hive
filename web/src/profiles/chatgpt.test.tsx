@@ -68,8 +68,11 @@ describe('ChatGPT accounts', () => {
     expect(labels()).toEqual(expect.arrayContaining(['Base URL', 'Runtime', 'Harness', 'Provider']));
 
     emit(control('Kind', 'void-select'), 'void-change', { value: 'openai-chatgpt' });
-    expect(labels()).toEqual(['Kind', 'Credential', 'Keeper', 'Description']);
-    expect(groups()).toEqual(['Shared logins', 'Secrets', 'Other']);
+    expect(labels()).toEqual(['Kind', 'Description', 'Credential', 'Keeper']);
+    // Not needed, so out of the way; the API key's credential does not carry over.
+    expect(control('Credential', 'select').closest('void-collapsible')?.hasAttribute('open')).toBe(false);
+    expect(control('Credential', 'void-select').getAttribute('value') ?? '').toBe('');
+    await vi.waitFor(() => expect(groups()).toEqual(['Shared logins', 'Secrets', 'Other']));
     emit(control('Credential', 'void-select'), 'void-change', { value: 'login' });
     emit(control('Keeper', 'void-input'), 'void-input', { value: ' adjutant-keeper ' });
     expect(await save()).toEqual({

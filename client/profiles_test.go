@@ -114,3 +114,31 @@ func TestCredentialsClient(t *testing.T) {
 		t.Errorf("nil refs must be sent as []: %s %s", gotMethod, gotBody)
 	}
 }
+
+func TestSignInsClient(t *testing.T) {
+	var gotURI string
+	status, answer := http.StatusOK, ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotURI = r.Method + " " + r.URL.RequestURI()
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(answer))
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "tok")
+
+	answer = `[{"account":"chatgpt","kind":"openai-chatgpt","credential_ref":"chatgpt","state":"connected","connected":true}]`
+	kept, err := c.ListSignIns(context.Background())
+	want := KeptSignIn{Account: "chatgpt", Kind: "openai-chatgpt", CredentialRef: "chatgpt", State: SignInStateConnected, Connected: true}
+	if err != nil || len(kept) != 1 || kept[0] != want || gotURI != "GET /v1/catalog/sign-ins" {
+		t.Errorf("list = %+v, %v (%s)", kept, err, gotURI)
+	}
+	answer = `{"default_keeper":"keeper"}`
+	if s, err := c.GetSignInSettings(context.Background()); err != nil || s.DefaultKeeper != "keeper" || gotURI != "GET /v1/catalog/sign-in-settings" {
+		t.Errorf("settings = %+v, %v (%s)", s, err, gotURI)
+	}
+	// A failure is never an empty list.
+	status, answer = http.StatusInternalServerError, `{}`
+	if kept, err := c.ListSignIns(context.Background()); err == nil {
+		t.Errorf("list on 500 = %+v, want an error", kept)
+	}
+}

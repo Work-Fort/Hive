@@ -1,12 +1,12 @@
-import { For, Show, createSignal, createStore } from 'solid-js';
+import { For, Show, createSignal, createStore, onSettled } from 'solid-js';
 import { toast } from '@voidable/ui';
 import { on } from '../events';
-import type { Credential, ProviderAccount, ProviderAccountInput } from '../api';
-import { createLoad, fieldSetter } from '../reactive';
-import { ACCOUNT_KINDS, Errors, credentialChoices, isACP, isEmpty, knownKind, usesSharedLogin, validateAccount, validateModelID } from './model';
+import { APIError, type AccountSignIn, type Credential, type ProviderAccount, type ProviderAccountInput } from '../api';
+import { type Reload, createLoad, createReload, fieldSetter } from '../reactive';
+import { ACCOUNT_KINDS, Errors, credentialChoices, isACP, isEmpty, knownKind, suggestName, usesSharedLogin, validateAccount, validateModelID } from './model';
 import { Choice, ConfirmDialog, ErrorAlert, FormDrawer, Text } from './shared';
 import { ProfilesStore, errorText } from './store';
-import { SIGN_IN_PROVIDER, SignInDrawer } from './SignIn';
+import { SIGN_IN_POLL_MS, SIGN_IN_PROVIDER, SignInDrawer, signInBridge, signInStateView } from './SignIn';
 import { RowMenu } from '../ui';
 
 export function AccountsView(props: { store: ProfilesStore; onShowAgents: (account: string) => void }) {
@@ -14,7 +14,33 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
   const [editing, setEditing] = createSignal<{ account?: ProviderAccount }>();
   const [removing, setRemoving] = createSignal<ProviderAccount>();
   const [models, setModels] = createSignal<ProviderAccount>();
-  const [signingIn, setSigningIn] = createSignal<ProviderAccount>();
+  const [signingIn, setSigningIn] = createSignal<{ account: ProviderAccount; autoStart?: boolean }>();
+
+  // Read again after every load of the accounts; null when a read failed.
+  const signIns: Reload<Record<string, AccountSignIn | null>> = createReload(
+    () => store.state.loading,
+    async () => {
+      if (store.state.loading) return signIns.value();
+      const names = store.state.accounts.filter((a) => a.kind === SIGN_IN_PROVIDER).map((a) => a.name);
+      const states = await Promise.all(names.map((name) => store.client().getSignIn(name).catch(() => null)));
+      return Object.fromEntries(names.map((name, i) => [name, states[i]]));
+    },
+    {},
+  );
+  onSettled(() => {
+    const poll = setInterval(() => {
+      if (Object.values(signIns.value()).some((s) => s?.state === 'waiting_for_receiver')) void signIns.reload();
+    }, SIGN_IN_POLL_MS);
+    return () => clearInterval(poll);
+  });
+  const needsSignIn = (name: string) => {
+    const s = signIns.value()[name];
+    return s !== undefined && s?.state !== 'connected' && s?.state !== 'waiting_for_receiver';
+  };
+  const closeSignIn = () => {
+    setSigningIn(undefined);
+    void signIns.reload();
+  };
 
   const users = (name: string) =>
     store.state.agents.filter((r) => r.profile?.effective?.account === name).length;
@@ -52,6 +78,7 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
                 <th data-stack="title">Account</th>
                 <th>Kind</th>
                 <th>Runtime</th>
+                <th>Sign-in</th>
                 <th>Endpoint</th>
                 <th>Credential name</th>
                 <th data-align="end">Agents</th>
@@ -71,6 +98,18 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
                       {a.runtime}
                       <div data-void-type="caption">{a.harness}</div>
                     </td>
+                    <td data-signin-account={a.name}>
+                      <Show when={signIns.value()[a.name]} fallback="-">
+                        {(s) => (
+                          <>
+                            <void-state color={signInStateView(s().state).color}>{signInStateView(s().state).label}</void-state>
+                            <Show when={s().state === 'failed' && s().reason}>
+                              <div data-void-type="caption">{s().reason}</div>
+                            </Show>
+                          </>
+                        )}
+                      </Show>
+                    </td>
                     <td>{a.base_url || '-'}</td>
                     <td>{a.credential_ref || '-'}</td>
                     <td data-align="end">
@@ -86,6 +125,11 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
                     </td>
                     <td>
                       <void-actions>
+                        <Show when={needsSignIn(a.name)}>
+                          <void-button size="sm" aria-label={`Sign in to ${a.name}`} ref={on('void-button', { 'void-click': () => setSigningIn({ account: a }) })}>
+                            Sign in
+                          </void-button>
+                        </Show>
                         <void-button variant="ghost" size="sm" aria-label={`Edit ${a.name}`} ref={on('void-button', { 'void-click': () => setEditing({ account: a }) })}>
                           Edit
                         </void-button>
@@ -99,7 +143,7 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
                           ]}
                           onSelect={(v) => {
                             if (v === 'agents') props.onShowAgents(a.name);
-                            else if (v === 'signin') setSigningIn(a);
+                            else if (v === 'signin') setSigningIn({ account: a });
                             else if (v === 'models') setModels(a);
                             else if (v === 'delete') setRemoving(a);
                           }}
@@ -114,13 +158,34 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
         </void-table>
       </Show>
       <Show when={editing()} keyed>
-        {(e) => <AccountEditor store={store} account={e.account} onClose={() => setEditing(undefined)} />}
+        {(e) => (
+          <AccountEditor
+            store={store}
+            account={e.account}
+            onSignIn={(account) => {
+              setEditing(undefined);
+              setSigningIn({ account, autoStart: true });
+            }}
+            onClose={() => setEditing(undefined)}
+          />
+        )}
       </Show>
       <Show when={models()} keyed>
         {(a) => <ModelsDrawer store={store} account={a} onClose={() => setModels(undefined)} />}
       </Show>
       <Show when={signingIn()} keyed>
-        {(a) => <SignInDrawer store={store} account={a} onClose={() => setSigningIn(undefined)} />}
+        {(s) => (
+          <SignInDrawer
+            store={store}
+            account={s.account}
+            autoStart={s.autoStart}
+            onChooseModel={() => {
+              closeSignIn();
+              setModels(s.account);
+            }}
+            onClose={closeSignIn}
+          />
+        )}
       </Show>
       <Show when={removing()} keyed>
         {(a) => (
@@ -140,14 +205,23 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
 const CUSTOM_KIND = ' custom';
 const CUSTOM_CREDENTIAL = ' custom';
 
-function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount; onClose: () => void }) {
+function AccountEditor(props: {
+  store: ProfilesStore;
+  account?: ProviderAccount;
+  /** Signs in to the account just created. */
+  onSignIn: (account: ProviderAccount) => void;
+  onClose: () => void;
+}) {
   const { store, account } = props;
   const defaults = account && knownKind(account.kind);
   // The API returns effective values; only those that differ are overrides.
   const override = (field: 'runtime' | 'harness' | 'provider') =>
     account && account[field] !== defaults?.[field] ? account[field] : '';
 
-  const [name, setName] = createSignal(account?.name ?? '');
+  /** The name the user typed; until then a suggested one follows the kind. */
+  const [typedName, setTypedName] = createSignal<string>();
+  /** A name that the server refused because it is in use. */
+  const [takenName, setTakenName] = createSignal<string>();
   const [customKind, setCustomKind] = createSignal(!!account && !defaults);
   const [form, setForm] = createStore<ProviderAccountInput>({
     kind: account?.kind ?? 'claude-acp',
@@ -168,6 +242,38 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
   const fixed = () => !!known()?.fixed;
   const hidesBaseURL = () => isACP(form) || fixed();
   const signsIn = () => form.kind === SIGN_IN_PROVIDER;
+  /** Hive names the credential of an account that becomes a sign-in account. */
+  const namesCredential = () => signsIn() && account?.kind !== SIGN_IN_PROVIDER;
+
+  // Names of other logins in the share; the server checks them again.
+  const credentials = createLoad(() => (account ? Promise.resolve([]) : store.client().listCredentials()));
+  const name = () =>
+    account?.name ?? typedName() ?? (signsIn() ? suggestName('chatgpt', store.state.accounts, credentials.value()) : '');
+
+  const settings = createLoad(() => (account ? Promise.resolve(undefined) : store.client().getSignInSettings()));
+  const creatingSignIn = () => !account && signsIn();
+  /** Why a new account could not be signed in to from here. */
+  const blocked = (): { title: string; message: string } | undefined => {
+    if (!creatingSignIn() || settings.loading()) return undefined;
+    if (!form.keeper?.trim() && !settings.value()?.default_keeper) {
+      return settings.error()
+        ? { title: 'Sign-in could not be checked', message: errorText(settings.error()) }
+        : {
+            title: "ChatGPT sign-in isn't available on this installation",
+            message: 'The service that keeps you signed in is not set up here. Ask the person who runs this WorkFort installation.',
+          };
+    }
+    if (!signInBridge(SIGN_IN_PROVIDER)) {
+      return {
+        title: 'Signing in needs the WorkFort desktop app',
+        message: 'It does not work in a normal browser yet. Open this page in the desktop app to add ChatGPT.',
+      };
+    }
+    return undefined;
+  };
+  /** An account for an existing credential or keeper can be saved without signing in. */
+  const saveOnly = () => !!blocked() && !!(form.credential_ref.trim() || form.keeper?.trim());
+  const continues = () => creatingSignIn() && !saveOnly();
   const input = (): ProviderAccountInput => {
     const { keeper, ...rest } = form;
     return {
@@ -179,25 +285,56 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
       ...(signsIn() ? { keeper: (keeper ?? '').trim() } : account?.keeper ? { keeper: '' } : {}),
     };
   };
-  const errors = (): Errors => (submitted() ? validateAccount(name(), input()) : {});
+  const errors = (): Errors => {
+    if (!submitted()) return {};
+    const found = validateAccount(name(), input(), account);
+    if (!found.name && signsIn() && takenName() === name()) found.name = 'This name is already in use. Choose another name.';
+    return found;
+  };
 
   const save = async () => {
     setSubmitted(true);
     setFailure('');
     if (!isEmpty(errors())) return;
+    const sent = name();
+    const names = creatingSignIn() && !input().credential_ref;
     setBusy(true);
     try {
       if (account) await store.client().updateAccount(account.name, input());
-      else await store.client().createAccount(name(), input());
-      toast({ color: 'success', description: `Account ${name()} saved.` });
+      else {
+        const signIn = continues();
+        const created = await store.client().createAccount(sent, input());
+        if (signIn) {
+          void store.load();
+          props.onSignIn(created);
+          return;
+        }
+      }
+      toast({ color: 'success', description: `Account ${sent} saved.` });
       void store.load();
       props.onClose();
     } catch (err) {
-      setFailure(errorText(err));
+      // Without a credential of its own, only the name can clash.
+      if (names && err instanceof APIError && err.status === 409) {
+        setTypedName(sent);
+        setTakenName(sent);
+      } else setFailure(errorText(err));
     } finally {
       setBusy(false);
     }
   };
+
+  const credential = () => (
+    <CredentialPicker
+      store={store}
+      sharedLogin={usesSharedLogin(form)}
+      required={!!known()?.credentialRequired && !namesCredential()}
+      emptyLabel={namesCredential() ? 'Named after the account' : undefined}
+      value={form.credential_ref}
+      error={errors().credential_ref}
+      onChange={(v) => setField('credential_ref', v)}
+    />
+  );
 
   return (
     <FormDrawer
@@ -208,21 +345,19 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
           : 'An account is a subscription or endpoint that agents can run on.'
       }
       busy={busy()}
-      submitLabel={account ? 'Save' : 'Add account'}
+      submitLabel={account ? 'Save' : continues() ? 'Continue with ChatGPT' : 'Add account'}
+      submitDisabled={continues() && (settings.loading() || credentials.loading() || !!blocked())}
       onSubmit={() => void save()}
       onClose={props.onClose}
     >
       <ErrorAlert title="Not saved" message={failure()} />
-      <Show when={!account}>
-        <Text
-          label="Name"
-          required
-          value={name()}
-          error={errors().name}
-          helper="Cannot be changed later."
-          placeholder="claude-work"
-          onChange={setName}
-        />
+      <Show when={blocked()}>
+        {(b) => (
+          <void-alert color="warning" data-signin-blocked>
+            <void-alert-title>{b().title}</void-alert-title>
+            <void-alert-description>{b().message}</void-alert-description>
+          </void-alert>
+        )}
       </Show>
       <Choice
         label="Kind"
@@ -239,8 +374,17 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
         ]}
         onChange={(v) => {
           setCustomKind(v === CUSTOM_KIND);
+          const kind = v === CUSTOM_KIND ? '' : v;
           setForm((f) => {
-            f.kind = v === CUSTOM_KIND ? '' : v;
+            // A credential or keeper chosen for another way to sign in does not carry over.
+            if (kind === account?.kind) {
+              f.credential_ref = account.credential_ref ?? '';
+              f.keeper = account.keeper ?? '';
+            } else if (kind === SIGN_IN_PROVIDER || f.kind === SIGN_IN_PROVIDER) {
+              f.credential_ref = '';
+              f.keeper = '';
+            }
+            f.kind = kind;
             f.runtime = '';
             f.harness = '';
             f.provider = '';
@@ -249,6 +393,17 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
       />
       <Show when={customKind()}>
         <Text label="Custom kind" required value={form.kind} error={errors().kind} placeholder="mistral-api" onChange={(v) => setField('kind', v)} />
+      </Show>
+      <Show when={!account}>
+        <Text
+          label="Name"
+          required
+          value={name()}
+          error={errors().name}
+          helper="Cannot be changed later."
+          placeholder="claude-work"
+          onChange={setTypedName}
+        />
       </Show>
       <Show when={!hidesBaseURL()}>
         <Text
@@ -261,30 +416,31 @@ function AccountEditor(props: { store: ProfilesStore; account?: ProviderAccount;
           onChange={(v) => setField('base_url', v)}
         />
       </Show>
-      <CredentialPicker
-        store={store}
-        sharedLogin={usesSharedLogin(form)}
-        required={!!known()?.credentialRequired}
-        value={form.credential_ref}
-        error={errors().credential_ref}
-        onChange={(v) => setField('credential_ref', v)}
-      />
+      <Show when={!signsIn()}>{credential()}</Show>
       <Show when={!known() || input().runtime || input().harness || input().provider}>
         <Text label="Runtime" required={!known()} value={form.runtime} error={errors().runtime} placeholder="adjutant-native" onChange={(v) => setField('runtime', v)} />
         <Text label="Harness" required={!known()} value={form.harness} error={errors().harness} placeholder="openai-loop" onChange={(v) => setField('harness', v)} />
         <Text label="Provider" required={!known()} value={form.provider} error={errors().provider} placeholder="openai-compatible" onChange={(v) => setField('provider', v)} />
       </Show>
-      <Show when={signsIn()}>
-        <Text
-          label="Keeper"
-          value={form.keeper ?? ''}
-          error={errors().keeper}
-          helper="The one Hive identity that may keep this account's sign-in, such as the Adjutant keeper. Changing it signs the account out."
-          placeholder="adjutant-keeper"
-          onChange={(v) => setField('keeper', v)}
-        />
-      </Show>
       <Text label="Description" value={form.description} onChange={(v) => setField('description', v)} />
+      <Show when={signsIn()}>
+        <void-collapsible open={!!(errors().credential_ref || errors().keeper)}>
+          <void-collapsible-trigger>Advanced</void-collapsible-trigger>
+          <void-collapsible-content>
+            <void-stack gap="stack">
+              {credential()}
+              <Text
+                label="Keeper"
+                value={form.keeper ?? ''}
+                error={errors().keeper}
+                helper={`The one Hive identity that may keep this account's sign-in. ${account ? 'Changing it signs the account out.' : "Empty uses this installation's default."}`}
+                placeholder={settings.value()?.default_keeper || 'adjutant-keeper'}
+                onChange={(v) => setField('keeper', v)}
+              />
+            </void-stack>
+          </void-collapsible-content>
+        </void-collapsible>
+      </Show>
     </FormDrawer>
   );
 }
@@ -295,6 +451,8 @@ function CredentialPicker(props: {
   /** Lists shared logins before secrets. */
   sharedLogin: boolean;
   required: boolean;
+  /** What an empty name means, if not "None". */
+  emptyLabel?: string;
   value: string;
   error?: string;
   onChange: (value: string) => void;
@@ -332,7 +490,7 @@ function CredentialPicker(props: {
           groups={[
             {
               options: [
-                { value: '', label: props.required ? 'Choose a credential' : 'None' },
+                { value: '', label: props.emptyLabel ?? (props.required ? 'Choose a credential' : 'None') },
                 // Keeps the saved name selected until the list arrives.
                 ...(catalog.loading() && props.value ? [{ value: props.value, label: props.value }] : []),
               ],

@@ -15,6 +15,7 @@ hive daemon --local-mode --seed-file /seed/seed.json
 | `--oidc-jwks-url` | `HIVE_OIDC_JWKS_URL` | none | Fetch signing keys from here instead of through discovery |
 | `--wake-backend` | `HIVE_WAKE_BACKEND` | `flow` with `--local-mode`, else `nexus` | Agent runtime that wakes persistent agents |
 | `--flow-runtime-url` | `HIVE_FLOW_RUNTIME_URL` | none | Flow's local agent runtime; required with the `flow` backend |
+| `--default-keeper` | `HIVE_DEFAULT_KEEPER` | none | Identity of the service that keeps ChatGPT sign-ins. Without it the Add account form says that ChatGPT sign-in isn't available |
 
 In local mode Flow's local runtime runs persistent agents and plays Nexus's
 part: `POST /v1/agents/{id}/wake` asks Flow to start the agent (see *Waking

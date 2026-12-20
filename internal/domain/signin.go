@@ -95,6 +95,41 @@ type AccountSignIn struct {
 	UpdatedAt time.Time
 }
 
+// ApplySignInDefaults completes an account of the sign-in kind that leaves its
+// credential name or keeper empty: the credential is named after the account
+// and defaultKeeper ("" = none) keeps it. Explicit values stay.
+func ApplySignInDefaults(a *ProviderAccount, defaultKeeper string) {
+	if a.Kind != AccountKindOpenAIChatGPT {
+		return
+	}
+	if a.Keeper == "" {
+		a.Keeper = defaultKeeper
+	}
+	if a.CredentialRef == "" {
+		a.CredentialRef = a.Name
+	}
+}
+
+// CheckSignInCredential refuses a credential name that is already taken: the
+// keeper stores each sign-in in a folder of that name, in a share that also
+// holds other logins. A name is taken when another account uses it or when the
+// auth_share inventory (shared) lists it.
+func CheckSignInCredential(a *ProviderAccount, accounts []*ProviderAccount, shared []*CredentialRefEntry) error {
+	for _, other := range accounts {
+		if other.Name != a.Name && other.CredentialRef == a.CredentialRef {
+			return fmt.Errorf("%w: credential name %q is used by account %q; choose another name",
+				ErrAlreadyExists, a.CredentialRef, other.Name)
+		}
+	}
+	for _, e := range shared {
+		if e.Source == CredentialSourceAuthShare && e.Ref == a.CredentialRef {
+			return fmt.Errorf("%w: credential name %q belongs to an existing shared login; choose another name",
+				ErrAlreadyExists, a.CredentialRef)
+		}
+	}
+	return nil
+}
+
 // NewAccountSignIn returns the sign-in of an account that has none stored.
 func NewAccountSignIn(account string) *AccountSignIn {
 	return &AccountSignIn{Account: account, State: SignInStateSignInRequired}

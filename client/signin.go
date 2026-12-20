@@ -55,6 +55,38 @@ type SealedSignIn struct {
 	Sealed    string `json:"sealed"`
 }
 
+// KeptSignIn is an account whose sign-in the caller keeps. The keeper stores
+// the sign-in under CredentialRef.
+type KeptSignIn struct {
+	Account       string `json:"account"`
+	Kind          string `json:"kind"`
+	CredentialRef string `json:"credential_ref"`
+	State         string `json:"state"`
+	Connected     bool   `json:"connected"`
+}
+
+// SignInSettings are the sign-in settings of the installation.
+type SignInSettings struct {
+	// DefaultKeeper keeps new accounts that name no keeper ("" = none).
+	DefaultKeeper string `json:"default_keeper"`
+}
+
+// ListSignIns returns the accounts whose keeper is the caller, and no others.
+// Only a nil error makes an account's absence meaningful.
+func (c *Client) ListSignIns(ctx context.Context) ([]KeptSignIn, error) {
+	var out []KeptSignIn
+	if err := c.do(ctx, http.MethodGet, "/v1/catalog/sign-ins", nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// GetSignInSettings returns the sign-in settings (agent:manage).
+func (c *Client) GetSignInSettings(ctx context.Context) (*SignInSettings, error) {
+	var out SignInSettings
+	return &out, c.do(ctx, http.MethodGet, "/v1/catalog/sign-in-settings", nil, &out)
+}
+
 func signInPath(account string) string {
 	return "/v1/catalog/accounts/" + url.PathEscape(account) + "/sign-in"
 }
