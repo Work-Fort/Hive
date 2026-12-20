@@ -35,7 +35,7 @@ var ErrVMNotFound = errors.New("nexus has no VM with this ID")
 
 // ErrSharesUnsupported is returned by a Nexus that cannot change the shares of
 // an existing VM.
-var ErrSharesUnsupported = errors.New("this Nexus cannot change the shares of a VM; it needs a release newer than v0.56.0, with PATCH /v1/vms/{id}/shares")
+var ErrSharesUnsupported = errors.New("this Nexus cannot change the shares of a VM; it needs v0.57.0 or later, with PATCH /v1/vms/{id}/shares")
 
 // The only commands Hive ever runs in a VM. Never build these from input.
 var (
@@ -384,17 +384,16 @@ func (c *Client) PatchShares(ctx context.Context, id string, add, remove []strin
 	return err
 }
 
-// CheckPatchShares reports whether PatchShares can work on the existing VM id,
-// which may be running. It sends a change of nothing: a Nexus with the endpoint
-// refuses that because the VM runs (409) or because it is empty.
-func (c *Client) CheckPatchShares(ctx context.Context, id string) error {
-	err := c.PatchShares(ctx, id, nil, nil)
+// CheckPatchShares reports whether Hive may change the shares of the running VM
+// id. It asks to detach share, which must not be attached, so it changes
+// nothing even if the VM has just stopped. Nexus checks the permission before
+// it refuses a running VM with 409; an empty change would get its 400 before
+// that.
+func (c *Client) CheckPatchShares(ctx context.Context, id, share string) error {
+	err := c.PatchShares(ctx, id, nil, []string{share})
 	var ae *APIError
-	if errors.As(err, &ae) {
-		switch ae.Status {
-		case http.StatusConflict, http.StatusBadRequest, http.StatusUnprocessableEntity:
-			return nil
-		}
+	if errors.As(err, &ae) && ae.Status == http.StatusConflict {
+		return nil
 	}
 	return err
 }

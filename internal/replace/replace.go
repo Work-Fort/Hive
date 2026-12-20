@@ -72,7 +72,7 @@ type VMs interface {
 	PatchEnv(ctx context.Context, id string, set map[string]string, unset []string) error
 	HasImage(ctx context.Context, nodeID, ref string) (bool, error)
 	PatchShares(ctx context.Context, id string, add, remove []string) error
-	CheckPatchShares(ctx context.Context, id string) error
+	CheckPatchShares(ctx context.Context, id, share string) error
 }
 
 // Store is the persistence used by the Service.

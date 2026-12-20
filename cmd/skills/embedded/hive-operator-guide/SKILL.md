@@ -210,7 +210,7 @@ hive agents replacements hive-dev                   # progress, failure reasons 
 - `--nexus-auth-share <share>` (`HIVE_NEXUS_AUTH_SHARE`, for example `workfort-auth`) lets Hive attach an account's login
   folder when an agent moves to an account that its VM does not mount: the restart adds `<share>/<credential_ref>`
   read-only and removes the previous account's folder. Other shares stay, and a failed start puts the old folder back.
-  It needs a Nexus newer than `v0.56.0`, `allow_subpaths: true` (best with `subpaths_only: true`) on that share in Nexus,
+  It needs Nexus `v0.57.0` or later, `allow_subpaths: true` (best with `subpaths_only: true`) on that share in Nexus,
   and `vm:launch` on the agents' VMs for Hive's identity. Empty (default): Hive never changes shares, and an operator
   mounts each account. It is only for shared logins; API key secrets still need to be mounted by an operator.
 - "this Nexus cannot change the shares of a VM": update Nexus, or mount the folder yourself. The agent was left as it was.

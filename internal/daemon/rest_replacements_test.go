@@ -287,7 +287,7 @@ func (f *bootFailVM) PatchShares(context.Context, string, []string, []string) er
 	return nexus.ErrSharesUnsupported
 }
 
-func (f *bootFailVM) CheckPatchShares(context.Context, string) error {
+func (f *bootFailVM) CheckPatchShares(context.Context, string, string) error {
 	return nexus.ErrSharesUnsupported
 }
 

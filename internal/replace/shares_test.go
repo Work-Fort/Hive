@@ -213,7 +213,7 @@ func TestShares_Refused(t *testing.T) {
 		setup func(e *env)
 		want  string
 	}{
-		"old nexus": {func(e *env) { e.vms.oldNexus = true }, "newer than v0.56.0"},
+		"old nexus": {func(e *env) { e.vms.oldNexus = true }, "v0.57.0 or later"},
 		"no permission": {func(e *env) {
 			e.vms.fail["probe"] = &nexus.APIError{Op: "patch shares", Status: http.StatusForbidden, Detail: "needs vm:launch"}
 		}, "needs vm:launch"},

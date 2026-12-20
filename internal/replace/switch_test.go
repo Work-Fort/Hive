@@ -45,8 +45,8 @@ func (c cluster) PatchEnv(ctx context.Context, id string, set map[string]string,
 func (c cluster) PatchShares(ctx context.Context, id string, add, remove []string) error {
 	return c.at(id).PatchShares(ctx, id, add, remove)
 }
-func (c cluster) CheckPatchShares(ctx context.Context, id string) error {
-	return c.at(id).CheckPatchShares(ctx, id)
+func (c cluster) CheckPatchShares(ctx context.Context, id, share string) error {
+	return c.at(id).CheckPatchShares(ctx, id, share)
 }
 func (c cluster) HasImage(ctx context.Context, node, ref string) (bool, error) {
 	return c["vm1"].HasImage(ctx, node, ref)

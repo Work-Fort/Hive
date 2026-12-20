@@ -28,6 +28,8 @@ type fakeNexus struct {
 	vms map[string]*fakeNexusVM
 	// old is a Nexus without PATCH /v1/vms/{id}/shares.
 	old bool
+	// forbidden is a Nexus that does not let Hive change VMs (vm:launch).
+	forbidden bool
 	// profile returns what the agent boots with.
 	profile func(agentID string) (ref string, rev int64)
 	// patches are the accepted share changes by VM.
@@ -96,7 +98,15 @@ func (f *fakeNexus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "PUT image":
 		vm.Image = body.Image
 		reply(http.StatusOK, vm.VM)
-	case "PATCH shares":
+	case "PATCH shares": // the checks of Nexus v0.57.0, in its order
+		if len(body.Add)+len(body.Remove) == 0 {
+			reply(http.StatusBadRequest, map[string]string{"detail": "add or remove is required"})
+			return
+		}
+		if f.forbidden {
+			reply(http.StatusForbidden, map[string]string{"detail": "needs vm:launch"})
+			return
+		}
 		if vm.State == nexus.StateRunning {
 			reply(http.StatusConflict, map[string]string{"detail": "the VM must be stopped"})
 			return
@@ -226,13 +236,24 @@ func TestREST_SwitchToUnmountedAccount(t *testing.T) {
 	}
 }
 
-// An older Nexus refuses the change before anything is saved.
-func TestREST_SwitchAccountOldNexus(t *testing.T) {
+// An older Nexus, or one that does not let Hive change VMs, refuses the change
+// before anything is saved.
+func TestREST_SwitchAccountRefusedByNexus(t *testing.T) {
+	t.Run("old", func(t *testing.T) {
+		testSwitchRefused(t, func(f *fakeNexus) { f.old = true }, "v0.57.0 or later")
+	})
+	t.Run("forbidden", func(t *testing.T) {
+		testSwitchRefused(t, func(f *fakeNexus) { f.forbidden = true }, "needs vm:launch")
+	})
+}
+
+func testSwitchRefused(t *testing.T, setup func(*fakeNexus), want string) {
+	t.Helper()
 	e := newAccountSharesEnv(t)
-	e.nexus.old = true
+	setup(e.nexus)
 	out := string(e.expect(http.StatusUnprocessableEntity, http.MethodPut, "/v1/agents/w1/profile", "root-tok",
 		map[string]any{"account": "chatgpt", "model": "m", "apply_immediately": true}))
-	if !strings.Contains(out, "newer than v0.56.0") {
+	if !strings.Contains(out, want) {
 		t.Errorf("answer: %s", out)
 	}
 	if open, err := e.store.ListOpenReplacements(context.Background()); err != nil || len(open) != 0 || e.account("w1") != "claude" {

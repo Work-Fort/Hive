@@ -664,7 +664,7 @@ in the agent's VM. With `--nexus-auth-share <parent>` set, a replacement, also o
 when it is missing:
 
 - **Preflight**: when the running Adjutant reports that the folder is not mounted, Hive checks that Nexus can change
-  shares, with an empty `PATCH /v1/vms/{id}/shares` that changes nothing. If so, the change is accepted. Otherwise it is
+  shares and lets Hive do it: it asks to detach that folder, which changes nothing. If so, the change is accepted. Otherwise it is
   refused before anything is saved or drained: an older Nexus (404 or 405) with a message that names the release needed,
   a missing permission with Nexus's answer. Secrets, and refs whose source is unknown, are refused as before. A change
   saved without a restart touches no shares; its warning says that applying it restarts the agent.
@@ -683,7 +683,7 @@ when it is missing:
   (422) and does not recreate a VM from an older spec that has it (`not_wakeable`).
 - **Not covered**: switching an agent on and waking its stopped VM do not change shares. An agent whose account changed
   while it was off fails to start with "not mounted"; Replace then attaches the folder.
-- **Requirements**: a Nexus release newer than `v0.56.0`, with `PATCH /v1/vms/{id}/shares` and folders of a share allowed
+- **Requirements**: Nexus `v0.57.0` or later, with `PATCH /v1/vms/{id}/shares` and folders of a share allowed
   on the parent (`allow_subpaths`, best with `subpaths_only`), and `vm:launch` on the agents' VMs for Hive's identity.
 
 ### Agent Switch (migration 019)

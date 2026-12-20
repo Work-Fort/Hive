@@ -248,7 +248,7 @@ func (f *fakeVMs) PatchShares(_ context.Context, id string, add, remove []string
 	}
 	for _, share := range remove {
 		i := slices.Index(f.vm.Shares, share)
-		if i < 0 {
+		if i < 0 { // Nexus would ignore it, but Hive must never ask for it here.
 			return &nexus.APIError{Op: "patch shares", Status: 422, Detail: "not attached"}
 		}
 		f.vm.Shares = slices.Delete(f.vm.Shares, i, i+1)
@@ -258,7 +258,7 @@ func (f *fakeVMs) PatchShares(_ context.Context, id string, add, remove []string
 	return nil
 }
 
-func (f *fakeVMs) CheckPatchShares(_ context.Context, id string) error {
+func (f *fakeVMs) CheckPatchShares(_ context.Context, id, _ string) error {
 	done, err := f.call("probe", id)
 	defer done()
 	if err == nil && f.oldNexus {

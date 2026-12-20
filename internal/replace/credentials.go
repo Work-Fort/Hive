@@ -93,7 +93,7 @@ func (s *Service) shareToAttach(ctx context.Context, vmID string, st *nexus.Drai
 	if !ok {
 		return "", err
 	}
-	if cerr := s.VMs.CheckPatchShares(ctx, vmID); cerr != nil {
+	if cerr := s.VMs.CheckPatchShares(ctx, vmID, share); cerr != nil {
 		return "", fmt.Errorf("%w: credential_ref %q is not mounted in VM %s and Hive cannot attach it: %w",
 			domain.ErrCredentialNotMounted, prof.CredentialRef, vmID, cerr)
 	}
