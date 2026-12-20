@@ -84,6 +84,14 @@ func TestLoadedDocuments(t *testing.T) {
 		t.Errorf("other agent: err = %v", err)
 	}
 
+	// Once nothing is served any more, that is the answer, not the last set.
+	if !rec(t0.Add(4*time.Minute)) || rec(t0.Add(5*time.Minute)) {
+		t.Error("the empty set was not recorded exactly once")
+	}
+	if m := nums(t0.Add(time.Hour)); len(m) != 0 {
+		t.Errorf("after the last document went = %v", m)
+	}
+
 	// A purge keeps the records, but the title goes.
 	before := time.Now().UTC().Add(time.Hour)
 	_, err := s.PurgeDocumentRevisions(ctx, domain.PurgeTarget{Kind: domain.PurgeDocument, ID: "doc-a"}, domain.PurgeRule{Before: &before}, domain.ActorNamed("ann"), false)
@@ -101,7 +109,7 @@ func TestLoadedDocuments(t *testing.T) {
 
 	// The records survive the deletion of the document.
 	mustDo(t, s.DeleteDocument(ctx, "doc-b", domain.ActorNamed("ann")))
-	set, err = s.GetLoadedDocuments(ctx, "ag", t0.Add(time.Hour))
+	set, err = s.GetLoadedDocuments(ctx, "ag", t0.Add(210*time.Second))
 	mustDo(t, err)
 	if len(set.Documents) != 1 || set.Documents[0].DocumentID != "doc-b" || set.Documents[0].Title != "T" {
 		t.Errorf("after delete: %+v", set.Documents)

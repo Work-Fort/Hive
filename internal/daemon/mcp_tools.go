@@ -53,7 +53,7 @@ func makeGetProvisioning(deps MCPDeps) server.ToolHandlerFunc {
 		); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		resp, err := deps.Provisioning.Resolve(ctx, agent.ID)
+		resp, err := deps.Provisioning.Serve(ctx, agent.ID)
 		if err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("provisioning resolve failed: %v", err)), nil
 		}

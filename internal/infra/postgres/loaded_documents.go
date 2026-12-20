@@ -27,34 +27,10 @@ func (s *Store) RecordLoadedDocuments(ctx context.Context, agentID string, docum
 	ids := slices.Clone(documentIDs)
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
-	if len(ids) == 0 {
-		return false, nil
-	}
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		args[i] = id
-	}
-	// Current version number of each document.
-	rows, err := s.db.QueryContext(ctx, policySQL(
-		"SELECT document_id, MAX(number) FROM document_revisions WHERE document_id IN "+inClause(len(ids))+" GROUP BY document_id"), args...)
+	nums, err := s.currentVersions(ctx, ids)
 	if err != nil {
-		return false, fmt.Errorf("current document versions: %w", err)
-	}
-	nums := map[string]int{}
-	for rows.Next() {
-		var id string
-		var n int
-		if err := rows.Scan(&id, &n); err != nil {
-			rows.Close()
-			return false, fmt.Errorf("scan document version: %w", err)
-		}
-		nums[id] = n
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
 		return false, err
 	}
-	rows.Close()
 
 	h := sha256.New()
 	items := make([]domain.LoadedDocument, 0, len(ids))
@@ -66,9 +42,6 @@ func (s *Store) RecordLoadedDocuments(ctx context.Context, agentID string, docum
 		fmt.Fprintf(h, "%s\x00%d\n", id, n)
 		items = append(items, domain.LoadedDocument{DocumentID: id, Number: n})
 	}
-	if len(items) == 0 {
-		return false, nil
-	}
 	hash := hex.EncodeToString(h.Sum(nil))
 
 	var last sql.NullString
@@ -78,7 +51,8 @@ func (s *Store) RecordLoadedDocuments(ctx context.Context, agentID string, docum
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, fmt.Errorf("last loaded set: %w", err)
 	}
-	if last.Valid && last.String == hash {
+	// An empty set counts once there was another: the agent no longer has those.
+	if last.String == hash || (!last.Valid && len(items) == 0) {
 		return false, nil
 	}
 
@@ -108,6 +82,34 @@ func (s *Store) RecordLoadedDocuments(ctx context.Context, agentID string, docum
 		return false, fmt.Errorf("commit: %w", err)
 	}
 	return true, nil
+}
+
+// currentVersions returns the current version number of each document in ids
+// that has versions.
+func (s *Store) currentVersions(ctx context.Context, ids []string) (map[string]int, error) {
+	nums := map[string]int{}
+	if len(ids) == 0 {
+		return nums, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := s.db.QueryContext(ctx, policySQL(
+		"SELECT document_id, MAX(number) FROM document_revisions WHERE document_id IN "+inClause(len(ids))+" GROUP BY document_id"), args...)
+	if err != nil {
+		return nil, fmt.Errorf("current document versions: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, fmt.Errorf("scan document version: %w", err)
+		}
+		nums[id] = n
+	}
+	return nums, rows.Err()
 }
 
 // GetLoadedDocuments: see domain.DocumentStore.

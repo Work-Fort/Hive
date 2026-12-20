@@ -53,6 +53,15 @@ func (ps *ProvisioningService) SetMetrics(m *metrics.Metrics) {
 func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*domain.ProvisioningResponse, error) {
 	resp, err := ps.resolve(ctx, agentID)
 	ps.metrics.Provisioning(err)
+	return resp, err
+}
+
+// Serve is Resolve for the agent itself: it also records which document
+// versions the agent was given. Someone else looking at an agent's
+// provisioning must use Resolve, or the record would show documents the agent
+// never loaded.
+func (ps *ProvisioningService) Serve(ctx context.Context, agentID string) (*domain.ProvisioningResponse, error) {
+	resp, err := ps.Resolve(ctx, agentID)
 	if err == nil {
 		ps.recordLoaded(ctx, agentID, resp)
 	}

@@ -14,6 +14,7 @@ import (
 func TestREST_LoadedDocuments(t *testing.T) {
 	forEachTestStore(t, func(t *testing.T, store domain.Store) {
 		e := newDBPolicyEnvOn(t, store, []string{"root-admin"})
+		e.grant(e.agentA.ID, "team-a", "role:read", "memory:read")
 		e.grant("dave", "team-a", "role:read", "memory:read", "agent:manage", "team:read")
 		e.tokens["dave-tok"] = hiveauth.Identity{Subject: "sub-dave", Username: "dave", AuthMethod: "oidc"}
 		agent := e.agentA.ID
@@ -22,7 +23,7 @@ func TestREST_LoadedDocuments(t *testing.T) {
 		orgDoc := decode[documentResponse](t, e.expect(http.StatusCreated, http.MethodPost, "/v1/org/memory", "root-tok", map[string]any{"title": "Org one", "content": "o1"})).ID
 		path := "/v1/agents/" + agent + "/loaded-documents"
 		provision := func() {
-			e.expect(http.StatusOK, http.MethodGet, "/v1/agents/"+agent+"/provisioning", "root-tok", nil)
+			e.expect(http.StatusOK, http.MethodGet, "/v1/agents/me/provisioning", "agent-tok", nil)
 		}
 		get := func(tok string, at time.Time) loadedDocumentsResponse {
 			p := path
@@ -32,7 +33,9 @@ func TestREST_LoadedDocuments(t *testing.T) {
 			return decode[loadedDocumentsResponse](t, e.expect(http.StatusOK, http.MethodGet, p, tok, nil))
 		}
 
-		// Nothing was served yet.
+		// Nothing was served yet, and someone else looking at the agent's
+		// provisioning does not count as the agent loading it.
+		e.expect(http.StatusOK, http.MethodGet, "/v1/agents/"+agent+"/provisioning", "root-tok", nil)
 		e.expect(http.StatusNotFound, http.MethodGet, path, "root-tok", nil)
 
 		provision()
@@ -58,7 +61,12 @@ func TestREST_LoadedDocuments(t *testing.T) {
 		// A change gives a new set; the old one still answers for earlier times.
 		time.Sleep(10 * time.Millisecond)
 		e.expect(http.StatusOK, http.MethodPut, "/v1/documents/"+teamDoc, "root-tok", map[string]any{"title": "Team two", "content": "c2"})
-		provision()
+		e.expect(http.StatusOK, http.MethodGet, "/v1/agents/"+agent+"/provisioning", "root-tok", nil)
+		if seen := get("root-tok", time.Time{}); !seen.RecordedAt.Equal(first.RecordedAt) {
+			t.Errorf("a look by someone else was recorded: %+v", seen)
+		}
+		// The agent's own call by ID counts like /me.
+		e.expect(http.StatusOK, http.MethodGet, "/v1/agents/"+agent+"/provisioning", "agent-tok", nil)
 		second := get("root-tok", time.Time{})
 		if !second.RecordedAt.After(first.RecordedAt) {
 			t.Fatalf("no new set: %v vs %v", second.RecordedAt, first.RecordedAt)
