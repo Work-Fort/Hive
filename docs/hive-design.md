@@ -41,7 +41,9 @@ Config hierarchy: CLI flags > env vars (`HIVE_*`) > workspace walk-up (`.hive/co
 /v1/agents/me/handoff         Single-slot handoff the caller leaves for its next session (also /v1/agents/{id}/handoff)
 /v1/memory/search             Full-text search of the memory documents the caller may read (?q=&level=&owner=&limit=)
 /v1/memory/counts             Memory document counts per level and owner the caller may read
-/v1/documents/{id}/revisions  Every version of a memory or role document (also /{number}, with its content)
+/v1/documents/{id}/revisions  Every version of a memory or role document (also /{number}, with its content;
+                              POST /{number}/restore writes a version as a new one)
+/v1/document-revisions/purge  POST: remove the title and content of old versions (history:purge)
 /v1/me/preferences            The caller's own namespaced preferences (GET all; GET/PATCH/PUT/DELETE /{namespace})
 /mcp                          MCP server (JSON-RPC 2.0, OIDC Bearer JWT, hvk_ scoped API key, or mTLS client certificate)
 /v1/health                    Health check (unauthenticated)
@@ -185,7 +187,7 @@ document_revisions (        -- migration 038
   title, content, load_mode,
   action,                   -- create | update | delete | restore | import | baseline
   actor, created_at,
-  purged_at, purged_by      -- NULL; reserved for purging old versions
+  purged_at, purged_by      -- NULL until the title and content were purged
 )
 ```
 
@@ -209,6 +211,59 @@ write methods require an actor, so no write path can skip it:
 - `hive export` and `hive import` do not carry the history. An imported document
   starts its own: with action `import` through `--db`, and as ordinary `create`
   and `update` versions by the importer through the API
+
+#### Restore and purge
+
+**Restore** (`POST /v1/documents/{id}/revisions/{number}/restore`) writes the title,
+content and load of a version as a new version with action `restore`; history is
+never rewritten. It needs the write permission of the document (and the right to read
+its history). A deleted document comes back under its ID, with the next number, if its
+owner still exists; otherwise 409. A purged version cannot be restored (409). Built-in
+roles stay read-only.
+
+**Purge** (`POST /v1/document-revisions/purge`) removes the **title and content** of old
+versions for good. The row stays (number, action, actor, time) and gets `purged_at` and
+`purged_by`. The body names one target and exactly one rule:
+
+```json
+{"target": {"document": "doc_x"},   // or agent, team, project, role (an ID), or "org": true
+ "keep_last": 5,                    // or "before": "2026-06-01T00:00:00Z", or "revisions": [3, 4]
+ "reason": "secret saved by mistake", "dry_run": true}
+```
+
+- `before` purges versions made before the time, `keep_last` (at least 1) keeps the
+  newest N of each document, `revisions` purges the named versions of one document
+- The current version of an existing document is never purged; naming it in `revisions`
+  is refused (422) with the advice to edit the document first. All versions of a
+  deleted document, also its `delete` version, may be purged
+- A target covers the documents that were deleted as well. `agent` covers the agent's
+  memory, `team` the team's shared memory, `project` the project's, `role` the role's
+  documents, `org` the organization memory
+- `dry_run` answers with the same counts and changes nothing. The answer has
+  `Documents` (with at least one purged version) and `Revisions`
+- Each purge writes one `audit` log line with actor, target, rule, counts and reason,
+  never content (dry runs write none)
+- Permission: capability `history:purge`, checked against the team of the target, like
+  the write permission of the document: the team of the agent, the team or the
+  project's team. Organization memory, roles and documents whose owner is gone need a
+  grant with `team: "*"`. A scoped API key needs it in its scopes. Nobody has it by
+  default except holders of `*`; in local mode the user has it, Flow and workers don't
+- MCP: `list_memory_revisions`, `get_memory_revision`, `restore_memory_revision` and
+  `purge_memory_revisions` (memory documents only; purge also needs `history:purge`).
+  CLI: `hive memory history|show|restore|purge` and the same under `hive docs` for role
+  documents
+
+**Is the purged text gone from the database file?** As far as the engine allows:
+
+- **SQLite**: Hive opens the database with `secure_delete`, so pages and cells that
+  held the text are overwritten with zeroes, and after a purge it truncates the
+  write-ahead log (`wal_checkpoint(TRUNCATE)`), unless a reader keeps the checkpoint
+  from finishing; the next checkpoint does it. Copies made earlier (backups, snapshots,
+  file copies) keep the text
+- **PostgreSQL**: a purge is an `UPDATE`, so the old row, and its TOAST data for large
+  content, stays as a dead tuple until `VACUUM` removes it (autovacuum does, eventually;
+  run `VACUUM document_revisions` to be sure). The write-ahead log, replicas and backups
+  keep the text until they are rotated or expire. Disk blocks are not overwritten
 
 ### Projects
 
@@ -296,6 +351,7 @@ Seeded permissions:
 | `team:memory:write` | Create, change and delete the shared memory of target teams (implied by `team:manage`). Members need no permission to read it |
 | `team:manage` | Everything in `team:read`, plus manage target teams, their members, memory and base prompts. Also needed, on top of `agent:manage`, to create an agent, change its `team_id` (on both teams) or rename it, since these change team membership |
 | `device:use` | Use the devices of other owners (Scope Device Bridge) whose allow-list names the principal or one of its teams. Team-scoped: evaluated on the principal's own team, so `team: "self"` and team globs apply. No default grant; owners always use their own devices without it |
+| `history:purge` | Purge the old versions of documents (title and content removed for good), checked against the team of the target; organization memory, roles and documents whose owner is gone need `team: "*"`. No default grant |
 | `authz:check` | Services (Nexus's service identity): `POST /v1/authz/check` with a `principal`, i.e. on behalf of someone else. Checking oneself needs no capability |
 
 ```sql
