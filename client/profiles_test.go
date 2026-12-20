@@ -132,8 +132,8 @@ func TestSignInsClient(t *testing.T) {
 	if err != nil || len(kept) != 1 || kept[0] != want || gotURI != "GET /v1/catalog/sign-ins" {
 		t.Errorf("list = %+v, %v (%s)", kept, err, gotURI)
 	}
-	answer = `{"default_keeper":"keeper"}`
-	if s, err := c.GetSignInSettings(context.Background()); err != nil || s.DefaultKeeper != "keeper" || gotURI != "GET /v1/catalog/sign-in-settings" {
+	answer = `{"default_keeper":"keeper","local_worker_team_id":"tm_1"}`
+	if s, err := c.GetSignInSettings(context.Background()); err != nil || s.DefaultKeeper != "keeper" || s.LocalWorkerTeamID != "tm_1" || gotURI != "GET /v1/catalog/sign-in-settings" {
 		t.Errorf("settings = %+v, %v (%s)", s, err, gotURI)
 	}
 	// A failure is never an empty list.

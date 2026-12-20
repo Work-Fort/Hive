@@ -209,6 +209,33 @@ func TestLocalMode_FirstStartAndRestart(t *testing.T) {
 		t.Errorf("worker team = %+v, %v", team, err)
 	}
 
+	// A new account that becomes the worker team's default, as the app's Add
+	// account saves it, is used by local workers right away.
+	candidates := func() []client.RoutingCandidate {
+		t.Helper()
+		rc, err := flow.ResolveCandidates(ctx(), client.ResolveCandidatesRequest{Agent: localWorker})
+		if err != nil {
+			t.Fatalf("resolve candidates: %v", err)
+		}
+		return rc.Candidates
+	}
+	settings, err := human.GetSignInSettings(ctx())
+	if err != nil || settings.LocalWorkerTeamID != agent.TeamID {
+		t.Fatalf("settings = %+v, %v, want worker team %s", settings, err, agent.TeamID)
+	}
+	if _, err := human.CreateProviderAccount(ctx(), client.CreateProviderAccountRequest{Name: "chatgpt", Kind: "openai-chatgpt"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := candidates(); len(got) != 0 {
+		t.Errorf("candidates before a team default = %+v", got)
+	}
+	if _, err := human.SetTeamProfile(ctx(), settings.LocalWorkerTeamID, client.SetProfileRequest{Account: "chatgpt", Model: "gpt-5.5"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := candidates(); len(got) != 1 || got[0].ID != "chatgpt:gpt-5.5" {
+		t.Errorf("candidates = %+v, want chatgpt with gpt-5.5", got)
+	}
+
 	checkWorker := func(d *localDaemon, key string) {
 		t.Helper()
 		for _, c := range []struct {

@@ -141,6 +141,8 @@ Users add one in Hive's page, inside the WorkFort desktop app: Accounts & Models
 `--default-keeper` / `HIVE_DEFAULT_KEEPER` (for example the Adjutant keeper) and a credential named after the account;
 explicit `--keeper` and `--credential-ref` values win, but a credential name that another account or the `auth_share`
 inventory already has is refused (409). Without a default keeper the page says sign-in isn't available.
+The last step sets a model on the account as the default profile of the chosen teams; until a team or agent selects the
+account, nothing runs on it.
 The keeper lists its accounts with `GET /v1/catalog/sign-ins` and may push their models.
 Changing the keeper or the kind signs the account out. A scoped API key for the keeper needs
 `account:keep`.

@@ -79,7 +79,8 @@ export function SignInDrawer(props: {
     // delivered is not connected: wait until the keeper reports.
     const s = signIn.value();
     if (attempt().step === 'delivered' && s && s.state !== 'waiting_for_receiver') setAttempt({ step: 'idle' });
-    if (pending() && canStart()) void start();
+    if (s && refused(s)) setPending(false);
+    else if (pending() && canStart()) void start();
   };
   onSettled(() => {
     if (pending()) void read();
@@ -94,6 +95,8 @@ export function SignInDrawer(props: {
   const bridge = () => signInBridge(SIGN_IN_PROVIDER);
   const state = () => signIn.value();
   const open = () => !!state()?.request;
+  /** The keeper says why it opens no sign-in. */
+  const refused = (s: AccountSignIn) => s.state === 'failed' && !!s.reason && !s.request;
   const waiting = () => attempt().step === 'starting' || attempt().step === 'delivered' || state()?.state === 'waiting_for_receiver';
   const connected = () => state()?.state === 'connected' && !waiting();
   const canStart = () => !!bridge() && open() && !waiting();
@@ -128,10 +131,13 @@ export function SignInDrawer(props: {
   };
 
   const notice = (): string => {
-    if (!state()) return '';
+    const s = state();
+    if (!s) return '';
     if (attempt().step === 'starting') return 'Sign in to ChatGPT in the browser window that the app opened.';
     if (waiting()) return 'The sign-in was sent. Waiting for confirmation.';
     if (connected()) return 'You are signed in. Next, choose a model for this account.';
+    // The reason is shown above; the sign-in service is running.
+    if (refused(s)) return '';
     if (!bridge()) return 'Signing in needs the WorkFort desktop app. Open this page there.';
     if (!open() && pending()) return 'Preparing the sign-in. This can take up to a minute.';
     if (!open()) return 'The sign-in is not ready yet. If this does not change, the sign-in service is not running.';

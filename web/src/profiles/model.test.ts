@@ -36,6 +36,8 @@ import {
   rowProvider,
   settingsToForm,
   specToForm,
+  suggestModel,
+  teamInput,
   suggestName,
   unsupportedSettings,
   usesSharedLogin,
@@ -472,5 +474,37 @@ describe('fleet lifecycle, filters and pages', () => {
     expect(paginate(items, 3, 50)).toMatchObject({ page: 3, first: 101, last: 120 });
     expect(paginate(items, 9, 50).page).toBe(3);
     expect(paginate([], 4, 25)).toMatchObject({ items: [], page: 1, pages: 1, first: 0, last: 0, total: 0 });
+  });
+});
+
+describe('suggestModel', () => {
+  const models = (...ids: string[]) => ids.map((id) => ({ id, settings: {}, discovered_at: '', last_seen_at: '' }));
+
+  it.each([
+    [['gpt-5', 'gpt-5-mini', 'gpt-5.5', 'gpt-5.5-codex', 'gpt-5.5-mini'], 'gpt-5.5'],
+    [['claude-haiku-5-5', 'claude-opus-4-1-20250805', 'claude-opus-5-5'], 'claude-opus-5-5'],
+    [['text-embedding-3-large', 'qwen3-32b'], 'qwen3-32b'],
+    [['gemini-3-flash'], 'gemini-3-flash'],
+    [[], undefined],
+  ])('of %j is %s', (ids, want) => {
+    expect(suggestModel(models(...ids))).toBe(want);
+  });
+
+  it('prefers a model in use that the account still has', () => {
+    expect(suggestModel(models('gpt-5', 'gpt-5.5'), ['gone', 'gpt-5'])).toBe('gpt-5');
+  });
+});
+
+describe('teamInput', () => {
+  const account = { name: 'gpt', kind: 'openai-chatgpt' } as ProviderAccount;
+
+  it('keeps supported settings, and the preset only with its model', () => {
+    const current = { account: 'gpt', model: 'a', preset: 'p', canonical_model: 'a', settings: { temperature: 1, context_window: 5 } };
+    const same = { account: 'gpt', model: 'a', preset: 'p', settings: { context_window: 5 }, apply_immediately: false };
+    expect(teamInput(current, account, 'a')).toEqual(same);
+    expect(teamInput(current, account, 'b')).toEqual({
+      account: 'gpt', model: 'b', settings: { context_window: 5 }, apply_immediately: false,
+    });
+    expect(teamInput(undefined, account, 'b')).toEqual({ account: 'gpt', model: 'b', settings: {}, apply_immediately: false });
   });
 });

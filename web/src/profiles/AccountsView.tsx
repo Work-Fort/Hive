@@ -7,6 +7,7 @@ import { ACCOUNT_KINDS, Errors, credentialChoices, isACP, isEmpty, knownKind, su
 import { Choice, ConfirmDialog, ErrorAlert, FormDrawer, Text } from './shared';
 import { ProfilesStore, errorText } from './store';
 import { SIGN_IN_POLL_MS, SIGN_IN_PROVIDER, SignInDrawer, signInBridge, signInStateView } from './SignIn';
+import { UseAccountDrawer } from './UseAccount';
 import { RowMenu } from '../ui';
 
 export function AccountsView(props: { store: ProfilesStore; onShowAgents: (account: string) => void }) {
@@ -14,6 +15,7 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
   const [editing, setEditing] = createSignal<{ account?: ProviderAccount }>();
   const [removing, setRemoving] = createSignal<ProviderAccount>();
   const [models, setModels] = createSignal<ProviderAccount>();
+  const [using, setUsing] = createSignal<ProviderAccount>();
   const [signingIn, setSigningIn] = createSignal<{ account: ProviderAccount; autoStart?: boolean }>();
 
   // Read again after every load of the accounts; null when a read failed.
@@ -44,6 +46,13 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
 
   const users = (name: string) =>
     store.state.agents.filter((r) => r.profile?.effective?.account === name).length;
+
+  /** Ready, but neither a team nor an agent uses it: adding it was not finished. */
+  const unused = (a: ProviderAccount) =>
+    store.state.loaded &&
+    (a.kind !== SIGN_IN_PROVIDER || signIns.value()[a.name]?.state === 'connected') &&
+    users(a.name) === 0 &&
+    !store.state.teams.some((t) => t.profile?.profile?.account === a.name);
 
   const remove = async (name: string) => {
     await store.client().deleteAccount(name);
@@ -130,6 +139,11 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
                             Sign in
                           </void-button>
                         </Show>
+                        <Show when={unused(a)}>
+                          <void-button size="sm" aria-label={`Choose a model for ${a.name}`} ref={on('void-button', { 'void-click': () => setUsing(a) })}>
+                            Choose a model
+                          </void-button>
+                        </Show>
                         <void-button variant="ghost" size="sm" aria-label={`Edit ${a.name}`} ref={on('void-button', { 'void-click': () => setEditing({ account: a }) })}>
                           Edit
                         </void-button>
@@ -138,12 +152,14 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
                           items={[
                             { value: 'agents', label: 'View agents', disabled: users(a.name) === 0 },
                             ...(a.kind === SIGN_IN_PROVIDER ? [{ value: 'signin', label: 'Sign in' }] : []),
+                            { value: 'use', label: 'Choose model and teams' },
                             { value: 'models', label: 'Models' },
                             { value: 'delete', label: 'Delete', destructive: true, separated: true },
                           ]}
                           onSelect={(v) => {
                             if (v === 'agents') props.onShowAgents(a.name);
                             else if (v === 'signin') setSigningIn({ account: a });
+                            else if (v === 'use') setUsing(a);
                             else if (v === 'models') setModels(a);
                             else if (v === 'delete') setRemoving(a);
                           }}
@@ -166,12 +182,19 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
               setEditing(undefined);
               setSigningIn({ account, autoStart: true });
             }}
+            onCreated={(account) => {
+              setEditing(undefined);
+              setUsing(account);
+            }}
             onClose={() => setEditing(undefined)}
           />
         )}
       </Show>
       <Show when={models()} keyed>
         {(a) => <ModelsDrawer store={store} account={a} onClose={() => setModels(undefined)} />}
+      </Show>
+      <Show when={using()} keyed>
+        {(a) => <UseAccountDrawer store={store} account={a} onClose={() => setUsing(undefined)} />}
       </Show>
       <Show when={signingIn()} keyed>
         {(s) => (
@@ -181,7 +204,7 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
             autoStart={s.autoStart}
             onChooseModel={() => {
               closeSignIn();
-              setModels(s.account);
+              setUsing(s.account);
             }}
             onClose={closeSignIn}
           />
@@ -210,6 +233,8 @@ function AccountEditor(props: {
   account?: ProviderAccount;
   /** Signs in to the account just created. */
   onSignIn: (account: ProviderAccount) => void;
+  /** Goes on to the model and teams of the account just created. */
+  onCreated: (account: ProviderAccount) => void;
   onClose: () => void;
 }) {
   const { store, account } = props;
@@ -309,6 +334,9 @@ function AccountEditor(props: {
           props.onSignIn(created);
           return;
         }
+        toast({ color: 'success', description: `Account ${sent} saved.` });
+        props.onCreated(created);
+        return;
       }
       toast({ color: 'success', description: `Account ${sent} saved.` });
       void store.load();

@@ -76,6 +76,10 @@ key, replacing another runtime. Without it, or if it is blank, the stored runtim
 stays. For any other principal, or outside local mode, a `runtime` is refused
 with `400`.
 
+New workers have no account until the `local-workers` team has a default profile.
+The last step of Add account sets it: there the team is preselected while it has
+no default.
+
 Listing the keys of a worker that does not exist returns an empty list.
 
 ## Signing keys without discovery

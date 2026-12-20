@@ -450,7 +450,8 @@ Enforced in two places:
   `[{account, kind, credential_ref, state, connected}]`. Deleted and reassigned accounts drop off it; a failure is an
   error, never a shorter list, so a keeper may remove a stored sign-in after a successful answer without the account.
   `--default-keeper` / `HIVE_DEFAULT_KEEPER` names the keeper of new accounts (none by default);
-  `GET /v1/catalog/sign-in-settings` (global `agent:manage`) returns it as `{default_keeper}`.
+  `GET /v1/catalog/sign-in-settings` (global `agent:manage`) returns it as `{default_keeper, local_worker_team_id}`;
+  the second is the team local workers join, empty outside local mode.
   Keeper: `PUT /request` (open or replace; `account_id` = account name, `public_key` `age1...`, expiry at
   most 48 h; replacing drops an uncollected delivery), `GET /sealed` (`{request_id, sealed}` or 204; reading
   does not delete), `PUT /state` (`sign_in_required`, `connected` or `failed` with `connected`, `reason` and
@@ -566,7 +567,13 @@ Enforced in two places:
   otherwise its "Continue with ChatGPT" button does. The button is disabled while no request is open and while a
   delivery waits: `delivered` is not `connected`, so the drawer keeps reading until the keeper reports. `cancelled` and
   `failed` allow another try, closing the drawer calls the bridge's `cancel()`, and `connected` leads on to the
-  account's models. The accounts list shows each sign-in state, with a "Sign in" button unless it is connected or
+  model and teams. When the keeper reports `failed` with a reason and no request, only the reason is shown and nothing
+  starts by itself.
+  Adding any account ends with "Choose a model" and "Use it for": a drawer that looks for the account's models for up to a
+  minute, preselects one, and saves it as the default profile of the chosen teams (`PUT /v1/teams/{id}/profile`, one
+  request per team; only those that failed stay selected for another try). Only the local workers' team is preselected, and
+  only while it has no default. A replaced default keeps the settings that the account supports and loses its routing rules.
+  "Finish later" leaves a "Choose a model" button on the account's row until a team or agent uses the account. The accounts list shows each sign-in state, with a "Sign in" button unless it is connected or
   waiting for confirmation.
   `settings.compact_threshold` (above 0, up to 1; API accounts only) is left out when blank, so the runtime's
   `ADJUTANT_COMPACT_THRESHOLD` (normally 0.75) applies.

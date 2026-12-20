@@ -559,6 +559,38 @@ export function modelChoices(
 export const hasModel = (c: ModelChoices, id: string): boolean =>
   c.curated.includes(id) || c.inUse.includes(id) || c.discovered.some((m) => m.id === id);
 
+/** Cannot hold a conversation. */
+const NOT_CHAT = /embed|whisper|tts|transcri|audio|realtime|image|moderation|rerank/i;
+/** Smaller or narrower than the model they are named after. */
+const SMALL = /(^|[^a-z])(mini|nano|lite|flash|haiku|spark|small)([^a-z]|$)/i;
+
+/** The numbers of a model ID, such as [5, 5] of gpt-5.5 and claude-opus-5-5; dates and sizes do not count. */
+const modelVersion = (id: string): number[] =>
+  id.split(/[-_/:@ ]/).filter((t) => /^\d{1,3}(\.\d{1,3})*$/.test(t)).flatMap((t) => t.split('.').map(Number));
+
+function compareVersions(a: number[], b: number[]): number {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const d = (a[i] ?? -1) - (b[i] ?? -1);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+/**
+ * The model to preselect for an account: one that agents already run on it,
+ * else the newest full-size one, the plainest name first.
+ */
+export function suggestModel(discovered: DiscoveredModel[], inUse: string[] = []): string | undefined {
+  const ids = discovered.map((m) => m.id);
+  const used = inUse.find((id) => ids.includes(id));
+  if (used) return used;
+  const rank = (id: string) => (NOT_CHAT.test(id) ? 2 : SMALL.test(id) ? 1 : 0);
+  return ids.sort(
+    (a, b) =>
+      rank(a) - rank(b) || compareVersions(modelVersion(b), modelVersion(a)) || a.length - b.length || (a < b ? -1 : 1),
+  )[0];
+}
+
 // --- settings form ---
 
 export interface NumberKnob {
@@ -823,6 +855,15 @@ export function bulkInput(
     settings,
     apply_immediately: target.applyImmediately,
   };
+}
+
+/**
+ * A team's default on the given account and model. The team's settings stay
+ * where the account supports them; a preset stays only with its model.
+ */
+export function teamInput(current: ProfileSpec | undefined, account: ProviderAccount, model: string): ProfileInput {
+  const same = current?.account === account.name && current.model === model;
+  return bulkInput(current, { account, model, preset: (same && current.preset) || '', keepSettings: true, applyImmediately: false });
 }
 
 // --- catalog forms ---
