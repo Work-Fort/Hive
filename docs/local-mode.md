@@ -83,6 +83,7 @@ and nothing else from the seed, in plaintext in a file with mode `0600`:
 |---|---|
 | `human`, by token `sub` | Everything, on every team. Only `policy:admin` holders can change their rights |
 | `identities` with the role `admin` (Flow) | `agent:manage`: agents and their API keys, but nobody privileged |
+| `identities` with the role `auth-keeper` (the ChatGPT keeper) | `account:keep`: the sign-ins and models of the accounts whose `keeper` it is, and nothing else. Set `--default-keeper` to the same username |
 | `<principal_prefix>*`, and `identities` with the role `local-worker` | `role:read`, `memory:read`, `memory:write`, `task:read`, `task:write` on their own team |
 
 - **The human's `sub` is reserved.** Policy rules match subjects and usernames
@@ -92,6 +93,8 @@ and nothing else from the seed, in plaintext in a file with mode `0600`:
 - Services and workers are matched by name, so the issuer must not give people
   usernames such as `flow` or `local-worker-…`.
 - Seeded keys are also limited by their scopes to the access above.
+- An identity with a role that this Hive does not know is skipped with a warning:
+  its keys do not work. The rest of the seed is imported.
 
 ## Worker keys
 

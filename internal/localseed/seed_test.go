@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -191,7 +192,9 @@ func TestApply_RejectsBadSeed(t *testing.T) {
 		{"wildcard worker prefix", "principal_prefix", set("worker_policy.principal_prefix", "*")},
 		{"worker role", "worker_policy.role", set("worker_policy.role", "admin")},
 		{"no identities", "identities is missing", set("identities", nil)},
-		{"super admin identity", "identities[0].role", idents(ident("flow", "service", "super_admin"))},
+		{"no role", "identities[0].role is missing", idents(ident("flow", "service", ""))},
+		{"keeper named like a worker", "identities[0].username must not start", idents(ident("local-worker-k", "service", "auth-keeper"))},
+		{"bad key of an unknown role", "identities[0].keys[0] is not a valid", idents(ident("x", "service", "new-role", testKey[:67]))},
 		{"identity type", "identities[0].type", idents(ident("flow", "user", "admin"))},
 		{"identity wildcard", "identities[0].username", idents(ident("f*", "service", "admin"))},
 		{"identity named like the sub", "identities[0].username is a duplicate", idents(ident("human-sub", "service", "admin"))},
@@ -266,5 +269,79 @@ func TestApply_LocalWorkerIdentity(t *testing.T) {
 	snap, _ := s.GetPolicySnapshot(ctx)
 	if !policy.FromSnapshot(snap).Can("helper", "helper", nil, "task:write", WorkerTeam, WorkerTeam) {
 		t.Error("helper lacks the worker rights")
+	}
+}
+
+func TestApply_AuthKeeperIdentity(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	m := validSeed()
+	m["identities"] = []any{map[string]any{"username": "auth-keeper", "type": "service", "role": "auth-keeper", "keys": []any{testKey}}}
+	if err := Apply(ctx, s, writeSeed(t, m), flowPath(t)); err != nil {
+		t.Fatal(err)
+	}
+	id, err := hiveauth.NewAPIKeyValidator(s).Validate(ctx, testKey)
+	if err != nil || id.Username != "auth-keeper" || !reflect.DeepEqual(id.Scopes, []string{"account:keep"}) {
+		t.Errorf("seeded key = %+v, %v", id, err)
+	}
+	if _, err := s.GetAgent(ctx, "auth-keeper"); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("the keeper is an agent: %v", err)
+	}
+	snap, err := s.GetPolicySnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol := policy.FromSnapshot(snap)
+	for c := range policy.KnownCapabilities {
+		if pol.Can("auth-keeper", "auth-keeper", nil, c, WorkerTeam, WorkerTeam) {
+			t.Errorf("the policy gives the keeper %s", c)
+		}
+	}
+}
+
+// A seed of a newer Pylon still starts this Hive, without access for what it
+// does not know.
+func TestApply_SkipsUnknownRoles(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	logs := captureLog(t)
+	key := func(digit string) string { return "hvk_" + strings.Repeat(digit, 64) }
+	m := validSeed()
+	m["identities"] = []any{
+		map[string]any{"username": "newcomer", "type": "service", "role": "new-role", "keys": []any{key("1")}},
+		map[string]any{"username": "boss", "type": "service", "role": "super_admin", "keys": []any{key("2")}},
+		map[string]any{"username": "mixed-up", "type": "service", "role": key("3"), "keys": []any{key("4")}},
+		map[string]any{"username": "flow", "type": "service", "role": "admin", "keys": []any{testKey}},
+	}
+	if err := Apply(ctx, s, writeSeed(t, m), flowPath(t)); err != nil {
+		t.Fatal(err)
+	}
+	keys := hiveauth.NewAPIKeyValidator(s)
+	if id, err := keys.Validate(ctx, testKey); err != nil || id.Username != "flow" {
+		t.Errorf("flow = %+v, %v", id, err)
+	}
+	for _, d := range []string{"1", "2", "4"} {
+		if id, err := keys.Validate(ctx, key(d)); err == nil {
+			t.Errorf("key of a skipped identity works: %+v", id)
+		}
+	}
+	snap, err := s.GetPolicySnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"newcomer", "boss", "mixed-up"} {
+		if !strings.Contains(logs.String(), name) {
+			t.Errorf("the log does not name %s", name)
+		}
+		for c := range policy.KnownCapabilities {
+			if policy.FromSnapshot(snap).Can(name, name, nil, c, WorkerTeam, WorkerTeam) {
+				t.Errorf("%s has %s", name, c)
+			}
+		}
+	}
+	for _, d := range []string{"1", "2", "3", "4"} {
+		if strings.Contains(logs.String(), strings.Repeat(d, 16)) {
+			t.Error("the log contains a key")
+		}
 	}
 }

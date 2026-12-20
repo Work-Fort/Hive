@@ -34,15 +34,15 @@ func writeLocalSeed(t *testing.T, jwksURL string) string {
 	return writeLocalSeedWithPeers(t, jwksURL, map[string]any{})
 }
 
-func writeLocalSeedWithPeers(t *testing.T, jwksURL string, peers map[string]any) string {
+func writeLocalSeedWithPeers(t *testing.T, jwksURL string, peers map[string]any, identities ...any) string {
 	t.Helper()
 	seed, err := json.Marshal(map[string]any{
 		"schema": "workfort.local-seed/v1", "service": "hive", "generated_at": "2026-12-14T00:00:00Z",
 		"oidc":  map[string]any{"issuer": localIssuer, "jwks_url": jwksURL, "audience": "workfort-local", "client_id": "workfort-app"},
 		"human": map[string]any{"sub": localSub, "username": "localuser", "display_name": "Local User", "role": "super_admin"},
-		"identities": []any{map[string]any{
+		"identities": append([]any{map[string]any{
 			"username": "flow", "type": "service", "display_name": "Flow", "role": "admin", "keys": []string{localFlowKey},
-		}},
+		}}, identities...),
 		"worker_policy": map[string]any{"principal_prefix": "local-worker-", "role": "local-worker"},
 		"peers":         peers, "config": map[string]any{},
 	})

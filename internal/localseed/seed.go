@@ -39,12 +39,16 @@ const (
 	roleSuperAdmin  = "super_admin"
 	roleAdmin       = "admin"
 	roleLocalWorker = "local-worker"
+	// roleAuthKeeper keeps ChatGPT sign-ins. An account's keeper field, not
+	// the policy, gives it access.
+	roleAuthKeeper = "auth-keeper"
 )
 
 var (
 	nameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 	adminCapabilities  = []string{"agent:manage"}
+	keeperCapabilities = []string{"account:keep"}
 	workerCapabilities = []string{"role:read", "memory:read", "memory:write", "task:read", "task:write"}
 )
 
@@ -210,14 +214,14 @@ func (s *seed) validate() error {
 			return fmt.Errorf("%s.type must be \"service\" or \"agent\"", field)
 		}
 		switch ident.Role {
-		case roleAdmin:
+		case "":
+			return fmt.Errorf("%s.role is missing", field)
+		case roleAdmin, roleAuthKeeper:
 			// It would get the workers' rights on top of its own.
 			if strings.HasPrefix(ident.Username, prefix) {
 				return fmt.Errorf("%s.username must not start with worker_policy.principal_prefix", field)
 			}
-		case roleLocalWorker:
-		default:
-			return fmt.Errorf("%s.role must be %q or %q", field, roleAdmin, roleLocalWorker)
+		default: // build skips a role that a newer Pylon may know
 		}
 		for j, key := range ident.Keys {
 			if _, _, err := hiveauth.ParseAPIKey(key); err != nil {
@@ -251,15 +255,26 @@ func (s *seed) build() (*domain.LocalSeed, error) {
 	workers := []string{s.WorkerPolicy.PrincipalPrefix + "*"}
 	for i, ident := range s.Identities {
 		// The scopes keep the keys at these rights if the policy changes.
-		scopes := adminCapabilities
-		if ident.Role == roleLocalWorker {
+		var scopes []string
+		switch ident.Role {
+		case roleAdmin:
+			scopes = adminCapabilities
+			admins = append(admins, ident.Username)
+		case roleAuthKeeper:
+			scopes = keeperCapabilities
+		case roleLocalWorker:
 			scopes = workerCapabilities
 			if !strings.HasPrefix(ident.Username, s.WorkerPolicy.PrincipalPrefix) {
 				workers = append(workers, ident.Username)
 			}
 			out.Agents = append(out.Agents, &domain.Agent{ID: ident.Username, Name: ident.Username, TeamID: team.ID})
-		} else {
-			admins = append(admins, ident.Username)
+		default:
+			role := ident.Role
+			if !nameRe.MatchString(role) { // a key in the wrong field, for example
+				role = "(invalid)"
+			}
+			log.Warn("seed identity skipped: this Hive does not know its role", "username", ident.Username, "role", role)
+			continue
 		}
 		for j, key := range ident.Keys {
 			prefix, hash, err := hiveauth.ParseAPIKey(key)
