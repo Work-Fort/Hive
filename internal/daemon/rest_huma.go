@@ -38,7 +38,7 @@ func mapDomainErr(err error) error {
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, domain.ErrCredentialNotMounted):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
-	case errors.Is(err, domain.ErrInvalidProfile), errors.Is(err, domain.ErrInvalidTeam), errors.Is(err, domain.ErrInvalidAgent), errors.Is(err, domain.ErrInvalidToolSet), errors.Is(err, domain.ErrInvalidProject), errors.Is(err, domain.ErrInvalidWakeSpec), errors.Is(err, domain.ErrInvalidDocumentLoad), errors.Is(err, domain.ErrInvalidPurge):
+	case errors.Is(err, domain.ErrInvalidRole), errors.Is(err, domain.ErrInvalidProfile), errors.Is(err, domain.ErrInvalidTeam), errors.Is(err, domain.ErrInvalidAgent), errors.Is(err, domain.ErrInvalidToolSet), errors.Is(err, domain.ErrInvalidProject), errors.Is(err, domain.ErrInvalidWakeSpec), errors.Is(err, domain.ErrInvalidDocumentLoad), errors.Is(err, domain.ErrInvalidPurge):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, domain.ErrCycleDetected):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
@@ -61,10 +61,16 @@ func mapDomainErr(err error) error {
 
 // --- response converters ---
 
-func roleToResponse(r *domain.Role) roleResponse {
+func roleToResponse(r *domain.Role, team *domain.Team) roleResponse {
+	locked, why := r.EffectiveLock(team)
+	mode := r.LockMode
+	if mode == "" {
+		mode = domain.RoleLockInherit
+	}
 	return roleResponse{
 		ID: r.ID, Name: r.Name, ParentID: r.ParentID,
 		Builtin: r.Builtin, BuiltinVersion: r.BuiltinVersion,
+		OwnerTeamID: r.OwnerTeamID, Lock: mode, Locked: locked, LockedReason: why,
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}
 }
@@ -153,13 +159,17 @@ func authorizeDocument(ctx context.Context, store domain.Store, authz *AuthzServ
 		}
 		return authz.AuthorizeTeamMemoryRead(ctx, doc.TeamID)
 	}
+	if doc.Kind == domain.DocumentKindRole && write {
+		role, err := store.GetRole(ctx, doc.RoleID)
+		if err != nil {
+			return err
+		}
+		return authorizeRoleWrite(ctx, store, authz, role)
+	}
 	if !authz.PolicyActive() {
 		return nil
 	}
 	if doc.Kind == domain.DocumentKindRole {
-		if write {
-			return authz.AuthorizeREST(ctx, "role:write", "")
-		}
 		return authz.AuthorizeRESTReadRole(ctx)
 	}
 	agent, err := store.GetAgent(ctx, doc.AgentID)
@@ -203,8 +213,16 @@ func registerRoleRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 			return nil, mapDomainErr(err)
 		}
 		resp := make([]roleResponse, len(roles))
+		teams := map[string]*domain.Team{}
 		for i, r := range roles {
-			resp[i] = roleToResponse(r)
+			team, seen := teams[r.OwnerTeamID]
+			if !seen {
+				if team, err = roleOwnerTeam(ctx, store, r); err != nil {
+					return nil, mapDomainErr(err)
+				}
+				teams[r.OwnerTeamID] = team
+			}
+			resp[i] = roleToResponse(r, team)
 		}
 		return &RoleListOutput{Body: resp}, nil
 	})
@@ -217,18 +235,21 @@ func registerRoleRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		DefaultStatus: http.StatusCreated,
 		Tags:          []string{"Roles"},
 	}, func(ctx context.Context, input *CreateRoleInput) (*RoleOutput, error) {
-		if err := authz.AuthorizeREST(ctx, "role:write", ""); err != nil {
+		role := &domain.Role{
+			ID: NewID("rl"), Name: input.Body.Name, ParentID: input.Body.ParentID,
+			OwnerTeamID: input.Body.OwnerTeamID, LockMode: input.Body.Lock,
+		}
+		if !domain.ValidRoleLockMode(role.LockMode) {
+			return nil, mapDomainErr(fmt.Errorf("%w: lock mode %q", domain.ErrInvalidRole, role.LockMode))
+		}
+		if err := authorizeRoleEntry(ctx, store, authz, role); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		role := &domain.Role{ID: NewID("rl"), Name: input.Body.Name, ParentID: input.Body.ParentID}
 		if err := store.CreateRole(ctx, role); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		created, err := store.GetRole(ctx, role.ID)
-		if err != nil {
-			return nil, mapDomainErr(err)
-		}
-		return &RoleOutput{Body: roleToResponse(created)}, nil
+		auditTeam(ctx, "role.create", role.OwnerTeamID, "", "role_id", role.ID, "role", role.Name, "lock", role.LockMode)
+		return roleOutput(ctx, store, role.ID)
 	})
 
 	huma.Register(api, huma.Operation{
@@ -245,7 +266,11 @@ func registerRoleRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return &RoleOutput{Body: roleToResponse(role)}, nil
+		resp, err := roleResp(ctx, store, role)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		return &RoleOutput{Body: resp}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -255,7 +280,11 @@ func registerRoleRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		Summary:     "Update a role",
 		Tags:        []string{"Roles"},
 	}, func(ctx context.Context, input *UpdateRoleInput) (*RoleOutput, error) {
-		if err := authz.AuthorizeREST(ctx, "role:write", ""); err != nil {
+		role, err := loadRoleForWrite(ctx, store, authz, input.ID)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if err := authorizeRoleWrite(ctx, store, authz, role); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		if err := refuseBuiltinRole(ctx, store, input.ID); err != nil {
@@ -264,11 +293,7 @@ func registerRoleRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		if err := store.UpdateRole(ctx, input.ID, input.Body.Name, input.Body.ParentID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		updated, err := store.GetRole(ctx, input.ID)
-		if err != nil {
-			return nil, mapDomainErr(err)
-		}
-		return &RoleOutput{Body: roleToResponse(updated)}, nil
+		return roleOutput(ctx, store, input.ID)
 	})
 
 	huma.Register(api, huma.Operation{
@@ -279,7 +304,11 @@ func registerRoleRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		DefaultStatus: http.StatusNoContent,
 		Tags:          []string{"Roles"},
 	}, func(ctx context.Context, input *IDPathInput) (*struct{}, error) {
-		if err := authz.AuthorizeREST(ctx, "role:write", ""); err != nil {
+		role, err := loadRoleForWrite(ctx, store, authz, input.ID)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if err := authorizeRoleWrite(ctx, store, authz, role); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		if err := refuseBuiltinRole(ctx, store, input.ID); err != nil {
@@ -370,7 +399,11 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		DefaultStatus: http.StatusCreated,
 		Tags:          []string{"Documents"},
 	}, func(ctx context.Context, input *CreateRoleDocumentInput) (*DocumentOutput, error) {
-		if err := authz.AuthorizeREST(ctx, "role:write", ""); err != nil {
+		role, err := loadRoleForWrite(ctx, store, authz, input.ID)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if err := authorizeRoleWrite(ctx, store, authz, role); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		if err := refuseBuiltinRole(ctx, store, input.ID); err != nil {

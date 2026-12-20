@@ -86,6 +86,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	// REST API routes via Huma
 	registerTeamRoutes(api, cfg.Store, authz)
 	registerRoleRoutes(api, cfg.Store, authz)
+	registerRoleOwnerLockRoutes(api, cfg.Store, authz)
 	registerBasePromptRoutes(api, cfg.Store, authz)
 	registerDocumentRoutes(api, cfg.Store, authz)
 	registerRevisionRoutes(api, cfg.Store, authz)

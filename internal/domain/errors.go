@@ -21,6 +21,10 @@ var (
 	// ErrInvalidTeam is returned when a team or team member field is malformed.
 	ErrInvalidTeam = errors.New("invalid team")
 
+	// ErrInvalidRole is returned when a role field is malformed or the
+	// owner and parent rules of roles are broken.
+	ErrInvalidRole = errors.New("invalid role")
+
 	// ErrCycleDetected is returned when a role parent assignment or an
 	// agent lead assignment would create a cycle in the hierarchy.
 	ErrCycleDetected = errors.New("cycle detected")

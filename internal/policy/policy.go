@@ -19,8 +19,12 @@ import (
 
 // KnownCapabilities lists all valid capability strings (excluding "*").
 var KnownCapabilities = map[string]struct{}{
-	"role:read":    {},
-	"role:write":   {},
+	"role:read":  {},
+	"role:write": {},
+	// role:lock is needed besides role:write to change a locked role or its
+	// documents, and to change a lock (of a role or a team). Only holders
+	// of "*" have it unless a rule grants it.
+	"role:lock":    {},
 	"memory:read":  {},
 	"memory:write": {},
 	"task:read":    {},

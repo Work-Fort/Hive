@@ -46,6 +46,14 @@ func (d *dbDataSource) UpdateRole(ctx context.Context, id, name, parentID string
 	return d.store.UpdateRole(ctx, id, name, parentID)
 }
 
+func (d *dbDataSource) SetRoleOwner(ctx context.Context, id, ownerTeamID string) error {
+	return d.store.SetRoleOwner(ctx, id, ownerTeamID)
+}
+
+func (d *dbDataSource) SetRoleLock(ctx context.Context, id, mode string) error {
+	return d.store.SetRoleLock(ctx, id, mode)
+}
+
 func (d *dbDataSource) LookupRoleByName(ctx context.Context, name string) (*domain.Role, error) {
 	return d.store.LookupRoleByName(ctx, name)
 }

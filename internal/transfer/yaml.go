@@ -17,17 +17,24 @@ import (
 // YAML types matching the spec file formats.
 
 type TeamFile struct {
-	Name           string    `yaml:"name"`
-	Slug           string    `yaml:"slug,omitempty"`
-	DisplayName    string    `yaml:"display_name,omitempty"`
-	SharkfinHandle string    `yaml:"sharkfin_handle,omitempty"`
-	CreatedAt      time.Time `yaml:"created_at"`
-	UpdatedAt      time.Time `yaml:"updated_at"`
+	Name           string `yaml:"name"`
+	Slug           string `yaml:"slug,omitempty"`
+	DisplayName    string `yaml:"display_name,omitempty"`
+	SharkfinHandle string `yaml:"sharkfin_handle,omitempty"`
+	// RolesLocked is nil in files of older exports: the setting stays as it is.
+	RolesLocked *bool     `yaml:"roles_locked,omitempty"`
+	CreatedAt   time.Time `yaml:"created_at"`
+	UpdatedAt   time.Time `yaml:"updated_at"`
 }
 
 type RoleFile struct {
-	Name      string    `yaml:"name"`
-	Parent    string    `yaml:"parent,omitempty"`
+	Name   string `yaml:"name"`
+	Parent string `yaml:"parent,omitempty"`
+	// Owner is the name of the owning team; Lock is inherit, locked or
+	// unlocked. Files of older exports have neither: an existing role then
+	// keeps its owner and lock.
+	Owner     string    `yaml:"owner,omitempty"`
+	Lock      string    `yaml:"lock,omitempty"`
 	CreatedAt time.Time `yaml:"created_at"`
 	UpdatedAt time.Time `yaml:"updated_at"`
 }

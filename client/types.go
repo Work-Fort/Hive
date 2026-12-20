@@ -8,11 +8,13 @@ type Team struct {
 	ID   string `json:"ID"`
 	Name string `json:"Name"`
 	// Slug is the immutable cross-service identifier; it is never reused.
-	Slug           string    `json:"Slug"`
-	DisplayName    string    `json:"DisplayName"`
-	SharkfinHandle string    `json:"SharkfinHandle"`
-	CreatedAt      time.Time `json:"CreatedAt"`
-	UpdatedAt      time.Time `json:"UpdatedAt"`
+	Slug           string `json:"Slug"`
+	DisplayName    string `json:"DisplayName"`
+	SharkfinHandle string `json:"SharkfinHandle"`
+	// RolesLocked is true when the team's roles are locked.
+	RolesLocked bool      `json:"roles_locked"`
+	CreatedAt   time.Time `json:"CreatedAt"`
+	UpdatedAt   time.Time `json:"UpdatedAt"`
 }
 
 // CreateTeamInput holds the fields of a new team. An empty Slug or DisplayName
@@ -30,6 +32,7 @@ type UpdateTeamInput struct {
 	Name           *string `json:"name,omitempty"`
 	DisplayName    *string `json:"display_name,omitempty"`
 	SharkfinHandle *string `json:"sharkfin_handle,omitempty"`
+	RolesLocked    *bool   `json:"roles_locked,omitempty"`
 }
 
 // DirectoryMember is an effective team member. Kind is "agent" (Principal is
@@ -71,10 +74,17 @@ type Role struct {
 	ParentID string `json:"ParentID"` // empty string when no parent
 	// Builtin is true for a role that ships inside Hive (read-only; create a
 	// child role to customise it). BuiltinVersion is its bundle version.
-	Builtin        bool      `json:"builtin"`
-	BuiltinVersion int       `json:"builtin_version"`
-	CreatedAt      time.Time `json:"CreatedAt"`
-	UpdatedAt      time.Time `json:"UpdatedAt"`
+	Builtin        bool `json:"builtin"`
+	BuiltinVersion int  `json:"builtin_version"`
+	// OwnerTeamID is the team that owns the role ("" without an owner).
+	OwnerTeamID string `json:"owner_team_id"`
+	// Lock is "inherit", "locked" or "unlocked". Locked says whether writes
+	// need role:lock now, and LockedReason why.
+	Lock         string    `json:"lock"`
+	Locked       bool      `json:"locked"`
+	LockedReason string    `json:"locked_reason"`
+	CreatedAt    time.Time `json:"CreatedAt"`
+	UpdatedAt    time.Time `json:"UpdatedAt"`
 }
 
 // Agent is a provisioned identity belonging to one team.

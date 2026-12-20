@@ -108,8 +108,45 @@ type Role struct {
 	// embedded bundle the stored role matches; 0 for ordinary roles.
 	Builtin        bool
 	BuiltinVersion int
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	// OwnerTeamID is the team that owns the role; empty when it has no owner.
+	// role:write for the role and its documents is checked against it.
+	OwnerTeamID string
+	// LockMode is RoleLockInherit (follow the owning team), RoleLockLocked or
+	// RoleLockUnlocked. Empty means RoleLockInherit.
+	LockMode  string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// Role lock modes.
+const (
+	RoleLockInherit  = "inherit"
+	RoleLockLocked   = "locked"
+	RoleLockUnlocked = "unlocked"
+)
+
+// ValidRoleLockMode reports whether m is a lock mode ("" counts as inherit).
+func ValidRoleLockMode(m string) bool {
+	switch m {
+	case "", RoleLockInherit, RoleLockLocked, RoleLockUnlocked:
+		return true
+	}
+	return false
+}
+
+// EffectiveLock reports whether writes to the role need role:lock, and why.
+// team is the owning team (nil without an owner).
+func (r *Role) EffectiveLock(team *Team) (bool, string) {
+	switch r.LockMode {
+	case RoleLockLocked:
+		return true, "the role is locked"
+	case RoleLockUnlocked:
+		return false, ""
+	}
+	if team != nil && team.RolesLocked {
+		return true, "the roles of team " + team.Name + " are locked"
+	}
+	return false, ""
 }
 
 // Agent is a provisioned identity that belongs to one team and can be

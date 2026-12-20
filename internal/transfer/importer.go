@@ -215,7 +215,7 @@ func Import(ctx context.Context, ds DataSource, dir string, opts ImportOptions) 
 				roleIDs[rf.Parent] = parentID
 			}
 		}
-		id, updated, err := importRole(ctx, ds, rf, parentID, opts)
+		id, updated, err := importRole(ctx, ds, rf, parentID, teamIDs, opts)
 		if err != nil {
 			return nil, fmt.Errorf("import role %q: %w", rf.Name, err)
 		}
@@ -588,6 +588,9 @@ func importTeam(ctx context.Context, ds DataSource, tf TeamFile, opts ImportOpti
 			if tf.SharkfinHandle != "" {
 				u.SharkfinHandle = &tf.SharkfinHandle
 			}
+			if tf.RolesLocked != nil && *tf.RolesLocked != existing.RolesLocked {
+				u.RolesLocked = tf.RolesLocked
+			}
 			if err := ds.UpdateTeam(ctx, existing.ID, u); err != nil {
 				return "", false, err
 			}
@@ -600,7 +603,7 @@ func importTeam(ctx context.Context, ds DataSource, tf TeamFile, opts ImportOpti
 	id := newID("tm")
 	if !opts.DryRun {
 		t := &domain.Team{
-			ID: id, Name: tf.Name, Slug: tf.Slug, DisplayName: tf.DisplayName, SharkfinHandle: tf.SharkfinHandle,
+			ID: id, Name: tf.Name, Slug: tf.Slug, DisplayName: tf.DisplayName, SharkfinHandle: tf.SharkfinHandle, RolesLocked: tf.RolesLocked != nil && *tf.RolesLocked,
 			CreatedAt: tf.CreatedAt, UpdatedAt: tf.UpdatedAt,
 		}
 		if err := ds.CreateTeam(ctx, t); err != nil {
@@ -611,7 +614,23 @@ func importTeam(ctx context.Context, ds DataSource, tf TeamFile, opts ImportOpti
 	return id, false, nil
 }
 
-func importRole(ctx context.Context, ds DataSource, rf RoleFile, parentID string, opts ImportOptions) (string, bool, error) {
+// roleOwnerID resolves the owner named in a role file.
+func roleOwnerID(ctx context.Context, ds DataSource, owner string, teamIDs map[string]string) (string, error) {
+	if owner == "" {
+		return "", nil
+	}
+	if id, ok := teamIDs[owner]; ok {
+		return id, nil
+	}
+	t, err := ds.LookupTeamByName(ctx, owner)
+	if err != nil {
+		return "", fmt.Errorf("resolve owner team %q: %w", owner, err)
+	}
+	teamIDs[owner] = t.ID
+	return t.ID, nil
+}
+
+func importRole(ctx context.Context, ds DataSource, rf RoleFile, parentID string, teamIDs map[string]string, opts ImportOptions) (string, bool, error) {
 	existing, err := ds.LookupRoleByName(ctx, rf.Name)
 	if err == nil {
 		if existing.Builtin {
@@ -622,8 +641,23 @@ func importRole(ctx context.Context, ds DataSource, rf RoleFile, parentID string
 			return "", false, fmt.Errorf("role %q already exists", rf.Name)
 		}
 		if !opts.DryRun {
+			ownerID, err := roleOwnerID(ctx, ds, rf.Owner, teamIDs)
+			if err != nil {
+				return "", false, err
+			}
+			// The owner first: the parent may belong to the same team.
+			if ownerID != "" && ownerID != existing.OwnerTeamID {
+				if err := ds.SetRoleOwner(ctx, existing.ID, ownerID); err != nil {
+					return "", false, err
+				}
+			}
 			if err := ds.UpdateRole(ctx, existing.ID, rf.Name, parentID); err != nil {
 				return "", false, err
+			}
+			if lock := rf.Lock; lock != "" && lock != existing.LockMode {
+				if err := ds.SetRoleLock(ctx, existing.ID, lock); err != nil {
+					return "", false, err
+				}
 			}
 		}
 		return existing.ID, true, nil
@@ -633,7 +667,11 @@ func importRole(ctx context.Context, ds DataSource, rf RoleFile, parentID string
 	}
 	id := newID("rl")
 	if !opts.DryRun {
-		r := &domain.Role{ID: id, Name: rf.Name, ParentID: parentID, CreatedAt: rf.CreatedAt, UpdatedAt: rf.UpdatedAt}
+		ownerID, err := roleOwnerID(ctx, ds, rf.Owner, teamIDs)
+		if err != nil {
+			return "", false, err
+		}
+		r := &domain.Role{ID: id, Name: rf.Name, ParentID: parentID, OwnerTeamID: ownerID, LockMode: rf.Lock, CreatedAt: rf.CreatedAt, UpdatedAt: rf.UpdatedAt}
 		if err := ds.CreateRole(ctx, r); err != nil {
 			return "", false, err
 		}
