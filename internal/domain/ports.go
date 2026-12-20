@@ -132,6 +132,14 @@ type DocumentStore interface {
 	// The current version of an existing document is never purged; with
 	// Revisions, naming it is ErrInvalidPurge. A dry run changes nothing.
 	PurgeDocumentRevisions(ctx context.Context, target PurgeTarget, rule PurgeRule, actor Actor, dryRun bool) (PurgeResult, error)
+	// RecordLoadedDocuments records the current version of each document in
+	// documentIDs as what was served to the agent, when that set differs from
+	// the last one recorded for it. Reports whether a set was recorded.
+	RecordLoadedDocuments(ctx context.Context, agentID string, documentIDs []string, at time.Time) (bool, error)
+	// GetLoadedDocuments returns the last set recorded at or before at, with
+	// the title of each version (empty for purged ones). ErrNotFound when
+	// none was recorded by then. Purges do not touch the records.
+	GetLoadedDocuments(ctx context.Context, agentID string, at time.Time) (*LoadedSet, error)
 
 	ListRoleDocuments(ctx context.Context, roleID string) ([]*Document, error)
 	ListAgentMemory(ctx context.Context, agentID string) ([]*Document, error)

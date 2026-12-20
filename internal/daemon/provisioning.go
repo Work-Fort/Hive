@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/charmbracelet/log"
@@ -52,7 +53,41 @@ func (ps *ProvisioningService) SetMetrics(m *metrics.Metrics) {
 func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*domain.ProvisioningResponse, error) {
 	resp, err := ps.resolve(ctx, agentID)
 	ps.metrics.Provisioning(err)
+	if err == nil {
+		ps.recordLoaded(ctx, agentID, resp)
+	}
 	return resp, err
+}
+
+// loadedRecordTimeout bounds the recording of what was served, so that it can
+// never hold up provisioning for long.
+const loadedRecordTimeout = 2 * time.Second
+
+// recordLoaded records the document versions in resp for the agent when they
+// differ from the last record. A failure is only logged: provisioning goes on.
+func (ps *ProvisioningService) recordLoaded(ctx context.Context, agentID string, resp *domain.ProvisioningResponse) {
+	var ids []string
+	add := func(docs []domain.Document) {
+		for _, d := range docs {
+			if !strings.HasPrefix(d.ID, "synthetic:") {
+				ids = append(ids, d.ID)
+			}
+		}
+	}
+	for _, g := range resp.Roles {
+		for _, e := range g.Chain {
+			add(e.Documents)
+		}
+	}
+	add(resp.OrgMemory)
+	add(resp.TeamMemory)
+	add(resp.ProjectMemory)
+	add(resp.Memory)
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), loadedRecordTimeout)
+	defer cancel()
+	if _, err := ps.store.RecordLoadedDocuments(rctx, agentID, ids, time.Now().UTC()); err != nil {
+		log.Warn("provisioning: could not record the loaded documents", "agent_id", agentID, "error", err)
+	}
 }
 
 func (ps *ProvisioningService) resolve(ctx context.Context, agentID string) (*domain.ProvisioningResponse, error) {

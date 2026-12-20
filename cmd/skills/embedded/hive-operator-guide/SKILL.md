@@ -139,6 +139,12 @@ hive memory restore <doc-id> 3               # write version 3 as a new version;
 curl -H "Authorization: Bearer $TOKEN" "$HIVE_URL/v1/documents/<doc-id>/revisions"     # the same through the API
 ```
 
+To see which versions an agent had loaded at a time (provisioning records them when the set changes):
+
+```bash
+hive agents loaded-documents <agent-id> --at 2026-12-01T10:00:00Z   # default now; purged versions show no title
+```
+
 Lists return 50 versions (`?limit=`, at most 200); pass `NextBefore` from the answer
 as `?before=` for the next page. Whoever may read a document may read its history,
 also after its deletion; once its owner is deleted too, that takes `policy:admin`.
