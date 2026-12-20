@@ -19,6 +19,9 @@ type CredentialSourceFunc func(ctx context.Context, kind, ref string) (string, e
 
 // credentialSource classifies prof's credential_ref.
 func (s *Service) credentialSource(ctx context.Context, prof *domain.ResolvedProfile) (string, error) {
+	if prof.CredentialSource != "" {
+		return prof.CredentialSource, nil
+	}
 	if src := domain.CredentialSourceOfKind(prof.AccountKind); src != "" {
 		return src, nil
 	}
