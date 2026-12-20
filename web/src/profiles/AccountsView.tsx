@@ -348,6 +348,8 @@ function AccountEditor(props: {
   const save = async () => {
     setSubmitted(true);
     setFailure('');
+    // Whether to sign in here depends on the installation's settings: a short, finite wait.
+    for (let i = 0; i < 100 && program() && settings.loading(); i++) await new Promise((r) => setTimeout(r, 50));
     if (!isEmpty(errors())) return;
     const sent = name();
     const names = (creatingSignIn() || here()) && !input().credential_ref;
@@ -402,7 +404,7 @@ function AccountEditor(props: {
       }
       busy={busy()}
       submitLabel={account ? 'Save' : continues() ? 'Continue with ChatGPT' : here() ? `Sign in to ${program()!.provider}` : 'Add account'}
-      submitDisabled={(continues() && (settings.loading() || credentials.loading() || !!blocked())) || (!!program() && (settings.loading() || !!blocked()))}
+      submitDisabled={(continues() && (settings.loading() || credentials.loading() || !!blocked())) || (!!program() && !!blocked())}
       onSubmit={() => void save()}
       onClose={props.onClose}
     >
