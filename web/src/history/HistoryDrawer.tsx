@@ -26,8 +26,8 @@ export interface HistoryTarget {
   teamID?: string;
   /** Hides restore and purge: the document is shown from another role. */
   readOnly?: boolean;
-  /** Role documents: restoring needs role:lock while the role is locked. */
-  role?: boolean;
+  /** The owner no longer exists, so nothing can be restored; purging is still possible. */
+  ownerGone?: boolean;
 }
 
 const MAX_PAGES = 20;
@@ -205,7 +205,7 @@ export function HistoryDrawer(props: {
                             >
                               {viewing() === r.Number ? "Hide" : "View"}
                             </void-button>
-                            <Show when={!props.target.readOnly}>
+                            <Show when={!props.target.readOnly && !props.target.ownerGone}>
                               <void-button
                                 variant="ghost"
                                 size="sm"
@@ -475,13 +475,14 @@ function RestoreDialog(props: {
                 when={changed(d)}
                 fallback={
                   <p>
-                    This version equals the current one; restoring adds a
-                    version without a change.
+                    {deleted()
+                      ? "The document comes back as it was when it was deleted."
+                      : "This version equals the current one; restoring adds a version without a change."}
                   </p>
                 }
               >
                 <p data-void-type="caption">
-                  Current version to version {props.revision.Number}:
+                  {deleted() ? "Last version" : "Current version"} to version {props.revision.Number}:
                 </p>
                 <DiffView lines={d} label="What a restore changes" />
               </Show>

@@ -22,19 +22,22 @@ export function DeletedDocuments(props: {
   refresh: number;
   /** The name of a team, project, agent or role, by level. */
   ownerName: (kind: string, id: string) => string;
+  /** The team that decides who may purge, if the owner has one. */
+  teamOf: (kind: string, id: string) => string | undefined;
   /** Called after a document came back. */
   onRestored?: () => void;
 }) {
   const [extra, setExtra] = createSignal<DeletedDocument[]>([]);
+  const [cursor, setCursor] = createSignal<number>();
   const page = createReload(
     () => [props.client, props.refresh],
     async () => {
       setExtra([]);
+      setCursor(undefined);
       return props.client.listDeletedDocuments();
     },
     { Documents: [] } as { Documents: DeletedDocument[]; NextCursor?: number },
   );
-  const [cursor, setCursor] = createSignal<number>();
   const [more, setMore] = createSignal<string>("");
   const next = () =>
     cursor() !== undefined ? cursor() : page.value()?.NextCursor;
@@ -79,7 +82,7 @@ export function DeletedDocuments(props: {
     [404, 405].includes((page.error() as APIError).status);
 
   return (
-    <Show when={!unsupported() && (docs().length > 0 || !!page.error())}>
+    <Show when={!unsupported() && (docs().length > 0 || !!next() || !!page.error())}>
       <void-section aria-label="Deleted documents">
         <void-section-head>
           <h2>Deleted documents</h2>
@@ -159,7 +162,7 @@ export function DeletedDocuments(props: {
                             title={
                               d.OwnerExists
                                 ? undefined
-                                : "The owner is gone: restore the owner first, or nothing can be restored"
+                                : "Its owner no longer exists, so it can't be restored."
                             }
                             ref={on("void-button", {
                               "void-click": () => void restore(d),
@@ -175,6 +178,7 @@ export function DeletedDocuments(props: {
               </tbody>
             </table>
           </void-table>
+        </Show>
           <ErrorAlert title="More could not be loaded" message={more()} />
           <Show when={next()}>
             <void-button
@@ -184,7 +188,6 @@ export function DeletedDocuments(props: {
               Show more
             </void-button>
           </Show>
-        </Show>
         <Show when={history()} keyed>
           {(d) => (
             <HistoryDrawer
@@ -193,7 +196,8 @@ export function DeletedDocuments(props: {
                 id: d.DocumentID,
                 title: d.Purged ? d.DocumentID : d.Title,
                 where: `Deleted ${(KINDS[d.Kind] ?? d.Kind).toLowerCase()} document`,
-                readOnly: !d.OwnerExists,
+                ownerGone: !d.OwnerExists,
+                teamID: d.OwnerExists && d.OwnerID ? props.teamOf(d.Kind, d.OwnerID) : undefined,
               }}
               onChanged={() => {
                 void page.reload();

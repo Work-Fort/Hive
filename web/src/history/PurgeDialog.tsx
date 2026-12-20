@@ -21,9 +21,12 @@ export function purgeRule(
 } {
   switch (mode) {
     case "before": {
-      const t = new Date(before.trim());
-      if (!before.trim() || Number.isNaN(t.getTime()))
-        return { problem: "Enter a date, such as 2026-06-30." };
+      // A purge is final, so only a full date counts: Date would read "5" as a
+      // year and 2026-02-31 as a day in March.
+      const day = before.trim();
+      const t = /^\d{4}-\d{2}-\d{2}$/.test(day) ? new Date(`${day}T00:00:00Z`) : undefined;
+      if (!t || Number.isNaN(t.getTime()) || t.toISOString().slice(0, 10) !== day)
+        return { problem: "Enter a full date, such as 2026-06-30." };
       return { rule: { before: t.toISOString() } };
     }
     case "keep": {
@@ -77,7 +80,10 @@ export function PurgeDialog(props: {
     reason: reason().trim() || undefined,
     dry_run: dry,
   });
-  const candidates = () => props.revisions.slice(1).filter((r) => !r.Purged);
+  /** Every version of a deleted document may go; otherwise the current one stays. */
+  const deleted = () => props.revisions[0]?.Action === "delete";
+  const candidates = () =>
+    (deleted() ? props.revisions : props.revisions.slice(1)).filter((r) => !r.Purged);
 
   const run = async (dry: boolean) => {
     if (!rule().rule) return;
@@ -114,7 +120,10 @@ export function PurgeDialog(props: {
       <void-dialog-title>Purge versions</void-dialog-title>
       <void-dialog-description>
         Removes the title and content of old versions for good. Their rows stay,
-        with who purged them and when. The current version is never purged.
+        with who purged them and when.{" "}
+        {deleted()
+          ? "This document is deleted, so its last version can be purged too. A purged version can't be restored."
+          : "The current version is never purged."}
       </void-dialog-description>
       <void-dialog-body>
         <void-stack gap="inside">
@@ -138,7 +147,7 @@ export function PurgeDialog(props: {
               label="Older than"
               value={before()}
               placeholder="2026-06-30"
-              helper="Versions made before this date."
+              helper="Versions made before this date (from 00:00 UTC)."
               error={before() && rule().problem ? rule().problem : ""}
               onChange={setBefore}
             />

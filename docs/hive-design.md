@@ -44,6 +44,7 @@ Config hierarchy: CLI flags > env vars (`HIVE_*`) > workspace walk-up (`.hive/co
 /v1/documents/{id}/revisions  Every version of a memory or role document (also /{number}, with its content;
                               POST /{number}/restore writes a version as a new one)
 /v1/document-revisions/purge  POST: remove the title and content of old versions (history:purge)
+/v1/documents/deleted         Deleted documents the caller could read while they existed (?level=&owner=&cursor=&limit=), newest deletion first
 /v1/me/preferences            The caller's own namespaced preferences (GET all; GET/PATCH/PUT/DELETE /{namespace})
 /mcp                          MCP server (JSON-RPC 2.0, OIDC Bearer JWT, hvk_ scoped API key, or mTLS client certificate)
 /v1/health                    Health check (unauthenticated)
@@ -260,6 +261,12 @@ never rewritten. It needs the write permission of the document (and the right to
 its history). A deleted document comes back under its ID, with the next number, if its
 owner still exists; otherwise 409. A purged version cannot be restored (409). Built-in
 roles stay read-only.
+
+**Deleted documents** (`GET /v1/documents/deleted`) are those whose last version is
+their deletion. The list has their title, owner, who deleted them and when, but no
+content, and shows only what the caller could read while the document existed;
+documents whose owner is gone need `policy:admin`, and `OwnerExists` is false. A page
+can hold fewer documents than `limit` and still have a `NextCursor`.
 
 **Purge** (`POST /v1/document-revisions/purge`) removes the **title and content** of old
 versions for good. The row stays (number, action, actor, time) and gets `purged_at` and

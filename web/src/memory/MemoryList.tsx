@@ -106,6 +106,8 @@ export const MEMORY_READ: Record<MemoryLevel, { capability: string; scope: strin
 export function MemoryList(props: {
   client: HiveClient;
   scope: MemoryScope;
+  /** The team of the owner, which decides who may purge. */
+  teamID?: string;
   refresh: number;
   /** Opens this document in view mode whenever it changes. */
   open?: MemoryFocus;
@@ -121,11 +123,11 @@ export function MemoryList(props: {
       deps={() => [props.client, props.scope.level, props.scope.id, props.refresh]}
       name={name()}
       description="Markdown documents, most recently updated first."
-      deleteWarning="The document is removed for every agent that reads this memory. This cannot be undone."
+      deleteWarning="The document is removed for every agent that reads this memory. You can bring it back from Deleted documents."
       open={props.open?.docID}
       viewIn={props.viewIn}
       onChanged={props.onChanged}
-      history={{ client: props.client, teamID: props.scope.level === 'team' ? props.scope.id : undefined }}
+      history={{ client: props.client, teamID: props.teamID }}
       denied={{ what: `${LEVEL_NAMES[props.scope.level].toLowerCase()} memory`, ...MEMORY_READ[props.scope.level] }}
       loads
     />
@@ -154,7 +156,7 @@ export function DocumentList(props: {
   /** Called after a document was created, updated or deleted. */
   onChanged?: () => void;
   /** Offers each document's history; teamID decides who may purge. */
-  history?: { client: HiveClient; teamID?: string; role?: boolean };
+  history?: { client: HiveClient; teamID?: string };
 }) {
   const docs = createReload(props.deps, async () => sortDocuments((await props.ops.list()) ?? []), [] as Document[]);
   const [loadFilter, setLoadFilter] = createSignal<LoadFilter>('all');
@@ -348,7 +350,7 @@ export function DocumentList(props: {
         {(doc) => (
           <HistoryDrawer
             client={props.history!.client}
-            target={{ id: doc.ID, title: doc.Title, where: props.name, teamID: props.history!.teamID, readOnly: props.readOnly, role: props.history!.role }}
+            target={{ id: doc.ID, title: doc.Title, where: props.name, teamID: props.history!.teamID, readOnly: props.readOnly }}
             onChanged={() => {
               void docs.reload();
               props.onChanged?.();

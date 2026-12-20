@@ -809,16 +809,6 @@ export class HiveClient {
     return this.get<DeletedPage>(`/v1/documents/deleted${q ? `?${q}` : ''}`);
   }
 
-  /** Whether the caller itself holds a capability, globally or on a team. The server still decides every action. */
-  async can(capability: string, team?: string): Promise<boolean> {
-    const body: Record<string, unknown> = { capability };
-    if (team) body.resource = { type: 'team', team };
-    try {
-      return !!(await this.request<{ allowed?: boolean }>('POST', '/v1/authz/check', body))?.allowed;
-    } catch {
-      return false;
-    }
-  }
 
   /** Reads any document the caller may read, such as a deep-linked one. */
   getDocument(docID: string): Promise<Document> {

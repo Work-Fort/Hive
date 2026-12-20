@@ -21,6 +21,8 @@ describe('purgeRule', () => {
   it('needs a rule', () => {
     expect(purgeRule('before', '', '', []).problem).toBeTruthy();
     expect(purgeRule('before', '2026-06-30', '', []).rule?.before).toBe('2026-06-30T00:00:00.000Z');
+    // Nothing that has to be guessed: a purge is final.
+    for (const bad of ['5', '2026', '2026-02-31', '06/30/2026', '2026-6-30']) expect(purgeRule('before', bad, '', []).problem, bad).toBeTruthy();
     expect(purgeRule('keep', '', '0', []).problem).toBeTruthy();
     expect(purgeRule('keep', '', '5', []).rule).toEqual({ keep_last: 5 });
     expect(purgeRule('chosen', '', '', []).problem).toBeTruthy();
@@ -40,7 +42,8 @@ describe('history', () => {
     hive = fakeHive({
       '/v1/health': { status: 'healthy', checks: [] },
       '/v1/teams': [],
-      '/v1/agents': [],
+      '/v1/agents': [{ ID: 'a1', Name: 'dev', TeamID: 't1' }],
+      '/v1/agents/a1/memory': [{ ID: 'd1', Kind: 'memory', Title: 'Note', Content: 'x', RoleID: '', AgentID: 'a1', CreatedAt: '2026-01-01T00:00:00Z', UpdatedAt: '2026-01-04T00:00:00Z' }],
       '/v1/projects': [],
       '/v1/org/memory': [{ ID: 'd1', Kind: 'org_memory', Title: 'Note', Content: 'one\nfour', RoleID: '', AgentID: '', CreatedAt: '2026-01-01T00:00:00Z', UpdatedAt: '2026-01-04T00:00:00Z' }],
       '/v1/memory/counts': { levels: [{ level: 'org', access: 'all', always: 1, reference: 0, owners: [] }] },
@@ -50,8 +53,14 @@ describe('history', () => {
       'POST /v1/documents/d1/revisions/2/restore': () => restoreAnswer,
       'POST /v1/document-revisions/purge': (c: { body: { dry_run?: boolean } }) => ({ Documents: 1, Revisions: 2, DryRun: !!c.body.dry_run }),
       '/v1/documents/deleted': {
-        Documents: [{ DocumentID: 'gone', Kind: 'org_memory', OwnerExists: true, Title: 'Lost', Load: 'always', Number: 3, DeletedAt: '2026-03-01T00:00:00Z', DeletedBy: 'ann' }],
+        Documents: [{ DocumentID: 'gone', Kind: 'org_memory', OwnerExists: true, Title: 'Lost', Load: 'always', Number: 3, DeletedAt: '2026-03-01T00:00:00Z', DeletedBy: 'ann' },
+          { DocumentID: 'orphan', Kind: 'memory', OwnerID: 'a9', OwnerExists: false, Title: 'Orphan', Load: 'always', Number: 2, DeletedAt: '2026-02-01T00:00:00Z', DeletedBy: 'ann' }],
+        NextCursor: 2,
       },
+      '/v1/documents/deleted?cursor=2': {
+        Documents: [{ DocumentID: 'older', Kind: 'org_memory', OwnerExists: true, Title: 'Older', Load: 'always', Number: 2, DeletedAt: '2026-01-01T00:00:00Z', DeletedBy: 'ann' }],
+      },
+      '/v1/documents/orphan/revisions': { Revisions: [rev(2, 'delete', 'Orphan', { DocumentID: 'orphan', Kind: 'memory' }), rev(1, 'create', 'Orphan', { DocumentID: 'orphan', Kind: 'memory' })] },
     });
     el = document.createElement('div');
     document.body.append(el);
@@ -144,6 +153,36 @@ describe('history', () => {
     await open();
     await new Promise((r) => setTimeout(r, 20));
     expect(() => button('Purge versions...', drawer())).toThrow();
+  });
+
+  it("asks for the purge permission on the agent's team", async () => {
+    panel().querySelector('void-segmented-control')!.dispatchEvent(new CustomEvent('void-change', { detail: { value: 'agent' }, bubbles: true }));
+    await vi.waitFor(() => expect(panel().textContent).toContain('Agent memory: dev'));
+    await vi.waitFor(() => menu(panel(), 'More actions for Note', 'history'));
+    await vi.waitFor(() => expect(hive.calls.filter((c) => c.url === '/v1/authz/check').map((c) => c.body)).toContainEqual({ capability: 'history:purge', resource: { type: 'team', team: 't1' } }));
+  });
+
+  it('purges every version of a deleted document, also when its owner is gone', async () => {
+    const section = () => panel().querySelector('void-section[aria-label="Deleted documents"]')!;
+    await vi.waitFor(() => expect(section()?.textContent).toContain('Orphan'));
+    expect(button('Restore Orphan', section()).hasAttribute('disabled')).toBe(true);
+    click(button('History of deleted Orphan', section()));
+    await vi.waitFor(() => expect(drawer()?.querySelectorAll('tr[data-revision]')).toHaveLength(2));
+    expect(() => button('Restore version 1', drawer())).toThrow();
+    await vi.waitFor(() => click(button('Purge versions...', drawer())));
+    choose(drawer().querySelector('void-dialog')!, 'Which versions', 'chosen');
+    const offered = [...drawer().querySelectorAll('void-dialog void-checkbox')].map((c) => c.getAttribute('aria-label'));
+    expect(offered).toEqual(['Purge version 2', 'Purge version 1']);
+  });
+
+  it('starts over after a reload instead of skipping deleted documents', async () => {
+    const section = () => panel().querySelector('void-section[aria-label="Deleted documents"]')!;
+    await vi.waitFor(() => click(button('Show more', section())));
+    await vi.waitFor(() => expect(section().textContent).toContain('Older'));
+    expect(() => button('Show more', section())).toThrow();
+    click(button('Restore Lost', section()));
+    await vi.waitFor(() => expect(section().textContent).not.toContain('Older'));
+    await vi.waitFor(() => expect(button('Show more', section())).toBeTruthy());
   });
 
   it('lists deleted documents and restores one', async () => {
