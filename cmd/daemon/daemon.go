@@ -26,6 +26,7 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra"
 	"github.com/Work-Fort/Hive/internal/localseed"
+	"github.com/Work-Fort/Hive/internal/metrics"
 	"github.com/Work-Fort/Hive/internal/policy"
 	"github.com/Work-Fort/Hive/web"
 )
@@ -71,6 +72,8 @@ func NewCmd(version string) *cobra.Command {
 	flags.String("mtls-client-ca", "", "Path to client CA bundle PEM for mTLS listener")
 	flags.String("mtls-san-suffix", "", "Expected DNS SAN suffix on agent/service client certs")
 
+	flags.String("metrics-listen-addr", "", "Listen address of the unauthenticated Prometheus metrics listener, e.g. 127.0.0.1:9464 (default off)")
+
 	addNexusFlags(flags)
 	addWakeFlags(flags)
 
@@ -84,6 +87,7 @@ func NewCmd(version string) *cobra.Command {
 	for _, k := range bindKeys {
 		viper.BindPFlag(k, flags.Lookup(k)) //nolint:errcheck
 	}
+	viper.BindPFlag(config.MetricsListenAddrKey, flags.Lookup("metrics-listen-addr")) //nolint:errcheck
 
 	return cmd
 }
@@ -106,6 +110,7 @@ func run(version string) error {
 	mtlsCert := strings.TrimSpace(viper.GetString("mtls-cert"))
 	mtlsKey := strings.TrimSpace(viper.GetString("mtls-key"))
 	mtlsClientCA := strings.TrimSpace(viper.GetString("mtls-client-ca"))
+	metricsAddr := strings.TrimSpace(viper.GetString(config.MetricsListenAddrKey))
 	mtlsSANSuffix := strings.TrimSpace(viper.GetString("mtls-san-suffix"))
 
 	seedFile := strings.TrimSpace(viper.GetString("seed-file"))
@@ -250,6 +255,12 @@ func run(version string) error {
 	maxRoleDepth := viper.GetInt("max-role-depth")
 	provisioning := hiveDaemon.NewProvisioningService(store, health, maxRoleDepth)
 
+	var mtr *metrics.Metrics // nil: off
+	if metricsAddr != "" {
+		mtr = metrics.New(metrics.Config{Version: version, Source: store, HealthStatus: health.StatusCode})
+		provisioning.SetMetrics(mtr)
+	}
+
 	sweeperInterval := viper.GetDuration("sweeper-interval")
 	if sweeperInterval <= 0 {
 		sweeperInterval = 30 * time.Second
@@ -282,6 +293,7 @@ func run(version string) error {
 	rollouts := hiveDaemon.NewRollouts(store, provisioning.Profiles(), replacements)
 	if replacements != nil {
 		replacements.OnRollBack(rollouts.RolledBack)
+		replacements.OnFailed(mtr.ReplacementFailed)
 	}
 
 	mainSrv, mtlsSrv, err := hiveDaemon.NewServers(hiveDaemon.ServerConfig{
@@ -302,6 +314,7 @@ func run(version string) error {
 		Replacements:    replacements,
 		Wake:            wake,
 		Rollouts:        rollouts,
+		Metrics:         mtr,
 	})
 	if err != nil {
 		return err
@@ -311,7 +324,7 @@ func run(version string) error {
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigCh)
 
-	errCh := make(chan error, 2)
+	errCh := make(chan error, 3)
 	go func() {
 		if err := hiveDaemon.ListenAndServe(mainSrv); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
@@ -325,9 +338,21 @@ func run(version string) error {
 		}()
 	}
 
+	var metricsSrv *http.Server
+	if mtr != nil {
+		metricsSrv = hiveDaemon.NewMetricsServer(metricsAddr, mtr)
+		go func() {
+			log.Info("metrics listener starting", "addr", metricsAddr)
+			if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- fmt.Errorf("metrics listener: %w", err)
+			}
+		}()
+	}
+
 	// Start periodic health checks and lease sweeper
 	go health.StartPeriodic(rootCtx, 30*time.Second)
 	sweeper := hiveDaemon.NewSweeperService(store)
+	sweeper.SetMetrics(mtr)
 	go sweeper.Start(rootCtx, sweeperInterval)
 	rolloutsDone := make(chan struct{})
 	go func() {
@@ -387,6 +412,11 @@ shutdown:
 	if mtlsSrv != nil {
 		if err := mtlsSrv.Shutdown(ctx); err != nil {
 			log.Error("mtls http shutdown", "err", err)
+		}
+	}
+	if metricsSrv != nil {
+		if err := metricsSrv.Shutdown(ctx); err != nil {
+			log.Error("metrics http shutdown", "err", err)
 		}
 	}
 

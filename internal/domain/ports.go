@@ -89,6 +89,9 @@ type AgentStore interface {
 	// lease_expires_at is non-NULL and earlier than `now`. Returns the
 	// agents that were released (for audit logging).
 	SweepExpiredLeases(ctx context.Context, now time.Time) ([]*Agent, error)
+
+	// CountActiveLeases counts the agents whose lease has not expired at `now`.
+	CountActiveLeases(ctx context.Context, now time.Time) (int, error)
 }
 
 // DocumentStore persists markdown documents for roles, agents and teams.
@@ -314,6 +317,8 @@ type ReplacementStore interface {
 	// ListOpenReplacements returns all unfinished replacements: the one in
 	// progress first, then pending ones, oldest first.
 	ListOpenReplacements(ctx context.Context) ([]*AgentReplacement, error)
+	// CountOpenReplacements counts what ListOpenReplacements returns.
+	CountOpenReplacements(ctx context.Context) (int, error)
 
 	// AcquireReplacementLock takes the agent's lock, or renews it for the same
 	// holder. When someone else holds it, it returns their lock together with

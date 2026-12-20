@@ -549,3 +549,24 @@ hive admin key create --db /path/to/hive.db --principal agent-eng-worker \
 hive admin key list --principal agent-eng-worker
 hive admin key revoke <key-id>
 ```
+
+## 5. Prometheus Metrics
+
+Off by default. Set a listen address to serve `GET /metrics` on a separate listener:
+
+```bash
+HIVE_METRICS_LISTEN_ADDR=127.0.0.1:9464 hive daemon   # or --metrics-listen-addr, or metrics.listen_addr in config.yaml
+curl -s http://127.0.0.1:9464/metrics | grep '^hive_'
+```
+
+The listener has no authentication or TLS: bind it to localhost or a private address that only the scraper reaches.
+
+| Watch | Metrics |
+|---|---|
+| Daemon and database | `hive_up`, `hive_build_info{version}`, `hive_database_up`, `hive_database_ping_duration_seconds`, `hive_health_status` (0 ok, 1 degraded, 2 down) |
+| API | `hive_http_requests_total{route,method,code}`, `hive_http_request_duration_seconds{route}`, `hive_authz_denials_total{capability}` |
+| Provisioning | `hive_provisioning_requests_total{result}` |
+| Leases | `hive_agent_leases_active`, `hive_agent_leases_expired_total`, `hive_lease_sweeper_runs_total{result}` |
+| Replacements | `hive_replacement_queue_depth`, `hive_replacement_failures_total` |
+
+Suggested alerts: `hive_database_up == 0`, `hive_health_status == 2`, and the share of `5xx` codes in `hive_http_requests_total`. Leave `route="/v1/health"` out of the last one, because it answers `503` while Hive is unhealthy.

@@ -14,6 +14,7 @@ import (
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/metrics"
 	"github.com/Work-Fort/Hive/internal/policy"
 	"github.com/Work-Fort/Hive/internal/replace"
 	"github.com/Work-Fort/Hive/internal/rollout"
@@ -49,6 +50,8 @@ type ServerConfig struct {
 	// Rollouts runs account rollouts. When nil, one is created that plans and
 	// records rollouts but does not work them off.
 	Rollouts *rollout.Service
+	// Metrics records requests and authorization denials. Nil: not recorded.
+	Metrics *metrics.Metrics
 }
 
 // buildMux constructs the shared HTTP handler mux (REST, health, and MCP) and
@@ -112,6 +115,7 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 		Store:        cfg.Store,
 		Provisioning: cfg.Provisioning,
 		Authz:        authz,
+		Metrics:      cfg.Metrics,
 	})
 	mux.Handle("/mcp", mcpHandler)
 
@@ -136,7 +140,7 @@ func NewServer(cfg ServerConfig) *http.Server {
 	addr := fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port)
 	return &http.Server{
 		Addr:         addr,
-		Handler:      handler,
+		Handler:      instrument(cfg.Metrics, mux, handler),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  60 * time.Second,
@@ -161,7 +165,7 @@ func NewServers(cfg ServerConfig) (*http.Server, *http.Server, error) {
 
 	mainSrv := &http.Server{
 		Addr:         fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port),
-		Handler:      mainHandler,
+		Handler:      instrument(cfg.Metrics, mux, mainHandler),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  60 * time.Second,
@@ -182,7 +186,7 @@ func NewServers(cfg ServerConfig) (*http.Server, *http.Server, error) {
 	})
 	mtlsSrv := &http.Server{
 		Addr:         cfg.MTLSConfig.Addr,
-		Handler:      publicPathSkip(mtlsMW(mux), mux),
+		Handler:      instrument(cfg.Metrics, mux, publicPathSkip(mtlsMW(mux), mux)),
 		TLSConfig:    reloader.TLSConfig(),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 30 * time.Second,

@@ -158,6 +158,19 @@ func (h *HealthService) Report() HealthReport {
 	}
 }
 
+// StatusCode returns the overall status as a number: 0 healthy, 1 degraded,
+// 2 unhealthy.
+func (h *HealthService) StatusCode() int {
+	switch h.Report().Status {
+	case string(StatusHealthy):
+		return 0
+	case string(StatusDegraded):
+		return 1
+	default:
+		return 2
+	}
+}
+
 // HandleHealth returns an http.HandlerFunc for the GET /v1/health endpoint.
 func HandleHealth(health *HealthService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

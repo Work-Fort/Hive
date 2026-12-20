@@ -91,6 +91,9 @@ func TestAgentReplacementStore(t *testing.T) {
 	if next := create("r3", "a1"); next.ID != "r3" {
 		t.Fatalf("request during an active replacement = %s", next.ID)
 	}
+	if n, err := s.CountOpenReplacements(ctx); err != nil || n != 3 {
+		t.Errorf("CountOpenReplacements = %d, %v", n, err)
+	}
 	open, err := s.ListOpenReplacements(ctx)
 	if err != nil || len(open) != 3 || open[0].ID != "r1" {
 		t.Fatalf("open = %v, %v", open, err)

@@ -508,6 +508,16 @@ func (s *Store) SweepExpiredLeases(ctx context.Context, now time.Time) ([]*domai
 	return released, nil
 }
 
+// CountActiveLeases counts the agents whose lease has not expired at now.
+func (s *Store) CountActiveLeases(ctx context.Context, now time.Time) (int, error) {
+	var n int
+	if err := s.db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM agents WHERE lease_expires_at >= ?", now.UTC()).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count active leases: %w", err)
+	}
+	return n, nil
+}
+
 func (s *Store) ListAgentsByAssignment(ctx context.Context, f domain.AgentAssignmentFilter) ([]*domain.Agent, error) {
 	var where []string
 	var args []any

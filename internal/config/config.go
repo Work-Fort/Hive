@@ -18,6 +18,9 @@ const (
 	DefaultBind         = "127.0.0.1"
 	DefaultPort         = 17000
 	DefaultMaxRoleDepth = 10
+
+	// MetricsListenAddrKey is the config key of the metrics listener's address.
+	MetricsListenAddrKey = "metrics.listen_addr"
 )
 
 // Paths holds XDG-compliant directory paths.
@@ -106,6 +109,9 @@ func InitViper() {
 	viper.SetDefault("mtls-client-ca", "")
 	viper.SetDefault("mtls-san-suffix", "")
 
+	// Prometheus metrics listener (off without an address)
+	viper.SetDefault(MetricsListenAddrKey, "")
+
 	// Agent replacement through Nexus (disabled without nexus-url)
 	viper.SetDefault("nexus-url", "")
 	viper.SetDefault("nexus-client-cert", "")
@@ -132,6 +138,8 @@ func InitViper() {
 	viper.SetEnvPrefix(EnvPrefix)
 	viper.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
 	viper.AutomaticEnv()
+	// The key replacer does not cover the dot of a nested key.
+	viper.BindEnv(MetricsListenAddrKey, "HIVE_METRICS_LISTEN_ADDR") //nolint:errcheck
 }
 
 // LoadConfig reads the config file if present.

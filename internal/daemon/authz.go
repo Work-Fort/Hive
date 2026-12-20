@@ -162,7 +162,12 @@ func (a *AuthzService) bootstrapAllows(subject, username, capability string) boo
 // capability globally (bootstrap admins always do; API key scopes apply).
 // In legacy mode (no provider) it returns true when scopes allow it.
 func (a *AuthzService) HasCapability(ctx context.Context, capability string) bool {
-	return a.AuthorizeREST(ctx, capability, "") == nil
+	// The caller may still be allowed without it, so this is no denial.
+	if a.authorizeRESTAny(ctx, "", capability) != nil {
+		recordProbe(ctx, capability)
+		return false
+	}
+	return true
 }
 
 func hasScopeOrUnscoped(scopes []string, capability string) bool {
@@ -184,6 +189,12 @@ func callerScopes(ctx context.Context) []string {
 // or scoped to scopeTeamID. Returns nil on success, domain.ErrPermissionDenied
 // on failure. Store errors are propagated unwrapped.
 func (a *AuthzService) CheckPermission(ctx context.Context, agentID, permName, scopeTeamID string) error {
+	err := a.checkPermission(ctx, agentID, permName, scopeTeamID)
+	recordDenial(ctx, err, permName)
+	return err
+}
+
+func (a *AuthzService) checkPermission(ctx context.Context, agentID, permName, scopeTeamID string) error {
 	if !hasScopeOrUnscoped(callerScopes(ctx), permName) {
 		return fmt.Errorf("%w: api key scope excludes %s", domain.ErrPermissionDenied, permName)
 	}
@@ -274,6 +285,14 @@ func (a *AuthzService) AuthorizeREST(ctx context.Context, capability, targetTeam
 // AuthorizeRESTAny succeeds if the REST caller holds any of capabilities on
 // targetTeamID when a policy file is active (and intersecting any API key scopes).
 func (a *AuthzService) AuthorizeRESTAny(ctx context.Context, targetTeamID string, capabilities ...string) error {
+	err := a.authorizeRESTAny(ctx, targetTeamID, capabilities...)
+	if len(capabilities) > 0 {
+		recordDenial(ctx, err, capabilities[0])
+	}
+	return err
+}
+
+func (a *AuthzService) authorizeRESTAny(ctx context.Context, targetTeamID string, capabilities ...string) error {
 	scopes := callerScopes(ctx)
 	if a.policy == nil {
 		if len(scopes) == 0 {
@@ -319,6 +338,12 @@ func (a *AuthzService) AuthorizeRESTAny(ctx context.Context, targetTeamID string
 // If the caller is a registered agent on a team, it checks role:read against the
 // caller's own team (so team: "self" rules apply). Otherwise it checks globally.
 func (a *AuthzService) AuthorizeRESTReadRole(ctx context.Context) error {
+	err := a.authorizeRESTReadRole(ctx)
+	recordDenial(ctx, err, "role:read")
+	return err
+}
+
+func (a *AuthzService) authorizeRESTReadRole(ctx context.Context) error {
 	if !hasScopeOrUnscoped(callerScopes(ctx), "role:read") {
 		return fmt.Errorf("%w: api key scope excludes role:read", domain.ErrPermissionDenied)
 	}

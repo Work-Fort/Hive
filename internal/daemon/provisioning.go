@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/log"
 
 	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/metrics"
 )
 
 // ProvisioningService resolves agent provisioning data by composing
@@ -21,6 +22,7 @@ type ProvisioningService struct {
 	health       *HealthService
 	profiles     *ProfileService
 	maxRoleDepth int
+	metrics      *metrics.Metrics
 }
 
 // NewProvisioningService creates a new ProvisioningService.
@@ -41,8 +43,19 @@ func (ps *ProvisioningService) Profiles() *ProfileService {
 	return ps.profiles
 }
 
+// SetMetrics records resolutions in m. Call it before serving requests.
+func (ps *ProvisioningService) SetMetrics(m *metrics.Metrics) {
+	ps.metrics = m
+}
+
 // Resolve builds the complete provisioning response for an agent.
 func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*domain.ProvisioningResponse, error) {
+	resp, err := ps.resolve(ctx, agentID)
+	ps.metrics.Provisioning(err)
+	return resp, err
+}
+
+func (ps *ProvisioningService) resolve(ctx context.Context, agentID string) (*domain.ProvisioningResponse, error) {
 	agent, err := ps.store.GetAgent(ctx, agentID)
 	if err != nil {
 		return nil, fmt.Errorf("get agent: %w", err)

@@ -10,6 +10,7 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 
 	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/metrics"
 )
 
 // MCPDeps holds the dependencies injected into MCP tool handlers.
@@ -17,6 +18,7 @@ type MCPDeps struct {
 	Store        domain.Store
 	Provisioning *ProvisioningService
 	Authz        *AuthzService
+	Metrics      *metrics.Metrics // nil: not recorded
 }
 
 // permissionMap defines which permissions each tool requires (AND logic).
@@ -43,6 +45,7 @@ func NewMCPHandler(deps MCPDeps) http.Handler {
 		"1.0",
 		server.WithToolCapabilities(false),
 		server.WithToolFilter(toolFilter(deps.Store, deps.Authz)),
+		server.WithToolHandlerMiddleware(countToolDenials(deps.Metrics)),
 	)
 
 	registerTools(mcpServer, deps)

@@ -182,6 +182,16 @@ func (s *Store) ListOpenReplacements(ctx context.Context) ([]*domain.AgentReplac
 		"state NOT IN ('applied', 'failed') ORDER BY CASE WHEN state = 'pending' THEN 1 ELSE 0 END, created_at, id")
 }
 
+// CountOpenReplacements counts unfinished replacements.
+func (s *Store) CountOpenReplacements(ctx context.Context) (int, error) {
+	var n int
+	if err := s.db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM agent_replacements WHERE state NOT IN ('applied', 'failed')").Scan(&n); err != nil {
+		return 0, fmt.Errorf("count open replacements: %w", err)
+	}
+	return n, nil
+}
+
 // AcquireReplacementLock takes or renews the agent's lock. Lock times are whole
 // seconds, which also keeps SQLite's text timestamps comparable.
 func (s *Store) AcquireReplacementLock(ctx context.Context, agentID, holder, reason string, ttl time.Duration) (*domain.ReplacementLock, error) {
