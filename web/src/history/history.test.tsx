@@ -95,6 +95,8 @@ describe('history', () => {
   });
 
   it('compares any two versions', async () => {
+    const scrolled: string[] = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) { scrolled.push(this.getAttribute('aria-label') ?? ''); });
     await open();
     const check = (n: number) => {
       const c = drawer().querySelector(`void-checkbox[aria-label="Compare version ${n}"]`)!;
@@ -106,6 +108,8 @@ describe('history', () => {
     await vi.waitFor(() => expect(drawer().querySelector('void-section[aria-label="Comparison"]')).toBeTruthy());
     await vi.waitFor(() => expect(drawer().querySelector('[data-diff="add"]')?.textContent).toContain('four'));
     expect(drawer().querySelector('[data-diff="del"]')?.textContent).toContain('two');
+    // It is below the whole list, so it has to come into view by itself.
+    await vi.waitFor(() => expect(scrolled).toContain('Comparison'));
   });
 
   it('shows the difference before a restore, and writes a new version', async () => {

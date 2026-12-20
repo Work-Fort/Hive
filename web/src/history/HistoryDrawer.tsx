@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import { toast } from "@voidable/ui";
 import { on } from "../events";
 import type { HiveClient, Revision } from "../api";
@@ -300,6 +300,20 @@ export function HistoryDrawer(props: {
   );
 }
 
+/** Scrolls an element into view once its content is there: it sits below the whole list of versions. */
+function scrollWhen(ready: () => unknown) {
+  let el: HTMLElement | undefined;
+  createEffect(
+    () => !!ready(),
+    (is) => {
+      if (is) requestAnimationFrame(() => el?.scrollIntoView?.({ block: "start" }));
+    },
+  );
+  return (e: HTMLElement) => {
+    el = e;
+  };
+}
+
 function VersionView(props: {
   client: HiveClient;
   id: string;
@@ -313,8 +327,9 @@ function VersionView(props: {
         : undefined,
     undefined as Revision | undefined,
   );
+  const section = scrollWhen(() => full.value());
   return (
-    <void-section aria-label="Version content">
+    <void-section aria-label="Version content" ref={section}>
       <void-section-head>
         <h3>
           Version {props.revision?.Number}: {full.value()?.Title}
@@ -358,8 +373,9 @@ function Compare(props: {
     undefined as ReturnType<typeof diffLines> | undefined,
   );
   const purged = () => props.from?.Purged || props.to?.Purged;
+  const section = scrollWhen(() => both.value());
   return (
-    <void-section aria-label="Comparison">
+    <void-section aria-label="Comparison" ref={section}>
       <void-section-head>
         <h3>
           Version {props.from?.Number} to version {props.to?.Number}
