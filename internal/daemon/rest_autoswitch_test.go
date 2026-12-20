@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: Apache-2.0
+package daemon
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/Work-Fort/Hive/internal/domain"
+)
+
+type autoSwitchListResp struct {
+	Agents []autoSwitchAgentResponse `json:"agents"`
+}
+
+func TestREST_AutoSwitchSetting(t *testing.T) {
+	e, _ := newPreflightEnv(t)
+	ctx := context.Background()
+	if _, err := e.store.AddDiscoveredModels(ctx, "agy", []domain.DiscoveredModel{{ModelID: "gemini-pro"}}, 100); err != nil {
+		t.Fatal(err)
+	}
+	own := "/v1/agents/" + e.agentA.ID + "/profile"
+	base := map[string]any{"account": "agy", "model": "gemini-pro"}
+	with := func(as any) map[string]any {
+		b := map[string]any{"auto_switch": as}
+		for k, v := range base {
+			b[k] = v
+		}
+		return b
+	}
+	e.expect(http.StatusOK, http.MethodPut, own, "root-tok", base)
+
+	// Validation.
+	for name, as := range map[string]any{
+		"unknown account":   map[string]any{"enabled": true, "accounts": []map[string]any{{"account": "nope"}}},
+		"duplicate":         map[string]any{"enabled": true, "accounts": []map[string]any{{"account": "agy"}, {"account": "agy"}}},
+		"model not offered": map[string]any{"enabled": true, "accounts": []map[string]any{{"account": "agy", "model": "other"}}},
+		"enabled but empty": map[string]any{"enabled": true},
+		"bad slug":          map[string]any{"enabled": true, "accounts": []map[string]any{{"account": "Not A Slug"}}},
+	} {
+		if raw := e.expect(http.StatusUnprocessableEntity, http.MethodPut, own, "root-tok", with(as)); len(raw) == 0 {
+			t.Errorf("%s: empty body", name)
+		}
+	}
+	// A team default never has it.
+	e.expect(http.StatusUnprocessableEntity, http.MethodPut, "/v1/teams/"+e.teamA.ID+"/profile", "root-tok", map[string]any{
+		"account": "agy", "model": "gemini-pro", "auto_switch": map[string]any{"enabled": true, "accounts": []map[string]any{{"account": "claude"}}},
+	})
+
+	// Saving it changes nothing the runner applies.
+	before, err := e.store.GetProfileRevision(ctx, e.agentA.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := map[string]any{"enabled": true, "accounts": []map[string]any{{"account": "claude", "model": "m"}, {"account": "agy", "model": "gemini-pro"}}}
+	got := decodeJSON[agentProfileResponse](t, e.expect(http.StatusOK, http.MethodPut, own, "root-tok", with(on)))
+	if got.Profile == nil || got.Profile.AutoSwitch == nil || !got.Profile.AutoSwitch.Enabled || len(got.Profile.AutoSwitch.Accounts) != 2 {
+		t.Fatalf("profile = %+v", got.Profile)
+	}
+	after, _ := e.store.GetProfileRevision(ctx, e.agentA.ID)
+	if *after != *before || e.openReplacements() != 0 {
+		t.Errorf("revision %+v -> %+v, %d replacements", before, after, e.openReplacements())
+	}
+	if got.Effective.ProfileRevision != before.ProfileRevision || got.Effective.RestartRequestedRevision != before.RestartRequestedRevision {
+		t.Errorf("effective = %+v", got.Effective)
+	}
+
+	// Omitted: stays. Off: kept as disabled. A normal change still bumps.
+	got = decodeJSON[agentProfileResponse](t, e.expect(http.StatusOK, http.MethodPut, own, "root-tok", base))
+	if got.Profile.AutoSwitch == nil || !got.Profile.AutoSwitch.Enabled {
+		t.Errorf("omitted cleared it: %+v", got.Profile)
+	}
+	got = decodeJSON[agentProfileResponse](t, e.expect(http.StatusOK, http.MethodPut, own, "root-tok", with(map[string]any{"enabled": false, "accounts": on["accounts"]})))
+	if got.Profile.AutoSwitch == nil || got.Profile.AutoSwitch.Enabled {
+		t.Errorf("off = %+v", got.Profile.AutoSwitch)
+	}
+	g := decodeJSON[agentProfileResponse](t, e.expect(http.StatusOK, http.MethodPut, own, "root-tok", map[string]any{"account": "agy", "model": "gemini-pro", "settings": map[string]any{"temperature": 0.5}}))
+	if g.Effective.ProfileRevision <= before.ProfileRevision {
+		t.Errorf("a real change did not bump: %+v", g.Effective)
+	}
+	// A save of only the setting after that stays quiet again.
+	rev := g.Effective.ProfileRevision
+	g = decodeJSON[agentProfileResponse](t, e.expect(http.StatusOK, http.MethodPut, own, "root-tok", map[string]any{
+		"account": "agy", "model": "gemini-pro", "settings": map[string]any{"temperature": 0.5}, "auto_switch": on}))
+	if g.Effective.ProfileRevision != rev {
+		t.Errorf("setting-only save bumped: %d -> %d", rev, g.Effective.ProfileRevision)
+	}
+}
+
+func TestREST_AutoSwitchCalls(t *testing.T) {
+	e, vms := newPreflightEnv(t)
+	ctx := context.Background()
+	if _, err := e.store.AddDiscoveredModels(ctx, "agy", []domain.DiscoveredModel{{ModelID: "gemini-pro"}}, 100); err != nil {
+		t.Fatal(err)
+	}
+	e.grant(e.opsName, e.teamA.Name, "agent:auto-switch")
+	flow := "ops-tok"
+	const list, start = "/v1/auto-switch/agents", "/v1/auto-switch"
+	for _, id := range []string{e.agentA.ID, "hive-lead"} {
+		e.expect(http.StatusOK, http.MethodPut, "/v1/agents/"+id+"/profile", "root-tok", map[string]any{"account": "agy", "model": "gemini-pro"})
+	}
+	as := map[string]any{"enabled": true, "accounts": []map[string]any{{"account": "claude", "model": "m"}, {"account": "agy"}}}
+	// An agent that stays on another account is the fallback the rollout wants.
+	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/"+e.opsName+"/profile", "root-tok", map[string]any{"account": "agy", "model": "gemini-pro"})
+	setOn := func(id string) {
+		e.expect(http.StatusOK, http.MethodPut, "/v1/agents/"+id+"/profile", "root-tok",
+			map[string]any{"account": "agy", "model": "gemini-pro", "auto_switch": as})
+	}
+
+	// Permission.
+	e.expect(http.StatusForbidden, http.MethodGet, list, "agent-tok", nil)
+	e.expect(http.StatusForbidden, http.MethodGet, list, "reader-tok", nil)
+	e.expect(http.StatusForbidden, http.MethodPost, start, "agent-tok", map[string]any{"account": "claude", "agents": []string{"hive-lead"}})
+
+	// Nobody opted in yet.
+	if l := decodeJSON[autoSwitchListResp](t, e.expect(http.StatusOK, http.MethodGet, list, flow, nil)); len(l.Agents) != 0 {
+		t.Errorf("list = %+v", l)
+	}
+	e.expect(http.StatusUnprocessableEntity, http.MethodPost, start, flow, map[string]any{"account": "claude", "agents": []string{"hive-lead"}})
+	if r, _ := e.store.GetActiveAccountRollout(ctx); r != nil {
+		t.Fatalf("a rollout started: %+v", r)
+	}
+
+	setOn("hive-lead")
+	l := decodeJSON[autoSwitchListResp](t, e.expect(http.StatusOK, http.MethodGet, list, flow, nil))
+	if len(l.Agents) != 1 || l.Agents[0].AgentID != "hive-lead" || l.Agents[0].RolloutActive || len(l.Agents[0].Accounts) != 2 {
+		t.Fatalf("list = %+v", l)
+	}
+	// hive-lead has no VM of its own: the credential is not checked. The
+	// account claude needs a mounted login for an agent with a VM.
+	setOn(e.agentA.ID)
+	find := func(l autoSwitchListResp, id string) autoSwitchAgentResponse {
+		for _, a := range l.Agents {
+			if a.AgentID == id {
+				return a
+			}
+		}
+		t.Fatalf("%s not listed in %+v", id, l)
+		return autoSwitchAgentResponse{}
+	}
+	l = decodeJSON[autoSwitchListResp](t, e.expect(http.StatusOK, http.MethodGet, list, flow, nil))
+	a := find(l, e.agentA.ID)
+	if a.Account != "agy" || a.Model != "gemini-pro" || a.Accounts[0].Usable || !strings.Contains(a.Accounts[0].Reason, "/run/workfort-auth/work") || !a.Accounts[1].Usable {
+		t.Errorf("unmounted credential: %+v", a)
+	}
+	if h := find(l, "hive-lead"); !h.Accounts[0].Usable {
+		t.Errorf("hive-lead = %+v", h)
+	}
+	vms.st.AuthRefs = []string{"work"}
+	l = decodeJSON[autoSwitchListResp](t, e.expect(http.StatusOK, http.MethodGet, list, flow, nil))
+	if a := find(l, e.agentA.ID); !a.Accounts[0].Usable || a.Accounts[0].Reason != "" {
+		t.Errorf("mounted credential: %+v", a)
+	}
+
+	// 422: an account or model the agent does not list, an agent without the setting.
+	e.expect(http.StatusUnprocessableEntity, http.MethodPost, start, flow, map[string]any{"account": "copilot", "agents": []string{"hive-lead"}})
+	e.expect(http.StatusUnprocessableEntity, http.MethodPost, start, flow, map[string]any{"account": "claude", "model": "other", "agents": []string{"hive-lead"}})
+	e.expect(http.StatusUnprocessableEntity, http.MethodPost, start, flow, map[string]any{"account": "claude", "agents": []string{"hive-lead", e.opsName}})
+	e.expect(http.StatusNotFound, http.MethodPost, start, flow, map[string]any{"account": "claude", "agents": []string{"nope"}})
+	// The permission covers the team of every agent only with the grant.
+	e.expect(http.StatusForbidden, http.MethodPost, start, "lead-tok", map[string]any{"account": "claude", "agents": []string{"hive-lead"}})
+
+	// Start one rollout with exactly those agents.
+	var res struct {
+		RolloutID string `json:"rollout_id"`
+		State     string `json:"state"`
+		Total     int    `json:"total"`
+	}
+	res = decodeJSON[struct {
+		RolloutID string `json:"rollout_id"`
+		State     string `json:"state"`
+		Total     int    `json:"total"`
+	}](t, e.expect(http.StatusCreated, http.MethodPost, start, flow, map[string]any{"account": "claude", "model": "m", "agents": []string{"hive-lead", e.agentA.ID}}))
+	if res.RolloutID == "" || res.State != "running" || res.Total != 2 {
+		t.Fatalf("start = %+v", res)
+	}
+	r := decodeJSON[rolloutResponse](t, e.expect(http.StatusOK, http.MethodGet, "/v1/account-rollouts/"+res.RolloutID, "root-tok", nil))
+	if r.Scope != "agents" || r.Account != "claude" || r.Model != "m" || r.Actor != e.opsName || len(r.Agents) != 2 {
+		t.Errorf("rollout = %+v", r)
+	}
+	if l := decodeJSON[autoSwitchListResp](t, e.expect(http.StatusOK, http.MethodGet, list, flow, nil)); !find(l, "hive-lead").RolloutActive {
+		t.Errorf("rollout_active not set: %+v", l)
+	}
+	// One at a time.
+	e.expect(http.StatusConflict, http.MethodPost, start, flow, map[string]any{"account": "agy", "agents": []string{"hive-lead"}})
+}

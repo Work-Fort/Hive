@@ -372,12 +372,15 @@ type RoutingFields struct {
 	AllowedAccounts []string `json:"allowed_accounts,omitempty" doc:"Ordered allowlist of account names (also the preference order)" maxItems:"64"`
 	DeniedAccounts  []string `json:"denied_accounts,omitempty" doc:"Accounts that are never candidates" maxItems:"64"`
 	AllowOverflow   *bool    `json:"allow_overflow,omitempty" doc:"Admit overflow-tier accounts (default false)"`
+	// AutoSwitch is agent profiles only; a team default with it is refused.
+	AutoSwitch *domain.AutoSwitch `json:"auto_switch,omitempty" doc:"Auto switch (agent profile only): lets Flow move the agent to another account by itself when an account resets. {enabled, accounts: [{account, model?}]}, best first. Default off. Saving it never restarts the agent and does not change profile_revision. Omitted on a PUT: the current setting stays; send enabled=false to turn it off"`
 }
 
 func routingToFields(p domain.RoutingPolicy) RoutingFields {
 	return RoutingFields{
 		CanonicalModel: p.CanonicalModel, Strategy: p.Strategy, AvoidColdStart: p.AvoidColdStart,
 		AllowedAccounts: p.AllowedAccounts, DeniedAccounts: p.DeniedAccounts, AllowOverflow: p.AllowOverflow,
+		AutoSwitch: p.AutoSwitch.Clone(),
 	}
 }
 
@@ -385,6 +388,7 @@ func (f RoutingFields) policy() domain.RoutingPolicy {
 	return domain.RoutingPolicy{
 		CanonicalModel: f.CanonicalModel, Strategy: f.Strategy, AvoidColdStart: f.AvoidColdStart,
 		AllowedAccounts: f.AllowedAccounts, DeniedAccounts: f.DeniedAccounts, AllowOverflow: f.AllowOverflow,
+		AutoSwitch: f.AutoSwitch.Clone(),
 	}
 }
 

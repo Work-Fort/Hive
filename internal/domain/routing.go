@@ -106,12 +106,91 @@ type RoutingPolicy struct {
 	DeniedAccounts []string `json:"denied_accounts,omitempty"`
 	// AllowOverflow admits overflow-tier accounts (nil = false).
 	AllowOverflow *bool `json:"allow_overflow,omitempty"`
+	// AutoSwitch lets Flow move the agent to another account by itself when
+	// an account resets. Agent profile only (never merged from a team
+	// default), stored with the routing policy, and not part of what the
+	// runner applies: saving it changes neither profile_revision nor the
+	// resolved profile.
+	AutoSwitch *AutoSwitch `json:"auto_switch,omitempty"`
+}
+
+// MaxAutoSwitchAccounts caps AutoSwitch.Accounts.
+const MaxAutoSwitchAccounts = 16
+
+// AutoSwitchAccount is one account an agent may be switched to, with an
+// optional model.
+type AutoSwitchAccount struct {
+	Account string `json:"account"`
+	Model   string `json:"model,omitempty"`
+}
+
+// AutoSwitch is the per-agent auto switch setting.
+type AutoSwitch struct {
+	Enabled bool `json:"enabled"`
+	// Accounts are the accounts the agent may be switched to, best first.
+	Accounts []AutoSwitchAccount `json:"accounts,omitempty"`
+}
+
+// Clone returns a deep copy (nil stays nil).
+func (a *AutoSwitch) Clone() *AutoSwitch {
+	if a == nil {
+		return nil
+	}
+	c := *a
+	c.Accounts = slices.Clone(a.Accounts)
+	return &c
+}
+
+// Lists reports whether account is in the list, and, when model is not empty,
+// with exactly that model.
+func (a *AutoSwitch) Lists(account, model string) bool {
+	if a == nil {
+		return false
+	}
+	for _, e := range a.Accounts {
+		if e.Account == account && (model == "" || e.Model == model) {
+			return true
+		}
+	}
+	return false
+}
+
+// On reports whether the setting is on.
+func (a *AutoSwitch) On() bool { return a != nil && a.Enabled }
+
+// Validate checks the shape: slugs, no duplicate account, a valid model.
+func (a *AutoSwitch) Validate() error {
+	if a == nil {
+		return nil
+	}
+	if len(a.Accounts) > MaxAutoSwitchAccounts {
+		return invalid("auto_switch.accounts: at most %d accounts", MaxAutoSwitchAccounts)
+	}
+	if a.Enabled && len(a.Accounts) == 0 {
+		return invalid("auto_switch: enabled needs at least one account")
+	}
+	seen := map[string]struct{}{}
+	for i, e := range a.Accounts {
+		if err := ValidateSlug(fmt.Sprintf("auto_switch.accounts[%d].account", i), e.Account, 64); err != nil {
+			return err
+		}
+		if _, dup := seen[e.Account]; dup {
+			return invalid("auto_switch.accounts: duplicate account %q", e.Account)
+		}
+		seen[e.Account] = struct{}{}
+		if e.Model != "" {
+			if err := ValidateModelID(e.Model); err != nil {
+				return fmt.Errorf("auto_switch.accounts[%d].model: %w", i, err)
+			}
+		}
+	}
+	return nil
 }
 
 // IsZero reports whether no routing field is set.
 func (p RoutingPolicy) IsZero() bool {
 	return p.CanonicalModel == "" && p.Strategy == "" && p.AvoidColdStart == nil &&
-		len(p.AllowedAccounts) == 0 && len(p.DeniedAccounts) == 0 && p.AllowOverflow == nil
+		len(p.AllowedAccounts) == 0 && len(p.DeniedAccounts) == 0 && p.AllowOverflow == nil && p.AutoSwitch == nil
 }
 
 // Clone returns a deep copy.
@@ -127,6 +206,7 @@ func (p RoutingPolicy) Clone() RoutingPolicy {
 		v := *p.AllowOverflow
 		c.AllowOverflow = &v
 	}
+	c.AutoSwitch = p.AutoSwitch.Clone()
 	return c
 }
 
@@ -158,6 +238,7 @@ func MergedRouting(agent, team *ProfileSpec) RoutingPolicy {
 			out.AllowOverflow = r.AllowOverflow
 		}
 	}
+	// AutoSwitch is deliberately not merged: it is an agent setting only.
 	return out.Clone()
 }
 
@@ -176,6 +257,9 @@ func (p RoutingPolicy) OverflowAllowed() bool {
 
 // ValidateRoutingPolicy validates the stored routing fields.
 func ValidateRoutingPolicy(p *RoutingPolicy) error {
+	if err := p.AutoSwitch.Validate(); err != nil {
+		return err
+	}
 	if p.CanonicalModel != "" {
 		if err := ValidateModelID(p.CanonicalModel); err != nil {
 			return fmt.Errorf("canonical_model: %w", err)

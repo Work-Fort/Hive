@@ -65,8 +65,10 @@ func OwnProfileHash(p *ProfileSpec) string {
 	if len(c.Settings) == 0 {
 		c.Settings = nil
 	}
-	if !p.Routing.IsZero() {
-		r := p.Routing
+	// The auto switch setting is not part of what a VM runs on.
+	r := p.Routing
+	r.AutoSwitch = nil
+	if !r.IsZero() {
 		c.Routing = &r
 	}
 	// encoding/json sorts map keys, so equal specs give equal bytes.

@@ -45,7 +45,7 @@ func printSpec(w io.Writer, label string, s *client.ProfileSpec) {
 	fmt.Fprintf(w, "%s: account=%s model=%s preset=%s settings=%s updated_by=%s\n",
 		label, s.Account, s.Model, s.Preset, settings, s.UpdatedBy)
 	if r := s.RoutingPolicy; r.CanonicalModel != "" || r.Strategy != "" || r.AvoidColdStart != nil ||
-		len(r.AllowedAccounts) > 0 || len(r.DeniedAccounts) > 0 || r.AllowOverflow != nil {
+		len(r.AllowedAccounts) > 0 || len(r.DeniedAccounts) > 0 || r.AllowOverflow != nil || r.AutoSwitch != nil {
 		routing, _ := json.Marshal(r)
 		fmt.Fprintf(w, "%s routing: %s\n", label, routing)
 	}
@@ -464,6 +464,36 @@ func newProfileCmd() *cobra.Command {
 		c.Flags().StringSliceVar(&req.DeniedAccounts, "denied-accounts", nil, "Accounts never routed to (comma-separated)")
 		c.Flags().BoolVar(&allowOverflow, "allow-overflow", false, "Admit overflow-tier accounts as candidates")
 	}
+	var autoSwitch string
+	var autoSwitchAccounts []string
+	bindAutoSwitch := func(c *cobra.Command) {
+		c.Flags().StringArrayVar(&autoSwitchAccounts, "auto-switch-account", nil, "Auto switch: an account Flow may move the agent to, as account or account:model; repeat, best first")
+		c.Flags().StringVar(&autoSwitch, "auto-switch", "", "Auto switch (agent profiles): on or off. Omitted: the setting stays")
+	}
+	// applyAutoSwitch sets req.AutoSwitch from the flags; it reports whether
+	// any auto switch flag was given.
+	applyAutoSwitch := func(cmd *cobra.Command) (bool, error) {
+		if !cmd.Flags().Changed("auto-switch") && !cmd.Flags().Changed("auto-switch-account") {
+			return false, nil
+		}
+		as := &client.AutoSwitch{}
+		for _, e := range autoSwitchAccounts {
+			acct, model, _ := strings.Cut(e, ":")
+			as.Accounts = append(as.Accounts, client.AutoSwitchAccount{Account: acct, Model: model})
+		}
+		switch autoSwitch {
+		case "on":
+			as.Enabled = true
+		case "off", "":
+		default:
+			return false, fmt.Errorf("--auto-switch must be on or off")
+		}
+		if autoSwitch == "" && len(as.Accounts) > 0 {
+			as.Enabled = true
+		}
+		req.AutoSwitch = as
+		return true, nil
+	}
 	// applyRoutingFlags sets the optional booleans only when given.
 	applyRoutingFlags := func(cmd *cobra.Command) {
 		if cmd.Flags().Changed("avoid-cold-start") {
@@ -490,7 +520,13 @@ func newProfileCmd() *cobra.Command {
 		},
 	}
 	setCmd := &cobra.Command{
-		Use: "set <agent-id>", Short: "Replace an agent's profile", Args: cobra.ExactArgs(1),
+		Use: "set <agent-id>", Short: "Replace an agent's profile, or set only its auto switch", Args: cobra.ExactArgs(1),
+		Long: "Replaces the agent's own profile. With only --auto-switch and/or --auto-switch-account the\n" +
+			"rest of the profile is kept as it is, and saving it neither restarts the agent nor\n" +
+			"changes its profile revision. Auto switch lets Flow move the agent to one of the listed\n" +
+			"accounts (best first) when an account resets; it is off by default.",
+		Example: "  hive profile set hive-lead --auto-switch-account claude-work:claude-opus-5-5 --auto-switch-account claude-personal\n" +
+			"  hive profile set hive-lead --auto-switch off",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newClient(cmd, &opts)
 			if err != nil {
@@ -498,6 +534,31 @@ func newProfileCmd() *cobra.Command {
 			}
 			if req.Settings, err = parseSettingsFlag(settings); err != nil {
 				return err
+			}
+			hasAS, err := applyAutoSwitch(cmd)
+			if err != nil {
+				return err
+			}
+			if hasAS && !cmd.Flags().Changed("account") && !cmd.Flags().Changed("model") && !cmd.Flags().Changed("preset") &&
+				!cmd.Flags().Changed("settings") && !cmd.Flags().Changed("canonical-model") && !cmd.Flags().Changed("strategy") &&
+				!cmd.Flags().Changed("avoid-cold-start") && !cmd.Flags().Changed("allowed-accounts") &&
+				!cmd.Flags().Changed("denied-accounts") && !cmd.Flags().Changed("allow-overflow") && !cmd.Flags().Changed("apply-now") {
+				cur, err := c.GetAgentProfile(cmd.Context(), args[0])
+				if err != nil {
+					return err
+				}
+				if cur.Profile == nil {
+					return fmt.Errorf("agent %s has no profile of its own; set account and model first", args[0])
+				}
+				as := req.AutoSwitch
+				req = client.SetProfileRequest{
+					Account: cur.Profile.Account, Preset: cur.Profile.Preset, Model: cur.Profile.Model,
+					Settings: cur.Profile.Settings, RoutingPolicy: cur.Profile.RoutingPolicy,
+				}
+				req.AutoSwitch = as
+				if len(req.AutoSwitch.Accounts) == 0 && cur.Profile.AutoSwitch != nil {
+					req.AutoSwitch.Accounts = cur.Profile.AutoSwitch.Accounts
+				}
 			}
 			applyRoutingFlags(cmd)
 			p, err := c.SetAgentProfile(cmd.Context(), args[0], req)
@@ -508,6 +569,7 @@ func newProfileCmd() *cobra.Command {
 		},
 	}
 	bindSet(setCmd)
+	bindAutoSwitch(setCmd)
 	clearCmd := &cobra.Command{
 		Use: "clear <agent-id>", Short: "Remove an agent's own profile (team default applies)", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

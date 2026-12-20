@@ -37,6 +37,11 @@ var KnownCapabilities = map[string]struct{}{
 	// agent:wake lets a caller (Flow's wake controller) start, or recreate
 	// from its wake spec, a persistent agent's VM. agent:manage implies it.
 	"agent:wake": {},
+	// agent:auto-switch lets a caller (Flow) list the agents with auto switch
+	// on and switch them to one of their listed accounts (GET
+	// /v1/auto-switch/agents, POST /v1/auto-switch), and only those agents.
+	// Changing the setting itself needs agent:manage.
+	"agent:auto-switch": {},
 	// profile:resolve lets dispatchers (Flow) read an agent's routing
 	// candidates, including credential refs, without managing agents.
 	"profile:resolve": {},

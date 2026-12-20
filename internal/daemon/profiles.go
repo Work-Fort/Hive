@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 
 	"github.com/charmbracelet/log"
 
@@ -367,6 +368,13 @@ func (s *ProfileService) saveAgentProfile(ctx context.Context, agent *domain.Age
 	if err != nil {
 		return nil, err
 	}
+	if spec.Routing.AutoSwitch == nil && ownBefore != nil {
+		// Omitted: the setting stays as it is.
+		spec.Routing.AutoSwitch = ownBefore.Routing.AutoSwitch.Clone()
+	}
+	if err := s.validateAutoSwitch(ctx, spec.Routing.AutoSwitch); err != nil {
+		return nil, err
+	}
 	if err := s.refuseNewUnavailable(ctx, ownBefore, teamP, &spec, teamP); err != nil {
 		return nil, err
 	}
@@ -397,6 +405,12 @@ func (s *ProfileService) saveAgentProfile(ctx context.Context, agent *domain.Age
 	}
 	if err := s.store.PutAgentProfile(ctx, &domain.AgentProfile{AgentID: agent.ID, ProfileSpec: spec}); err != nil {
 		return nil, err
+	}
+	if !applyImmediately && ownBefore != nil && domain.OwnProfileHash(ownBefore) == domain.OwnProfileHash(&spec) &&
+		!reflect.DeepEqual(ownBefore.Routing.AutoSwitch, spec.Routing.AutoSwitch) {
+		// Only the auto switch setting differs: not a profile change, so no revision bump and no restart.
+		// Resolve bumps the revision only when the resolved content changed.
+		return s.Resolve(ctx, agent)
 	}
 	return s.syncHook(ctx, agent.ID, r, true, applyImmediately, hook, prev)
 }
@@ -451,6 +465,9 @@ func (s *ProfileService) SaveTeamProfile(ctx context.Context, teamID string, spe
 	}
 	if spec.Account == "" || spec.Model == "" {
 		return fmt.Errorf("%w: team default profile requires account and model", domain.ErrInvalidProfile)
+	}
+	if spec.Routing.AutoSwitch != nil {
+		return fmt.Errorf("%w: auto_switch is a setting of agent profiles only, not of a team default", domain.ErrInvalidProfile)
 	}
 	var teamBefore *domain.ProfileSpec
 	if tp, err := s.store.GetTeamProfile(ctx, teamID); err == nil {
@@ -712,4 +729,44 @@ func orNone(s string) string {
 		return "none"
 	}
 	return s
+}
+
+// validateAutoSwitch checks that every listed account exists and offers the
+// listed model. An account whose models Hive does not know accepts any model.
+func (s *ProfileService) validateAutoSwitch(ctx context.Context, a *domain.AutoSwitch) error {
+	if a == nil {
+		return nil
+	}
+	for _, e := range a.Accounts {
+		if _, err := s.store.GetProviderAccount(ctx, e.Account); err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return fmt.Errorf("%w: auto_switch: unknown account %q", domain.ErrInvalidProfile, e.Account)
+			}
+			return err
+		}
+		if e.Model == "" {
+			continue
+		}
+		models, err := s.store.ListDiscoveredModels(ctx, e.Account)
+		if err != nil {
+			return err
+		}
+		offered := len(models) == 0
+		for _, m := range models {
+			if m.ModelID == e.Model && !m.Unavailable() {
+				offered = true
+			}
+		}
+		if offered {
+			gone, err := s.modelHidden(ctx, e.Account, e.Model)
+			if err != nil {
+				return err
+			}
+			offered = !gone
+		}
+		if !offered {
+			return fmt.Errorf("%w: auto_switch: account %q does not offer model %q", domain.ErrInvalidProfile, e.Account, e.Model)
+		}
+	}
+	return nil
 }

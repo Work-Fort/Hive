@@ -197,6 +197,21 @@ type RoutingPolicy struct {
 	AllowedAccounts []string `json:"allowed_accounts,omitempty"`
 	DeniedAccounts  []string `json:"denied_accounts,omitempty"`
 	AllowOverflow   *bool    `json:"allow_overflow,omitempty"`
+	// AutoSwitch is the auto switch setting (agent profiles only).
+	AutoSwitch *AutoSwitch `json:"auto_switch,omitempty"`
+}
+
+// AutoSwitchAccount is one account of an auto switch list; Model is optional.
+type AutoSwitchAccount struct {
+	Account string `json:"account"`
+	Model   string `json:"model,omitempty"`
+}
+
+// AutoSwitch lets Flow move an agent to another account by itself when an
+// account resets. Accounts are best first.
+type AutoSwitch struct {
+	Enabled  bool                `json:"enabled"`
+	Accounts []AutoSwitchAccount `json:"accounts,omitempty"`
 }
 
 // ProfileSpec is a stored agent or team profile.
