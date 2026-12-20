@@ -436,7 +436,10 @@ type ListAPIKeysInput struct {
 	Principal string `query:"principal" doc:"Filter API keys by principal"`
 }
 
-type apiKeyResponse struct {
+// APIKeyFields is the metadata of an API key, never the key itself. It is
+// exported because Huma drops the fields of an unexported struct embedded in a
+// top-level response body.
+type APIKeyFields struct {
 	ID         string     `json:"id" doc:"API key ID"`
 	Name       string     `json:"name" doc:"Descriptive name"`
 	Principal  string     `json:"principal" doc:"Bound principal"`
@@ -448,8 +451,12 @@ type apiKeyResponse struct {
 	CreatedAt  time.Time  `json:"created_at" doc:"Creation timestamp"`
 }
 
+type apiKeyResponse struct {
+	APIKeyFields
+}
+
 type createAPIKeyResponse struct {
-	apiKeyResponse
+	APIKeyFields
 	Key string `json:"key" doc:"Plaintext API key (returned once on creation)"`
 }
 

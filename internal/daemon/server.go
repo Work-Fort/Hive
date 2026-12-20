@@ -60,6 +60,13 @@ type ServerConfig struct {
 // buildMux constructs the shared HTTP handler mux (REST, health, and MCP) and
 // the AuthzService used across both main and mTLS listeners.
 func buildMux(cfg ServerConfig) *http.ServeMux {
+	mux, _ := buildAPI(cfg)
+	return mux
+}
+
+// buildAPI is buildMux that also returns the Huma API, for tests that check
+// every registered operation.
+func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	mux := http.NewServeMux()
 
 	// Huma API — registers /openapi and /docs automatically on the mux.
@@ -122,7 +129,7 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 	})
 	mux.Handle("/mcp", mcpHandler)
 
-	return mux
+	return mux, api
 }
 
 // NewServer creates and configures the primary HTTP server (OIDC Bearer JWT auth
