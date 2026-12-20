@@ -144,9 +144,12 @@ type ModelPreset struct {
 	// Hidden hides every model the preset matches (an admin's choice): the
 	// model is not offered, resolved or newly selectable. Any matching hidden
 	// preset hides, whatever the priorities.
-	Hidden    bool
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Hidden bool
+	// HiddenSince is when Hidden was switched on (nil when not hidden): set
+	// then, cleared when switched off, and left alone by other edits.
+	HiddenSince *time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // Matches reports whether the preset applies to provider/model. Unlike

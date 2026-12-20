@@ -9,6 +9,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
 )
@@ -154,5 +155,70 @@ func TestCompleteReportKeepsMetadataAndHiddenPresetRoundTrips(t *testing.T) {
 	}
 	if got, _ = s.GetModelPreset(ctx, "hide"); got.Hidden {
 		t.Fatal("still hidden after update")
+	}
+}
+
+func TestPresetHiddenSince(t *testing.T) {
+	s := openPolicyTestStore(t)
+	ctx := context.Background()
+	p := &domain.ModelPreset{Name: "hide", ProviderPattern: "*", ModelPattern: "m-*", Priority: 1, Settings: map[string]any{}}
+	if err := s.CreateModelPreset(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	get := func() *domain.ModelPreset {
+		t.Helper()
+		got, err := s.GetModelPreset(ctx, "hide")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := get(); got.Hidden || got.HiddenSince != nil {
+		t.Fatalf("new = %+v", got)
+	}
+	// Switching hidden on sets it; other edits keep it.
+	p = get()
+	p.Hidden = true
+	if err := s.UpdateModelPreset(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	first := get()
+	if first.HiddenSince == nil {
+		t.Fatal("hidden_since not set")
+	}
+	time.Sleep(5 * time.Millisecond)
+	p = get()
+	p.Description = "edited"
+	if err := s.UpdateModelPreset(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.HiddenSince == nil || !got.HiddenSince.Equal(*first.HiddenSince) {
+		t.Fatalf("edit moved hidden_since: %v vs %v", got.HiddenSince, first.HiddenSince)
+	}
+	// Switching it off clears; on again sets a new one.
+	p = get()
+	p.Hidden = false
+	if err := s.UpdateModelPreset(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.HiddenSince != nil {
+		t.Fatalf("not cleared: %v", got.HiddenSince)
+	}
+	time.Sleep(5 * time.Millisecond)
+	p = get()
+	p.Hidden = true
+	if err := s.UpdateModelPreset(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.HiddenSince == nil || !got.HiddenSince.After(*first.HiddenSince) {
+		t.Fatalf("not renewed: %v", got.HiddenSince)
+	}
+	// Created hidden.
+	h := &domain.ModelPreset{Name: "born", ProviderPattern: "*", ModelPattern: "x", Priority: 1, Hidden: true, Settings: map[string]any{}}
+	if err := s.CreateModelPreset(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetModelPreset(ctx, "born"); got == nil || got.HiddenSince == nil {
+		t.Fatalf("born hidden = %+v", got)
 	}
 }

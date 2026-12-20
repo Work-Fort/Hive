@@ -188,6 +188,7 @@ hive catalog models list claude-work --all   # also unavailable and hidden model
 hive profile set hive-dev --account claude-work --model claude-opus-5-5 --settings '{"context_window":200000}' --apply-now
 hive profile get hive-dev
 hive profile card hive-dev                      # public view, no base_url/credential_ref
+hive profile issues                              # models in use that are no longer offered (--json)
 hive get-provisioning --project hive --work-item wi_123 --json
 ```
 
