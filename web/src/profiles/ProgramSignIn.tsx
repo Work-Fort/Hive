@@ -128,6 +128,8 @@ export function ProgramSignInDrawer(props: {
   };
   /** A start waits for the program's link. */
   const preparing = () => !live()?.url && (starting() || (!!state()?.start_requested_at && pendingFor() < SIGN_IN_START_EXPIRES_MS));
+  /** A start that nobody answered before it expired. */
+  const lapsed = () => !live()?.url && !starting() && !!state()?.start_requested_at && pendingFor() >= SIGN_IN_START_EXPIRES_MS;
   const slow = () => preparing() && !starting() && pendingFor() >= SIGN_IN_SLOW_MS;
   const sent = () => !!live() && sentFor() === live()!.request_id;
   const waiting = () => sent() || state()?.state === 'waiting_for_receiver';
@@ -240,7 +242,8 @@ export function ProgramSignInDrawer(props: {
   const startLabel = () => (connected() || failed() ? (failed() ? 'Try again' : 'Sign in again') : `Sign in to ${provider}`);
   const showStart = () => !preparing() && !link() && !waiting();
   const needsAnswer = () => !!live()?.needs_input && !!link() && !sent();
-  const helperMissing = () => !canSeal();
+  // Reads the clock too: the app may set or lose its helper while the page is open.
+  const helperMissing = () => now() >= 0 && !canSeal();
 
   return (
     <void-drawer open size="lg" ref={on('void-drawer', { 'void-close': close })}>
@@ -404,7 +407,7 @@ export function ProgramSignInDrawer(props: {
             disabled={starting() || helperMissing()}
             ref={on('void-button', { 'void-click': () => void start() })}
           >
-            {slow() || expired() || unsafeLink() ? 'Try again' : startLabel()}
+            {slow() || lapsed() || expired() || unsafeLink() ? 'Try again' : startLabel()}
           </void-button>
         </Show>
         <Show when={connected()}>
