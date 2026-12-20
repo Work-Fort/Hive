@@ -63,7 +63,7 @@ func TestREST_DocumentSearch(t *testing.T) {
 		case domain.DocumentKindRole:
 			d.RoleID = owner
 		}
-		must(e.store.CreateDocument(ctx, d))
+		must(e.store.CreateDocument(ctx, d, domain.ActorNamed("test")))
 		return d
 	}
 	orgDoc := mk("doc_00000000000000a1", domain.DocumentKindOrgMemory, "Org rules", 1, "")
@@ -133,7 +133,7 @@ func TestREST_DocumentSearch(t *testing.T) {
 	if got := search("root-tok", "?q=doc_00000000000000"); len(got.Items) != 7 || got.Items[0].ID != titled.ID {
 		t.Errorf("prefix tie-break = %v", got.ids())
 	}
-	must(e.store.DeleteDocument(ctx, titled.ID))
+	must(e.store.DeleteDocument(ctx, titled.ID, domain.ActorNamed("test")))
 	if got := search("root-tok", "?q=nomatch"); len(got.Items) != 0 {
 		t.Errorf("nomatch = %v", got.ids())
 	}

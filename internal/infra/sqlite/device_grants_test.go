@@ -73,7 +73,7 @@ func TestDeviceGrantStore(t *testing.T) {
 	}
 
 	// Deleting an agent drops its grants.
-	if err := s.DeleteAgent(ctx, "a1"); err != nil {
+	if err := s.DeleteAgent(ctx, "a1", domain.ActorNamed("test")); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ = s.ListDeviceGrants(ctx, dev); len(got) != 1 || got[0].AgentID != "a2" {

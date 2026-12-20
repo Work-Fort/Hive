@@ -103,7 +103,7 @@ func TestAgentWakeSpecStore(t *testing.T) {
 	if err := s.PutAgentWakeSpec(ctx, w); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeleteAgent(ctx, "a1"); err != nil {
+	if err := s.DeleteAgent(ctx, "a1", domain.ActorNamed("test")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.GetAgentWakeSpec(ctx, "a1"); !errors.Is(err, domain.ErrNotFound) {

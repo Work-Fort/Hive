@@ -764,13 +764,15 @@ func importDocument(ctx context.Context, ds DataSource, doc parsedDocument, owne
 		}
 		if !opts.DryRun {
 			var err error
-			if kind.IsSharedMemory() {
-				err = ds.UpdateSharedMemory(ctx, kind, ownerID, existing.ID, doc.FM.Title, doc.Body, doc.FM.UpdatedBy)
-			} else {
-				err = ds.UpdateDocument(ctx, existing.ID, doc.FM.Title, doc.Body)
+			u := domain.DocumentUpdate{Title: doc.FM.Title, Content: doc.Body}
+			if kind.IsMemory() {
+				u.Load = load
 			}
-			if err == nil && kind.IsMemory() {
-				err = ds.SetDocumentLoad(ctx, existing.ID, load)
+			if kind.IsSharedMemory() {
+				u.UpdatedBy = doc.FM.UpdatedBy
+				err = ds.UpdateSharedMemory(ctx, kind, ownerID, existing.ID, u)
+			} else {
+				err = ds.UpdateDocument(ctx, existing.ID, u)
 			}
 			if err != nil {
 				return false, err

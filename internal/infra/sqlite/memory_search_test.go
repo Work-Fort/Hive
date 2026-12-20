@@ -27,15 +27,24 @@ func searchIDs(t *testing.T, s *Store, q domain.MemorySearch) []string {
 	return ids
 }
 
+// setDocumentLoad changes only the load of document id.
+func setDocumentLoad(ctx context.Context, s *Store, id string, load domain.DocumentLoad) error {
+	d, err := s.GetDocument(ctx, id)
+	if err != nil {
+		return err
+	}
+	return s.UpdateDocument(ctx, id, domain.DocumentUpdate{Title: d.Title, Content: d.Content, Load: load}, domain.ActorNamed("test"))
+}
+
 func TestDocumentLoad(t *testing.T) {
 	s := openPolicyTestStore(t)
 	ctx := context.Background()
 	mustDo(t, s.CreateTeam(ctx, &domain.Team{ID: "t1", Name: "one"}),
 		s.CreateRole(ctx, &domain.Role{ID: "r1", Name: "dev"}),
-		s.CreateDocument(ctx, &domain.Document{ID: "plain", Kind: domain.DocumentKindOrgMemory, Title: "Plain"}),
+		s.CreateDocument(ctx, &domain.Document{ID: "plain", Kind: domain.DocumentKindOrgMemory, Title: "Plain"}, domain.ActorNamed("test")),
 		s.CreateDocument(ctx, &domain.Document{ID: "ref", Kind: domain.DocumentKindTeamMemory, TeamID: "t1", Title: "Ref",
-			Load: domain.DocumentLoadReference}),
-		s.CreateDocument(ctx, &domain.Document{ID: "role", Kind: domain.DocumentKindRole, RoleID: "r1", Title: "Guide"}))
+			Load: domain.DocumentLoadReference}, domain.ActorNamed("test")),
+		s.CreateDocument(ctx, &domain.Document{ID: "role", Kind: domain.DocumentKindRole, RoleID: "r1", Title: "Guide"}, domain.ActorNamed("test")))
 
 	for id, want := range map[string]domain.DocumentLoad{"plain": domain.DocumentLoadAlways, "ref": domain.DocumentLoadReference, "role": domain.DocumentLoadAlways} {
 		if d, err := s.GetDocument(ctx, id); err != nil || d.Load != want {
@@ -51,17 +60,17 @@ func TestDocumentLoad(t *testing.T) {
 
 	// Role documents are always loaded; bad loads are refused.
 	if err := s.CreateDocument(ctx, &domain.Document{ID: "role2", Kind: domain.DocumentKindRole, RoleID: "r1", Title: "X",
-		Load: domain.DocumentLoadReference}); !errors.Is(err, domain.ErrInvalidDocumentLoad) {
+		Load: domain.DocumentLoadReference}, domain.ActorNamed("test")); !errors.Is(err, domain.ErrInvalidDocumentLoad) {
 		t.Errorf("reference role document = %v", err)
 	}
-	if err := s.CreateDocument(ctx, &domain.Document{ID: "bad", Kind: domain.DocumentKindOrgMemory, Title: "X", Load: "sometimes"}); !errors.Is(err, domain.ErrInvalidDocumentLoad) {
+	if err := s.CreateDocument(ctx, &domain.Document{ID: "bad", Kind: domain.DocumentKindOrgMemory, Title: "X", Load: "sometimes"}, domain.ActorNamed("test")); !errors.Is(err, domain.ErrInvalidDocumentLoad) {
 		t.Errorf("bad load = %v", err)
 	}
-	if err := s.SetDocumentLoad(ctx, "role", domain.DocumentLoadReference); err == nil {
+	if err := setDocumentLoad(ctx, s, "role", domain.DocumentLoadReference); err == nil {
 		t.Error("role document set to reference")
 	}
 
-	mustDo(t, s.SetDocumentLoad(ctx, "plain", domain.DocumentLoadReference), s.SetDocumentLoad(ctx, "ref", domain.DocumentLoadAlways))
+	mustDo(t, setDocumentLoad(ctx, s, "plain", domain.DocumentLoadReference), setDocumentLoad(ctx, s, "ref", domain.DocumentLoadAlways))
 	if d, _ := s.GetDocument(ctx, "plain"); d.Load != domain.DocumentLoadReference {
 		t.Errorf("plain after set = %s", d.Load)
 	}
@@ -69,11 +78,11 @@ func TestDocumentLoad(t *testing.T) {
 		t.Errorf("ref after set = %s", d.Load)
 	}
 	// Content updates keep the load.
-	mustDo(t, s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "plain", "Plain 2", "body", "bob"))
+	mustDo(t, s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "plain", domain.DocumentUpdate{Title: "Plain 2", Content: "body"}, domain.ActorNamed("bob")))
 	if d, _ := s.GetDocument(ctx, "plain"); d.Load != domain.DocumentLoadReference {
 		t.Errorf("plain after update = %s", d.Load)
 	}
-	if err := s.SetDocumentLoad(ctx, "nope", domain.DocumentLoadAlways); !errors.Is(err, domain.ErrNotFound) {
+	if err := setDocumentLoad(ctx, s, "nope", domain.DocumentLoadAlways); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("set unknown = %v", err)
 	}
 }
@@ -97,7 +106,7 @@ func TestSearchMemory(t *testing.T) {
 		{ID: "role", Kind: domain.DocumentKindRole, RoleID: "r1", Title: "Bible for devs", Content: "bible"},
 	}
 	for _, d := range docs {
-		mustDo(t, s.CreateDocument(ctx, d))
+		mustDo(t, s.CreateDocument(ctx, d, domain.ActorNamed("test")))
 	}
 
 	// Title matches rank first; role documents are never memory.
@@ -150,14 +159,14 @@ func TestSearchMemory(t *testing.T) {
 	}
 
 	// The index follows updates and deletes, including cascades.
-	mustDo(t, s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "deploy", "Rollout steps", "Ship it carefully.", "bob"))
+	mustDo(t, s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "deploy", domain.DocumentUpdate{Title: "Rollout steps", Content: "Ship it carefully."}, domain.ActorNamed("bob")))
 	if got := searchIDs(t, s, domain.MemorySearch{Query: "checklist"}); len(got) != 0 {
 		t.Errorf("old title still found: %v", got)
 	}
 	if got := searchIDs(t, s, domain.MemorySearch{Query: "carefully rollout"}); !slices.Equal(got, []string{"deploy"}) {
 		t.Errorf("new content = %v", got)
 	}
-	mustDo(t, s.DeleteDocument(ctx, "notes"), s.DeleteTeam(ctx, "t2"), s.DeleteProject(ctx, "p1"))
+	mustDo(t, s.DeleteDocument(ctx, "notes", domain.ActorNamed("test")), s.DeleteTeam(ctx, "t2", domain.ActorNamed("test")), s.DeleteProject(ctx, "p1", domain.ActorNamed("test")))
 	if got := searchIDs(t, s, domain.MemorySearch{Query: "bible"}); len(got) != 0 {
 		t.Errorf("after deletes, bible = %v", got)
 	}

@@ -330,7 +330,7 @@ func makeCreateMemory(deps MCPDeps) server.ToolHandlerFunc {
 		if target.kind != domain.DocumentKindMemory {
 			doc.AuthorID, doc.UpdatedBy = mcpCallerName(ctx, agent), mcpCallerName(ctx, agent)
 		}
-		if err := deps.Store.CreateDocument(ctx, doc); err != nil {
+		if err := deps.Store.CreateDocument(ctx, doc, domain.ActorNamed(mcpCallerName(ctx, agent))); err != nil {
 			return errResult("create memory failed", err), nil
 		}
 		if target.kind != domain.DocumentKindMemory {
@@ -370,16 +370,14 @@ func makeUpdateMemory(deps MCPDeps) server.ToolHandlerFunc {
 		if _, err := domain.ParseDocumentLoad(load); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
+		update, actor := documentUpdate(title, content, load), domain.ActorNamed(mcpCallerName(ctx, agent))
 		switch existing.Kind {
 		case domain.DocumentKindMemory:
-			err = deps.Store.UpdateDocument(ctx, id, title, content)
+			err = deps.Store.UpdateDocument(ctx, id, update, actor)
 		case domain.DocumentKindTeamMemory:
-			err = deps.Store.UpdateTeamMemory(ctx, existing.TeamID, id, title, content, mcpCallerName(ctx, agent))
+			err = deps.Store.UpdateTeamMemory(ctx, existing.TeamID, id, update, actor)
 		default:
-			err = deps.Store.UpdateSharedMemory(ctx, existing.Kind, id, title, content, mcpCallerName(ctx, agent))
-		}
-		if err == nil {
-			err = setLoad(ctx, deps.Store, existing.Kind, id, load)
+			err = deps.Store.UpdateSharedMemory(ctx, existing.Kind, id, update, actor)
 		}
 		if err != nil {
 			return errResult("update memory failed", err), nil
@@ -459,7 +457,7 @@ func makeDeleteMemory(deps MCPDeps) server.ToolHandlerFunc {
 		if errRes != nil {
 			return errRes, nil
 		}
-		if err := deps.Store.DeleteDocument(ctx, id); err != nil {
+		if err := deps.Store.DeleteDocument(ctx, id, domain.ActorNamed(mcpCallerName(ctx, agent))); err != nil {
 			return errResult("delete memory failed", err), nil
 		}
 		if existing.Kind != domain.DocumentKindMemory {

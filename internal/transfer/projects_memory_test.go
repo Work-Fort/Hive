@@ -75,7 +75,7 @@ func seedProjectsMemory(t *testing.T, s domain.Store) {
 		{ID: "d_proj", Kind: domain.DocumentKindProjectMemory, Title: "Architecture", Content: "hexagonal", ProjectID: "p_hive", AuthorID: "hive-dev", UpdatedBy: "hive-dev"},
 		{ID: "d_mem", Kind: domain.DocumentKindMemory, Title: "Notes", Content: "mine", AgentID: "ag_dev"},
 	} {
-		must(t, s.CreateDocument(ctx, d))
+		must(t, s.CreateDocument(ctx, d, domain.ActorNamed("test")))
 	}
 }
 

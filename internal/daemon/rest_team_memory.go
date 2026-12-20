@@ -60,10 +60,7 @@ func updateTeamMemory(ctx context.Context, store domain.Store, teamID, docID, ti
 	if _, err := domain.ParseDocumentLoad(load); err != nil {
 		return nil, mapDomainErr(err)
 	}
-	if err := store.UpdateTeamMemory(ctx, teamID, docID, title, content, callerName(ctx)); err != nil {
-		return nil, mapDomainErr(err)
-	}
-	if err := setLoad(ctx, store, domain.DocumentKindTeamMemory, docID, load); err != nil {
+	if err := store.UpdateTeamMemory(ctx, teamID, docID, documentUpdate(title, content, load), callerActor(ctx)); err != nil {
 		return nil, mapDomainErr(err)
 	}
 	auditTeam(ctx, "team.memory.update", teamID, "", "document_id", docID)
@@ -74,20 +71,10 @@ func updateTeamMemory(ctx context.Context, store domain.Store, teamID, docID, ti
 	return &DocumentOutput{Body: docToResponse(updated)}, nil
 }
 
-// setLoad changes the load of document id of kind when load is set (an
-// update that omits it keeps the current load).
-func setLoad(ctx context.Context, store domain.Store, kind domain.DocumentKind, id, load string) error {
-	if load == "" {
-		return nil
-	}
-	l, err := domain.ParseDocumentLoad(load)
-	if err != nil {
-		return err
-	}
-	if err := domain.ValidateDocumentLoad(kind, l); err != nil {
-		return err
-	}
-	return store.SetDocumentLoad(ctx, id, l)
+// documentUpdate is the store update for a request body; an empty load keeps
+// the current load.
+func documentUpdate(title, content, load string) domain.DocumentUpdate {
+	return domain.DocumentUpdate{Title: title, Content: content, Load: domain.DocumentLoad(load)}
 }
 
 // deleteTeamMemory deletes an authorized team memory document.
@@ -97,7 +84,7 @@ func deleteTeamMemory(ctx context.Context, store domain.Store, teamID, docID str
 		err = fmt.Errorf("%w: document %q", domain.ErrNotFound, docID)
 	}
 	if err == nil {
-		err = store.DeleteDocument(ctx, docID)
+		err = store.DeleteDocument(ctx, docID, callerActor(ctx))
 	}
 	if err != nil {
 		return mapDomainErr(err)
@@ -151,7 +138,7 @@ func registerTeamMemoryRoutes(api huma.API, store domain.Store, authz *AuthzServ
 			Title: input.Body.Title, Content: input.Body.Content, AuthorID: caller, UpdatedBy: caller,
 			Load: domain.DocumentLoad(input.Body.Load),
 		}
-		if err := store.CreateDocument(ctx, doc); err != nil {
+		if err := store.CreateDocument(ctx, doc, callerActor(ctx)); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		auditTeam(ctx, "team.memory.create", input.ID, "", "document_id", doc.ID)

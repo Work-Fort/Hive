@@ -92,6 +92,38 @@ func (c *Client) DeleteDocument(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodDelete, "/v1/documents/"+id, nil, nil)
 }
 
+// RevisionListOptions selects a page of ListDocumentRevisions. Zero values mean
+// the newest versions and the server's default limit.
+type RevisionListOptions struct {
+	Before int // only versions with a lower number
+	Limit  int
+}
+
+// ListDocumentRevisions returns the versions of a document, newest first and
+// without content. It also works after the document was deleted. ErrNotFound
+// for an unknown document and for one the caller may not read.
+func (c *Client) ListDocumentRevisions(ctx context.Context, id string, opts RevisionListOptions) (*DocumentRevisionPage, error) {
+	v := url.Values{}
+	if opts.Before > 0 {
+		v.Set("before", strconv.Itoa(opts.Before))
+	}
+	if opts.Limit > 0 {
+		v.Set("limit", strconv.Itoa(opts.Limit))
+	}
+	path := "/v1/documents/" + url.PathEscape(id) + "/revisions"
+	if len(v) > 0 {
+		path += "?" + v.Encode()
+	}
+	var out DocumentRevisionPage
+	return &out, c.do(ctx, http.MethodGet, path, nil, &out)
+}
+
+// GetDocumentRevision returns one version of a document with its content.
+func (c *Client) GetDocumentRevision(ctx context.Context, id string, number int) (*DocumentRevision, error) {
+	var out DocumentRevision
+	return &out, c.do(ctx, http.MethodGet, "/v1/documents/"+url.PathEscape(id)+"/revisions/"+strconv.Itoa(number), nil, &out)
+}
+
 // ListAgentMemory returns all memory documents attached to the given agent.
 func (c *Client) ListAgentMemory(ctx context.Context, agentID string) ([]Document, error) {
 	var out []Document

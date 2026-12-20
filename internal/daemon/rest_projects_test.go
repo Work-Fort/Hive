@@ -127,7 +127,7 @@ func TestREST_ProjectsAndMemoryLevels(t *testing.T) {
 	if err := e.store.CreateProject(ctx, &domain.Project{ID: "prj_hive", Name: "hive", TeamID: teamB.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.store.CreateDocument(ctx, &domain.Document{ID: "hivedoc", Kind: domain.DocumentKindProjectMemory, Title: "H", ProjectID: "prj_hive"}); err != nil {
+	if err := e.store.CreateDocument(ctx, &domain.Document{ID: "hivedoc", Kind: domain.DocumentKindProjectMemory, Title: "H", ProjectID: "prj_hive"}, domain.ActorNamed("test")); err != nil {
 		t.Fatal(err)
 	}
 	ps := NewProvisioningService(e.store, NewHealthService(), 10)

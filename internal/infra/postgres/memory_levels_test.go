@@ -71,27 +71,27 @@ func TestProjectStore(t *testing.T) {
 		t.Errorf("moved agent = %+v, %v", a, err)
 	}
 
-	mustDo(t, s.CreateDocument(ctx, &domain.Document{ID: "pm", Kind: domain.DocumentKindProjectMemory, Title: "T", ProjectID: "p2"}))
-	if err := s.DeleteProject(ctx, "p2"); !errors.Is(err, domain.ErrHasDependencies) {
+	mustDo(t, s.CreateDocument(ctx, &domain.Document{ID: "pm", Kind: domain.DocumentKindProjectMemory, Title: "T", ProjectID: "p2"}, domain.ActorNamed("test")))
+	if err := s.DeleteProject(ctx, "p2", domain.ActorNamed("test")); !errors.Is(err, domain.ErrHasDependencies) {
 		t.Errorf("delete project with agents = %v", err)
 	}
 	a.Project = ""
-	mustDo(t, s.UpdateAgent(ctx, a), s.DeleteProject(ctx, "p2"))
+	mustDo(t, s.UpdateAgent(ctx, a), s.DeleteProject(ctx, "p2", domain.ActorNamed("test")))
 	if _, err := s.GetDocument(ctx, "pm"); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("project memory after delete = %v", err)
 	}
-	if err := s.DeleteProject(ctx, "p2"); !errors.Is(err, domain.ErrNotFound) {
+	if err := s.DeleteProject(ctx, "p2", domain.ActorNamed("test")); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("delete twice = %v", err)
 	}
 
 	// A team goes with its projects, unless agents of other teams belong to them.
 	mustDo(t, s.CreateAgent(ctx, &domain.Agent{ID: "other", Name: "nexus-dev", TeamID: "t1", Project: "nexus"}))
-	if err := s.DeleteTeam(ctx, "t2"); !errors.Is(err, domain.ErrHasDependencies) {
+	if err := s.DeleteTeam(ctx, "t2", domain.ActorNamed("test")); !errors.Is(err, domain.ErrHasDependencies) {
 		t.Errorf("delete team with project agents = %v", err)
 	}
-	mustDo(t, s.DeleteAgent(ctx, "other"),
-		s.CreateDocument(ctx, &domain.Document{ID: "nm", Kind: domain.DocumentKindProjectMemory, Title: "T", ProjectID: "p3"}),
-		s.DeleteTeam(ctx, "t2"))
+	mustDo(t, s.DeleteAgent(ctx, "other", domain.ActorNamed("test")),
+		s.CreateDocument(ctx, &domain.Document{ID: "nm", Kind: domain.DocumentKindProjectMemory, Title: "T", ProjectID: "p3"}, domain.ActorNamed("test")),
+		s.DeleteTeam(ctx, "t2", domain.ActorNamed("test")))
 	if _, err := s.GetProject(ctx, "p3"); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("project of deleted team = %v", err)
 	}
@@ -117,7 +117,7 @@ func TestOrgAndProjectMemoryStore(t *testing.T) {
 			mustDo(t, s.CreateDocument(ctx, &domain.Document{
 				ID: string(kind) + "-" + id, Kind: kind, Title: id, ProjectID: project,
 				AuthorID: "alice", UpdatedBy: "alice", CreatedAt: at, UpdatedAt: at.Add(time.Duration(i+j) * time.Hour),
-			}))
+			}, domain.ActorNamed("test")))
 		}
 	}
 	check := func(name string, docs []*domain.Document, err error, want ...string) {
@@ -142,13 +142,13 @@ func TestOrgAndProjectMemoryStore(t *testing.T) {
 	docs, err = s.ListProjectMemory(ctx, "p2")
 	check("other project", docs, err)
 
-	mustDo(t, s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "org_memory-old", "renamed", "body", "bob"))
+	mustDo(t, s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "org_memory-old", domain.DocumentUpdate{Title: "renamed", Content: "body"}, domain.ActorNamed("bob")))
 	docs, err = s.ListOrgMemory(ctx)
 	check("org after update", docs, err, "org_memory-old", "org_memory-new")
 	if d := docs[0]; d.Title != "renamed" || d.Content != "body" || d.AuthorID != "alice" || d.UpdatedBy != "bob" {
 		t.Errorf("updated = %+v", d)
 	}
-	if err := s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "project_memory-old", "x", "x", "eve"); !errors.Is(err, domain.ErrNotFound) {
+	if err := s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "project_memory-old", domain.DocumentUpdate{Title: "x", Content: "x"}, domain.ActorNamed("eve")); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("update project memory as org memory = %v", err)
 	}
 
@@ -159,11 +159,11 @@ func TestOrgAndProjectMemoryStore(t *testing.T) {
 		"team with project":     {ID: "x4", Kind: domain.DocumentKindTeamMemory, TeamID: "t1", ProjectID: "p1"},
 		"memory with project":   {ID: "x5", Kind: domain.DocumentKindMemory, ProjectID: "p1"},
 	} {
-		if err := s.CreateDocument(ctx, d); err == nil {
+		if err := s.CreateDocument(ctx, d, domain.ActorNamed("test")); err == nil {
 			t.Errorf("%s accepted", name)
 		}
 	}
-	if err := s.CreateDocument(ctx, &domain.Document{ID: "x6", Kind: domain.DocumentKindProjectMemory, ProjectID: "nope"}); !errors.Is(err, domain.ErrNotFound) {
+	if err := s.CreateDocument(ctx, &domain.Document{ID: "x6", Kind: domain.DocumentKindProjectMemory, ProjectID: "nope"}, domain.ActorNamed("test")); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("memory of unknown project = %v", err)
 	}
 }
@@ -175,11 +175,11 @@ func TestMemoryLevelsMigration(t *testing.T) {
 		s.CreateRole(ctx, &domain.Role{ID: "r1", Name: "dev"}),
 		s.CreateProject(ctx, &domain.Project{ID: "p1", Name: "sharkfin", TeamID: "t1"}),
 		s.CreateAgent(ctx, &domain.Agent{ID: "a1", Name: "a1", TeamID: "t1", Project: "sharkfin"}),
-		s.CreateDocument(ctx, &domain.Document{ID: "role", Kind: domain.DocumentKindRole, Title: "R", Content: "rc", RoleID: "r1"}),
-		s.CreateDocument(ctx, &domain.Document{ID: "mem", Kind: domain.DocumentKindMemory, Title: "M", Content: "mc", AgentID: "a1"}),
-		s.CreateDocument(ctx, &domain.Document{ID: "team", Kind: domain.DocumentKindTeamMemory, Title: "T", TeamID: "t1", AuthorID: "al", UpdatedBy: "bo"}),
-		s.CreateDocument(ctx, &domain.Document{ID: "org", Kind: domain.DocumentKindOrgMemory, Title: "O"}),
-		s.CreateDocument(ctx, &domain.Document{ID: "proj", Kind: domain.DocumentKindProjectMemory, Title: "P", ProjectID: "p1"}))
+		s.CreateDocument(ctx, &domain.Document{ID: "role", Kind: domain.DocumentKindRole, Title: "R", Content: "rc", RoleID: "r1"}, domain.ActorNamed("test")),
+		s.CreateDocument(ctx, &domain.Document{ID: "mem", Kind: domain.DocumentKindMemory, Title: "M", Content: "mc", AgentID: "a1"}, domain.ActorNamed("test")),
+		s.CreateDocument(ctx, &domain.Document{ID: "team", Kind: domain.DocumentKindTeamMemory, Title: "T", TeamID: "t1", AuthorID: "al", UpdatedBy: "bo"}, domain.ActorNamed("test")),
+		s.CreateDocument(ctx, &domain.Document{ID: "org", Kind: domain.DocumentKindOrgMemory, Title: "O"}, domain.ActorNamed("test")),
+		s.CreateDocument(ctx, &domain.Document{ID: "proj", Kind: domain.DocumentKindProjectMemory, Title: "P", ProjectID: "p1"}, domain.ActorNamed("test")))
 	before, err := s.GetDocument(ctx, "team")
 	mustDo(t, err)
 

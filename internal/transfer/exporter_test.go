@@ -35,10 +35,10 @@ func seedTestData(t *testing.T, s domain.Store) {
 	}))
 	must(s.CreateDocument(ctx, &domain.Document{
 		ID: "d1", Kind: domain.DocumentKindRole, Title: "Standards", RoleID: "r1",
-	}))
+	}, domain.ActorNamed("test")))
 	must(s.CreateDocument(ctx, &domain.Document{
 		ID: "d2", Kind: domain.DocumentKindMemory, Title: "Notes", Content: "some notes", AgentID: "a1",
-	}))
+	}, domain.ActorNamed("test")))
 	must(s.CreateTask(ctx, &domain.Task{
 		ID: "tk1", TeamID: "t1", Title: "Fix bug", Status: domain.TaskStatusPending,
 	}))

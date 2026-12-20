@@ -41,6 +41,7 @@ Config hierarchy: CLI flags > env vars (`HIVE_*`) > workspace walk-up (`.hive/co
 /v1/agents/me/handoff         Single-slot handoff the caller leaves for its next session (also /v1/agents/{id}/handoff)
 /v1/memory/search             Full-text search of the memory documents the caller may read (?q=&level=&owner=&limit=)
 /v1/memory/counts             Memory document counts per level and owner the caller may read
+/v1/documents/{id}/revisions  Every version of a memory or role document (also /{number}, with its content)
 /v1/me/preferences            The caller's own namespaced preferences (GET all; GET/PATCH/PUT/DELETE /{namespace})
 /mcp                          MCP server (JSON-RPC 2.0, OIDC Bearer JWT, hvk_ scoped API key, or mTLS client certificate)
 /v1/health                    Health check (unauthenticated)
@@ -174,6 +175,40 @@ documents (
   (porter stemming, its own copy of id, title and content, kept in step by
   triggers on `documents`); PostgreSQL a generated, GIN-indexed `search_vector`
   (`english`, title weighted above content)
+
+### Document revisions
+
+```sql
+document_revisions (        -- migration 038
+  document_id, number,      -- 1, 2, 3... per document; PRIMARY KEY (document_id, number)
+  kind, owner_id,           -- role, agent, team or project ID, depending on kind; '' for org_memory
+  title, content, load_mode,
+  action,                   -- create | update | delete | restore | import | baseline
+  actor, created_at,
+  purged_at, purged_by      -- NULL; reserved for purging old versions
+)
+```
+
+Hive keeps every version of every memory and role document and deletes none by
+itself. The store writes the version in the transaction of the change, and its
+write methods require an actor, so no write path can skip it:
+
+- The actor is the caller's canonical name, `system` for Hive itself (built-in
+  roles), `import` for `hive import --db`, or `unknown` for a caller without a name
+- A save that changes neither title, content nor load writes no version (it still
+  updates `updated_at`). Text and load changed in one save are one version
+- Deleting a document writes a `delete` version with its last title and content.
+  Deleting an agent, role, project or team first does so for each of its documents
+  (for a team also those of its projects)
+- The table has no foreign keys: versions outlive the document and its owner
+- The row of the document is locked during a change, so concurrent edits get
+  consecutive numbers
+- Migration 038 made the content of each existing document its version 1, with
+  action `baseline`, the document's `updated_at` and its last known editor
+  (`unknown` for agent memory and role documents). Earlier edits were not kept
+- `hive export` and `hive import` do not carry the history. An imported document
+  starts its own: with action `import` through `--db`, and as ordinary `create`
+  and `update` versions by the importer through the API
 
 ### Projects
 
@@ -901,6 +936,8 @@ All deletes reject when dependencies exist (no cascading):
   agent_roles, agent_permissions and the agent's handoff
 - **Delete document** → always allowed (orphan cleanup)
 
+Documents deleted directly or with their owner keep their history (see Document revisions).
+
 ### Teams
 
 - `GET /v1/teams` — list teams
@@ -1046,6 +1083,9 @@ such as Scope create the onboarding agent through the agent API with the
 - `GET /v1/documents/:id` — get document
 - `PUT /v1/documents/:id` — update document content
 - `DELETE /v1/documents/:id` — delete document
+- `GET /v1/documents/:id/revisions` (`?before=&limit=`, default 50, at most 200) — the versions of a document, newest
+  first and without content: `{"Revisions": [...], "NextBefore": N}`; pass `NextBefore` as `before` for the next page
+- `GET /v1/documents/:id/revisions/:number` — one version with its content
 - `GET /v1/agents/:id/memory` — list agent's memory docs
 - `POST /v1/agents/:id/memory` — add memory doc to agent
 - `GET /v1/memory/:id` — get an agent, team, project or organization memory document
@@ -1053,6 +1093,10 @@ such as Scope create the onboarding agent through the agent API with the
 - `POST /v1/teams/:id/memory` — add team memory doc; `AuthorID` and `UpdatedBy` come from the caller
 - `PUT /v1/teams/:id/memory/:doc_id` — update team memory doc; sets `UpdatedBy`
 - `DELETE /v1/teams/:id/memory/:doc_id` — delete team memory doc
+
+Reading versions needs the permission to read the document. After its deletion the same rule applies, from the
+stored kind and owner; when the owner is deleted too, it takes `policy:admin`. An unknown document and one the
+caller may not read both answer the same 404.
 
 Effective members of the team, and holders of `team:read` or `team:manage` on it, can read team memory.
 A scoped API key also needs `memory:read` to read as a member. Changes need `team:memory:write` or

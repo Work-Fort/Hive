@@ -76,7 +76,8 @@ func TestEnsure_UpgradesInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	r1, _ := store.LookupRoleByName(ctx, "guide")
-	main1 := roleDocs(t, store, r1.ID)["Main"]
+	v1Docs := roleDocs(t, store, r1.ID)
+	main1 := v1Docs["Main"]
 
 	// A child role survives the upgrade.
 	child := &domain.Role{ID: "rl_child", Name: "my-guide", ParentID: r1.ID}
@@ -97,6 +98,25 @@ func TestEnsure_UpgradesInPlace(t *testing.T) {
 	docs := roleDocs(t, store, r2.ID)
 	if len(docs) != 2 || docs["Main"].Content != "new" || docs["Main"].ID != main1.ID || docs["Added"].Content != "fresh" {
 		t.Errorf("docs after upgrade = %+v", docs)
+	}
+
+	// Every change is in the history, made by Hive itself.
+	dropped := v1Docs["Dropped"]
+	for id, want := range map[string]string{main1.ID: "update create", dropped.ID: "delete create", docs["Added"].ID: "create"} {
+		revs, err := store.ListDocumentRevisions(ctx, id, 0, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range revs {
+			got = append(got, string(r.Action))
+			if r.Actor != "system" {
+				t.Errorf("revision by %s: %+v", r.Actor, r)
+			}
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("revisions of %s = %v, want %s", id, got, want)
+		}
 	}
 
 	// An older binary (downgrade) leaves the newer role alone.
@@ -140,11 +160,11 @@ type failDocs struct {
 	fail bool
 }
 
-func (f *failDocs) CreateDocument(ctx context.Context, d *domain.Document) error {
+func (f *failDocs) CreateDocument(ctx context.Context, d *domain.Document, actor domain.Actor) error {
 	if f.fail {
 		return errors.New("disk full")
 	}
-	return f.Store.CreateDocument(ctx, d)
+	return f.Store.CreateDocument(ctx, d, actor)
 }
 
 func TestEnsure_RetriesAFailedFirstSync(t *testing.T) {

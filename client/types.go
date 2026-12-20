@@ -152,6 +152,32 @@ type Document struct {
 	UpdatedAt time.Time `json:"UpdatedAt"`
 }
 
+// DocumentRevision is one version of a document.
+type DocumentRevision struct {
+	DocumentID string `json:"DocumentID"`
+	Number     int    `json:"Number"` // 1, 2, 3... per document
+	Kind       string `json:"Kind"`
+	// OwnerID is the owning role, agent, team or project, depending on Kind;
+	// empty for "org_memory".
+	OwnerID string `json:"OwnerID,omitempty"`
+	Title   string `json:"Title"`
+	// Content is set by GetDocumentRevision only.
+	Content string `json:"Content,omitempty"`
+	Load    string `json:"Load"`
+	// Action is "create", "update", "delete", "restore", "import" or
+	// "baseline" (the content when Hive started to keep versions).
+	Action    string    `json:"Action"`
+	Actor     string    `json:"Actor"`
+	CreatedAt time.Time `json:"CreatedAt"`
+}
+
+// DocumentRevisionPage is a page of document versions, newest first.
+type DocumentRevisionPage struct {
+	Revisions []DocumentRevision `json:"Revisions"`
+	// NextBefore is the Before of the next page, 0 on the last one.
+	NextBefore int `json:"NextBefore,omitempty"`
+}
+
 // MemorySearchResult is a memory document matching a search, without its
 // content.
 type MemorySearchResult struct {

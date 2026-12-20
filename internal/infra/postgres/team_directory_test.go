@@ -72,12 +72,12 @@ func TestTeamSlugHandleAndTombstone(t *testing.T) {
 		s.SeedPermissions(ctx, []string{"task:read"}),
 		s.SetAgentPermissions(ctx, "a1", []domain.AgentPermission{{AgentID: "a1", PermissionID: "task:read", ScopeTeamID: "tm_1"}}),
 		s.UpsertTeamMember(ctx, &domain.TeamMember{TeamID: "tm_1", Kind: domain.MemberKindUser, Principal: "sub-1"}))
-	if err := s.DeleteTeam(ctx, "tm_1"); !errors.Is(err, domain.ErrHasDependencies) {
+	if err := s.DeleteTeam(ctx, "tm_1", domain.ActorNamed("test")); !errors.Is(err, domain.ErrHasDependencies) {
 		t.Fatalf("delete with agents err = %v", err)
 	}
 	mustDo(t,
 		s.UpdateAgent(ctx, &domain.Agent{ID: "a1", Name: "a1", TeamID: "tm_3"}),
-		s.DeleteTeam(ctx, "tm_1"))
+		s.DeleteTeam(ctx, "tm_1", domain.ActorNamed("test")))
 
 	// The tombstone is invisible and unusable.
 	_, getErr := s.GetTeam(ctx, "tm_1")
@@ -85,7 +85,7 @@ func TestTeamSlugHandleAndTombstone(t *testing.T) {
 	_, membersErr := s.ListTeamMembers(ctx, "tm_1")
 	for i, err := range []error{
 		getErr, lookupErr, membersErr,
-		s.DeleteTeam(ctx, "tm_1"),
+		s.DeleteTeam(ctx, "tm_1", domain.ActorNamed("test")),
 		s.UpdateTeam(ctx, "tm_1", domain.TeamUpdate{Name: ptr("back")}),
 		s.UpsertTeamMember(ctx, &domain.TeamMember{TeamID: "tm_1", Kind: domain.MemberKindUser, Principal: "sub-1"}),
 		s.CreateAgent(ctx, &domain.Agent{ID: "a2", Name: "a2", TeamID: "tm_1"}),
@@ -179,7 +179,7 @@ func TestEffectiveMembersAndRevision(t *testing.T) {
 
 	// A new agent with a deleted agent's ID does not inherit memberships.
 	step("grant again", true, add("z", domain.MemberKindAgent, "infrastructure-ops", "", true))
-	step("delete agent", true, s.DeleteAgent(ctx, "infrastructure-ops"))
+	step("delete agent", true, s.DeleteAgent(ctx, "infrastructure-ops", domain.ActorNamed("test")))
 	step("same ID", true, s.CreateAgent(ctx, &domain.Agent{ID: "infrastructure-ops", Name: "Infrastructure Ops", TeamID: "b"}))
 	members("z", "user:iss|1/2:alicia:true:true")
 
@@ -188,7 +188,7 @@ func TestEffectiveMembersAndRevision(t *testing.T) {
 		len(dir.Teams[0].Members) != 1 || len(dir.Teams[1].Members) != 1 || !regexp.MustCompile("^[0-9a-f]{32}$").MatchString(dir.Epoch) {
 		t.Fatalf("directory = %+v", dir)
 	}
-	if dir = step("delete team", true, s.DeleteTeam(ctx, "z")); len(dir.Teams) != 1 {
+	if dir = step("delete team", true, s.DeleteTeam(ctx, "z", domain.ActorNamed("test"))); len(dir.Teams) != 1 {
 		t.Fatalf("directory after delete = %+v", dir)
 	}
 }
@@ -208,7 +208,7 @@ func TestDirectoryConcurrentWriters(t *testing.T) {
 				errs <- s.CreateAgent(ctx, &domain.Agent{ID: id, Name: id, TeamID: "a", LeadID: "x"})
 				errs <- s.UpdateAgent(ctx, &domain.Agent{ID: "x", Name: "x", TeamID: []string{"a", "b"}[i%2]})
 				errs <- s.UpsertTeamMember(ctx, &domain.TeamMember{TeamID: "b", Kind: domain.MemberKindAgent, Principal: id})
-				errs <- s.DeleteAgent(ctx, id)
+				errs <- s.DeleteAgent(ctx, id, domain.ActorNamed("test"))
 			}
 		})
 	}
@@ -224,7 +224,7 @@ func TestDirectoryConcurrentWriters(t *testing.T) {
 func TestTeamDirectoryMigration(t *testing.T) {
 	s := openPolicyTestStore(t)
 	ctx := context.Background()
-	mustDo(t, s.CreateTeam(ctx, &domain.Team{ID: "gone", Name: "gone"}), s.DeleteTeam(ctx, "gone"))
+	mustDo(t, s.CreateTeam(ctx, &domain.Team{ID: "gone", Name: "gone"}), s.DeleteTeam(ctx, "gone", domain.ActorNamed("test")))
 	first, err := s.GetTeamDirectory(ctx)
 	mustDo(t, err)
 

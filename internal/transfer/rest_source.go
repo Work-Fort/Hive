@@ -307,20 +307,6 @@ func (r *restDataSource) CreateDocument(ctx context.Context, d *domain.Document)
 	return err
 }
 
-// SetDocumentLoad rewrites the document with its new load: the API changes a
-// load only along with the title and content.
-func (r *restDataSource) SetDocumentLoad(ctx context.Context, id string, load domain.DocumentLoad) error {
-	d, err := r.c.GetMemory(ctx, id)
-	if err != nil {
-		return err
-	}
-	if d.Load == string(load) || (d.Load == "" && load == domain.DocumentLoadAlways) {
-		return nil
-	}
-	_, err = r.c.UpdateDocument(ctx, id, d.Title, d.Content, client.WithLoad(string(load)))
-	return err
-}
-
 func (r *restDataSource) ListSharedMemory(ctx context.Context, kind domain.DocumentKind, ownerID string) ([]*domain.Document, error) {
 	var docs []client.Document
 	var err error
@@ -340,16 +326,17 @@ func (r *restDataSource) ListSharedMemory(ctx context.Context, kind domain.Docum
 	return clientDocsToDomain(docs), nil
 }
 
-// UpdateSharedMemory ignores updatedBy: the server records the caller.
-func (r *restDataSource) UpdateSharedMemory(ctx context.Context, kind domain.DocumentKind, ownerID, id, title, content, _ string) error {
+// UpdateSharedMemory ignores u.UpdatedBy: the server records the caller.
+func (r *restDataSource) UpdateSharedMemory(ctx context.Context, kind domain.DocumentKind, ownerID, id string, u domain.DocumentUpdate) error {
 	var err error
+	load := client.WithLoad(string(u.Load))
 	switch kind {
 	case domain.DocumentKindOrgMemory:
-		_, err = r.c.UpdateOrgMemory(ctx, id, title, content)
+		_, err = r.c.UpdateOrgMemory(ctx, id, u.Title, u.Content, load)
 	case domain.DocumentKindTeamMemory:
-		_, err = r.c.UpdateTeamMemory(ctx, ownerID, id, title, content)
+		_, err = r.c.UpdateTeamMemory(ctx, ownerID, id, u.Title, u.Content, load)
 	case domain.DocumentKindProjectMemory:
-		_, err = r.c.UpdateProjectMemory(ctx, ownerID, id, title, content)
+		_, err = r.c.UpdateProjectMemory(ctx, ownerID, id, u.Title, u.Content, load)
 	default:
 		err = fmt.Errorf("document kind %q is not shared memory", kind)
 	}
@@ -394,8 +381,8 @@ func (r *restDataSource) LookupProjectByName(ctx context.Context, name string) (
 	return nil, fmt.Errorf("%w: project named %q", domain.ErrNotFound, name)
 }
 
-func (r *restDataSource) UpdateDocument(ctx context.Context, id, title, content string) error {
-	_, err := r.c.UpdateDocument(ctx, id, title, content)
+func (r *restDataSource) UpdateDocument(ctx context.Context, id string, u domain.DocumentUpdate) error {
+	_, err := r.c.UpdateDocument(ctx, id, u.Title, u.Content, client.WithLoad(string(u.Load)))
 	return err
 }
 

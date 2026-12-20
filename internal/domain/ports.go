@@ -21,7 +21,7 @@ type TeamStore interface {
 	// DeleteTeam tombstones the team: it clears the Sharkfin handle and
 	// removes its members, default profile, base prompts and memory. Returns ErrHasDependencies
 	// while the team still has agents or tasks.
-	DeleteTeam(ctx context.Context, id string) error
+	DeleteTeam(ctx context.Context, id string, actor Actor) error
 	LookupTeamByName(ctx context.Context, name string) (*Team, error)
 
 	// ListTeamMembers returns the effective members ordered by kind, then
@@ -45,7 +45,7 @@ type RoleStore interface {
 	GetRole(ctx context.Context, id string) (*Role, error)
 	ListRoles(ctx context.Context, parentID string) ([]*Role, error)
 	UpdateRole(ctx context.Context, id, name, parentID string) error
-	DeleteRole(ctx context.Context, id string) error
+	DeleteRole(ctx context.Context, id string, actor Actor) error
 
 	// GetRoleChain returns the inheritance chain from the given role
 	// to the root, up to maxDepth levels. The result is ordered
@@ -62,7 +62,7 @@ type AgentStore interface {
 	GetAgent(ctx context.Context, id string) (*Agent, error)
 	ListAgents(ctx context.Context, teamID string) ([]*Agent, error)
 	UpdateAgent(ctx context.Context, a *Agent) error
-	DeleteAgent(ctx context.Context, id string) error
+	DeleteAgent(ctx context.Context, id string, actor Actor) error
 
 	SetAgentRoles(ctx context.Context, agentID string, roles []AgentRole) error
 	GetAgentRoles(ctx context.Context, agentID string) ([]AgentRole, error)
@@ -94,9 +94,11 @@ type AgentStore interface {
 	CountActiveLeases(ctx context.Context, now time.Time) (int, error)
 }
 
-// DocumentStore persists markdown documents for roles, agents and teams.
+// DocumentStore persists markdown documents for roles, agents and teams. Every
+// change of a document, also its deletion with its owner, records a revision in
+// the same transaction.
 type DocumentStore interface {
-	CreateDocument(ctx context.Context, d *Document) error
+	CreateDocument(ctx context.Context, d *Document, actor Actor) error
 	GetDocument(ctx context.Context, id string) (*Document, error)
 	// GetDocumentsMetaByIDs returns the existing documents among ids in one
 	// query, without their Content. Unknown ids are skipped.
@@ -104,17 +106,25 @@ type DocumentStore interface {
 	// ListDocumentsMeta returns all documents of kind (every kind when kind
 	// is empty) without content, ordered by updated_at DESC, then id ASC.
 	ListDocumentsMeta(ctx context.Context, kind DocumentKind) ([]*Document, error)
-	UpdateDocument(ctx context.Context, id, title, content string) error
-	DeleteDocument(ctx context.Context, id string) error
+	// UpdateDocument changes document id. A save that changes neither title,
+	// content nor load records no revision.
+	UpdateDocument(ctx context.Context, id string, u DocumentUpdate, actor Actor) error
+	DeleteDocument(ctx context.Context, id string, actor Actor) error
+	// ListDocumentRevisions returns up to limit revisions of a document,
+	// newest first and without content, only those numbered below before when
+	// it is positive. Empty for an unknown document.
+	ListDocumentRevisions(ctx context.Context, documentID string, before, limit int) ([]*DocumentRevision, error)
+	// GetDocumentRevision returns one revision with its content.
+	GetDocumentRevision(ctx context.Context, documentID string, number int) (*DocumentRevision, error)
 
 	ListRoleDocuments(ctx context.Context, roleID string) ([]*Document, error)
 	ListAgentMemory(ctx context.Context, agentID string) ([]*Document, error)
 	// ListTeamMemory returns the team's memory documents, most recently
 	// updated first, then by ID.
 	ListTeamMemory(ctx context.Context, teamID string) ([]*Document, error)
-	// UpdateTeamMemory is UpdateDocument for a document of teamID that also
-	// records who changed it. ErrNotFound when the team does not own it.
-	UpdateTeamMemory(ctx context.Context, teamID, id, title, content, updatedBy string) error
+	// UpdateTeamMemory is UpdateDocument for a document of teamID. ErrNotFound
+	// when the team does not own it.
+	UpdateTeamMemory(ctx context.Context, teamID, id string, u DocumentUpdate, actor Actor) error
 	// ListOrgMemory returns the organization memory documents, most recently
 	// updated first, then by ID.
 	ListOrgMemory(ctx context.Context) ([]*Document, error)
@@ -122,12 +132,9 @@ type DocumentStore interface {
 	// updated first, then by ID.
 	ListProjectMemory(ctx context.Context, projectID string) ([]*Document, error)
 	// UpdateSharedMemory is UpdateDocument for a shared memory document of
-	// kind that also records who changed it. ErrNotFound when id is not a
-	// document of that kind.
-	UpdateSharedMemory(ctx context.Context, kind DocumentKind, id, title, content, updatedBy string) error
+	// kind. ErrNotFound when id is not a document of that kind.
+	UpdateSharedMemory(ctx context.Context, kind DocumentKind, id string, u DocumentUpdate, actor Actor) error
 	LookupDocumentByOwnerAndTitle(ctx context.Context, ownerID, title string) (*Document, error)
-	// SetDocumentLoad changes the load of document id.
-	SetDocumentLoad(ctx context.Context, id string, load DocumentLoad) error
 	// SearchMemory full-text searches memory documents (both loads), best
 	// match first. Callers filter the hits by what the caller may read.
 	SearchMemory(ctx context.Context, q MemorySearch) ([]MemorySearchHit, error)
@@ -148,7 +155,7 @@ type ProjectStore interface {
 	ListProjects(ctx context.Context, teamID string) ([]*Project, error)
 	// DeleteProject deletes the project and its memory. ErrHasDependencies
 	// while agents belong to it.
-	DeleteProject(ctx context.Context, id string) error
+	DeleteProject(ctx context.Context, id string, actor Actor) error
 }
 
 // TaskStore persists tasks scoped to teams.

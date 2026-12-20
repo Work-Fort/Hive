@@ -32,7 +32,7 @@ func TestREST_Refs(t *testing.T) {
 	memDoc := &domain.Document{ID: NewID("doc"), Kind: domain.DocumentKindMemory, Title: "Notes", Content: "secret-body", AgentID: e.agentA.ID}
 	roleDoc := &domain.Document{ID: NewID("doc"), Kind: domain.DocumentKindRole, Title: "Standards", Content: "secret-body", RoleID: role.ID}
 	for _, d := range []*domain.Document{orgDoc, teamDoc, projDoc, memDoc, roleDoc} {
-		mustNoErr(e.store.CreateDocument(ctx, d))
+		mustNoErr(e.store.CreateDocument(ctx, d, domain.ActorNamed("test")))
 	}
 
 	type refsBody struct {

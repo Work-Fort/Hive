@@ -518,6 +518,11 @@ func callerName(ctx context.Context) string {
 	return ""
 }
 
+// callerActor is the authenticated caller, as recorded in document revisions.
+func callerActor(ctx context.Context) domain.Actor {
+	return domain.ActorNamed(callerName(ctx))
+}
+
 // callerAgent returns the agent record of the authenticated caller, or nil
 // when the caller is not a registered agent.
 // OIDC callers are humans and never resolve to an agent row, even when an

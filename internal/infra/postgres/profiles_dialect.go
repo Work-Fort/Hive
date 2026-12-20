@@ -48,6 +48,10 @@ func isForeignKeyViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23503"
 }
 
+// timestampParam is a timestamp placeholder in a SELECT list, where PostgreSQL
+// would otherwise take it for text.
+const timestampParam = "CAST(? AS TIMESTAMPTZ)"
+
 const profileForUpdate = " FOR UPDATE"
 
 // credentialInventoryLock blocks concurrent writers, not readers.

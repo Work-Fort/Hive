@@ -50,19 +50,16 @@ type DataSource interface {
 	ListRoleDocuments(ctx context.Context, roleID string) ([]*domain.Document, error)
 	ListAgentMemory(ctx context.Context, agentID string) ([]*domain.Document, error)
 	CreateDocument(ctx context.Context, d *domain.Document) error
-	UpdateDocument(ctx context.Context, id, title, content string) error
+	UpdateDocument(ctx context.Context, id string, u domain.DocumentUpdate) error
 	LookupDocumentByOwnerAndTitle(ctx context.Context, ownerID, title string) (*domain.Document, error)
 	// ListSharedMemory lists the shared memory documents of kind (org_memory,
 	// team_memory or project_memory) owned by ownerID (a team or project ID;
 	// empty for org_memory).
 	ListSharedMemory(ctx context.Context, kind domain.DocumentKind, ownerID string) ([]*domain.Document, error)
-	// UpdateSharedMemory replaces the title and content of shared memory
-	// document id of kind owned by ownerID. updatedBy is recorded where the
-	// data source allows it (the REST API records the caller instead).
-	UpdateSharedMemory(ctx context.Context, kind domain.DocumentKind, ownerID, id, title, content, updatedBy string) error
-	// SetDocumentLoad changes the load (always or reference) of memory
-	// document id.
-	SetDocumentLoad(ctx context.Context, id string, load domain.DocumentLoad) error
+	// UpdateSharedMemory updates shared memory document id of kind owned by
+	// ownerID. u.UpdatedBy is recorded where the data source allows it (the
+	// REST API records the caller instead).
+	UpdateSharedMemory(ctx context.Context, kind domain.DocumentKind, ownerID, id string, u domain.DocumentUpdate) error
 
 	// Tasks
 	ListTeamTasks(ctx context.Context, teamID string) ([]*domain.Task, error)

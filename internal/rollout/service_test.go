@@ -481,7 +481,7 @@ func TestRolloutKeepsDeletedAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.store.DeleteAgent(e.ctx, "a3"); err != nil {
+	if err := e.store.DeleteAgent(e.ctx, "a3", domain.ActorNamed("test")); err != nil {
 		t.Fatal(err)
 	}
 	if _, total := e.get(r.ID).Counts(); total != 2 {

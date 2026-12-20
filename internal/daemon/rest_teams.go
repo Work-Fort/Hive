@@ -339,7 +339,7 @@ func registerTeamRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		if err := authz.AuthorizeREST(ctx, "team:manage", input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := store.DeleteTeam(ctx, input.ID); err != nil {
+		if err := store.DeleteTeam(ctx, input.ID, callerActor(ctx)); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		auditTeam(ctx, "team.delete", input.ID, "")

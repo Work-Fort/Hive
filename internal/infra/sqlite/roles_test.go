@@ -82,7 +82,7 @@ func TestDeleteRoleWithChildren(t *testing.T) {
 	store.CreateRole(ctx, &domain.Role{ID: "r_001", Name: "base"})
 	store.CreateRole(ctx, &domain.Role{ID: "r_002", Name: "child", ParentID: "r_001"})
 
-	err := store.DeleteRole(ctx, "r_001")
+	err := store.DeleteRole(ctx, "r_001", domain.ActorNamed("test"))
 	if !errors.Is(err, domain.ErrHasDependencies) {
 		t.Fatalf("expected ErrHasDependencies, got: %v", err)
 	}

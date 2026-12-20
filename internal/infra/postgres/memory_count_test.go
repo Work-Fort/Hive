@@ -34,7 +34,7 @@ func TestCountMemory(t *testing.T) {
 		{ID: "m", Kind: domain.DocumentKindMemory, AgentID: "a1", Title: "m"},
 		{ID: "role", Kind: domain.DocumentKindRole, RoleID: "r1", Title: "role"},
 	} {
-		mustDo(t, s.CreateDocument(ctx, d))
+		mustDo(t, s.CreateDocument(ctx, d, domain.ActorNamed("test")))
 	}
 	got, err := s.CountMemory(ctx)
 	if err != nil {
