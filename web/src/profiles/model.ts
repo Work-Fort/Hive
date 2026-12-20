@@ -524,8 +524,13 @@ export function matchPreset(
 
 export interface ModelChoices {
   curated: string[];
+  /** Available models only: a retired one is never offered. */
   discovered: DiscoveredModel[];
   inUse: string[];
+  /** Models a complete report left out of the account. */
+  retired: string[];
+  /** When the account's list was last reported (ISO time), if it was. */
+  refreshedAt?: string;
 }
 
 /**
@@ -538,8 +543,12 @@ export function modelChoices(
   discovered: DiscoveredModel[],
   inUse: string[],
 ): ModelChoices {
-  if (!account) return { curated: [], discovered: [], inUse: [] };
+  if (!account) return { curated: [], discovered: [], inUse: [], retired: [] };
+  // Retired IDs count as seen, so Curated and "Used by other agents" skip them too.
   const seen = new Set(discovered.map((m) => m.id));
+  const live = discovered.filter((m) => !m.unavailable_since);
+  const retired = discovered.filter((m) => m.unavailable_since).map((m) => m.id);
+  const refreshedAt = discovered.map((m) => m.last_seen_at).filter(Boolean).sort().pop();
   const curated: string[] = [];
   const add = (list: string[], id: string) => {
     if (!seen.has(id)) {
@@ -553,7 +562,7 @@ export function modelChoices(
   }
   const used: string[] = [];
   inUse.forEach((id) => add(used, id));
-  return { curated, discovered, inUse: used };
+  return { curated, discovered: live, inUse: used, retired, refreshedAt };
 }
 
 export const hasModel = (c: ModelChoices, id: string): boolean =>
@@ -581,7 +590,7 @@ function compareVersions(a: number[], b: number[]): number {
  * else the newest full-size one, the plainest name first.
  */
 export function suggestModel(discovered: DiscoveredModel[], inUse: string[] = []): string | undefined {
-  const ids = discovered.map((m) => m.id);
+  const ids = discovered.filter((m) => !m.unavailable_since).map((m) => m.id);
   const used = inUse.find((id) => ids.includes(id));
   if (used) return used;
   const rank = (id: string) => (NOT_CHAT.test(id) ? 2 : SMALL.test(id) ? 1 : 0);
@@ -769,20 +778,44 @@ export interface ModelOptionGroup {
   options: ModelOption[];
 }
 
+const CLAUDE_FAMILY = /claude-(opus|sonnet|haiku|fable)/i;
+
+/** The newest model of each Claude family, and the older ones of those families. */
+export function splitClaudeFamilies(models: DiscoveredModel[]): { latest: DiscoveredModel[]; older: DiscoveredModel[]; other: DiscoveredModel[] } {
+  const best = new Map<string, DiscoveredModel>();
+  const other: DiscoveredModel[] = [];
+  for (const m of models) {
+    const family = CLAUDE_FAMILY.exec(m.id)?.[1]?.toLowerCase();
+    if (!family) {
+      other.push(m);
+      continue;
+    }
+    const cur = best.get(family);
+    if (!cur || compareVersions(modelVersion(m.id), modelVersion(cur.id)) > 0) best.set(family, m);
+  }
+  const latest = [...best.values()];
+  const older = models.filter((m) => CLAUDE_FAMILY.test(m.id) && !latest.includes(m));
+  const newestFirst = (a: DiscoveredModel, b: DiscoveredModel) =>
+    compareVersions(modelVersion(b.id), modelVersion(a.id)) || (a.id < b.id ? -1 : 1);
+  return { latest: latest.sort((a, b) => (a.id < b.id ? -1 : 1)), older: older.sort(newestFirst), other };
+}
+
 /** Options of the model field in display order, without empty groups. */
 export function modelOptionGroups(c: ModelChoices, inheritedModel?: string): ModelOptionGroup[] {
   const ids = (list: string[]) => list.map((id) => ({ value: id, label: id }));
+  const opts = (list: DiscoveredModel[]) =>
+    list.map((m) => ({
+      value: m.id,
+      label: m.display_name && m.display_name !== m.id ? `${m.display_name} (${m.id})` : m.id,
+    }));
+  const { latest, older, other } = splitClaudeFamilies(c.discovered);
   const groups: ModelOptionGroup[] = [
     { options: inheritedModel ? [{ value: INHERIT_OPTION, label: `Team default (${inheritedModel})` }] : [] },
+    { label: 'Newest of each family', options: opts(latest) },
     { label: 'Curated', options: ids(c.curated) },
-    {
-      label: 'Discovered on this account',
-      options: c.discovered.map((m) => ({
-        value: m.id,
-        label: m.display_name && m.display_name !== m.id ? `${m.display_name} (${m.id})` : m.id,
-      })),
-    },
+    { label: 'Discovered on this account', options: opts(other) },
     { label: 'Used by other agents', options: ids(c.inUse) },
+    { label: 'Older versions', options: opts(older) },
   ];
   return groups.filter((g) => g.options.length > 0);
 }

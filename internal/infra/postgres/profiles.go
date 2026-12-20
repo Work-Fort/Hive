@@ -242,6 +242,15 @@ func (s *Store) DeleteModelPreset(ctx context.Context, name string) error {
 // --- discovered models ---
 
 func (s *Store) AddDiscoveredModels(ctx context.Context, account string, models []domain.DiscoveredModel, maxTotal int) (int, error) {
+	return s.ReportDiscoveredModels(ctx, account, models, maxTotal, false)
+}
+
+// ReportDiscoveredModels is AddDiscoveredModels; with complete, every other
+// model of the account is marked unavailable in the same transaction.
+func (s *Store) ReportDiscoveredModels(ctx context.Context, account string, models []domain.DiscoveredModel, maxTotal int, complete bool) (int, error) {
+	if complete && len(models) == 0 {
+		return 0, fmt.Errorf("%w: a complete model report must list at least one model", domain.ErrInvalidProfile)
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("begin tx: %w", err)
@@ -315,9 +324,27 @@ func (s *Store) AddDiscoveredModels(ctx context.Context, account string, models 
 			   features = excluded.features,
 			   canonical_model = CASE WHEN excluded.canonical_model = '' THEN discovered_models.canonical_model ELSE excluded.canonical_model END,
 			   allot_group = CASE WHEN excluded.allot_group = '' THEN discovered_models.allot_group ELSE excluded.allot_group END,
-			   last_seen_at = excluded.last_seen_at`),
+			   last_seen_at = excluded.last_seen_at,
+			   unavailable_since = NULL`),
 			account, m.ModelID, m.DisplayName, m.ContextWindow, settings, features, m.CanonicalModel, m.AllotGroup, now, now); err != nil {
 			return 0, fmt.Errorf("upsert discovered model: %w", err)
+		}
+	}
+	if complete {
+		reported := map[string]struct{}{}
+		for _, m := range models {
+			reported[m.ModelID] = struct{}{}
+		}
+		for id := range existing {
+			if _, ok := reported[id]; ok {
+				continue
+			}
+			// Keep the first time a model went missing.
+			if _, err := tx.ExecContext(ctx, profileQ(
+				`UPDATE discovered_models SET unavailable_since = ?
+				 WHERE account = ? AND model_id = ? AND unavailable_since IS NULL`), now, account, id); err != nil {
+				return 0, fmt.Errorf("mark model unavailable: %w", err)
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -329,7 +356,7 @@ func (s *Store) AddDiscoveredModels(ctx context.Context, account string, models 
 func (s *Store) ListDiscoveredModels(ctx context.Context, account string) ([]*domain.DiscoveredModel, error) {
 	rows, err := s.db.QueryContext(ctx, profileQ(
 		`SELECT account, model_id, display_name, context_window, default_settings, features, canonical_model, allot_group,
-		   discovered_at, last_seen_at
+		   discovered_at, last_seen_at, unavailable_since
 		 FROM discovered_models WHERE account = ? ORDER BY model_id`), account)
 	if err != nil {
 		return nil, fmt.Errorf("list discovered models: %w", err)
@@ -339,9 +366,17 @@ func (s *Store) ListDiscoveredModels(ctx context.Context, account string) ([]*do
 	for rows.Next() {
 		var m domain.DiscoveredModel
 		var settings, features string
+		var unavailable any
 		if err := rows.Scan(&m.Account, &m.ModelID, &m.DisplayName, &m.ContextWindow, &settings, &features,
-			&m.CanonicalModel, &m.AllotGroup, profileTime{&m.DiscoveredAt}, profileTime{&m.LastSeenAt}); err != nil {
+			&m.CanonicalModel, &m.AllotGroup, profileTime{&m.DiscoveredAt}, profileTime{&m.LastSeenAt}, &unavailable); err != nil {
 			return nil, fmt.Errorf("scan discovered model: %w", err)
+		}
+		if unavailable != nil {
+			var t time.Time
+			if err := (profileTime{&t}).Scan(unavailable); err != nil {
+				return nil, fmt.Errorf("scan unavailable_since of %q: %w", m.ModelID, err)
+			}
+			m.UnavailableSince = &t
 		}
 		if m.DefaultSettings, err = domain.DecodeSettings(settings); err != nil {
 			return nil, fmt.Errorf("decode default settings of %q: %w", m.ModelID, err)

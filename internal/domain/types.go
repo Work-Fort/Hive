@@ -124,7 +124,7 @@ type Agent struct {
 	ID      string
 	Name    string
 	TeamID  string
-	Model   string // e.g. "claude-sonnet-4-6", "claude-opus-4-7"
+	Model   string // e.g. "claude-sonnet-5-5", "claude-opus-4-7"
 	Runtime string // e.g. "claude-cli", "go-adk"
 
 	// LeadID is the optional "reports to" agent ID (org hierarchy). Empty

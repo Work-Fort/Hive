@@ -686,6 +686,12 @@ function AgentTableRow(props: {
       </td>
       <td>
         <span data-void-type="code">{eff()?.model ?? agent().Model ?? '—'}</span>
+        <Show when={eff()?.model_unavailable}>
+          {' '}
+          <void-badge size="sm" variant="outline" color="warning" data-model-retired="" title="This model is no longer available on the account. Open the agent and choose another.">
+            retired model
+          </void-badge>
+        </Show>
         <Show when={overriding()}>
           {' '}
           <void-badge size="sm" variant="outline" color="notice">

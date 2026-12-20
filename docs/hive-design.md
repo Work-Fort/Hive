@@ -500,7 +500,8 @@ Enforced in two places:
   exported, or returned to anyone but the keeper.
 - **Curated presets** (`/v1/catalog/presets`) match `(provider, model)` globs (`*` also spans `/`);
   the lowest-priority match applies unless a profile names a preset explicitly.
-- **Discovered models** (`PUT /v1/catalog/accounts/{account}/models`) are additive only, capped at
+- **Discovered models** (`PUT /v1/catalog/accounts/{account}/models`) are additive unless the body
+  carries `complete: true` (below), capped at
   200 per request and 1000 per account, and never touch accounts or presets. An account's
   keeper may push them too, for the accounts it keeps only. Besides `display_name` and
   `context_window`, an entry may report `default_settings` (migration 013; the same knobs as any settings
@@ -508,6 +509,14 @@ Enforced in two places:
   64 characters). `max_output_tokens` exists only inside settings; `context_window` is top-level only and
   refused in `default_settings`. Each push replaces all of a model's reported metadata, so omitted fields
   reset and values a provider drops do not linger. One invalid entry rejects the whole request (422).
+  **Complete reports** (migration 039): `complete: true` says the body is the account's whole current list. In
+  the same transaction every other model gets `unavailable_since` (kept, never deleted, so a profile that
+  uses it keeps its metadata and running agents are untouched); a model that is reported again, complete or not,
+  is available again. An empty complete list is refused (422) so a failed lookup cannot retire everything.
+  Unavailable models are skipped by `resolve-candidates` (a pinned profile still resolves), cannot be newly
+  selected in an agent or team profile (422; saving other fields of a profile that already uses one works and
+  warns), and are never offered by the web UI. `GET` returns `unavailable_since`. The reporter of a live
+  list is the keeper (Adjutant for `claude-acp`, from ACP `_providers/models`); Hive never calls a provider.
 - **Credential inventory** (migration 012, `/v1/catalog/credentials`, `agent:manage` for both reads and
   writes) lists the bare names usable as `credential_ref`, so new keys show up without hardcoding.
   Each entry is `{source, ref, last_seen_at}`; `source` is `secret` (API keys, `/run/secrets/<ref>`) or

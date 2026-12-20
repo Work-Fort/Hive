@@ -174,9 +174,9 @@ func MatchPreset(presets []*ModelPreset, provider, model string) *ModelPreset {
 	return sorted[0]
 }
 
-// DiscoveredModel is a model ID reported as available on an account. The
-// catalog is additive-only: entries are inserted or refreshed, never removed
-// through the discovery API.
+// DiscoveredModel is a model ID reported as available on an account. Entries
+// are inserted or refreshed and never removed through the discovery API; a
+// complete report marks the models it leaves out as unavailable.
 type DiscoveredModel struct {
 	Account       string
 	ModelID       string
@@ -194,7 +194,13 @@ type DiscoveredModel struct {
 	AllotGroup   string
 	DiscoveredAt time.Time
 	LastSeenAt   time.Time
+	// UnavailableSince is set when a complete report left the model out: it
+	// is retired. Nothing is deleted, and a later report clears it.
+	UnavailableSince *time.Time
 }
+
+// Unavailable reports whether the model was retired. Safe on nil.
+func (m *DiscoveredModel) Unavailable() bool { return m != nil && m.UnavailableSince != nil }
 
 // MaxModelFeatures caps the features of one discovered model.
 const MaxModelFeatures = 32

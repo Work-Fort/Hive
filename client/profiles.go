@@ -143,6 +143,8 @@ type DiscoveredModel struct {
 	Settings       map[string]any `json:"settings"`
 	DiscoveredAt   time.Time      `json:"discovered_at"`
 	LastSeenAt     time.Time      `json:"last_seen_at"`
+	// UnavailableSince is set for a model a complete report left out.
+	UnavailableSince *time.Time `json:"unavailable_since,omitempty"`
 }
 
 // DiscoveredModelInput is one model reported to PutCatalogModels. It replaces
@@ -385,10 +387,18 @@ func (c *Client) ListCatalogModels(ctx context.Context, account string) (*Catalo
 // PutCatalogModels adds discovered models to an account and replaces the
 // metadata of those already known; it never removes a model.
 func (c *Client) PutCatalogModels(ctx context.Context, account string, models []DiscoveredModelInput) (*CatalogModels, error) {
+	return c.ReportCatalogModels(ctx, account, models, false)
+}
+
+// ReportCatalogModels is PutCatalogModels. With complete, models is the
+// account's whole current list: every other model is marked unavailable (kept,
+// not deleted). An empty list is refused.
+func (c *Client) ReportCatalogModels(ctx context.Context, account string, models []DiscoveredModelInput, complete bool) (*CatalogModels, error) {
 	var out CatalogModels
 	body := struct {
-		Models []DiscoveredModelInput `json:"models"`
-	}{Models: models}
+		Models   []DiscoveredModelInput `json:"models"`
+		Complete bool                   `json:"complete,omitempty"`
+	}{Models: models, Complete: complete}
 	return &out, c.do(ctx, http.MethodPut, "/v1/catalog/accounts/"+url.PathEscape(account)+"/models", body, &out)
 }
 

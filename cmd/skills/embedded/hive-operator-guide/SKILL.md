@@ -122,7 +122,7 @@ A 404 means that the document is unknown or that you may not read it.
 ## 2. Agents and Role Composition
 
 ```bash
-hive agents create --id agent-eng-worker --name agent-eng-worker --team <team-id> --model claude-sonnet-4-6
+hive agents create --id agent-eng-worker --name agent-eng-worker --team <team-id> --model claude-sonnet-5-5
 hive agents set-roles agent-eng-worker --role <backend-role-id>:1 --role <base-role-id>:2
 hive agents get agent-eng-worker --json
 hive get-provisioning --agent agent-eng-worker --json

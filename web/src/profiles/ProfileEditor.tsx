@@ -345,6 +345,8 @@ export function ProfileEditor(props: {
       inheritedModel={team?.model}
       loading={catalogLoading()}
       catalogError={catalog()?.error}
+      refreshedAt={choices().refreshedAt}
+      retired={choices().retired.includes(modelID()) ? modelID() : undefined}
       onDraft={setDraft}
       onCommit={commitModel}
     />
@@ -451,6 +453,10 @@ export function ModelPicker(props: {
   inheritedModel?: string;
   loading: boolean;
   catalogError?: string;
+  /** When the account's list was last reported (ISO time). */
+  refreshedAt?: string;
+  /** The model in use when the account no longer has it. */
+  retired?: string;
   /** The text being typed, or undefined once it is committed or discarded. */
   onDraft: (text: string | undefined) => void;
   /** An option value or the typed text. */
@@ -460,6 +466,11 @@ export function ModelPicker(props: {
   const placeholder = () => {
     if (!props.inheritedModel) return 'Choose or type a model ID';
     return props.model === NO_MODEL ? 'Choose a model for this account' : `Team default (${props.inheritedModel})`;
+  };
+
+  const refreshed = () => {
+    const at = props.refreshedAt ? new Date(props.refreshedAt) : undefined;
+    return at && !Number.isNaN(at.getTime()) ? ` Models refreshed ${at.toLocaleString()}.` : '';
   };
 
   return (
@@ -472,9 +483,19 @@ export function ModelPicker(props: {
           ? 'Loading models...'
           : props.catalogError
             ? `Discovered models are unavailable: ${props.catalogError}`
-            : 'Pick a model, or type an ID exactly as the provider names it.'
+            : `Pick a model, or type an ID exactly as the provider names it.${refreshed()}`
       }
     >
+      <Show when={props.retired}>
+        {(id) => (
+          <void-alert color="warning" data-model-retired="">
+            <void-alert-title>Model no longer available</void-alert-title>
+            <void-alert-description>
+              {id()} was retired on this account. Choose another model below.
+            </void-alert-description>
+          </void-alert>
+        )}
+      </Show>
       <void-combobox
         allow-custom
         value={value()}

@@ -264,16 +264,22 @@ func newCatalogCmd() *cobra.Command {
 		}
 		for _, d := range m.Models {
 			settings, _ := json.Marshal(d.Settings)
+			id := d.ID
+			if d.UnavailableSince != nil {
+				id += "\t[unavailable since " + d.UnavailableSince.Format(time.RFC3339) + "]"
+			}
 			fmt.Fprintf(w, "%s\tcanonical=%s group=%s\tpreset=%s\t%s\tfeatures=%s\n",
-				d.ID, d.CanonicalModel, d.AllotGroup, d.Preset, settings, strings.Join(d.Features, ","))
+				id, d.CanonicalModel, d.AllotGroup, d.Preset, settings, strings.Join(d.Features, ","))
 		}
 		return nil
 	}
 	var modelIn client.DiscoveredModelInput
 	var modelSettings string
+	var modelComplete bool
 	addModels := &cobra.Command{
 		Use: "add <account> <model-id>...", Short: "Add discovered model IDs (additive)", Args: cobra.MinimumNArgs(2),
-		Long: "Add discovered model IDs. Models are never removed, but the metadata of an ID that is\n" +
+		Long: "Add discovered model IDs. Models are never removed (with --complete the listed IDs are the\n" +
+			"account's whole current list and every other model is marked unavailable, not deleted), but the metadata of an ID that is\n" +
 			"already known is replaced: flags left out reset it. Flags apply to every listed ID.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newClient(cmd, &opts)
@@ -289,13 +295,14 @@ func newCatalogCmd() *cobra.Command {
 				m.ID = id
 				in = append(in, m)
 			}
-			m, err := c.PutCatalogModels(cmd.Context(), args[0], in)
+			m, err := c.ReportCatalogModels(cmd.Context(), args[0], in, modelComplete)
 			if err != nil {
 				return err
 			}
 			return printModels(cmd.OutOrStdout(), m)
 		},
 	}
+	addModels.Flags().BoolVar(&modelComplete, "complete", false, "The listed IDs are the account's whole current list: mark every other model unavailable")
 	addModels.Flags().Int64Var(&modelIn.ContextWindow, "context-window", 0, "Context window in tokens")
 	addModels.Flags().StringVar(&modelSettings, "default-settings", "", "Default settings JSON object")
 	addModels.Flags().StringSliceVar(&modelIn.Features, "features", nil, "Capability slugs (comma-separated)")

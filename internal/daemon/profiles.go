@@ -278,12 +278,67 @@ func (s *ProfileService) RestoreAgentProfile(ctx context.Context, agent *domain.
 	return err
 }
 
+// ModelUnavailable reports whether the model is known on the account and was
+// retired by a complete report.
+func (s *ProfileService) ModelUnavailable(ctx context.Context, account, model string) (bool, error) {
+	if account == "" || model == "" {
+		return false, nil
+	}
+	models, err := s.store.ListDiscoveredModels(ctx, account)
+	if err != nil {
+		return false, err
+	}
+	for _, m := range models {
+		if m.ModelID == model {
+			return m.Unavailable(), nil
+		}
+	}
+	return false, nil
+}
+
+// refuseNewUnavailable refuses a selection that is newly set (it differs from
+// the one before) to a model that was retired on its account.
+func (s *ProfileService) refuseNewUnavailable(ctx context.Context, beforeAgent, beforeTeam, afterAgent, afterTeam *domain.ProfileSpec) error {
+	acct, model, _ := domain.MergedSelection(afterAgent, afterTeam)
+	pa, pm, _ := domain.MergedSelection(beforeAgent, beforeTeam)
+	if acct == pa && model == pm {
+		return nil
+	}
+	gone, err := s.ModelUnavailable(ctx, acct, model)
+	if err != nil {
+		return err
+	}
+	if gone {
+		return fmt.Errorf("%w: model %q is no longer available on account %q; choose another model", domain.ErrInvalidProfile, model, acct)
+	}
+	return nil
+}
+
+// UnavailableWarnings says when the resolved profile uses a retired model.
+func (s *ProfileService) UnavailableWarnings(ctx context.Context, r *domain.ResolvedProfile) []string {
+	if r == nil {
+		return nil
+	}
+	gone, err := s.ModelUnavailable(ctx, r.Account, r.Model)
+	if err != nil || !gone {
+		return nil
+	}
+	return []string{fmt.Sprintf("model %q is no longer available on account %q: choose another model", r.Model, r.Account)}
+}
+
 func (s *ProfileService) saveAgentProfile(ctx context.Context, agent *domain.Agent, spec domain.ProfileSpec, applyImmediately, hook bool) (*domain.ResolvedProfile, error) {
 	if err := s.validateRefs(ctx, &spec); err != nil {
 		return nil, err
 	}
 	_, teamP, err := s.loadLayers(ctx, agent)
 	if err != nil {
+		return nil, err
+	}
+	ownBefore, err := s.ownProfile(ctx, agent.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.refuseNewUnavailable(ctx, ownBefore, teamP, &spec, teamP); err != nil {
 		return nil, err
 	}
 	r, err := s.computeLayers(ctx, &spec, teamP)
@@ -367,6 +422,15 @@ func (s *ProfileService) SaveTeamProfile(ctx context.Context, teamID string, spe
 	}
 	if spec.Account == "" || spec.Model == "" {
 		return fmt.Errorf("%w: team default profile requires account and model", domain.ErrInvalidProfile)
+	}
+	var teamBefore *domain.ProfileSpec
+	if tp, err := s.store.GetTeamProfile(ctx, teamID); err == nil {
+		teamBefore = &tp.ProfileSpec
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
+	if err := s.refuseNewUnavailable(ctx, nil, teamBefore, nil, &spec); err != nil {
+		return err
 	}
 	if r, err := s.computeLayers(ctx, nil, &spec); err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
@@ -466,7 +530,7 @@ func (s *ProfileService) ResolveCandidates(ctx context.Context, agent *domain.Ag
 			return nil, err
 		}
 		for _, m := range models {
-			if m.EffectiveCanonicalModel() != canonical {
+			if m.EffectiveCanonicalModel() != canonical || m.Unavailable() {
 				continue
 			}
 			// An explicit preset belongs to the pinned selection: other

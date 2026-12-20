@@ -295,6 +295,8 @@ export interface DiscoveredModel {
   settings: Settings;
   discovered_at: string;
   last_seen_at: string;
+  /** Set when a complete report left the model out: it is retired. */
+  unavailable_since?: string;
 }
 
 export interface DiscoveredModelInput {
@@ -337,6 +339,8 @@ export interface EffectiveProfile {
   harness: string;
   provider: string;
   model: string;
+  /** The model was retired on the account: choose another. */
+  model_unavailable?: boolean;
   preset?: string;
   base_url?: string;
   credential_ref?: string;

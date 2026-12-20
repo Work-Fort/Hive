@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: Apache-2.0
+package sqlite
+
+// NOTE: shared verbatim (modulo package clause) with
+// internal/infra/postgres/models_complete_test.go.
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+
+	"github.com/Work-Fort/Hive/internal/domain"
+)
+
+func TestCompleteModelReport(t *testing.T) {
+	s := openPolicyTestStore(t)
+	ctx := context.Background()
+	for _, name := range []string{"claude-work", "claude-other"} {
+		if err := s.CreateProviderAccount(ctx, &domain.ProviderAccount{Name: name, Kind: domain.AccountKindClaudeACP, CredentialRef: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report := func(acct string, complete bool, ids ...string) error {
+		ms := make([]domain.DiscoveredModel, len(ids))
+		for i, id := range ids {
+			ms[i] = domain.DiscoveredModel{ModelID: id, DisplayName: id}
+		}
+		_, err := s.ReportDiscoveredModels(ctx, acct, ms, 100, complete)
+		return err
+	}
+	state := func(acct string) map[string]bool {
+		t.Helper()
+		ms, err := s.ListDiscoveredModels(ctx, acct)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, m := range ms {
+			out[m.ModelID] = m.Unavailable()
+		}
+		return out
+	}
+
+	// Additive stays additive.
+	if err := report("claude-work", false, "old", "keep"); err != nil {
+		t.Fatal(err)
+	}
+	if err := report("claude-work", false, "keep", "new"); err != nil {
+		t.Fatal(err)
+	}
+	if got := state("claude-work"); len(got) != 3 || got["old"] || got["keep"] || got["new"] {
+		t.Fatalf("additive = %v", got)
+	}
+	if err := report("claude-other", false, "other"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Complete retires what it leaves out, in this account only.
+	if err := report("claude-work", true, "keep", "new"); err != nil {
+		t.Fatal(err)
+	}
+	if got := state("claude-work"); len(got) != 3 || !got["old"] || got["keep"] || got["new"] {
+		t.Fatalf("complete = %v", got)
+	}
+	if got := state("claude-other"); got["other"] {
+		t.Fatalf("other account changed: %v", got)
+	}
+	ms, _ := s.ListDiscoveredModels(ctx, "claude-work")
+	var since = ms[0].UnavailableSince
+	if ms[0].ModelID != "keep" && ms[0].ModelID != "new" && since == nil {
+		t.Fatal("unavailable_since not set")
+	}
+
+	// A model that comes back is available again, also through an additive report.
+	if err := report("claude-work", false, "old"); err != nil {
+		t.Fatal(err)
+	}
+	if got := state("claude-work"); got["old"] {
+		t.Fatalf("old not back: %v", got)
+	}
+
+	// Empty complete is refused and changes nothing.
+	if err := report("claude-work", true); !errors.Is(err, domain.ErrInvalidProfile) {
+		t.Fatalf("empty complete err = %v", err)
+	}
+	if got := state("claude-work"); got["old"] || got["keep"] || got["new"] {
+		t.Fatalf("after refused = %v", got)
+	}
+
+	// Two reports at the same time leave one consistent list.
+	var wg sync.WaitGroup
+	for _, ids := range [][]string{{"a1", "keep"}, {"b1", "keep"}} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := report("claude-work", true, ids...); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	got := state("claude-work")
+	available := 0
+	for _, gone := range got {
+		if !gone {
+			available++
+		}
+	}
+	if got["keep"] || available != 2 || len(got) != 5 || (got["a1"] == got["b1"]) {
+		t.Fatalf("concurrent = %v", got)
+	}
+}
