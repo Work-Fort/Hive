@@ -273,6 +273,8 @@ export interface ModelPreset {
   priority: number;
   settings: Settings;
   description?: string;
+  /** Hides the models the preset matches (an admin's choice). */
+  hidden?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -283,6 +285,7 @@ export interface ModelPresetInput {
   priority: number;
   settings: Settings;
   description: string;
+  hidden?: boolean;
 }
 
 export interface DiscoveredModel {
@@ -295,8 +298,10 @@ export interface DiscoveredModel {
   settings: Settings;
   discovered_at: string;
   last_seen_at: string;
-  /** Set when a complete report left the model out: it is retired. */
+  /** Set when a complete report left the model out: it is no longer offered. */
   unavailable_since?: string;
+  /** A hidden preset matches the model (an admin's choice): it is no longer offered. */
+  hidden?: boolean;
 }
 
 export interface DiscoveredModelInput {
@@ -339,7 +344,7 @@ export interface EffectiveProfile {
   harness: string;
   provider: string;
   model: string;
-  /** The model was retired on the account: choose another. */
+  /** The model is no longer offered on the account (left out of a live report, or hidden): choose another. */
   model_unavailable?: boolean;
   preset?: string;
   base_url?: string;
@@ -372,6 +377,9 @@ export interface AgentProfile {
 export interface TeamProfile {
   team_id: string;
   profile?: ProfileSpec;
+  /** The default profile's model is no longer offered on its account: choose another. */
+  model_unavailable?: boolean;
+  warnings?: string[];
 }
 
 export type ReplacementState =

@@ -489,9 +489,9 @@ export function ModelPicker(props: {
       <Show when={props.retired}>
         {(id) => (
           <void-alert color="warning" data-model-retired="">
-            <void-alert-title>Model no longer available</void-alert-title>
+            <void-alert-title>Model no longer offered</void-alert-title>
             <void-alert-description>
-              {id()} was retired on this account. Choose another model below.
+              {id()} is no longer offered on this account. Choose another model below.
             </void-alert-description>
           </void-alert>
         )}

@@ -7,8 +7,9 @@ const m = (id: string, extra: Partial<DiscoveredModel> = {}): DiscoveredModel =>
 const gone = { unavailable_since: '2026-12-20T09:00:00Z' };
 const account = { name: 'work', provider: 'anthropic' } as ProviderAccount;
 const preset = { provider_pattern: 'anthropic', model_pattern: 'claude-opus-4-6' } as ModelPreset;
+const hide = (model: string) => ({ provider_pattern: 'anthropic', model_pattern: model, hidden: true }) as ModelPreset;
 
-describe('retired models', () => {
+describe('models no longer offered', () => {
   const list = [m('claude-opus-4-6', gone), m('claude-opus-5-5'), m('claude-sonnet-4-6'), m('claude-sonnet-5-5'), m('gpt-x')];
 
   it('are never offered, also not as Curated or Used by other agents', () => {
@@ -33,5 +34,16 @@ describe('retired models', () => {
       ['Discovered on this account', ['gpt-x']],
       ['Older versions', ['claude-sonnet-4-6']],
     ]);
+  });
+
+  it('include hidden models, also through Curated and Used by other agents', () => {
+    const l = [m('claude-haiku-4-5', { hidden: true }), m('claude-opus-5-5'), m('claude-sonnet-5-5')];
+    const c = modelChoices(account, [hide('claude-haiku-4-5'), hide('claude-opus-4-5'), hide('claude-fable-*')], l, ['claude-opus-4-5', 'other']);
+    expect(c.retired.sort()).toEqual(['claude-haiku-4-5', 'claude-opus-4-5']);
+    expect(c.curated).toEqual([]);
+    expect(c.inUse).toEqual(['other']);
+    const ids = modelOptionGroups(c).flatMap((g) => g.options.map((o) => o.value));
+    expect(ids).toEqual(['claude-opus-5-5', 'claude-sonnet-5-5', 'other']);
+    expect(suggestModel([m('claude-haiku-4-5', { hidden: true })])).toBeUndefined();
   });
 });

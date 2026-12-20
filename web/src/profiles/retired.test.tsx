@@ -7,13 +7,14 @@ const eff = (extra: Record<string, unknown> = {}) => ({
   model: 'claude-opus-4-6', settings: {}, profile_revision: 1, restart_requested_revision: 0, ...extra,
 });
 
-describe('an agent on a retired model', () => {
+describe('an agent on a model that is no longer offered', () => {
   let el: HTMLElement;
 
   async function open() {
     const responses: Record<string, unknown> = {
       '/v1/health': { status: 'healthy', checks: [] },
       '/v1/teams': [{ ID: 't1', Name: 'Team' }],
+      '/v1/teams/t1/profile': { team_id: 't1', profile: { account: 'one', model: 'claude-opus-4-6', settings: {} }, model_unavailable: true },
       '/v1/agents': [
         { ID: 'a1', Name: 'A1', TeamID: 't1', NexusVMID: 'vm-a1' },
         { ID: 'a2', Name: 'A2', TeamID: 't1', NexusVMID: 'vm-a2' },
@@ -55,7 +56,12 @@ describe('an agent on a retired model', () => {
     expect(el.querySelector('tr[data-value="a2"] [data-model-retired]')).toBeNull();
   });
 
-  it('is told in the editor, which does not offer the retired model', async () => {
+  it('flags a team whose default model is no longer offered', async () => {
+    await open();
+    await vi.waitFor(() => expect(el.querySelector('void-alert[data-team-model-retired]')?.textContent).toContain('Team uses claude-opus-4-6 on one'));
+  });
+
+  it('is told in the editor, which does not offer that model', async () => {
     await open();
     el.querySelector<HTMLElement>('tr[data-value="a1"] td:nth-child(2)')!.click();
     const drawer = () => el.querySelector('void-drawer');

@@ -522,12 +522,15 @@ export function matchPreset(
     .sort((a, b) => a.priority - b.priority || (a.name < b.name ? -1 : 1))[0];
 }
 
+/** A model a live report left out or an admin hid: never offered or preselected. */
+export const notOffered = (m: DiscoveredModel): boolean => !!m.unavailable_since || !!m.hidden;
+
 export interface ModelChoices {
   curated: string[];
-  /** Available models only: a retired one is never offered. */
+  /** Offered models only: one that is no longer offered is never listed. */
   discovered: DiscoveredModel[];
   inUse: string[];
-  /** Models a complete report left out of the account. */
+  /** Models no longer offered on the account: left out of a complete report, or hidden. */
   retired: string[];
   /** When the account's list was last reported (ISO time), if it was. */
   refreshedAt?: string;
@@ -544,17 +547,20 @@ export function modelChoices(
   inUse: string[],
 ): ModelChoices {
   if (!account) return { curated: [], discovered: [], inUse: [], retired: [] };
-  // Retired IDs count as seen, so Curated and "Used by other agents" skip them too.
+  // IDs no longer offered count as seen, so Curated and "Used by other agents" skip them too.
   const seen = new Set(discovered.map((m) => m.id));
-  const live = discovered.filter((m) => !m.unavailable_since);
-  const retired = discovered.filter((m) => m.unavailable_since).map((m) => m.id);
+  const live = discovered.filter((m) => !notOffered(m));
+  const retired = discovered.filter(notOffered).map((m) => m.id);
   const refreshedAt = discovered.map((m) => m.last_seen_at).filter(Boolean).sort().pop();
   const curated: string[] = [];
+  const hides = (id: string) =>
+    presets.some((p) => p.hidden && matchPattern(p.provider_pattern, account.provider) && matchPattern(p.model_pattern, id));
   const add = (list: string[], id: string) => {
-    if (!seen.has(id)) {
-      seen.add(id);
-      list.push(id);
-    }
+    if (seen.has(id)) return;
+    seen.add(id);
+    // Any matching hidden preset hides the model, whatever the priorities.
+    if (hides(id)) retired.push(id);
+    else list.push(id);
   };
   for (const p of presets) {
     if (!matchPattern(p.provider_pattern, account.provider)) continue;
@@ -590,7 +596,7 @@ function compareVersions(a: number[], b: number[]): number {
  * else the newest full-size one, the plainest name first.
  */
 export function suggestModel(discovered: DiscoveredModel[], inUse: string[] = []): string | undefined {
-  const ids = discovered.filter((m) => !m.unavailable_since).map((m) => m.id);
+  const ids = discovered.filter((m) => !notOffered(m)).map((m) => m.id);
   const used = inUse.find((id) => ids.includes(id));
   if (used) return used;
   const rank = (id: string) => (NOT_CHAT.test(id) ? 2 : SMALL.test(id) ? 1 : 0);

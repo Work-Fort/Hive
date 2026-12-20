@@ -265,6 +265,7 @@ export function AgentsView(props: {
         <p>Persistent leads and on-demand workers in one roster. Select any row to open the inspector.</p>
       </void-page-head>
 
+      <TeamModelAlert store={store} />
       <FleetFigures store={store} />
       <RolloutProgress store={store} />
 
@@ -688,8 +689,8 @@ function AgentTableRow(props: {
         <span data-void-type="code">{eff()?.model ?? agent().Model ?? '—'}</span>
         <Show when={eff()?.model_unavailable}>
           {' '}
-          <void-badge size="sm" variant="outline" color="warning" data-model-retired="" title="This model is no longer available on the account. Open the agent and choose another.">
-            retired model
+          <void-badge size="sm" variant="outline" color="warning" data-model-retired="" title="This model is no longer offered on the account. Open the agent and choose another.">
+            model no longer offered
           </void-badge>
         </Show>
         <Show when={overriding()}>
@@ -822,5 +823,28 @@ function FleetFigures(props: { store: ProfilesStore }) {
         </span>
       </void-figure>
     </void-figures>
+  );
+}
+
+/** Teams whose default profile uses a model that is no longer offered. */
+function TeamModelAlert(props: { store: ProfilesStore }) {
+  const flagged = () => props.store.state.teams.filter((t) => t.profile?.model_unavailable);
+  return (
+    <Show when={flagged().length > 0}>
+      <void-alert color="warning" data-team-model-retired="">
+        <void-alert-title>Team default model no longer offered</void-alert-title>
+        <void-alert-description>
+          <For each={flagged()}>
+            {(t, i) => (
+              <>
+                {i() > 0 ? '; ' : ''}
+                {t.team.Name} uses {t.profile?.profile?.model} on {t.profile?.profile?.account}
+              </>
+            )}
+          </For>
+          . Choose another model for the team default.
+        </void-alert-description>
+      </void-alert>
+    </Show>
   );
 }

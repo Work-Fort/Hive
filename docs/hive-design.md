@@ -499,24 +499,37 @@ Enforced in two places:
   One row per account (`account_sign_ins`), removed with the account; the encrypted data is never logged,
   exported, or returned to anyone but the keeper.
 - **Curated presets** (`/v1/catalog/presets`) match `(provider, model)` globs (`*` also spans `/`);
-  the lowest-priority match applies unless a profile names a preset explicitly.
+  the lowest-priority match applies unless a profile names a preset explicitly. A preset has `hidden`
+  (default false, migration 039, `agent:manage` like the rest of a preset): a model is hidden when **any**
+  matching preset is hidden, whatever the priorities (the settings still come from the first match). Which
+  models are hidden is an admin's choice stored on the instance; no model names live in the code.
 - **Discovered models** (`PUT /v1/catalog/accounts/{account}/models`) are additive unless the body
   carries `complete: true` (below), capped at
-  200 per request and 1000 per account, and never touch accounts or presets. An account's
-  keeper may push them too, for the accounts it keeps only. Besides `display_name` and
+  200 per request and 1000 per account, and never touch accounts or presets. Besides `display_name` and
   `context_window`, an entry may report `default_settings` (migration 013; the same knobs as any settings
   object, e.g. `max_output_tokens`, `temperature`, `extra_body`) and `features` (up to 32 slugs of at most
   64 characters). `max_output_tokens` exists only inside settings; `context_window` is top-level only and
-  refused in `default_settings`. Each push replaces all of a model's reported metadata, so omitted fields
-  reset and values a provider drops do not linger. One invalid entry rejects the whole request (422).
+  refused in `default_settings`. Each additive push replaces all of a model's reported metadata, so omitted
+  fields reset and values a provider drops do not linger; with `complete: true` an omitted `display_name`,
+  `context_window`, `default_settings` or `features` keeps the stored value (Adjutant's Claude reports carry
+  only `id` and `display_name`). One invalid entry rejects the whole request (422).
+  **Reporters.** An account has one reporter: an identity with `agent:configure` (cluster) or the account's
+  `keeper` (single host; set explicitly, kinds `openai-chatgpt` and `claude-acp`). The keeper of a `claude-acp`
+  account may report and read that account's models and nothing else: no sign-in route accepts a `claude-acp`
+  account and `GET /v1/catalog/sign-ins` leaves it out. The default keeper still applies to `openai-chatgpt`
+  alone. Ordinary agents do not report. The keeper (or any reader) may `GET` the models of its own account; the
+  response carries the account's `kind`, since a keeper cannot list accounts.
   **Complete reports** (migration 039): `complete: true` says the body is the account's whole current list. In
   the same transaction every other model gets `unavailable_since` (kept, never deleted, so a profile that
   uses it keeps its metadata and running agents are untouched); a model that is reported again, complete or not,
-  is available again. An empty complete list is refused (422) so a failed lookup cannot retire everything.
-  Unavailable models are skipped by `resolve-candidates` (a pinned profile still resolves), cannot be newly
-  selected in an agent or team profile (422; saving other fields of a profile that already uses one works and
-  warns), and are never offered by the web UI. `GET` returns `unavailable_since`. The reporter of a live
-  list is the keeper (Adjutant for `claude-acp`, from ACP `_providers/models`); Hive never calls a provider.
+  is available again. An empty complete list is refused (422) so a failed lookup cannot empty an account.
+  **No longer offered** means unavailable (`unavailable_since`) or hidden (a hidden preset matches). Such models
+  are skipped by `resolve-candidates` (a pinned profile still resolves), cannot be newly selected in an agent
+  or team profile (422; saving other fields of a profile that already uses one works and warns), and are never
+  offered by the web UI (picker, Add account, Curated, "Used by other agents"); an agent or team that uses one is
+  flagged (`model_unavailable`). `GET` always returns them, with `unavailable_since` or `hidden: true`, so a
+  reporter can keep reporting them; a live report never brings a hidden model back. The source of the live list
+  is the keeper or reporter (Adjutant for `claude-acp`, from ACP `_providers/models`); Hive never calls a provider.
 - **Credential inventory** (migration 012, `/v1/catalog/credentials`, `agent:manage` for both reads and
   writes) lists the bare names usable as `credential_ref`, so new keys show up without hardcoding.
   Each entry is `{source, ref, last_seen_at}`; `source` is `secret` (API keys, `/run/secrets/<ref>`) or

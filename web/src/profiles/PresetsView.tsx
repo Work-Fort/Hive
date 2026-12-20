@@ -58,6 +58,12 @@ export function PresetsView(props: { store: ProfilesStore }) {
                   <tr>
                     <td>
                       <strong>{p.name}</strong>
+                      <Show when={p.hidden}>
+                        {' '}
+                        <void-badge size="sm" variant="outline" color="warning" data-preset-hidden="">
+                          hidden
+                        </void-badge>
+                      </Show>
                       <div data-void-type="caption">{p.description}</div>
                     </td>
                     <td>{p.provider_pattern || 'Any'}</td>
@@ -113,6 +119,7 @@ function PresetEditor(props: { store: ProfilesStore; preset?: ModelPreset; onClo
     model_pattern: preset?.model_pattern ?? '',
     priority: (preset?.priority ?? 100) as number | null,
     description: preset?.description ?? '',
+    hidden: preset?.hidden ?? false,
   });
   const setField = fieldSetter(setForm);
   const [settings, setSettings] = createStore(settingsToForm(preset?.settings));
@@ -187,6 +194,13 @@ function PresetEditor(props: { store: ProfilesStore; preset?: ModelPreset; onClo
         />
       </void-field>
       <SettingsFields form={settings} set={setSettings} errors={errors()} />
+      <void-field label="Hide matching models" helper="A hidden model is not offered in the model picker, is skipped when routing, and cannot be newly chosen. Agents that already use it keep running and are flagged. A live model report does not bring it back.">
+        <void-switch
+          checked={form.hidden}
+          aria-label="Hide matching models"
+          ref={on('void-switch', { 'void-change': (ev) => setField('hidden', !!ev.detail.checked) })}
+        />
+      </void-field>
       <Text label="Description" value={form.description} onChange={(v) => setField('description', v)} />
     </FormDrawer>
   );
