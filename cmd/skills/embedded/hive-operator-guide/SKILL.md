@@ -136,6 +136,7 @@ differently.
 hive memory history <doc-id>                 # newest first, without content (hive docs for role documents)
 hive memory show <doc-id> 3                  # one version with its content
 hive memory restore <doc-id> 3               # write version 3 as a new version; also brings back a deleted document
+curl -H "Authorization: Bearer $TOKEN" "$HIVE_URL/v1/documents/deleted?level=team"     # find deleted documents
 curl -H "Authorization: Bearer $TOKEN" "$HIVE_URL/v1/documents/<doc-id>/revisions"     # the same through the API
 ```
 

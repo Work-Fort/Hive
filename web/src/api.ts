@@ -589,6 +589,66 @@ export interface Provisioning {
   shutdown_handoff_prompt?: string;
 }
 
+/** A version of a document, without content unless fetched singly. */
+export interface Revision {
+  DocumentID: string;
+  Number: number;
+  Kind: string;
+  OwnerID?: string;
+  Title: string;
+  Load: MemoryLoad;
+  Action: 'create' | 'update' | 'delete' | 'restore' | 'import' | 'baseline';
+  Actor: string;
+  CreatedAt: string;
+  /** Present on a single version. */
+  Content?: string;
+  /** Title and content were removed for good. */
+  Purged?: boolean;
+  PurgedAt?: string;
+  PurgedBy?: string;
+}
+
+export interface RevisionPage {
+  Revisions: Revision[];
+  NextBefore?: number;
+}
+
+/** A deleted document, from its deleting version. */
+export interface DeletedDocument {
+  DocumentID: string;
+  Kind: string;
+  OwnerID?: string;
+  /** False when the owner is gone too: it cannot be restored. */
+  OwnerExists: boolean;
+  Title: string;
+  Load: MemoryLoad;
+  Number: number;
+  DeletedAt: string;
+  DeletedBy: string;
+  Purged?: boolean;
+}
+
+export interface DeletedPage {
+  Documents: DeletedDocument[];
+  NextCursor?: number;
+}
+
+/** What a purge removes: exactly one rule. */
+export interface PurgeRequest {
+  target: { document?: string };
+  before?: string;
+  keep_last?: number;
+  revisions?: number[];
+  reason?: string;
+  dry_run?: boolean;
+}
+
+export interface PurgeResult {
+  Documents: number;
+  Revisions: number;
+  DryRun: boolean;
+}
+
 export class APIError extends Error {
   constructor(
     public readonly status: number,
@@ -720,6 +780,35 @@ export class HiveClient {
   async countMemory(): Promise<MemoryCounts> {
     return { levels: (await this.get<MemoryCounts>('/v1/memory/counts'))?.levels ?? [] };
   }
+
+  /** Versions of a document, newest first, without content. */
+  listRevisions(docID: string, before?: number): Promise<RevisionPage> {
+    const q = before ? `?before=${before}` : '';
+    return this.get<RevisionPage>(`${documentPath(docID)}/revisions${q}`);
+  }
+
+  getRevision(docID: string, number: number): Promise<Revision> {
+    return this.get<Revision>(`${documentPath(docID)}/revisions/${number}`);
+  }
+
+  /** Writes a version as a new version; a deleted document comes back. */
+  restoreRevision(docID: string, number: number): Promise<Document> {
+    return this.request<Document>('POST', `${documentPath(docID)}/revisions/${number}/restore`);
+  }
+
+  purgeRevisions(body: PurgeRequest): Promise<PurgeResult> {
+    return this.request<PurgeResult>('POST', '/v1/document-revisions/purge', body);
+  }
+
+  listDeletedDocuments(opts: { level?: string; owner?: string; cursor?: number } = {}): Promise<DeletedPage> {
+    const params = new URLSearchParams();
+    if (opts.level) params.set('level', opts.level);
+    if (opts.owner) params.set('owner', opts.owner);
+    if (opts.cursor) params.set('cursor', String(opts.cursor));
+    const q = params.toString();
+    return this.get<DeletedPage>(`/v1/documents/deleted${q ? `?${q}` : ''}`);
+  }
+
 
   /** Reads any document the caller may read, such as a deep-linked one. */
   getDocument(docID: string): Promise<Document> {

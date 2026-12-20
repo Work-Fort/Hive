@@ -6,6 +6,7 @@ import { Choice, ErrorAlert, PermissionNotice } from '../profiles/shared';
 import { errorText } from '../profiles/store';
 import { MEMORY_READ, MemoryFocus, MemoryLevel, MemoryList } from './MemoryList';
 import { MemoryOverview } from './MemoryOverview';
+import { DeletedDocuments } from '../history/DeletedDocuments';
 import { defaultLevel, levelCount, ownerLabel, total } from './counts';
 
 type Owner = { ID: string; Name: string };
@@ -108,6 +109,9 @@ export function MemoryPanel(props: {
         return agentOf(id)?.Name || id;
     }
   };
+  /** The team of an owner, which decides who may purge its documents. */
+  const ownerTeam = (lvl: MemoryLevel, id: string): string | undefined =>
+    lvl === 'team' ? id : lvl === 'project' ? projectOf(id)?.TeamID : lvl === 'agent' ? agentOf(id)?.TeamID : undefined;
   const agentHelper = (id: string) => {
     const a = agentOf(id);
     return a ? `Team: ${teamName(a.TeamID)}${a.Project ? ` · Project: ${a.Project}` : ''}` : '';
@@ -145,6 +149,7 @@ export function MemoryPanel(props: {
       <MemoryList
         client={props.client}
         scope={{ level: lvl, id, label: ownerName(lvl, id) }}
+        teamID={ownerTeam(lvl, id)}
         refresh={props.refresh}
         open={openIn(lvl, id)}
         onChanged={() => void counts.reload()}
@@ -228,6 +233,15 @@ export function MemoryPanel(props: {
           </Show>
         </Match>
       </Switch>
+      <DeletedDocuments
+        client={props.client}
+        refresh={props.refresh}
+        ownerName={(kind, id) =>
+          kind === 'team_memory' ? ownerName('team', id) : kind === 'project_memory' ? ownerName('project', id) : kind === 'memory' ? ownerName('agent', id) : id
+        }
+        teamOf={(kind, id) => ownerTeam(kind === 'team_memory' ? 'team' : kind === 'project_memory' ? 'project' : kind === 'memory' ? 'agent' : 'org', id)}
+        onRestored={() => void counts.reload()}
+      />
     </>
   );
 }

@@ -6,6 +6,7 @@ import { createReload } from '../reactive';
 import { Choice, ConfirmDialog, ErrorAlert, FormDrawer, PermissionNotice, Text, TextArea, formatTime, isDenied } from '../profiles/shared';
 import { errorText } from '../profiles/store';
 import { DocumentBody, RowMenu } from '../ui';
+import { HistoryDrawer } from '../history/HistoryDrawer';
 
 export type MemoryLevel = MemoryLevelName;
 
@@ -105,6 +106,8 @@ export const MEMORY_READ: Record<MemoryLevel, { capability: string; scope: strin
 export function MemoryList(props: {
   client: HiveClient;
   scope: MemoryScope;
+  /** The team of the owner, which decides who may purge. */
+  teamID?: string;
   refresh: number;
   /** Opens this document in view mode whenever it changes. */
   open?: MemoryFocus;
@@ -120,10 +123,11 @@ export function MemoryList(props: {
       deps={() => [props.client, props.scope.level, props.scope.id, props.refresh]}
       name={name()}
       description="Markdown documents, most recently updated first."
-      deleteWarning="The document is removed for every agent that reads this memory. This cannot be undone."
+      deleteWarning="The document is removed for every agent that reads this memory. You can bring it back from Deleted documents."
       open={props.open?.docID}
       viewIn={props.viewIn}
       onChanged={props.onChanged}
+      history={{ client: props.client, teamID: props.teamID }}
       denied={{ what: `${LEVEL_NAMES[props.scope.level].toLowerCase()} memory`, ...MEMORY_READ[props.scope.level] }}
       loads
     />
@@ -151,6 +155,8 @@ export function DocumentList(props: {
   loads?: boolean;
   /** Called after a document was created, updated or deleted. */
   onChanged?: () => void;
+  /** Offers each document's history; teamID decides who may purge. */
+  history?: { client: HiveClient; teamID?: string };
 }) {
   const docs = createReload(props.deps, async () => sortDocuments((await props.ops.list()) ?? []), [] as Document[]);
   const [loadFilter, setLoadFilter] = createSignal<LoadFilter>('all');
@@ -158,6 +164,7 @@ export function DocumentList(props: {
   const [viewing, setViewing] = createSignal<string>((prev) => props.open ?? prev ?? '');
   const [editing, setEditing] = createSignal<{ doc?: Document }>();
   const [removing, setRemoving] = createSignal<Document>();
+  const [historyOf, setHistoryOf] = createSignal<Document>();
   const shown = () => docs.value().find((d) => d.ID === viewing());
 
   const remove = async (doc: Document) => {
@@ -278,15 +285,16 @@ export function DocumentList(props: {
                         </void-button>
                         <RowMenu
                           label={`More actions for ${doc.Title}`}
-                          items={
-                            props.readOnly
+                          items={[
+                            ...(props.history ? [{ value: 'history', label: 'History' }] : []),
+                            ...(props.readOnly
                               ? []
                               : [
                                   { value: 'edit', label: 'Edit' },
                                   { value: 'delete', label: 'Delete', destructive: true, separated: true },
-                                ]
-                          }
-                          onSelect={(v) => (v === 'edit' ? setEditing({ doc }) : setRemoving(doc))}
+                                ]),
+                          ]}
+                          onSelect={(v) => (v === 'history' ? setHistoryOf(doc) : v === 'edit' ? setEditing({ doc }) : setRemoving(doc))}
                         />
                       </void-actions>
                     </td>
@@ -336,6 +344,19 @@ export function DocumentList(props: {
               {detail(doc)}
             </void-section>
           </Show>
+        )}
+      </Show>
+      <Show when={historyOf()} keyed>
+        {(doc) => (
+          <HistoryDrawer
+            client={props.history!.client}
+            target={{ id: doc.ID, title: doc.Title, where: props.name, teamID: props.history!.teamID, readOnly: props.readOnly }}
+            onChanged={() => {
+              void docs.reload();
+              props.onChanged?.();
+            }}
+            onClose={() => setHistoryOf(undefined)}
+          />
         )}
       </Show>
       <Show when={editing()} keyed>

@@ -121,6 +121,10 @@ type DocumentStore interface {
 	ListDocumentRevisions(ctx context.Context, documentID string, before, limit int) ([]*DocumentRevision, error)
 	// GetDocumentRevision returns one revision with its content.
 	GetDocumentRevision(ctx context.Context, documentID string, number int) (*DocumentRevision, error)
+	// ListDeletedDocuments returns the last version of each document that is
+	// deleted (its last version is a delete), newest deletion first, without
+	// content. kind and ownerID filter when not empty; offset and limit page.
+	ListDeletedDocuments(ctx context.Context, kind DocumentKind, ownerID string, offset, limit int) ([]*DocumentRevision, error)
 	// RestoreDocumentRevision writes the title, content and load of a version
 	// as a new version, never rewriting history. A deleted document comes
 	// back under its ID. ErrNotFound for an unknown version and

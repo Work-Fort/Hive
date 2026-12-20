@@ -272,6 +272,7 @@ function RoleDrawer(props: {
             open={props.highlightDocID || undefined}
             highlight={props.highlightDocID}
             viewIn="pane"
+            history={{ client: props.client }}
           />
           <For each={ancestors()}>
             {(r) => (
@@ -283,6 +284,7 @@ function RoleDrawer(props: {
                 deleteWarning=""
                 viewIn="pane"
                 readOnly
+                history={{ client: props.client }}
               />
             )}
           </For>
