@@ -29,19 +29,18 @@ type createRolloutBody struct {
 
 type autoSwitchTargetResponse struct {
 	Account string `json:"account"`
-	Model   string `json:"model,omitempty" doc:"The model listed for the account, if any"`
+	Model   string `json:"model" doc:"The model listed for the account; empty when none is listed"`
 	Usable  bool   `json:"usable" doc:"Whether a switch to this account can work now (the profile resolves and its credential is mounted or Hive can attach it)"`
-	Reason  string `json:"reason,omitempty" doc:"Why it cannot, or a note"`
+	Reason  string `json:"reason,omitempty" doc:"Present only when the account is not usable: why"`
 }
 
 type autoSwitchAgentResponse struct {
-	AgentID       string                     `json:"agent_id"`
-	AgentName     string                     `json:"agent_name"`
-	TeamID        string                     `json:"team_id,omitempty"`
-	Accounts      []autoSwitchTargetResponse `json:"accounts" doc:"The agent's auto switch list, best first"`
-	Account       string                     `json:"account,omitempty" doc:"Current account (effective profile)"`
-	Model         string                     `json:"model,omitempty" doc:"Current model (effective profile)"`
-	RolloutActive bool                       `json:"rollout_active" doc:"An unfinished account rollout includes this agent"`
+	ID        string                     `json:"id" doc:"Agent ID"`
+	Name      string                     `json:"name"`
+	Account   string                     `json:"account" doc:"Current account (effective profile)"`
+	Model     string                     `json:"model" doc:"Current model (effective profile)"`
+	Switching bool                       `json:"switching" doc:"An unfinished account rollout includes this agent"`
+	Accounts  []autoSwitchTargetResponse `json:"accounts" doc:"The agent's auto switch list, best first"`
 }
 
 type AutoSwitchAgentsOutput struct {
@@ -61,9 +60,7 @@ type StartAutoSwitchInput struct {
 type StartAutoSwitchOutput struct {
 	Status int
 	Body   struct {
-		RolloutID string `json:"rollout_id" doc:"Status: GET /v1/account-rollouts/{id}"`
-		State     string `json:"state"`
-		Total     int    `json:"total"`
+		ID string `json:"id" doc:"Rollout ID; status: GET /v1/account-rollouts/{id}"`
 	}
 }
 
@@ -125,7 +122,7 @@ type rolloutResponse struct {
 	Account    string                 `json:"account"`
 	Model      string                 `json:"model,omitempty"`
 	Preset     string                 `json:"preset,omitempty"`
-	Scope      string                 `json:"scope" enum:"all,team,agents"`
+	Scope      string                 `json:"scope" enum:"all,team,agents,auto"`
 	TeamID     string                 `json:"team_id,omitempty"`
 	Actor      string                 `json:"actor,omitempty"`
 	Message    string                 `json:"message,omitempty" doc:"Why it paused, failed or ended"`
@@ -194,6 +191,9 @@ func rolloutToResponse(r *domain.AccountRollout) rolloutResponse {
 		ID: r.ID, State: string(r.State), Account: r.Account, Model: r.Model, Preset: r.Preset, Scope: string(r.Scope), TeamID: r.TeamID,
 		Actor: r.Actor, Message: r.Message, Confirmed: r.Confirmed, Switched: done, Total: total,
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, FinishedAt: timePtr(r.FinishedAt),
+	}
+	if r.Auto {
+		out.Scope = "auto"
 	}
 	for _, a := range r.Agents {
 		out.Agents = append(out.Agents, rolloutAgentResponse{
@@ -290,6 +290,19 @@ func registerRolloutRoutes(api huma.API, store domain.Store, svc *rollout.Servic
 		return authz.AuthorizeRESTAny(ctx, teamID, "agent:auto-switch", "agent:manage")
 	}
 
+	autoSwitchAll := func(ctx context.Context, r *domain.AccountRollout) bool {
+		seen := map[string]bool{}
+		for _, a := range r.Agents {
+			if !seen[a.TeamID] {
+				seen[a.TeamID] = true
+				if autoSwitchAuth(ctx, a.TeamID) != nil {
+					return false
+				}
+			}
+		}
+		return true
+	}
+
 	huma.Register(api, huma.Operation{
 		OperationID: "list-auto-switch-agents",
 		Method:      http.MethodGet,
@@ -314,8 +327,8 @@ func registerRolloutRoutes(api huma.API, store domain.Store, svc *rollout.Servic
 				continue
 			}
 			r := autoSwitchAgentResponse{
-				AgentID: a.Agent.ID, AgentName: a.Agent.Name, TeamID: a.Agent.TeamID,
-				Account: a.Account, Model: a.Model, RolloutActive: a.RolloutActive, Accounts: []autoSwitchTargetResponse{},
+				ID: a.Agent.ID, Name: a.Agent.Name,
+				Account: a.Account, Model: a.Model, Switching: a.RolloutActive, Accounts: []autoSwitchTargetResponse{},
 			}
 			for _, t := range a.Targets {
 				r.Accounts = append(r.Accounts, autoSwitchTargetResponse{Account: t.Account, Model: t.Model, Usable: t.Usable, Reason: t.Reason})
@@ -332,7 +345,7 @@ func registerRolloutRoutes(api huma.API, store domain.Store, svc *rollout.Servic
 		Summary:     "Switch agents with auto switch on to one of their listed accounts",
 		Description: "Starts ONE account rollout (scope agents) with exactly the given agents: drain, replace the VM, verify, give the old profile back on failure. " +
 			"409 when another rollout is active; 422 when an agent has not got auto switch on or does not list the account (and model). " +
-			"Needs agent:auto-switch (or agent:manage) on the team of every agent. Returns 201 with the rollout ID; follow it with GET /v1/account-rollouts/{id}.",
+			"Needs agent:auto-switch (or agent:manage) on the team of every agent. Returns 201 with {id}; follow it with GET /v1/account-rollouts/{id} (scope auto: it never pauses, a failed agent gets its old profile back and the rollout goes on and ends done; agent:auto-switch may read it, not pause, resume, skip or cancel it).",
 		Tags:          []string{"Auto switch"},
 		DefaultStatus: http.StatusCreated,
 	}, func(ctx context.Context, input *StartAutoSwitchInput) (*StartAutoSwitchOutput, error) {
@@ -353,8 +366,7 @@ func registerRolloutRoutes(api huma.API, store domain.Store, svc *rollout.Servic
 			return nil, mapDomainErr(err)
 		}
 		out := &StartAutoSwitchOutput{Status: http.StatusCreated}
-		_, out.Body.Total = r.Counts()
-		out.Body.RolloutID, out.Body.State = r.ID, string(r.State)
+		out.Body.ID = r.ID
 		return out, nil
 	})
 
@@ -388,11 +400,14 @@ func registerRolloutRoutes(api huma.API, store domain.Store, svc *rollout.Servic
 		Description: "The ID active returns the running, paused or cancelling rollout (404 without one).",
 		Tags:        tags,
 	}, func(ctx context.Context, input *RolloutIDInput) (*RolloutOutput, error) {
-		if err := authorizeAnyTeam(ctx, store, authz, "agent:manage", "agent:read"); err != nil {
-			return nil, mapDomainErr(err)
-		}
 		r, err := svc.Get(ctx, input.ID)
-		if err != nil {
+		if aerr := authorizeAnyTeam(ctx, store, authz, "agent:manage", "agent:read"); aerr != nil {
+			// An auto rollout may also be read with agent:auto-switch on the
+			// team of every agent (and nothing else about rollouts).
+			if err != nil || !r.Auto || !autoSwitchAll(ctx, r) {
+				return nil, mapDomainErr(aerr)
+			}
+		} else if err != nil {
 			return nil, mapDomainErr(err)
 		}
 		return &RolloutOutput{Body: rolloutToResponse(r)}, nil

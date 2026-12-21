@@ -10,20 +10,19 @@ import (
 // it can work now.
 type AutoSwitchTarget struct {
 	Account string `json:"account"`
-	Model   string `json:"model,omitempty"`
+	Model   string `json:"model"`
 	Usable  bool   `json:"usable"`
 	Reason  string `json:"reason,omitempty"`
 }
 
 // AutoSwitchAgent is an agent with auto switch on.
 type AutoSwitchAgent struct {
-	AgentID       string             `json:"agent_id"`
-	AgentName     string             `json:"agent_name"`
-	TeamID        string             `json:"team_id,omitempty"`
-	Accounts      []AutoSwitchTarget `json:"accounts"`
-	Account       string             `json:"account,omitempty"`
-	Model         string             `json:"model,omitempty"`
-	RolloutActive bool               `json:"rollout_active"`
+	ID        string             `json:"id"`
+	Name      string             `json:"name"`
+	Account   string             `json:"account"`
+	Model     string             `json:"model"`
+	Switching bool               `json:"switching"`
+	Accounts  []AutoSwitchTarget `json:"accounts"`
 }
 
 // AutoSwitchRequest starts a rollout of the given agents to Account.
@@ -34,11 +33,9 @@ type AutoSwitchRequest struct {
 }
 
 // AutoSwitchResult is the answer to StartAutoSwitch; follow the rollout with
-// GetAccountRollout(RolloutID).
+// GetAccountRollout(ID).
 type AutoSwitchResult struct {
-	RolloutID string `json:"rollout_id"`
-	State     string `json:"state"`
-	Total     int    `json:"total"`
+	ID string `json:"id"`
 }
 
 // ListAutoSwitchAgents returns the agents with auto switch on (agent:auto-switch).

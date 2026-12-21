@@ -114,9 +114,13 @@ type AccountRollout struct {
 	Account string
 	// Model is the model asked for; empty keeps each agent's model where the
 	// account offers it.
-	Model   string
-	Preset  string
-	Scope   RolloutScope
+	Model  string
+	Preset string
+	Scope  RolloutScope
+	// Auto marks a rollout started by the auto switch call (scope agents):
+	// it never pauses at a failed agent, and only the auto switch
+	// permission may read it.
+	Auto    bool
 	TeamID  string
 	Actor   string
 	Message string // why it paused or failed; safe to show

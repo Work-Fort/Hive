@@ -109,7 +109,7 @@ func (s *Service) Create(ctx context.Context, req Request) (*Plan, *domain.Accou
 	}
 	r := &domain.AccountRollout{
 		ID: s.NewID(), State: domain.RolloutRunning, Account: p.Account, Model: p.Model, Preset: p.Preset,
-		Scope: p.Scope, TeamID: p.TeamID, Actor: req.Actor, Confirmed: p.AllOnOneAccount,
+		Scope: p.Scope, TeamID: p.TeamID, Actor: req.Actor, Confirmed: p.AllOnOneAccount, Auto: req.Auto,
 	}
 	for _, a := range p.Agents {
 		ra := a.RolloutAgent
@@ -545,6 +545,11 @@ func (s *Service) failUnchanged(ctx context.Context, r *domain.AccountRollout, a
 		return err
 	}
 	log.Warn("account rollout: agent failed", "rollout_id", r.ID, "agent_id", a.AgentID, "reason", reason)
+	if r.Auto {
+		// An auto rollout goes on with the next agent; the failed one has its
+		// status and reason.
+		return nil
+	}
 	if r.State == domain.RolloutRunning || r.State == domain.RolloutPaused {
 		r.State = domain.RolloutPaused
 		r.Message = fmt.Sprintf("Paused because %s failed: %s Resume to try it again, skip it, or cancel.", a.AgentName, reason)

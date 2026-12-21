@@ -1399,19 +1399,23 @@ Lets Flow move agents to another account by itself when an account resets. Built
 described under Worker Profiles. Both calls need `agent:auto-switch` (or `agent:manage`) on the team of every agent
 and only cover agents whose profile has `auto_switch.enabled`.
 
-- `GET /v1/auto-switch/agents` — `{agents: [{agent_id, agent_name, team_id, account, model, rollout_active, accounts:
-  [{account, model?, usable, reason?}]}]}`: every opted-in agent (of teams the caller holds the permission for), its
-  current account and model (effective profile), whether an unfinished rollout includes it, and for each listed
-  account whether a switch can work now. `usable` is false when the profile does not resolve on that account, the
-  account is unknown, or the credential preflight (`replace.Service.PreflightCredential`) refuses: the credential_ref
-  is not mounted in the agent's running VM and Hive cannot attach it
-- `POST /v1/auto-switch {account, model?, agents: [id|name]}` — starts ONE account rollout (scope `agents`, no
-  confirmation flag) with exactly those agents: drain, replace the VM, verify, give the old profile back on failure.
-  201 `{rollout_id, state, total}`; follow it with `GET /v1/account-rollouts/{id}`. The rollout's actor is the caller.
-  409 while another rollout is active (checked first); 422 when an agent has not got the setting on, or does not list
-  the account (with that exact model, if `model` is given; without `model` the model the agents list for the account
-  is used when they agree), or the plan needs the confirmation of the all-on-one-account danger, or no agent needs a
-  switch; 403 without the permission for the team of every agent
+- `GET /v1/auto-switch/agents` — `{agents: [{id, name, account, model, switching, accounts: [{account, model, usable,
+  reason?}]}]}`: every opted-in agent (of teams the caller holds the permission for); `account` and `model` are the
+  current effective ones, `switching` says an unfinished rollout includes the agent, `accounts` is the agent's list,
+  best first (`model` empty when none is listed). `usable` is false when the profile does not resolve on that account,
+  the account is unknown, or the credential preflight (`replace.Service.PreflightCredential`) refuses: the
+  credential_ref is not mounted in the agent's running VM and Hive cannot attach it; `reason` is present only then
+- `POST /v1/auto-switch {account, model?, agents: [id|name]}` — starts ONE account rollout with exactly those agents
+  (no confirmation flag): drain, replace the VM, verify, give the old profile back on failure. 201 `{id}`; the
+  rollout's actor is the caller. 409 while another rollout is active (checked first); 422 when an agent has not got
+  the setting on, or does not list the account (with that exact model, if `model` is given; without `model` the model
+  the agents list for the account is used when they agree), or the plan needs the confirmation of the
+  all-on-one-account danger, or no agent needs a switch; 403 without the permission for the team of every agent
+- **Auto rollouts** (`account_rollouts.auto`, migration 045) show `scope: "auto"`. They never pause: a failed agent
+  gets its old profile back, has status `failed` with a `reason`, and the rollout goes on with the next agent and
+  ends `done`. Normal rollouts pause as before. `agent:auto-switch` allows `GET /v1/account-rollouts/{id}` for them
+  (state and `agents[].status`: `switched` or `updated` moved; `failed`, `skipped`, `cancelled` did not) and nothing
+  else: not the list, pause, resume, skip or cancel
 
 ### Tool Sets
 

@@ -226,7 +226,7 @@ func (s *Service) CreateAutoSwitch(ctx context.Context, req AutoSwitchRequest) (
 	}
 	_, r, err := s.Create(ctx, Request{
 		AgentIDs: req.Agents, Account: req.Account, Model: model,
-		CallerID: req.CallerID, Actor: req.Actor,
+		CallerID: req.CallerID, Actor: req.Actor, Auto: true,
 	})
 	return r, err
 }

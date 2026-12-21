@@ -76,7 +76,7 @@ func TestAutoSwitch_SettingAndCalls(t *testing.T) {
 
 	// The list shows only agents that are on.
 	list, err := c.ListAutoSwitchAgents(ctx())
-	if err != nil || len(list) != 1 || list[0].AgentID != "agt_dev" || list[0].Account != "claude-personal" || len(list[0].Accounts) != 2 {
+	if err != nil || len(list) != 1 || list[0].ID != "agt_dev" || list[0].Account != "claude-personal" || len(list[0].Accounts) != 2 {
 		t.Fatalf("list = %+v, %v", list, err)
 	}
 
@@ -89,17 +89,17 @@ func TestAutoSwitch_SettingAndCalls(t *testing.T) {
 	}
 
 	res, err := c.StartAutoSwitch(ctx(), client.AutoSwitchRequest{Account: "claude-work", Agents: []string{"agt_dev"}})
-	if err != nil || res.RolloutID == "" || res.Total != 1 {
+	if err != nil || res.ID == "" {
 		t.Fatalf("start = %+v, %v", res, err)
 	}
 	var r *client.AccountRollout
 	for i := 0; i < 40; i++ {
-		if r, err = c.GetAccountRollout(ctx(), res.RolloutID); err == nil && r.Final() {
+		if r, err = c.GetAccountRollout(ctx(), res.ID); err == nil && r.Final() {
 			break
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	if err != nil || r == nil || r.Scope != "agents" || len(r.Agents) != 1 || r.Agents[0].AgentID != "agt_dev" {
+	if err != nil || r == nil || r.Scope != "auto" || len(r.Agents) != 1 || r.Agents[0].AgentID != "agt_dev" {
 		t.Fatalf("rollout = %+v, %v", r, err)
 	}
 	after, err := c.GetAgentProfile(ctx(), "agt_other")

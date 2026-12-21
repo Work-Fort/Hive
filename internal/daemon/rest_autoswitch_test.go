@@ -124,7 +124,7 @@ func TestREST_AutoSwitchCalls(t *testing.T) {
 
 	setOn("hive-lead")
 	l := decodeJSON[autoSwitchListResp](t, e.expect(http.StatusOK, http.MethodGet, list, flow, nil))
-	if len(l.Agents) != 1 || l.Agents[0].AgentID != "hive-lead" || l.Agents[0].RolloutActive || len(l.Agents[0].Accounts) != 2 {
+	if len(l.Agents) != 1 || l.Agents[0].ID != "hive-lead" || l.Agents[0].Switching || len(l.Agents[0].Accounts) != 2 {
 		t.Fatalf("list = %+v", l)
 	}
 	// hive-lead has no VM of its own: the credential is not checked. The
@@ -132,7 +132,7 @@ func TestREST_AutoSwitchCalls(t *testing.T) {
 	setOn(e.agentA.ID)
 	find := func(l autoSwitchListResp, id string) autoSwitchAgentResponse {
 		for _, a := range l.Agents {
-			if a.AgentID == id {
+			if a.ID == id {
 				return a
 			}
 		}
@@ -162,24 +162,25 @@ func TestREST_AutoSwitchCalls(t *testing.T) {
 	e.expect(http.StatusForbidden, http.MethodPost, start, "lead-tok", map[string]any{"account": "claude", "agents": []string{"hive-lead"}})
 
 	// Start one rollout with exactly those agents.
-	var res struct {
-		RolloutID string `json:"rollout_id"`
-		State     string `json:"state"`
-		Total     int    `json:"total"`
-	}
-	res = decodeJSON[struct {
-		RolloutID string `json:"rollout_id"`
-		State     string `json:"state"`
-		Total     int    `json:"total"`
+	res := decodeJSON[struct {
+		ID string `json:"id"`
 	}](t, e.expect(http.StatusCreated, http.MethodPost, start, flow, map[string]any{"account": "claude", "model": "m", "agents": []string{"hive-lead", e.agentA.ID}}))
-	if res.RolloutID == "" || res.State != "running" || res.Total != 2 {
+	if res.ID == "" {
 		t.Fatalf("start = %+v", res)
 	}
-	r := decodeJSON[rolloutResponse](t, e.expect(http.StatusOK, http.MethodGet, "/v1/account-rollouts/"+res.RolloutID, "root-tok", nil))
-	if r.Scope != "agents" || r.Account != "claude" || r.Model != "m" || r.Actor != e.opsName || len(r.Agents) != 2 {
+	r := decodeJSON[rolloutResponse](t, e.expect(http.StatusOK, http.MethodGet, "/v1/account-rollouts/"+res.ID, "root-tok", nil))
+	if r.Scope != "auto" || r.Account != "claude" || r.Model != "m" || r.Actor != e.opsName || len(r.Agents) != 2 {
 		t.Errorf("rollout = %+v", r)
 	}
-	if l := decodeJSON[autoSwitchListResp](t, e.expect(http.StatusOK, http.MethodGet, list, flow, nil)); !find(l, "hive-lead").RolloutActive {
+	// Flow reads the auto rollout, and only that: nothing else about rollouts.
+	rpath := "/v1/account-rollouts/" + res.ID
+	e.expect(http.StatusOK, http.MethodGet, rpath, flow, nil)
+	for _, sub := range []string{"/pause", "/resume", "/cancel", "/skip/hive-lead"} {
+		e.expect(http.StatusForbidden, http.MethodPost, rpath+sub, flow, nil)
+	}
+	e.expect(http.StatusForbidden, http.MethodGet, "/v1/account-rollouts", flow, nil)
+	e.expect(http.StatusForbidden, http.MethodGet, rpath, "agent-tok", nil)
+	if l := decodeJSON[autoSwitchListResp](t, e.expect(http.StatusOK, http.MethodGet, list, flow, nil)); !find(l, "hive-lead").Switching {
 		t.Errorf("rollout_active not set: %+v", l)
 	}
 	// One at a time.
