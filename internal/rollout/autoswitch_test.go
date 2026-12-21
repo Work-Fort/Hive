@@ -97,6 +97,32 @@ func TestAutoRolloutNeverPauses(t *testing.T) {
 	}
 }
 
+// An auto switch that leaves no agent on another account starts without a
+// confirmation (Flow cannot give one), and records it as confirmed.
+func TestAutoSwitchNeedsNoConfirmation(t *testing.T) {
+	e := newEnv(t)
+	all := []string{"a1", "a2", "a3", "a4"}
+	for _, id := range all {
+		e.autoSwitch(id, true, "agy")
+	}
+	// ops is the only agent elsewhere: put it on agy too, so the switch
+	// leaves no agent on another account.
+	ops, err := e.store.GetAgent(e.ctx, "ops")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.profiles.SaveAgentProfile(e.ctx, ops, domain.ProfileSpec{Account: "agy", Model: "gemini-pro"}, false); err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.svc.CreateAutoSwitch(e.ctx, rollout.AutoSwitchRequest{Account: "agy", Agents: all, Actor: "flow"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if !r.Auto || !r.Confirmed {
+		t.Errorf("auto=%v confirmed=%v", r.Auto, r.Confirmed)
+	}
+}
+
 func TestNormalRolloutStillPauses(t *testing.T) {
 	e := newEnv(t)
 	_, r, err := e.svc.Create(e.ctx, rollout.Request{AgentIDs: []string{"a1", "a2"}, Account: "agy", Confirm: true})

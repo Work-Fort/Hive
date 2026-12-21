@@ -1409,8 +1409,8 @@ and only cover agents whose profile has `auto_switch.enabled`.
   (no confirmation flag): drain, replace the VM, verify, give the old profile back on failure. 201 `{id}`; the
   rollout's actor is the caller. 409 while another rollout is active (checked first); 422 when an agent has not got
   the setting on, or does not list the account (with that exact model, if `model` is given; without `model` the model
-  the agents list for the account is used when they agree), or the plan needs the confirmation of the
-  all-on-one-account danger, or no agent needs a switch; 403 without the permission for the team of every agent
+  the agents list for the account is used when they agree), or no agent needs a switch. It never asks for the
+  all-on-one-account confirmation: the agents opted in, and the rollout records it as confirmed; 403 without the permission for the team of every agent
 - **Auto rollouts** (`account_rollouts.auto`, migration 045) show `scope: "auto"`. They never pause: a failed agent
   gets its old profile back, has status `failed` with a `reason`, and the rollout goes on with the next agent and
   ends `done`. Normal rollouts pause as before. `agent:auto-switch` allows `GET /v1/account-rollouts/{id}` for them

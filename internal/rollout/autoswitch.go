@@ -224,9 +224,12 @@ func (s *Service) CreateAutoSwitch(ctx context.Context, req AutoSwitchRequest) (
 			}
 		}
 	}
+	// No confirmation of the all-on-one-account danger: the agents opted in to
+	// these accounts, and the caller (Flow) cannot confirm. Without this, moving
+	// every agent off an account that has run out would be refused.
 	_, r, err := s.Create(ctx, Request{
 		AgentIDs: req.Agents, Account: req.Account, Model: model,
-		CallerID: req.CallerID, Actor: req.Actor, Auto: true,
+		CallerID: req.CallerID, Actor: req.Actor, Auto: true, Confirm: true,
 	})
 	return r, err
 }
