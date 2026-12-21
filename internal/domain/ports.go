@@ -293,7 +293,8 @@ type ProfileStore interface {
 	// ReportDiscoveredModels is AddDiscoveredModels. With complete, models is
 	// the account's whole current list: in the same transaction every other
 	// model is marked unavailable (kept, with unavailable_since). A reported
-	// model is available again. complete with no models returns
+	// model is available again. Complete reports preserve previously known
+	// context fields independently when omitted or null. complete with no models returns
 	// ErrInvalidProfile and changes nothing.
 	ReportDiscoveredModels(ctx context.Context, account string, models []DiscoveredModel, maxTotal int, complete bool) (int, error)
 	ListDiscoveredModels(ctx context.Context, account string) ([]*DiscoveredModel, error)

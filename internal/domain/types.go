@@ -344,7 +344,7 @@ type ProvisioningResponse struct {
 	// Tier is the model's tier (frontier, standard or basic).
 	Tier ModelTier `json:"tier,omitempty"`
 	// ContextWindow is the window the budget was computed from, in tokens:
-	// the reported one, else the catalog's. 0 when unknown (no budget).
+	// the reported or resolved window, capped at the model maximum. 0 when unknown.
 	ContextWindow int64 `json:"context_window,omitempty"`
 	// MemoryBudgetTokens is the most memory (estimated tokens, chars/4) that
 	// loads at start for this model. 0 means no budget.

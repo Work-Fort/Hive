@@ -119,7 +119,8 @@ func TestCompleteReportKeepsMetadataAndHiddenPresetRoundTrips(t *testing.T) {
 	if err := s.CreateProviderAccount(ctx, &domain.ProviderAccount{Name: "claude-work", Kind: domain.AccountKindClaudeACP, CredentialRef: "claude-work"}); err != nil {
 		t.Fatal(err)
 	}
-	full := domain.DiscoveredModel{ModelID: "m", DisplayName: "M", ContextWindow: 1000,
+	full := domain.DiscoveredModel{ModelID: "m", DisplayName: "M", ContextWindow: 500000,
+		MaxContextWindow: new(int64(872000)), AutoCompactTokenLimit: new(int64(320000)), EffectiveContextWindowPercent: new(int32(95)),
 		DefaultSettings: map[string]any{"temperature": 0.5}, Features: []string{"vision"}}
 	if _, err := s.ReportDiscoveredModels(ctx, "claude-work", []domain.DiscoveredModel{full}, 100, false); err != nil {
 		t.Fatal(err)
@@ -131,13 +132,13 @@ func TestCompleteReportKeepsMetadataAndHiddenPresetRoundTrips(t *testing.T) {
 	if err != nil || len(ms) != 1 {
 		t.Fatalf("list = %v, %v", ms, err)
 	}
-	if m := ms[0]; m.DisplayName != "M" || m.ContextWindow != 1000 || m.DefaultSettings["temperature"] != 0.5 || len(m.Features) != 1 {
+	if m := ms[0]; m.DisplayName != "M" || m.ModelContext().GetContextWindow() != 500000 || m.ModelContext().GetMaxContextWindow() != 872000 || m.ModelContext().GetAutoCompactTokenLimit() != 320000 || m.ModelContext().GetEffectiveContextWindowPercent() != 95 || m.DefaultSettings["temperature"] != 0.5 || len(m.Features) != 1 {
 		t.Fatalf("complete wiped metadata: %+v", m)
 	}
 	if _, err := s.ReportDiscoveredModels(ctx, "claude-work", []domain.DiscoveredModel{{ModelID: "m"}}, 100, false); err != nil {
 		t.Fatal(err)
 	}
-	if ms, _ = s.ListDiscoveredModels(ctx, "claude-work"); ms[0].DisplayName != "" || ms[0].ContextWindow != 0 {
+	if ms, _ = s.ListDiscoveredModels(ctx, "claude-work"); ms[0].DisplayName != "" || ms[0].ModelContext() != nil {
 		t.Fatalf("additive kept metadata: %+v", ms[0])
 	}
 

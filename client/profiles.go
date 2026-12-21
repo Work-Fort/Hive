@@ -7,6 +7,10 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/Work-Fort/Hive/client/catalogwire"
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 // ResolvedProfile is the effective worker profile in a provisioning
@@ -14,19 +18,20 @@ import (
 // RestartRequestedRevision exceeds the applied revision, otherwise switch at
 // the next turn boundary when ProfileRevision exceeds it.
 type ResolvedProfile struct {
-	Account                  string         `json:"account"`
-	AccountKind              string         `json:"account_kind"`
-	Runtime                  string         `json:"runtime"`
-	Harness                  string         `json:"harness"`
-	Provider                 string         `json:"provider"`
-	Model                    string         `json:"model"`
-	BaseURL                  string         `json:"base_url,omitempty"`
-	CredentialRef            string         `json:"credential_ref,omitempty"`
-	Settings                 map[string]any `json:"settings"`
-	ProfileRevision          int64          `json:"profile_revision"`
-	RestartRequestedRevision int64          `json:"restart_requested_revision"`
-	AllotProvider            string         `json:"allot_provider,omitempty"`
-	AllotAccount             string         `json:"allot_account,omitempty"`
+	ModelContext             *hivev1.ModelContextMetadata `json:"model_context,omitempty"`
+	Account                  string                       `json:"account"`
+	AccountKind              string                       `json:"account_kind"`
+	Runtime                  string                       `json:"runtime"`
+	Harness                  string                       `json:"harness"`
+	Provider                 string                       `json:"provider"`
+	Model                    string                       `json:"model"`
+	BaseURL                  string                       `json:"base_url,omitempty"`
+	CredentialRef            string                       `json:"credential_ref,omitempty"`
+	Settings                 map[string]any               `json:"settings"`
+	ProfileRevision          int64                        `json:"profile_revision"`
+	RestartRequestedRevision int64                        `json:"restart_requested_revision"`
+	AllotProvider            string                       `json:"allot_provider,omitempty"`
+	AllotAccount             string                       `json:"allot_account,omitempty"`
 }
 
 // ProviderAccount is a keyless provider account. BaseURL and CredentialRef
@@ -140,11 +145,15 @@ type UpdateModelPresetRequest struct {
 
 // DiscoveredModel is a catalog entry with its auto-matched preset.
 type DiscoveredModel struct {
-	ID              string         `json:"id"`
-	DisplayName     string         `json:"display_name,omitempty"`
-	ContextWindow   int64          `json:"context_window,omitempty"`
-	DefaultSettings map[string]any `json:"default_settings,omitempty"`
-	Features        []string       `json:"features,omitempty"`
+	ID                            string         `json:"id"`
+	DisplayName                   string         `json:"display_name,omitempty"`
+	ContextWindow                 int64          `json:"context_window,omitempty"`
+	ContextWindowKnown            bool           `json:"-"` // Distinguishes a reported zero from an absent default.
+	MaxContextWindow              *int64         `json:"max_context_window,omitempty"`
+	AutoCompactTokenLimit         *int64         `json:"auto_compact_token_limit,omitempty"`
+	EffectiveContextWindowPercent *int32         `json:"effective_context_window_percent,omitempty"`
+	DefaultSettings               map[string]any `json:"default_settings,omitempty"`
+	Features                      []string       `json:"features,omitempty"`
 	// CanonicalModel is the effective canonical model ID (the native ID when
 	// no mapping is set).
 	CanonicalModel string `json:"canonical_model,omitempty"`
@@ -165,17 +174,22 @@ type DiscoveredModel struct {
 // the metadata of an already known ID: omitted fields are reset, except
 // CanonicalModel and AllotGroup, which are kept when empty.
 type DiscoveredModelInput struct {
-	ID              string         `json:"id"`
-	DisplayName     string         `json:"display_name,omitempty"`
-	ContextWindow   int64          `json:"context_window,omitempty"`
-	DefaultSettings map[string]any `json:"default_settings,omitempty"`
-	Features        []string       `json:"features,omitempty"`
-	CanonicalModel  string         `json:"canonical_model,omitempty"`
-	AllotGroup      string         `json:"allot_group,omitempty"`
+	ID                            string         `json:"id"`
+	DisplayName                   string         `json:"display_name,omitempty"`
+	ContextWindow                 int64          `json:"context_window,omitempty"`
+	ContextWindowKnown            bool           `json:"-"` // Distinguishes a reported zero from an absent default.
+	MaxContextWindow              *int64         `json:"max_context_window,omitempty"`
+	AutoCompactTokenLimit         *int64         `json:"auto_compact_token_limit,omitempty"`
+	EffectiveContextWindowPercent *int32         `json:"effective_context_window_percent,omitempty"`
+	DefaultSettings               map[string]any `json:"default_settings,omitempty"`
+	Features                      []string       `json:"features,omitempty"`
+	CanonicalModel                string         `json:"canonical_model,omitempty"`
+	AllotGroup                    string         `json:"allot_group,omitempty"`
 }
 
 // CatalogModels lists an account's discovered models.
 type CatalogModels struct {
+	Kind    string            `json:"kind"`
 	Account string            `json:"account"`
 	Added   int               `json:"added"`
 	Models  []DiscoveredModel `json:"models"`
@@ -321,17 +335,18 @@ type CandidateAllot struct {
 // CandidateProfile is the dispatch profile of a candidate (ResolvedProfile
 // without revisions).
 type CandidateProfile struct {
-	Account       string         `json:"account"`
-	AccountKind   string         `json:"account_kind"`
-	Runtime       string         `json:"runtime"`
-	Harness       string         `json:"harness"`
-	Provider      string         `json:"provider"`
-	Model         string         `json:"model"`
-	BaseURL       string         `json:"base_url"`
-	CredentialRef string         `json:"credential_ref"`
-	Settings      map[string]any `json:"settings"`
-	AllotProvider string         `json:"allot_provider,omitempty"`
-	AllotAccount  string         `json:"allot_account,omitempty"`
+	ModelContext  *hivev1.ModelContextMetadata `json:"model_context,omitempty"`
+	Account       string                       `json:"account"`
+	AccountKind   string                       `json:"account_kind"`
+	Runtime       string                       `json:"runtime"`
+	Harness       string                       `json:"harness"`
+	Provider      string                       `json:"provider"`
+	Model         string                       `json:"model"`
+	BaseURL       string                       `json:"base_url"`
+	CredentialRef string                       `json:"credential_ref"`
+	Settings      map[string]any               `json:"settings"`
+	AllotProvider string                       `json:"allot_provider,omitempty"`
+	AllotAccount  string                       `json:"allot_account,omitempty"`
 }
 
 // RoutingCandidate is one account/model the agent's work may run on.
@@ -409,8 +424,39 @@ func (c *Client) DeleteProviderAccount(ctx context.Context, name string) error {
 
 // ListCatalogModels lists the discovered models of an account.
 func (c *Client) ListCatalogModels(ctx context.Context, account string) (*CatalogModels, error) {
-	var out CatalogModels
-	return &out, c.do(ctx, http.MethodGet, "/v1/catalog/accounts/"+url.PathEscape(account)+"/models", nil, &out)
+	return c.catalog(ctx, http.MethodGet, account, nil)
+}
+
+func (c *Client) catalog(ctx context.Context, method, account string, body any) (*CatalogModels, error) {
+	var resp catalogwire.Response
+	if err := c.do(ctx, method, "/v1/catalog/accounts/"+url.PathEscape(account)+"/models", body, &resp); err != nil {
+		return nil, err
+	}
+	out := &CatalogModels{Account: resp.GetAccount(), Kind: resp.GetKind(), Added: int(resp.Added), Models: make([]DiscoveredModel, len(resp.Models))}
+	for i, m := range resp.Models {
+		d := &out.Models[i]
+		d.ID, d.DisplayName, d.ContextWindow = m.GetId(), m.GetDisplayName(), m.GetContextWindow()
+		d.CanonicalModel, d.AllotGroup, d.Features = m.GetCanonicalModel(), m.GetAllotGroup(), m.GetFeatures()
+		d.Tier, d.Preset, d.Hidden = m.GetTier(), m.GetPreset(), m.GetHidden()
+		if m.CatalogModel != nil {
+			d.ContextWindowKnown = m.ContextWindow != nil
+			d.MaxContextWindow, d.AutoCompactTokenLimit, d.EffectiveContextWindowPercent = m.MaxContextWindow, m.AutoCompactTokenLimit, m.EffectiveContextWindowPercent
+		}
+		if m.GetDefaultSettings() != nil {
+			d.DefaultSettings = m.GetDefaultSettings().AsMap()
+		}
+		if m.GetSettings() != nil {
+			d.Settings = m.GetSettings().AsMap()
+		}
+		if m.DiscoveredAt != nil {
+			d.DiscoveredAt = *m.DiscoveredAt
+		}
+		if m.LastSeenAt != nil {
+			d.LastSeenAt = *m.LastSeenAt
+		}
+		d.UnavailableSince = m.UnavailableSince
+	}
+	return out, nil
 }
 
 // PutCatalogModels adds discovered models to an account and replaces the
@@ -421,14 +467,29 @@ func (c *Client) PutCatalogModels(ctx context.Context, account string, models []
 
 // ReportCatalogModels is PutCatalogModels. With complete, models is the
 // account's whole current list: every other model is marked unavailable (kept,
-// not deleted). An empty list is refused.
+// not deleted). Only complete reports require a nonempty list.
 func (c *Client) ReportCatalogModels(ctx context.Context, account string, models []DiscoveredModelInput, complete bool) (*CatalogModels, error) {
-	var out CatalogModels
-	body := struct {
-		Models   []DiscoveredModelInput `json:"models"`
-		Complete bool                   `json:"complete,omitempty"`
-	}{Models: models, Complete: complete}
-	return &out, c.do(ctx, http.MethodPut, "/v1/catalog/accounts/"+url.PathEscape(account)+"/models", body, &out)
+	body := &hivev1.PutCatalogModelsRequest{Complete: complete, Models: make([]*hivev1.DiscoveredModel, len(models))}
+	for i, m := range models {
+		d := &hivev1.DiscoveredModel{
+			Id: m.ID, DisplayName: m.DisplayName, Features: m.Features,
+			CanonicalModel: m.CanonicalModel, AllotGroup: m.AllotGroup,
+			MaxContextWindow: m.MaxContextWindow, AutoCompactTokenLimit: m.AutoCompactTokenLimit,
+			EffectiveContextWindowPercent: m.EffectiveContextWindowPercent,
+		}
+		if m.ContextWindowKnown || m.ContextWindow != 0 {
+			d.ContextWindow = &m.ContextWindow
+		}
+		if len(m.DefaultSettings) > 0 {
+			var err error
+			d.DefaultSettings, err = structpb.NewStruct(m.DefaultSettings)
+			if err != nil {
+				return nil, err
+			}
+		}
+		body.Models[i] = d
+	}
+	return c.catalog(ctx, http.MethodPut, account, catalogwire.Request{PutCatalogModelsRequest: body, Models: body.Models})
 }
 
 // --- credential inventory ---

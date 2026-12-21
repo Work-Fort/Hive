@@ -177,6 +177,7 @@ func profileRefFromResolved(t *testing.T, r *domain.ResolvedProfile) *hivev1.Pro
 
 func TestProtoContract_ResolvedProfileToProfileRef(t *testing.T) {
 	r := sampleResolvedProfile()
+	r.ModelContext = &hivev1.ModelContextMetadata{ContextWindow: proto.Int64(272000), MaxContextWindow: proto.Int64(872000), EffectiveContextWindowPercent: proto.Int32(95)}
 
 	// Hive's served JSON decodes into ProfileRef as is.
 	var direct hivev1.ProfileRef
@@ -185,6 +186,9 @@ func TestProtoContract_ResolvedProfileToProfileRef(t *testing.T) {
 		direct.GetProfileRevision() != uint32(r.ProfileRevision) ||
 		direct.GetRestartRequestedRevision() != uint32(r.RestartRequestedRevision) {
 		t.Fatalf("direct decode = %v", &direct)
+	}
+	if !proto.Equal(direct.ModelContext, r.ModelContext) {
+		t.Fatalf("provider metadata: %v", direct.ModelContext)
 	}
 	if direct.ContextWindow != nil || direct.MaxOutputTokens != nil {
 		t.Fatalf("context_window/max_output_tokens are settings in Hive JSON; got top-level %v / %v",
@@ -196,7 +200,7 @@ func TestProtoContract_ResolvedProfileToProfileRef(t *testing.T) {
 		Account: "acct-main", AccountKind: "api_key", Runtime: "claude", Harness: "claude-code",
 		Provider: "anthropic", Model: "claude-opus-5-5", Preset: "default", BaseUrl: "https://llm.example.test",
 		CredentialRef: "anthropic-main", ProfileRevision: 7, RestartRequestedRevision: 6,
-		ContextWindow: proto.Uint32(200000), MaxOutputTokens: proto.Uint32(64000),
+		ModelContext: r.ModelContext, ContextWindow: proto.Uint32(200000), MaxOutputTokens: proto.Uint32(64000),
 	}
 	settings, err := structpb.NewStruct(r.Settings)
 	if err != nil {

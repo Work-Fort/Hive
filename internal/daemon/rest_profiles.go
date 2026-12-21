@@ -6,13 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"time"
 
-	"github.com/charmbracelet/log"
-	"github.com/danielgtaylor/huma/v2"
-
+	"github.com/Work-Fort/Hive/client"
+	"github.com/Work-Fort/Hive/client/catalogwire"
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+	"github.com/charmbracelet/log"
+	"github.com/danielgtaylor/huma/v2"
+	"google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // Catalog bounds.
@@ -143,50 +148,43 @@ type UpdateModelPresetInput struct {
 	}
 }
 
-type discoveredModelResponse struct {
-	ID               string         `json:"id" doc:"Model ID"`
-	DisplayName      string         `json:"display_name,omitempty" doc:"Display name"`
-	ContextWindow    int64          `json:"context_window,omitempty" doc:"Reported context window"`
-	DefaultSettings  map[string]any `json:"default_settings,omitempty" doc:"Reported default settings (lowest settings layer)"`
-	Features         []string       `json:"features,omitempty" doc:"Reported capabilities"`
-	CanonicalModel   string         `json:"canonical_model" doc:"Effective canonical (logical) model ID: the mapped ID, or the native ID"`
-	AllotGroup       string         `json:"allot_group,omitempty" doc:"Allot quota group / model family filter"`
-	Preset           string         `json:"preset,omitempty" doc:"Auto-matched curated preset"`
-	Tier             string         `json:"tier" enum:"frontier,standard,basic" doc:"Tier of the model from the matched preset; standard when none sets one"`
-	Settings         map[string]any `json:"settings" doc:"Settings from discovery metadata and the matched preset that the account's kind supports"`
-	DiscoveredAt     time.Time      `json:"discovered_at" doc:"First discovery"`
-	LastSeenAt       time.Time      `json:"last_seen_at" doc:"Last report"`
-	UnavailableSince *time.Time     `json:"unavailable_since,omitempty" doc:"Set when a complete report left the model out: it is no longer offered or resolved. A later report of the ID clears it"`
-	Hidden           bool           `json:"hidden,omitempty" doc:"A hidden preset matches the model (an admin's choice): it is not offered or resolved, and is still returned so a reporter keeps reporting it"`
+type catalogResponse struct{ catalogwire.Response }
+
+func (catalogResponse) Schema(r huma.Registry) *huma.Schema {
+	return huma.SchemaFromType(r, reflect.TypeFor[client.CatalogModels]())
 }
 
-type catalogModelsResponse struct {
-	Account string                    `json:"account" doc:"Provider account name"`
-	Kind    string                    `json:"kind" doc:"Account kind (a keeper cannot list accounts)"`
-	Added   int                       `json:"added" doc:"New model IDs added by this request (PUT only)"`
-	Models  []discoveredModelResponse `json:"models" doc:"Discovered models"`
-}
+type CatalogModelsOutput struct{ Body catalogResponse }
 
-type CatalogModelsOutput struct {
-	Body catalogModelsResponse
+// Keep Huma's bounds and open settings schema; the actual body decodes
+// directly into the generated request (including google.protobuf.Struct).
+type catalogRequest hivev1.PutCatalogModelsRequest
+
+func (*catalogRequest) Schema(r huma.Registry) *huma.Schema {
+	return huma.SchemaFromType(r, reflect.TypeFor[catalogRequestSchema]())
 }
 
 type discoveredModelInput struct {
-	ID              string         `json:"id" doc:"Model ID" minLength:"1" maxLength:"256"`
-	DisplayName     string         `json:"display_name,omitempty" doc:"Display name" maxLength:"256"`
-	ContextWindow   int64          `json:"context_window,omitempty" doc:"Context window" minimum:"0"`
-	DefaultSettings map[string]any `json:"default_settings,omitempty" doc:"Provider-reported defaults, e.g. max_output_tokens, temperature, extra_body. context_window is top-level only."`
-	Features        []string       `json:"features,omitempty" doc:"Capability slugs, e.g. vision" maxItems:"32"`
-	CanonicalModel  string         `json:"canonical_model,omitempty" doc:"Canonical (logical) model ID served by this native ID; kept when omitted on refresh" maxLength:"256"`
-	AllotGroup      string         `json:"allot_group,omitempty" doc:"Allot quota group (e.g. 3p, gemini); kept when omitted on refresh" maxLength:"64"`
+	ID                            string         `json:"id" doc:"Model ID" minLength:"1" maxLength:"256"`
+	DisplayName                   string         `json:"display_name,omitempty" doc:"Display name" maxLength:"256"`
+	ContextWindow                 *int64         `json:"context_window,omitempty" minimum:"0"`
+	MaxContextWindow              *int64         `json:"max_context_window,omitempty" minimum:"1"`
+	AutoCompactTokenLimit         *int64         `json:"auto_compact_token_limit,omitempty" minimum:"0"`
+	EffectiveContextWindowPercent *int32         `json:"effective_context_window_percent,omitempty" minimum:"1" maximum:"100"`
+	DefaultSettings               map[string]any `json:"default_settings,omitempty" doc:"Provider-reported defaults, e.g. max_output_tokens, temperature, extra_body. context_window is top-level only."`
+	Features                      []string       `json:"features,omitempty" doc:"Capability slugs, e.g. vision" maxItems:"32"`
+	CanonicalModel                string         `json:"canonical_model,omitempty" doc:"Canonical (logical) model ID served by this native ID; kept when omitted on refresh" maxLength:"256"`
+	AllotGroup                    string         `json:"allot_group,omitempty" doc:"Allot quota group (e.g. 3p, gemini); kept when omitted on refresh" maxLength:"64"`
 }
 
 type PutCatalogModelsInput struct {
 	Account string `path:"account" doc:"Provider account name"`
-	Body    struct {
-		Models   []discoveredModelInput `json:"models" doc:"Models to report (metadata of existing IDs is replaced)" maxItems:"200"`
-		Complete bool                   `json:"complete,omitempty" doc:"The models are the account's whole current list: every other model of the account is marked unavailable (kept, not deleted). Refused (422) with an empty list"`
-	}
+	Body    catalogRequest
+}
+
+type catalogRequestSchema struct {
+	Models   []discoveredModelInput `json:"models" doc:"Models to report (metadata of existing IDs is replaced)" maxItems:"200"`
+	Complete bool                   `json:"complete,omitempty" doc:"The models are the account's whole current list: every other model of the account is marked unavailable (kept, not deleted). Refused (422) with an empty list"`
 }
 
 type credentialRefResponse struct {
@@ -222,26 +220,27 @@ type PutCredentialsOutput struct {
 }
 
 type effectiveProfileResponse struct {
-	ModelUnavailable         bool           `json:"model_unavailable,omitempty" doc:"The model was retired on the account (a complete report left it out): choose another"`
-	Account                  string         `json:"account"`
-	AccountKind              string         `json:"account_kind"`
-	Runtime                  string         `json:"runtime"`
-	Harness                  string         `json:"harness"`
-	Provider                 string         `json:"provider"`
-	Model                    string         `json:"model"`
-	Preset                   string         `json:"preset,omitempty" doc:"Applied curated preset"`
-	BaseURL                  string         `json:"base_url,omitempty" doc:"Admins only"`
-	CredentialRef            string         `json:"credential_ref,omitempty" doc:"Admins only"`
-	Settings                 map[string]any `json:"settings"`
-	ProfileRevision          int64          `json:"profile_revision"`
-	RestartRequestedRevision int64          `json:"restart_requested_revision"`
-	AllotProvider            string         `json:"allot_provider,omitempty" doc:"Effective Allot provider slug of the account"`
-	AllotAccount             string         `json:"allot_account,omitempty" doc:"Effective Allot fleet account slug of the account"`
-	AppliedProfileRevision   *int64         `json:"applied_profile_revision,omitempty" doc:"Profile revision the agent's runtime last reported (or Hive last verified) running; absent when unknown. Below profile_revision the agent has not picked up the latest change yet"`
-	AppliedRuntime           string         `json:"applied_runtime,omitempty" doc:"Runtime the agent last reported running"`
-	AppliedHarness           string         `json:"applied_harness,omitempty" doc:"ACP harness the agent last reported running"`
-	AppliedModel             string         `json:"applied_model,omitempty" doc:"Model the agent last reported running"`
-	AppliedAt                *time.Time     `json:"applied_at,omitempty" doc:"When the applied state was last recorded"`
+	ModelContext             *hivev1.ModelContextMetadata `json:"model_context,omitempty"`
+	ModelUnavailable         bool                         `json:"model_unavailable,omitempty" doc:"The model was retired on the account (a complete report left it out): choose another"`
+	Account                  string                       `json:"account"`
+	AccountKind              string                       `json:"account_kind"`
+	Runtime                  string                       `json:"runtime"`
+	Harness                  string                       `json:"harness"`
+	Provider                 string                       `json:"provider"`
+	Model                    string                       `json:"model"`
+	Preset                   string                       `json:"preset,omitempty" doc:"Applied curated preset"`
+	BaseURL                  string                       `json:"base_url,omitempty" doc:"Admins only"`
+	CredentialRef            string                       `json:"credential_ref,omitempty" doc:"Admins only"`
+	Settings                 map[string]any               `json:"settings"`
+	ProfileRevision          int64                        `json:"profile_revision"`
+	RestartRequestedRevision int64                        `json:"restart_requested_revision"`
+	AllotProvider            string                       `json:"allot_provider,omitempty" doc:"Effective Allot provider slug of the account"`
+	AllotAccount             string                       `json:"allot_account,omitempty" doc:"Effective Allot fleet account slug of the account"`
+	AppliedProfileRevision   *int64                       `json:"applied_profile_revision,omitempty" doc:"Profile revision the agent's runtime last reported (or Hive last verified) running; absent when unknown. Below profile_revision the agent has not picked up the latest change yet"`
+	AppliedRuntime           string                       `json:"applied_runtime,omitempty" doc:"Runtime the agent last reported running"`
+	AppliedHarness           string                       `json:"applied_harness,omitempty" doc:"ACP harness the agent last reported running"`
+	AppliedModel             string                       `json:"applied_model,omitempty" doc:"Model the agent last reported running"`
+	AppliedAt                *time.Time                   `json:"applied_at,omitempty" doc:"When the applied state was last recorded"`
 }
 
 type profileSpecResponse struct {
@@ -412,17 +411,18 @@ type candidateAllotResponse struct {
 // candidateProfileResponse is the ResolvedProfile provisioning shape without
 // revisions, passed verbatim as the dispatch profile.
 type candidateProfileResponse struct {
-	Account       string         `json:"account"`
-	AccountKind   string         `json:"account_kind"`
-	Runtime       string         `json:"runtime"`
-	Harness       string         `json:"harness"`
-	Provider      string         `json:"provider"`
-	Model         string         `json:"model" doc:"Native model ID on the account"`
-	BaseURL       string         `json:"base_url"`
-	CredentialRef string         `json:"credential_ref"`
-	Settings      map[string]any `json:"settings"`
-	AllotProvider string         `json:"allot_provider,omitempty" doc:"Effective Allot provider slug of the account"`
-	AllotAccount  string         `json:"allot_account,omitempty" doc:"Effective Allot fleet account slug of the account"`
+	ModelContext  *hivev1.ModelContextMetadata `json:"model_context,omitempty"`
+	Account       string                       `json:"account"`
+	AccountKind   string                       `json:"account_kind"`
+	Runtime       string                       `json:"runtime"`
+	Harness       string                       `json:"harness"`
+	Provider      string                       `json:"provider"`
+	Model         string                       `json:"model" doc:"Native model ID on the account"`
+	BaseURL       string                       `json:"base_url"`
+	CredentialRef string                       `json:"credential_ref"`
+	Settings      map[string]any               `json:"settings"`
+	AllotProvider string                       `json:"allot_provider,omitempty" doc:"Effective Allot provider slug of the account"`
+	AllotAccount  string                       `json:"allot_account,omitempty" doc:"Effective Allot fleet account slug of the account"`
 }
 
 type routingCandidateResponse struct {
@@ -500,7 +500,7 @@ func effectiveToResponse(r *domain.ResolvedProfile, reveal bool) *effectiveProfi
 	}
 	out := &effectiveProfileResponse{
 		Account: r.Account, AccountKind: r.AccountKind, Runtime: r.Runtime, Harness: r.Harness,
-		Provider: r.Provider, Model: r.Model, Preset: r.Preset, Settings: r.Settings,
+		ModelContext: r.ModelContext, Provider: r.Provider, Model: r.Model, Preset: r.Preset, Settings: r.Settings,
 		ProfileRevision: r.ProfileRevision, RestartRequestedRevision: r.RestartRequestedRevision,
 		AllotProvider: r.AllotProvider, AllotAccount: r.AllotAccount,
 	}
@@ -852,16 +852,27 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 			return nil, mapDomainErr(err)
 		}
 		_, _, provider := acct.Effective()
-		resp := catalogModelsResponse{Account: account, Kind: acct.Kind, Added: added, Models: make([]discoveredModelResponse, len(models))}
+		resp := &hivev1.CatalogModelsResponse{Account: account, Kind: acct.Kind, Added: int32(added), Models: make([]*hivev1.CatalogModel, len(models))}
 		for i, m := range models {
 			layers := m.SettingsLayers()
-			dm := discoveredModelResponse{
-				ID: m.ModelID, DisplayName: m.DisplayName, ContextWindow: m.ContextWindow,
-				DefaultSettings: m.DefaultSettings, Features: m.Features,
+			dm := &hivev1.CatalogModel{
+				Id: m.ModelID, DisplayName: m.DisplayName, Features: m.Features,
+				MaxContextWindow: m.MaxContextWindow, AutoCompactTokenLimit: m.AutoCompactTokenLimit, EffectiveContextWindowPercent: m.EffectiveContextWindowPercent,
 				CanonicalModel: m.EffectiveCanonicalModel(), AllotGroup: m.AllotGroup,
-				DiscoveredAt: m.DiscoveredAt, LastSeenAt: m.LastSeenAt,
-				UnavailableSince: m.UnavailableSince,
-				Hidden:           domain.ModelHidden(presets, provider, m.ModelID),
+				DiscoveredAt: timestamppb.New(m.DiscoveredAt), LastSeenAt: timestamppb.New(m.LastSeenAt),
+				Hidden: domain.ModelHidden(presets, provider, m.ModelID),
+			}
+			if m.ContextWindowKnown || m.ContextWindow > 0 {
+				dm.ContextWindow = &m.ContextWindow
+			}
+			if m.UnavailableSince != nil {
+				dm.UnavailableSince = timestamppb.New(*m.UnavailableSince)
+			}
+			if len(m.DefaultSettings) > 0 {
+				dm.DefaultSettings, err = structpb.NewStruct(m.DefaultSettings)
+				if err != nil {
+					return nil, mapDomainErr(err)
+				}
 			}
 			dm.Tier = string(domain.ModelTierStandard)
 			if p := domain.MatchPreset(presets, provider, m.ModelID); p != nil {
@@ -869,10 +880,15 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 				dm.Preset = p.Name
 				layers = append(layers, p.Settings)
 			}
-			dm.Settings = domain.KnownAccountKinds[acct.Kind].SupportedSettings(domain.MergeSettings(layers...))
+			settings := domain.KnownAccountKinds[acct.Kind].SupportedSettings(domain.MergeSettings(layers...))
+			m.ClampContext(settings)
+			dm.Settings, err = structpb.NewStruct(settings)
+			if err != nil {
+				return nil, mapDomainErr(err)
+			}
 			resp.Models[i] = dm
 		}
-		return &CatalogModelsOutput{Body: resp}, nil
+		return &CatalogModelsOutput{Body: catalogResponse{catalogwire.NewResponse(resp)}}, nil
 	}
 
 	huma.Register(api, huma.Operation{
@@ -895,7 +911,7 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		Path:        "/v1/catalog/accounts/{account}/models",
 		Summary:     "Add discovered models for an account",
 		Description: fmt.Sprintf("Additive unless complete is true: new IDs are inserted and no model is ever deleted. With complete, the body is the account's whole current list and every other model is marked unavailable (unavailable_since) in the same transaction; a reported model is available again; an empty list is refused with 422. The reported metadata (display_name, context_window, "+
-			"default_settings, features) of an existing ID is replaced, so omitted fields are reset, except with complete: an omitted display_name, context_window, default_settings or features keeps the stored value; "+
+			"default_settings, features) of an existing ID is replaced, so omitted fields are reset, except with complete: omitted display_name, default_settings or features keep the stored value; null or omitted context metadata is unknown (kept on complete, reset otherwise); "+
 			"canonical_model and allot_group are kept when omitted. "+
 			"At most %d models per request and %d per account. Never modifies accounts, presets, base_url or credential_ref. "+
 			"The account's keeper may call this without a policy grant.",
@@ -913,9 +929,13 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		}
 		models := make([]domain.DiscoveredModel, len(input.Body.Models))
 		for i, m := range input.Body.Models {
+			if m == nil {
+				return nil, huma.Error422UnprocessableEntity("model is required")
+			}
 			models[i] = domain.DiscoveredModel{
-				ModelID: m.ID, DisplayName: m.DisplayName, ContextWindow: m.ContextWindow,
-				DefaultSettings: m.DefaultSettings, Features: m.Features,
+				ModelID: m.Id, DisplayName: m.DisplayName, ContextWindow: m.GetContextWindow(), ContextWindowKnown: m.ContextWindow != nil,
+				MaxContextWindow: m.MaxContextWindow, AutoCompactTokenLimit: m.AutoCompactTokenLimit, EffectiveContextWindowPercent: m.EffectiveContextWindowPercent,
+				DefaultSettings: m.DefaultSettings.AsMap(), Features: m.Features,
 				CanonicalModel: m.CanonicalModel, AllotGroup: m.AllotGroup,
 			}
 			if err := domain.ValidateDiscoveredModel(&models[i]); err != nil {
@@ -1518,7 +1538,7 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 				Profile: candidateProfileResponse{
 					Account: p.Account, AccountKind: p.AccountKind, Runtime: p.Runtime, Harness: p.Harness,
 					Provider: p.Provider, Model: p.Model, BaseURL: p.BaseURL, CredentialRef: p.CredentialRef,
-					Settings: settings, AllotProvider: p.AllotProvider, AllotAccount: p.AllotAccount,
+					ModelContext: p.ModelContext, Settings: settings, AllotProvider: p.AllotProvider, AllotAccount: p.AllotAccount,
 				},
 			}
 		}

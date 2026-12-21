@@ -331,20 +331,27 @@ func (s *Store) ReportDiscoveredModels(ctx context.Context, account string, mode
 			return 0, fmt.Errorf("encode features: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, profileQ(
-			`INSERT INTO discovered_models (account, model_id, display_name, context_window, default_settings, features,
+			`INSERT INTO discovered_models (account, model_id, display_name, context_window, context_window_known,
+			   max_context_window, auto_compact_token_limit, effective_context_window_percent, default_settings, features,
 			   canonical_model, allot_group, discovered_at, last_seen_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT (account, model_id) DO UPDATE SET
 			   display_name = CASE WHEN ? AND excluded.display_name = '' THEN discovered_models.display_name ELSE excluded.display_name END,
-			   context_window = CASE WHEN ? AND excluded.context_window = 0 THEN discovered_models.context_window ELSE excluded.context_window END,
+			   context_window = CASE WHEN ? AND NOT excluded.context_window_known THEN discovered_models.context_window ELSE excluded.context_window END,
+			   context_window_known = excluded.context_window_known OR (? AND discovered_models.context_window_known),
+			   max_context_window = CASE WHEN ? AND excluded.max_context_window IS NULL THEN discovered_models.max_context_window ELSE excluded.max_context_window END,
+			   auto_compact_token_limit = CASE WHEN ? AND excluded.auto_compact_token_limit IS NULL THEN discovered_models.auto_compact_token_limit ELSE excluded.auto_compact_token_limit END,
+			   effective_context_window_percent = CASE WHEN ? AND excluded.effective_context_window_percent IS NULL THEN discovered_models.effective_context_window_percent ELSE excluded.effective_context_window_percent END,
 			   default_settings = CASE WHEN ? AND excluded.default_settings = '{}' THEN discovered_models.default_settings ELSE excluded.default_settings END,
 			   features = CASE WHEN ? AND excluded.features = '[]' THEN discovered_models.features ELSE excluded.features END,
 			   canonical_model = CASE WHEN excluded.canonical_model = '' THEN discovered_models.canonical_model ELSE excluded.canonical_model END,
 			   allot_group = CASE WHEN excluded.allot_group = '' THEN discovered_models.allot_group ELSE excluded.allot_group END,
 			   last_seen_at = excluded.last_seen_at,
 			   unavailable_since = NULL`),
-			account, m.ModelID, m.DisplayName, m.ContextWindow, settings, features, m.CanonicalModel, m.AllotGroup, now, now,
-			complete, complete, complete, complete); err != nil {
+			account, m.ModelID, m.DisplayName, m.ContextWindow, m.ContextWindowKnown || m.ContextWindow > 0,
+			m.MaxContextWindow, m.AutoCompactTokenLimit, m.EffectiveContextWindowPercent,
+			settings, features, m.CanonicalModel, m.AllotGroup, now, now,
+			complete, complete, complete, complete, complete, complete, complete, complete); err != nil {
 			return 0, fmt.Errorf("upsert discovered model: %w", err)
 		}
 	}
@@ -373,7 +380,8 @@ func (s *Store) ReportDiscoveredModels(ctx context.Context, account string, mode
 
 func (s *Store) ListDiscoveredModels(ctx context.Context, account string) ([]*domain.DiscoveredModel, error) {
 	rows, err := s.db.QueryContext(ctx, profileQ(
-		`SELECT account, model_id, display_name, context_window, default_settings, features, canonical_model, allot_group,
+		`SELECT account, model_id, display_name, context_window, context_window_known,
+			   max_context_window, auto_compact_token_limit, effective_context_window_percent, default_settings, features, canonical_model, allot_group,
 		   discovered_at, last_seen_at, unavailable_since
 		 FROM discovered_models WHERE account = ? ORDER BY model_id`), account)
 	if err != nil {
@@ -385,7 +393,8 @@ func (s *Store) ListDiscoveredModels(ctx context.Context, account string) ([]*do
 		var m domain.DiscoveredModel
 		var settings, features string
 		var unavailable any
-		if err := rows.Scan(&m.Account, &m.ModelID, &m.DisplayName, &m.ContextWindow, &settings, &features,
+		if err := rows.Scan(&m.Account, &m.ModelID, &m.DisplayName, &m.ContextWindow, &m.ContextWindowKnown,
+			&m.MaxContextWindow, &m.AutoCompactTokenLimit, &m.EffectiveContextWindowPercent, &settings, &features,
 			&m.CanonicalModel, &m.AllotGroup, profileTime{&m.DiscoveredAt}, profileTime{&m.LastSeenAt}, &unavailable); err != nil {
 			return nil, fmt.Errorf("scan discovered model: %w", err)
 		}
