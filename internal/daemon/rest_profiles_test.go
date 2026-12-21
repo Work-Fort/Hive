@@ -599,6 +599,29 @@ func TestCatalogContextProvisioning(t *testing.T) {
 			t.Errorf("settings: %v", got.Profile.Settings)
 		}
 	}
+	// Changing only the advertised ceiling must not overwrite the preference.
+	const profilePath = "/v1/agents/hive-dev/profile"
+	e.expect(http.StatusOK, http.MethodPut, profilePath, root, map[string]any{
+		"account": "chat", "model": "a", "settings": map[string]any{"context_window": 128000},
+	})
+	for _, step := range []struct{ ceiling, want int64 }{{872000, 128000}, {96000, 96000}, {872000, 128000}} {
+		put(true, map[string]any{"id": "a", "max_context_window": step.ceiling})
+		url := "/v1/agents/me/provisioning"
+		if step.ceiling == 96000 {
+			url += "?context_window=128000" // stale runner hint
+		}
+		got := decodeJSON[domain.ProvisioningResponse](t, e.expect(http.StatusOK, http.MethodGet, url, "dev-tok", nil))
+		if got.Profile == nil || got.Profile.ModelContext.GetContextWindow() != 272000 || got.Profile.ModelContext.GetMaxContextWindow() != step.ceiling || got.Profile.Settings["context_window"] != float64(step.want) {
+			t.Fatalf("ceiling %d: resolved profile %+v", step.ceiling, got.Profile)
+		}
+		if got.ContextWindow != step.want || got.MemoryBudgetTokens != domain.MemoryBudget(step.want, domain.DefaultMemoryShare) {
+			t.Fatalf("ceiling %d: window %d, budget %d", step.ceiling, got.ContextWindow, got.MemoryBudgetTokens)
+		}
+		saved := decodeJSON[agentProfileResponse](t, e.expect(http.StatusOK, http.MethodGet, profilePath, root, nil))
+		if saved.Profile == nil || saved.Profile.Settings["context_window"] != float64(128000) {
+			t.Fatalf("ceiling %d: stored preference %+v", step.ceiling, saved.Profile)
+		}
+	}
 	ms = put(false, map[string]any{"id": "a", "max_context_window": nil, "auto_compact_token_limit": nil, "effective_context_window_percent": nil})
 	if m := ms[0]; m.MaxContextWindow != nil || m.AutoCompactTokenLimit != nil || m.EffectiveContextWindowPercent != nil || m.ContextWindow != 0 {
 		t.Fatalf("unknown metadata: %+v", m)
