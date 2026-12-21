@@ -53,6 +53,13 @@ type Credentials interface {
 	PreflightCredential(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) error
 }
 
+// Sleeper says whether an agent's VM is stopped on purpose (see
+// replace.Service.Asleep). Such an agent is switched while it sleeps and is
+// never started.
+type Sleeper interface {
+	Asleep(ctx context.Context, agent *domain.Agent) bool
+}
+
 // Config configures a Service.
 type Config struct {
 	Store    Store
@@ -63,6 +70,8 @@ type Config struct {
 	// Credentials, if set, checks an agent's credential before its profile is
 	// changed and it is restarted.
 	Credentials Credentials
+	// Sleep, if set, lets the preview say which agents are asleep.
+	Sleep Sleeper
 	// Images lists the images of each runtime, for the preview only.
 	Images map[string]map[string]string
 	NewID  func() string
@@ -479,7 +488,8 @@ func (s *Service) track(ctx context.Context, r *domain.AccountRollout, a *domain
 	status := domain.RolloutAgentRestarting
 	switch rp.State {
 	case domain.ReplacementApplied:
-		a.Status, a.Reason = domain.RolloutAgentSwitched, ""
+		// An applied replacement says something only for an agent that slept.
+		a.Status, a.Reason = domain.RolloutAgentSwitched, rp.Error
 		log.Info("account rollout: agent switched", "rollout_id", r.ID, "agent_id", a.AgentID)
 		return true, s.Store.UpdateRolloutAgent(ctx, a)
 	case domain.ReplacementFailed:

@@ -226,6 +226,9 @@ func (s *Service) Plan(ctx context.Context, req Request) (*Plan, error) {
 		}
 		pa.Action, pa.Reason = s.action(a)
 		pa.Warnings = s.warnings(ctx, a, eff, runtime, harness)
+		if pa.Action == domain.RolloutActionSwitch && s.Sleep != nil && s.Sleep.Asleep(ctx, a) {
+			pa.Warnings = append(pa.Warnings, "The agent is asleep: it is switched while asleep and stays asleep; it starts on the new account at its next wake (not verified).")
+		}
 	}
 	if len(missingModel) > 0 {
 		return nil, invalid("account %s has no default model and does not offer the model of %s; choose a model",

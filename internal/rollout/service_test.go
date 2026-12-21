@@ -564,3 +564,42 @@ func TestRolloutCredentialPreflight(t *testing.T) {
 		t.Errorf("end: %s, checked %v", e.status(r), creds.checked)
 	}
 }
+
+type fakeSleeper map[string]bool
+
+func (f fakeSleeper) Asleep(_ context.Context, a *domain.Agent) bool { return f[a.ID] }
+
+// A sleeping agent is previewed as asleep and counted as switched once its
+// replacement ends, with the note; a running one is unchanged.
+func TestRolloutAsleepAgent(t *testing.T) {
+	e := newEnv(t)
+	e.svc.Sleep = fakeSleeper{"a2": true}
+	plan, r, err := e.svc.Create(e.ctx, rollout.Request{AgentIDs: []string{"a1", "a2"}, Account: "agy", Model: "gemini-pro", Actor: "kaz"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pa := range plan.Agents {
+		asleep := false
+		for _, w := range pa.Warnings {
+			asleep = asleep || strings.Contains(w, "asleep")
+		}
+		if asleep != (pa.AgentID == "a2") || pa.Action != domain.RolloutActionSwitch {
+			t.Errorf("%s: action %s warnings %v", pa.AgentID, pa.Action, pa.Warnings)
+		}
+	}
+	for e.step() {
+	}
+	e.finish("a1", domain.ReplacementApplied, "")
+	for e.step() {
+	}
+	e.finish("a2", domain.ReplacementApplied, "Switched while asleep; it starts on the new account at its next wake (not verified).")
+	for e.step() {
+	}
+	got := e.get(r.ID)
+	if got.State != domain.RolloutDone || e.status(r) != "a1=switched a2=switched" {
+		t.Fatalf("%s %s", got.State, e.status(r))
+	}
+	if got.Agents[0].Reason != "" || !strings.Contains(got.Agents[1].Reason, "while asleep") {
+		t.Errorf("reasons %q %q", got.Agents[0].Reason, got.Agents[1].Reason)
+	}
+}

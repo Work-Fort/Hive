@@ -470,6 +470,7 @@ func NewRollouts(store domain.Store, profiles *ProfileService, svc *replace.Serv
 	if svc != nil {
 		cfg.Replace = svc
 		cfg.Credentials = svc
+		cfg.Sleep = svc
 		cfg.Images = svc.Images
 	}
 	return rollout.New(cfg)
