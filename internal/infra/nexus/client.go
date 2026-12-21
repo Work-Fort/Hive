@@ -30,6 +30,9 @@ import (
 // still running.
 const StateRunning = "running"
 
+// StateStopped is the state of a VM that was stopped and is not stopping.
+const StateStopped = "stopped"
+
 // ErrVMNotFound is returned when Nexus has no VM with the registered ID.
 var ErrVMNotFound = errors.New("nexus has no VM with this ID")
 
@@ -81,6 +84,12 @@ type Health struct {
 	// GaveUp is set when Nexus stopped restarting the VM after it kept failing.
 	GaveUp      bool   `json:"gave_up"`
 	LastFailure string `json:"last_failure,omitempty"`
+}
+
+// Asleep reports whether the VM was stopped on purpose and is down for good:
+// not running, not draining, and not one that Nexus may restart.
+func (vm *VM) Asleep() bool {
+	return vm.State == StateStopped && !vm.Draining && !vm.StoppedItself()
 }
 
 // DeletedWhenStopped reports whether Nexus would delete the VM some time after

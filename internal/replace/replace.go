@@ -400,12 +400,15 @@ func (s *Service) preflight(ctx context.Context, r *domain.AgentReplacement) (bo
 	r.TargetRevision = targetRevision(prof)
 	r.TargetRuntime = s.runtime(agent, prof)
 
-	satisfied, err := s.check(ctx, r, agent, prof)
+	satisfied, asleep, err := s.check(ctx, r, agent, prof)
 	if errors.Is(err, errReports) {
 		return false, err
 	}
 	if err != nil {
 		return true, s.finish(ctx, r, domain.ReplacementFailed, "Not started, the agent was left as it was: "+err.Error())
+	}
+	if asleep {
+		return true, s.updateAsleep(ctx, r)
 	}
 	if satisfied {
 		if err := s.finish(ctx, r, domain.ReplacementApplied, ""); err != nil {
@@ -429,50 +432,53 @@ func (s *Service) preflight(ctx context.Context, r *domain.AgentReplacement) (bo
 
 // check validates the agent's VM and sets r.TargetImage when the image has to
 // change. satisfied means that the agent already runs the wanted profile.
-func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *domain.Agent, prof *domain.ResolvedProfile) (satisfied bool, err error) {
+func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *domain.Agent, prof *domain.ResolvedProfile) (satisfied, asleep bool, err error) {
 	if agent.NexusVMID == "" {
-		return false, ErrNoVM
+		return false, false, ErrNoVM
 	}
 	vm, err := s.VMs.GetVM(ctx, agent.NexusVMID)
 	if errors.Is(err, nexus.ErrVMNotFound) {
-		return false, fmt.Errorf("%w (%s); an operator must update the agent's nexus_vm_id", err, agent.NexusVMID)
+		return false, false, fmt.Errorf("%w (%s); an operator must update the agent's nexus_vm_id", err, agent.NexusVMID)
 	}
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	// Must come before anything that compares vm.Env, which may be omitted.
 	if err := CheckVMAgent(vm, agent.ID); err != nil {
-		return false, err
+		return false, false, err
+	}
+	if vm.Asleep() {
+		return s.checkAsleep(ctx, r, agent, prof, vm)
 	}
 	if vm.State != nexus.StateRunning || vm.Draining {
-		return false, fmt.Errorf("VM %s is stopped or stopping", vm.ID)
+		return false, false, fmt.Errorf("VM %s is stopped or stopping", vm.ID)
 	}
 	st, err := s.VMs.DrainStatus(ctx, vm.ID)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	if st.Ready == nil || st.ProfileRevision == nil {
-		return false, errors.New("the agent runs an older Adjutant that cannot report its profile; update its image first")
+		return false, false, errors.New("the agent runs an older Adjutant that cannot report its profile; update its image first")
 	}
 	if st.State != stateRunning {
-		return false, fmt.Errorf("the agent is already %s for someone else", st.State)
+		return false, false, fmt.Errorf("the agent is already %s for someone else", st.State)
 	}
 	image, fromSet, err := s.target(ctx, agent, r.TargetRuntime, vm)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	r.TargetImage, r.TargetShare = image, ""
 	if r.Source == domain.ReplacementSourceToolSet && (image == "" || !fromSet) {
 		r.TargetImage = ""
-		return true, nil
+		return true, false, nil
 	}
 	if r.TargetImage != "" {
 		ok, err := s.VMs.HasImage(ctx, vm.NodeID, r.TargetImage)
 		if err != nil {
-			return false, fmt.Errorf("check image: %w", err)
+			return false, false, fmt.Errorf("check image: %w", err)
 		}
 		if !ok {
-			return false, fmt.Errorf("image %s is not on node %q", r.TargetImage, vm.NodeID)
+			return false, false, fmt.Errorf("image %s is not on node %q", r.TargetImage, vm.NodeID)
 		}
 	}
 	// A profile saved during an earlier replacement may have been applied by it.
@@ -480,11 +486,11 @@ func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *
 	upToDate := *st.Ready && *st.ProfileRevision >= r.TargetRevision && (r.TargetRevision > 0 || *st.ProfileRevision == 0)
 	if r.Source == domain.ReplacementSourceProfile && upToDate &&
 		r.TargetImage == "" && len(s.changedEnv(r.TargetRuntime, vm.Env)) == 0 {
-		return true, nil
+		return true, false, nil
 	}
 	// The restarted agent could not start without its credential.
 	r.TargetShare, err = s.shareToAttach(ctx, vm.ID, st, prof)
-	return false, err
+	return false, false, err
 }
 
 // CheckVMAgent returns an error unless vm's saved environment says that the
@@ -652,14 +658,23 @@ func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
 
 // update changes the stopped VM in place.
 func (s *Service) update(ctx context.Context, r *domain.AgentReplacement) error {
+	changed, err := s.updateVM(ctx, r)
+	if err != nil && !changed {
+		return s.rollBackFrom(ctx, r, "The VM could not be updated", err)
+	}
+	return s.advanceOrRollBack(ctx, r, domain.ReplacementStarting, "The VM could not be updated", err)
+}
+
+// updateVM attaches the login folder, sets the image and the environment of
+// the stopped VM. changed is set when the image was, or Nexus at least tried.
+func (s *Service) updateVM(ctx context.Context, r *domain.AgentReplacement) (changed bool, err error) {
 	set := map[string]string{}
 	for k := range r.PrevEnv {
 		if v, ok := s.envFor(r.TargetRuntime)[k]; ok {
 			set[k] = v
 		}
 	}
-	changed := false // the image, or at least Nexus tried to
-	err := s.attempt(ctx, r, func() error {
+	err = s.attempt(ctx, r, func() error {
 		// First, so that a refused folder does not count against the image.
 		if r.TargetShare != "" {
 			if err := s.setAccountShares(ctx, r, []string{r.TargetShare}); err != nil {
@@ -696,10 +711,7 @@ func (s *Service) update(ctx context.Context, r *domain.AgentReplacement) error 
 		}
 		return nil
 	})
-	if err != nil && !changed {
-		return s.rollBackFrom(ctx, r, "The VM could not be updated", err)
-	}
-	return s.advanceOrRollBack(ctx, r, domain.ReplacementStarting, "The VM could not be updated", err)
+	return changed, err
 }
 
 func (s *Service) start(ctx context.Context, r *domain.AgentReplacement) error {
