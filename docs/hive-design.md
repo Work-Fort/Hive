@@ -481,7 +481,8 @@ role documents and memory into a hierarchical response.
    `scaffold_dropped`; always documents are never dropped. The model is the
    one the caller reports (`?model=`, `?context_window=`), else the profile's,
    else the agent's; its tier comes from the matching model preset (`tier`,
-   unset = standard) and its window from the report, else the catalog. The
+   unset = standard) and its window from the report, else the resolved settings for
+   that model, else the catalog. A known provider ceiling caps the selected window. The
    response echoes `model`, `tier`, `context_window`, `memory_budget_tokens`,
    `memory_tokens` and `scaffold_dropped`
 6. Return structured response
@@ -685,7 +686,12 @@ Enforced in two places:
   `context_window`, an entry may report `default_settings` (migration 013; the same knobs as any settings
   object, e.g. `max_output_tokens`, `temperature`, `extra_body`) and `features` (up to 32 slugs of at most
   64 characters). `max_output_tokens` exists only inside settings; `context_window` is top-level only and
-  refused in `default_settings`. Each additive push replaces all of a model's reported metadata, so omitted
+  refused in `default_settings`. The optional top-level numeric context fields are `context_window`
+  (provider default), `max_context_window` (override ceiling, never a fallback default),
+  `auto_compact_token_limit` (absolute cap) and `effective_context_window_percent` (usable percentage).
+  Resolved profiles carry the original values in `model_context`, separate from the selected
+  `settings.context_window`. Null and omitted context fields both mean unknown: a complete report keeps
+  each previous value independently, while an additive push clears it. Each additive push replaces all of a model's reported metadata, so omitted
   fields reset and values a provider drops do not linger; with `complete: true` an omitted `display_name`,
   `context_window`, `default_settings` or `features` keeps the stored value (Adjutant's Claude reports carry
   only `id` and `display_name`). One invalid entry rejects the whole request (422).

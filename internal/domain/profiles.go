@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
 )
 
 // ErrInvalidProfile is returned when a provider account, preset or worker
@@ -200,10 +202,14 @@ func ModelHidden(presets []*ModelPreset, provider, model string) bool {
 // are inserted or refreshed and never removed through the discovery API; a
 // complete report marks the models it leaves out as unavailable.
 type DiscoveredModel struct {
-	Account       string
-	ModelID       string
-	DisplayName   string
-	ContextWindow int64 // 0 = unknown
+	Account                       string
+	ModelID                       string
+	DisplayName                   string
+	ContextWindow                 int64 // Legacy zero means unknown unless explicitly reported.
+	ContextWindowKnown            bool
+	MaxContextWindow              *int64 `json:"max_context_window,omitempty"`
+	AutoCompactTokenLimit         *int64 `json:"auto_compact_token_limit,omitempty"`
+	EffectiveContextWindowPercent *int32 `json:"effective_context_window_percent,omitempty"`
 	// DefaultSettings are the provider-reported defaults, the lowest
 	// settings layer (max_output_tokens lives here, context_window does not).
 	DefaultSettings map[string]any
@@ -226,6 +232,36 @@ func (m *DiscoveredModel) Unavailable() bool { return m != nil && m.UnavailableS
 
 // MaxModelFeatures caps the features of one discovered model.
 const MaxModelFeatures = 32
+
+// ModelContext keeps provider facts separate from the selected window.
+func (m *DiscoveredModel) ModelContext() *hivev1.ModelContextMetadata {
+	if m == nil {
+		return nil
+	}
+	c := &hivev1.ModelContextMetadata{MaxContextWindow: m.MaxContextWindow, AutoCompactTokenLimit: m.AutoCompactTokenLimit, EffectiveContextWindowPercent: m.EffectiveContextWindowPercent}
+	if m.ContextWindowKnown || m.ContextWindow > 0 {
+		c.ContextWindow = &m.ContextWindow
+	}
+	if c.ContextWindow == nil && c.MaxContextWindow == nil && c.AutoCompactTokenLimit == nil && c.EffectiveContextWindowPercent == nil {
+		return nil
+	}
+	return c
+}
+
+// ClampContext limits the selected setting, never promoting a ceiling to a default.
+func (m *DiscoveredModel) ClampContext(settings map[string]any) {
+	if m == nil || m.MaxContextWindow == nil {
+		return
+	}
+	limit := *m.MaxContextWindow
+	if n, ok := settings["context_window"].(int64); ok {
+		if n > limit {
+			settings["context_window"] = limit
+		}
+	} else if f, ok := asNumber(settings["context_window"]); ok && f > float64(limit) {
+		settings["context_window"] = limit
+	}
+}
 
 // SettingsLayers returns the model's contribution to the settings merge,
 // lowest first. It is safe to call on nil.
@@ -349,14 +385,15 @@ type AppliedProfile struct {
 // ResolvedProfile is the effective profile delivered to a runtime in the
 // provisioning response (frozen contract, #adjutant#237).
 type ResolvedProfile struct {
-	Account       string `json:"account"`
-	AccountKind   string `json:"account_kind"`
-	Runtime       string `json:"runtime"`
-	Harness       string `json:"harness"`
-	Provider      string `json:"provider"`
-	Model         string `json:"model"`
-	BaseURL       string `json:"base_url,omitempty"`
-	CredentialRef string `json:"credential_ref,omitempty"`
+	ModelContext  *hivev1.ModelContextMetadata `json:"model_context,omitempty"`
+	Account       string                       `json:"account"`
+	AccountKind   string                       `json:"account_kind"`
+	Runtime       string                       `json:"runtime"`
+	Harness       string                       `json:"harness"`
+	Provider      string                       `json:"provider"`
+	Model         string                       `json:"model"`
+	BaseURL       string                       `json:"base_url,omitempty"`
+	CredentialRef string                       `json:"credential_ref,omitempty"`
 	// CredentialSource is where the account's credential_ref is resolved
 	// (CredentialSourceOfAccount); internal, not delivered.
 	CredentialSource         string         `json:"-"`
@@ -435,7 +472,9 @@ func ComputeProfile(agent, team *ProfileSpec, acct *ProviderAccount, presets []*
 		return nil, err
 	}
 
+	discovered.ClampContext(settings)
 	r := &ResolvedProfile{
+		ModelContext:     discovered.ModelContext(),
 		Account:          acct.Name,
 		AccountKind:      acct.Kind,
 		Runtime:          runtime,
@@ -608,6 +647,15 @@ func ValidateDiscoveredModel(m *DiscoveredModel) error {
 	if m.ContextWindow < 0 {
 		return invalid("model %q: context_window must be >= 0", m.ModelID)
 	}
+	if m.MaxContextWindow != nil && *m.MaxContextWindow <= 0 {
+		return invalid("max_context_window must be positive")
+	}
+	if m.AutoCompactTokenLimit != nil && *m.AutoCompactTokenLimit < 0 {
+		return invalid("auto_compact_token_limit must be nonnegative")
+	}
+	if p := m.EffectiveContextWindowPercent; p != nil && (*p < 1 || *p > 100) {
+		return invalid("effective_context_window_percent must be in [1,100]")
+	}
 	if _, ok := m.DefaultSettings["context_window"]; ok {
 		return invalid("model %q: report context_window as a top-level field, not in default_settings", m.ModelID)
 	}
@@ -775,6 +823,8 @@ func ValidateSettings(s map[string]any) error {
 			continue
 		}
 		switch k {
+		case "max_context_window", "auto_compact_token_limit", "effective_context_window_percent", "model_context":
+			return invalid("settings.%s is provider metadata", k)
 		case "context_window", "max_output_tokens":
 			f, ok := asNumber(v)
 			if !ok || f <= 0 || f != math.Trunc(f) {

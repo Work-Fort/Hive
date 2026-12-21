@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	hiveclient "github.com/Work-Fort/Hive/client"
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
 )
@@ -327,6 +329,8 @@ func TestCatalogModelDefaults_REST(t *testing.T) {
 		{"default_settings": map[string]any{"max_output_tokens": 0}},
 		{"default_settings": map[string]any{"compact_threshold": 2}},
 		{"default_settings": map[string]any{"context_window": 1000}},
+		{"default_settings": map[string]any{"max_context_window": 872000}},
+		{"max_context_window": -1}, {"auto_compact_token_limit": -2}, {"effective_context_window_percent": 101},
 		{"default_settings": map[string]any{"extra_body": []any{}}},
 		{"features": []string{""}},
 		{"features": slices.Repeat([]string{"a"}, 33)},
@@ -425,7 +429,8 @@ func TestChatGPTAccount_REST(t *testing.T) {
 		"account": "chatgpt", "account_kind": "openai-chatgpt", "runtime": "adjutant-native", "harness": "responses-loop",
 		"provider": "openai-chatgpt", "model": "gpt", "credential_ref": "chatgpt-login",
 		"allot_provider": "openai-chatgpt", "allot_account": "chatgpt",
-		"settings": map[string]any{"context_window": float64(1000), "reasoning_effort": "high"},
+		"model_context": map[string]any{"context_window": float64(1000)},
+		"settings":      map[string]any{"context_window": float64(1000), "reasoning_effort": "high"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("provisioned profile = %v, want %v", got, want)
@@ -540,4 +545,62 @@ func TestProfiles_ListAgentProfiles(t *testing.T) {
 	// A caller who may read no agents is refused.
 	e.expect(http.StatusForbidden, http.MethodGet, "/v1/agent-profiles", "agent-tok", nil)
 	e.expect(http.StatusForbidden, http.MethodGet, "/v1/agent-profiles?team_id="+teamB.ID, "reader-tok", nil)
+}
+
+type catalogModelsResponse = hiveclient.CatalogModels
+type discoveredModelResponse = hiveclient.DiscoveredModel
+
+func TestCatalogContextProvisioning(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	const root, path = "root-tok", "/v1/catalog/accounts/chat/models"
+	if err := e.store.CreateAgent(context.Background(), &domain.Agent{ID: "hive-dev", Name: "hive-dev", TeamID: e.teamA.ID}); err != nil {
+		t.Fatal(err)
+	}
+	e.tokens["dev-tok"] = hiveauth.Identity{Subject: "hive-dev", Username: "hive-dev", AuthMethod: "mtls"}
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/rules", root, map[string]any{"team": "self", "principals": []string{"hive-dev"}, "capabilities": []string{"role:read", "memory:read"}})
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/catalog/accounts", root, map[string]any{"name": "chat", "kind": "openai-chatgpt", "credential_ref": "login"})
+	empty := decodeJSON[catalogModelsResponse](t, e.expect(http.StatusOK, http.MethodGet, path, root, nil))
+	if empty.Models == nil || len(empty.Models) != 0 {
+		t.Fatal("empty catalog must contain models: []")
+	}
+	put := func(complete bool, models ...map[string]any) []discoveredModelResponse {
+		t.Helper()
+		// Legacy Go reader: token counts must be numbers and all three dates RFC3339.
+		return decodeJSON[catalogModelsResponse](t, e.expect(http.StatusOK, http.MethodPut, path, root, map[string]any{"models": models, "complete": complete})).Models
+	}
+	put(false, map[string]any{"id": "a", "context_window": 272000, "max_context_window": 872000, "auto_compact_token_limit": 320000, "effective_context_window_percent": 95}, map[string]any{"id": "b", "context_window": 500000})
+	ms := put(true, map[string]any{"id": "a", "max_context_window": nil, "context_window": nil, "auto_compact_token_limit": nil})
+	if len(ms) != 2 || ms[0].ContextWindow != 272000 || ms[0].DiscoveredAt.IsZero() || ms[0].LastSeenAt.IsZero() || ms[0].UnavailableSince != nil || ms[1].ContextWindow != 500000 || ms[1].UnavailableSince == nil || ms[1].UnavailableSince.IsZero() {
+		t.Fatalf("catalog: %+v", ms)
+	}
+	for _, tc := range []struct{ override, query, want int64 }{{0, 0, 272000}, {400000, 0, 400000}, {400000, 350000, 350000}, {950000, 0, 872000}, {400000, 950000, 872000}} {
+		settings := map[string]any{"compact_threshold": 0.75}
+		if tc.override > 0 {
+			settings["context_window"] = tc.override
+		}
+		e.expect(http.StatusOK, http.MethodPut, "/v1/agents/hive-dev/profile", root, map[string]any{"account": "chat", "model": "a", "settings": settings})
+		url := "/v1/agents/me/provisioning"
+		if tc.query > 0 {
+			url += "?context_window=" + strconv.FormatInt(tc.query, 10)
+		}
+		got := decodeJSON[domain.ProvisioningResponse](t, e.expect(http.StatusOK, http.MethodGet, url, "dev-tok", nil))
+		if got.ContextWindow != tc.want || got.MemoryBudgetTokens != domain.MemoryBudget(tc.want, domain.DefaultMemoryShare) {
+			t.Errorf("%+v: window %d, budget %d", tc, got.ContextWindow, got.MemoryBudgetTokens)
+		}
+		c := got.Profile.ModelContext
+		if c.GetContextWindow() != 272000 || c.GetMaxContextWindow() != 872000 || c.GetAutoCompactTokenLimit() != 320000 || c.GetEffectiveContextWindowPercent() != 95 {
+			t.Fatalf("metadata: %v", c)
+		}
+		want := int64(272000)
+		if tc.override > 0 {
+			want = min(tc.override, 872000)
+		}
+		if !maps.Equal(got.Profile.Settings, map[string]any{"context_window": float64(want), "compact_threshold": 0.75}) {
+			t.Errorf("settings: %v", got.Profile.Settings)
+		}
+	}
+	ms = put(false, map[string]any{"id": "a", "max_context_window": nil, "auto_compact_token_limit": nil, "effective_context_window_percent": nil})
+	if m := ms[0]; m.MaxContextWindow != nil || m.AutoCompactTokenLimit != nil || m.EffectiveContextWindowPercent != nil || m.ContextWindow != 0 {
+		t.Fatalf("unknown metadata: %+v", m)
+	}
 }

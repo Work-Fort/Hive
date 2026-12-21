@@ -41,8 +41,11 @@ func TestProfiles_CatalogProfileAndProvisioning(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	cat, err := c.PutCatalogModels(ctx(), "local", []client.DiscoveredModelInput{{ID: "moonshot/kimi-k3", ContextWindow: 262144}})
-	if err != nil || cat.Added != 1 || cat.Models[0].Preset != "kimi" {
+	cat, err := c.PutCatalogModels(ctx(), "local", []client.DiscoveredModelInput{{ID: "moonshot/kimi-k3", ContextWindow: 262144, MaxContextWindow: new(int64(872000)), AutoCompactTokenLimit: new(int64(300000)), EffectiveContextWindowPercent: new(int32(95))}})
+	if err != nil || cat.Added != 1 || cat.Models[0].Preset != "kimi" ||
+		cat.Models[0].MaxContextWindow == nil || *cat.Models[0].MaxContextWindow != 872000 ||
+		cat.Models[0].AutoCompactTokenLimit == nil || *cat.Models[0].AutoCompactTokenLimit != 300000 ||
+		cat.Models[0].EffectiveContextWindowPercent == nil || *cat.Models[0].EffectiveContextWindowPercent != 95 {
 		t.Fatalf("put catalog = %+v, %v", cat, err)
 	}
 
@@ -75,6 +78,7 @@ func TestProfiles_CatalogProfileAndProvisioning(t *testing.T) {
 	p := prov.Profile
 	if p == nil || p.Runtime != "adjutant-native" || p.Harness != "openai-loop" || p.Provider != "openai-compatible" ||
 		p.BaseURL != "http://127.0.0.1:8000/v1" || p.CredentialRef != "" || p.Settings["echo_reasoning_content"] != true ||
+		p.ModelContext.GetContextWindow() != 262144 || p.ModelContext.MaxContextWindow != nil ||
 		p.Settings["context_window"] != float64(262144) || p.Settings["max_output_tokens"] != float64(8192) || p.ProfileRevision != 1 || p.RestartRequestedRevision != 1 {
 		t.Fatalf("provisioning profile = %+v", p)
 	}

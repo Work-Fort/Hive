@@ -142,3 +142,29 @@ func TestSignInsClient(t *testing.T) {
 		t.Errorf("list on 500 = %+v, want an error", kept)
 	}
 }
+
+func TestCatalogNumericMetadata(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Models []map[string]any `json:"models"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Models) != 1 {
+			t.Errorf("report: %v, %v", req, err)
+			return
+		}
+		m := req.Models[0]
+		if m["context_window"] != float64(272000) || m["max_context_window"] != float64(872000) || m["auto_compact_token_limit"] != float64(0) || m["effective_context_window_percent"] != float64(95) {
+			t.Errorf("expected numeric JSON: %v", m)
+		}
+		_, _ = io.WriteString(w, `{"account":"acct","models":[{"id":"a","context_window":272000,"max_context_window":872000,"auto_compact_token_limit":null,"unavailable_since":"2026-01-01T12:00:00Z"},{"id":"b","context_window":500000}]}`)
+	}))
+	defer srv.Close()
+	got, err := New(srv.URL, "tok").ReportCatalogModels(context.Background(), "acct", []DiscoveredModelInput{{ID: "a", ContextWindow: 272000, MaxContextWindow: new(int64(872000)), AutoCompactTokenLimit: new(int64(0)), EffectiveContextWindowPercent: new(int32(95))}}, true)
+	if err != nil || got.Account != "acct" || len(got.Models) != 2 {
+		t.Fatalf("response: %+v, %v", got, err)
+	}
+	a, b := got.Models[0], got.Models[1]
+	if a.ContextWindow != 272000 || a.MaxContextWindow == nil || *a.MaxContextWindow != 872000 || a.AutoCompactTokenLimit != nil || a.UnavailableSince == nil || b.ContextWindow != 500000 || b.MaxContextWindow != nil {
+		t.Fatalf("models: %+v", got.Models)
+	}
+}

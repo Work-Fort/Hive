@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/log"
-
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/metrics"
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+	"github.com/charmbracelet/log"
 )
 
 // ProvisioningService resolves agent provisioning data by composing
@@ -539,25 +539,36 @@ func (ps *ProvisioningService) selectMemory(ctx context.Context, agent *domain.A
 		sel.tier = preset.Tier.Effective()
 	}
 
-	// The window: reported, else the catalog's (discovered, then the
-	// preset's settings), else the profile's when it is the same model.
+	// The harness report wins, then the resolved selection (including
+	// overrides), then the matched preset and provider default. Never use a
+	// different model's limits when the harness switches models.
 	sel.window = opt.ContextWindow
-	if sel.window <= 0 && profile != nil && model != "" {
+	var metadata *hivev1.ModelContextMetadata
+	if profileModel {
+		metadata = profile.ModelContext
+		if sel.window <= 0 {
+			sel.window = settingInt(profile.Settings, "context_window")
+		}
+	} else if profile != nil && model != "" {
 		models, err := ps.store.ListDiscoveredModels(ctx, profile.Account)
 		if err != nil {
 			return sel, fmt.Errorf("list discovered models: %w", err)
 		}
 		for _, m := range models {
-			if m.ModelID == model && m.ContextWindow > 0 {
-				sel.window = m.ContextWindow
+			if m.ModelID == model {
+				metadata = m.ModelContext()
+				break
 			}
 		}
 	}
 	if sel.window <= 0 && preset != nil {
 		sel.window = settingInt(preset.Settings, "context_window")
 	}
-	if sel.window <= 0 && profileModel {
-		sel.window = settingInt(profile.Settings, "context_window")
+	if sel.window <= 0 {
+		sel.window = metadata.GetContextWindow()
+	}
+	if limit := metadata.GetMaxContextWindow(); limit > 0 {
+		sel.window = min(sel.window, limit)
 	}
 	sel.budget = domain.MemoryBudget(sel.window, ps.memoryShare)
 
