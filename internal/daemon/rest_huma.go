@@ -718,7 +718,11 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if input.Project != "" || input.WorkItem != "" {
 			log.Info("provisioning requested", "agent_id", agent.ID, "project", input.Project, "work_item", input.WorkItem)
 		}
-		resp, err := provisioning.Serve(ctx, agent.ID)
+		opt, err := provisioningOptions(input.Model, input.ContextWindow)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := provisioning.Serve(ctx, agent.ID, opt)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -731,7 +735,7 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		Path:        "/v1/agents/{id}/provisioning",
 		Summary:     "Get composed provisioning for an agent",
 		Tags:        []string{"Agents"},
-	}, func(ctx context.Context, input *IDPathInput) (*ProvisioningOutput, error) {
+	}, func(ctx context.Context, input *AgentProvisioningInput) (*ProvisioningOutput, error) {
 		agent, err := store.GetAgent(ctx, input.ID)
 		if err != nil {
 			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
@@ -756,7 +760,11 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 			}
 			provision = provisioning.Resolve
 		}
-		resp, err := provision(ctx, agent.ID)
+		opt, err := provisioningOptions(input.Model, input.ContextWindow)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := provision(ctx, agent.ID, opt)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}

@@ -190,7 +190,7 @@ documents (
   team_id NULLABLE REFERENCES teams,
   project_id NULLABLE REFERENCES projects,
   author_id, updated_by,
-  load_mode TEXT NOT NULL DEFAULT 'always',  -- always | reference (migration 035)
+  load_mode TEXT NOT NULL DEFAULT 'always',  -- always | reference | scaffold (migrations 035, 046)
   created_at, updated_at
 )
 ```
@@ -470,7 +470,20 @@ role documents and memory into a hierarchical response.
    memory of the project named by `current_assignment.project` when that is
    another known project, both projects' documents sorted together. Shared
    levels are most recently updated first. Documents with load `reference` are
-   left out of every level and counted per level in `reference_counts`
+   left out of every level and counted per level in `reference_counts`.
+   Documents with load `scaffold` (worked examples, procedures) depend on the
+   model: frontier models get them as reference; standard and basic models get
+   them loaded with the always documents, within a budget of
+   `floor(context_window * memory-budget-share)` estimated tokens (chars/4,
+   share default 0.25) over all memory loaded at start. Over budget, scaffold
+   documents are dropped lowest priority first (org, team, project, agent
+   level; oldest first within a level), counted as reference and listed in
+   `scaffold_dropped`; always documents are never dropped. The model is the
+   one the caller reports (`?model=`, `?context_window=`), else the profile's,
+   else the agent's; its tier comes from the matching model preset (`tier`,
+   unset = standard) and its window from the report, else the catalog. The
+   response echoes `model`, `tier`, `context_window`, `memory_budget_tokens`,
+   `memory_tokens` and `scaffold_dropped`
 6. Return structured response
 
 Runtimes sort `base_prompts` by `priority`, so the `priority` returned for a team

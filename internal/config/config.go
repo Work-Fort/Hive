@@ -84,6 +84,7 @@ func InitViper() {
 	viper.SetDefault("log-level", "debug")
 	viper.SetDefault("db", "")
 	viper.SetDefault("max-role-depth", DefaultMaxRoleDepth)
+	viper.SetDefault("memory-budget-share", 0.25)
 
 	// OIDC authentication
 	viper.SetDefault("oidc-issuer", "")

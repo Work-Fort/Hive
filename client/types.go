@@ -384,6 +384,18 @@ type ProvisioningResponse struct {
 	// ReferenceCounts counts the reference memory documents left out of the
 	// levels above; search or fetch them on demand.
 	ReferenceCounts ProvisioningReferenceCounts `json:"reference_counts"`
+	// Model, Tier, ContextWindow, MemoryBudgetTokens, MemoryTokens and
+	// ScaffoldDropped say how memory was selected: for this model (the
+	// reported one, else the profile's), of this tier (frontier, standard or
+	// basic), within this budget of estimated tokens. ScaffoldDropped lists
+	// scaffold documents left out to stay within the budget (counted as
+	// reference). Older servers leave them empty.
+	Model              string   `json:"model,omitempty"`
+	Tier               string   `json:"tier,omitempty"`
+	ContextWindow      int64    `json:"context_window,omitempty"`
+	MemoryBudgetTokens int64    `json:"memory_budget_tokens,omitempty"`
+	MemoryTokens       int64    `json:"memory_tokens,omitempty"`
+	ScaffoldDropped    []string `json:"scaffold_dropped,omitempty"`
 	// Profile is the resolved worker profile; nil when none resolves (the
 	// runtime keeps its env-based configuration).
 	Profile *ResolvedProfile `json:"profile,omitempty"`

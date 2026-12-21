@@ -2,6 +2,8 @@
 package daemon
 
 import (
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -82,7 +84,7 @@ type CreateAgentMemoryInput struct {
 	Body struct {
 		Title   string `json:"title" doc:"Document title" minLength:"1"`
 		Content string `json:"content" doc:"Markdown content"`
-		Load    string `json:"load,omitempty" enum:"always,reference" doc:"When agents get the document: always (in every provisioning response, the default) or reference (left out of provisioning, only counted; fetched on demand, such as through memory search). Omit on update to keep the current load."`
+		Load    string `json:"load,omitempty" enum:"always,reference,scaffold" doc:"When agents get the document: always (in every provisioning response, the default) reference (left out of provisioning, only counted; fetched on demand, such as through memory search) or scaffold (worked examples and procedures: reference for frontier models, loaded at start for standard and basic ones within their memory budget). Omit on update to keep the current load."`
 	}
 }
 
@@ -91,7 +93,7 @@ type UpdateDocumentInput struct {
 	Body struct {
 		Title   string `json:"title" doc:"Document title" minLength:"1"`
 		Content string `json:"content" doc:"Markdown content"`
-		Load    string `json:"load,omitempty" enum:"always,reference" doc:"Memory documents only. When agents get the document: always (in every provisioning response, the default) or reference (left out of provisioning, only counted; fetched on demand, such as through memory search). Omit on update to keep the current load."`
+		Load    string `json:"load,omitempty" enum:"always,reference,scaffold" doc:"Memory documents only. When agents get the document: always (in every provisioning response, the default) reference (left out of provisioning, only counted; fetched on demand, such as through memory search) or scaffold (worked examples and procedures: reference for frontier models, loaded at start for standard and basic ones within their memory budget). Omit on update to keep the current load."`
 	}
 }
 
@@ -163,7 +165,7 @@ type documentResponse struct {
 	ProjectID string    `json:"ProjectID,omitempty" doc:"Owning project ID (set when kind=project_memory)"`
 	AuthorID  string    `json:"AuthorID,omitempty" doc:"Caller who created the document (shared memory only)"`
 	UpdatedBy string    `json:"UpdatedBy,omitempty" doc:"Caller who last changed the document (shared memory only)"`
-	Load      string    `json:"Load" doc:"When agents get the document: always (provisioned) or reference (only counted; fetched on demand)" enum:"always,reference"`
+	Load      string    `json:"Load" doc:"When agents get the document: always (provisioned) or reference (only counted; fetched on demand)" enum:"always,reference,scaffold"`
 	CreatedAt time.Time `json:"CreatedAt" doc:"Creation timestamp"`
 	UpdatedAt time.Time `json:"UpdatedAt" doc:"Last update timestamp"`
 }
@@ -268,6 +270,34 @@ type AgentDetailOutput struct {
 type MyProvisioningInput struct {
 	Project  string `query:"project" doc:"Project the worker acts for; must match the caller's lead (<project>-lead)"`
 	WorkItem string `query:"work_item" doc:"Flow work item ID (audit/log only)"`
+	Model    string `query:"model" doc:"Model the runtime actually runs; selects the memory by its tier. Defaults to the profile's model, then the agent's."`
+	// ContextWindow is a string so that an invalid value is a 400, not a 422.
+	ContextWindow string `query:"context_window" doc:"Context window in tokens the harness really gets (positive integer); overrides the catalog's for the memory budget"`
+}
+
+// AgentProvisioningInput is IDPathInput with the optional model report.
+type AgentProvisioningInput struct {
+	ID            string `path:"id" doc:"Agent ID"`
+	Model         string `query:"model" doc:"Model the runtime actually runs; selects the memory by its tier. Defaults to the profile's model, then the agent's."`
+	ContextWindow string `query:"context_window" doc:"Context window in tokens the harness really gets (positive integer); overrides the catalog's for the memory budget"`
+}
+
+// provisioningOptions validates the reported model and context window.
+func provisioningOptions(model, window string) (ProvisioningOptions, error) {
+	opt := ProvisioningOptions{Model: strings.TrimSpace(model)}
+	if opt.Model != "" {
+		if err := domain.ValidateModelID(opt.Model); err != nil {
+			return opt, huma.Error400BadRequest("invalid model: " + err.Error())
+		}
+	}
+	if window = strings.TrimSpace(window); window != "" {
+		n, err := strconv.ParseInt(window, 10, 64)
+		if err != nil || n <= 0 {
+			return opt, huma.Error400BadRequest("context_window must be a positive integer")
+		}
+		opt.ContextWindow = n
+	}
+	return opt, nil
 }
 
 type ProvisioningOutput struct {

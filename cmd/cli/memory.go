@@ -208,7 +208,7 @@ func newMemoryCmd() *cobra.Command {
 	createCmd.Flags().StringVar(&createTitle, "title", "", "Memory document title (required)")
 	createCmd.Flags().StringVar(&createContent, "content", "", "Markdown content")
 	createCmd.Flags().StringVar(&createFile, "content-file", "", "Read Markdown content from file path (or - for stdin)")
-	createCmd.Flags().StringVar(&createLoad, "load", "", "always (provisioned at every start, the default) or reference (only counted; fetched on demand)")
+	createCmd.Flags().StringVar(&createLoad, "load", "", "always (provisioned at every start, the default), reference (only counted; fetched on demand) or scaffold (examples and procedures: reference for frontier models, loaded for standard and basic ones within their budget)")
 
 	var updateTeam, updateProject, updateTitle, updateContent, updateFile, updateLoad string
 	var updateOrg bool
@@ -289,7 +289,7 @@ func newMemoryCmd() *cobra.Command {
 	updateCmd.Flags().StringVar(&updateTitle, "title", "", "New title")
 	updateCmd.Flags().StringVar(&updateContent, "content", "", "New Markdown content")
 	updateCmd.Flags().StringVar(&updateFile, "content-file", "", "Read new content from file path (or - for stdin)")
-	updateCmd.Flags().StringVar(&updateLoad, "load", "", "New load: always or reference (default: keep the current load)")
+	updateCmd.Flags().StringVar(&updateLoad, "load", "", "New load: always, reference or scaffold (default: keep the current load)")
 
 	var deleteTeam, deleteProject string
 	var deleteOrg bool
@@ -392,8 +392,8 @@ func newMemoryCmd() *cobra.Command {
 // printMemoryLine prints a document's ID and title, marking reference
 // documents.
 func printMemoryLine(cmd *cobra.Command, d *client.Document) {
-	if d.Load == client.LoadReference {
-		fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t(reference)\n", d.ID, d.Title)
+	if d.Load == client.LoadReference || d.Load == client.LoadScaffold {
+		fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t(%s)\n", d.ID, d.Title, d.Load)
 		return
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", d.ID, d.Title)
@@ -402,10 +402,10 @@ func printMemoryLine(cmd *cobra.Command, d *client.Document) {
 // checkLoad validates a --load value; empty is allowed.
 func checkLoad(load string) error {
 	switch load {
-	case "", client.LoadAlways, client.LoadReference:
+	case "", client.LoadAlways, client.LoadReference, client.LoadScaffold:
 		return nil
 	}
-	return fmt.Errorf("invalid --load %q: must be always or reference", load)
+	return fmt.Errorf("invalid --load %q: must be always, reference or scaffold", load)
 }
 
 // selfProject is the --project value that stands for the caller's own project.

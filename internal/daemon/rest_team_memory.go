@@ -15,7 +15,7 @@ import (
 type teamMemoryBody struct {
 	Title   string `json:"title" doc:"Document title" minLength:"1"`
 	Content string `json:"content" doc:"Markdown content"`
-	Load    string `json:"load,omitempty" enum:"always,reference" doc:"When agents get the document: always (in every provisioning response, the default) or reference (left out of provisioning, only counted; fetched on demand, such as through memory search). Omit on update to keep the current load."`
+	Load    string `json:"load,omitempty" enum:"always,reference,scaffold" doc:"When agents get the document: always (in every provisioning response, the default) reference (left out of provisioning, only counted; fetched on demand, such as through memory search) or scaffold (worked examples and procedures: reference for frontier models, loaded at start for standard and basic ones within their memory budget). Omit on update to keep the current load."`
 }
 
 func (b teamMemoryBody) validate(prefix *huma.PathBuffer) []error {

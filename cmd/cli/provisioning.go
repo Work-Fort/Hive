@@ -16,7 +16,8 @@ import (
 func newGetProvisioningCmd() *cobra.Command {
 	var opts cliclient.Options
 	var jsonOut bool
-	var agentID, project, workItem string
+	var agentID, project, workItem, model string
+	var contextWindow int64
 
 	cmd := &cobra.Command{
 		Use:   "get-provisioning",
@@ -27,7 +28,8 @@ func newGetProvisioningCmd() *cobra.Command {
 		Example: "  hive get-provisioning\n" +
 			"  hive get-provisioning --json\n" +
 			"  hive get-provisioning --agent agent-alpha-claude --json\n" +
-			"  hive get-provisioning --project hive --work-item wi_123 --json",
+			"  hive get-provisioning --project hive --work-item wi_123 --json\n" +
+			"  hive get-provisioning --model qwen3-32b --context-window 32768",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := newClient(cmd, &opts)
@@ -37,7 +39,10 @@ func newGetProvisioningCmd() *cobra.Command {
 			if agentID != "" && (project != "" || workItem != "") {
 				return fmt.Errorf("--project/--work-item apply only to the caller's own provisioning")
 			}
-			return runProvisioning(cmd, c, strings.TrimSpace(agentID), project, workItem, jsonOut)
+			if contextWindow < 0 {
+				return fmt.Errorf("--context-window must be a positive number of tokens")
+			}
+			return runProvisioning(cmd, c, strings.TrimSpace(agentID), project, workItem, client.ProvisioningOptions{Model: strings.TrimSpace(model), ContextWindow: contextWindow}, jsonOut)
 		},
 	}
 
@@ -45,16 +50,18 @@ func newGetProvisioningCmd() *cobra.Command {
 	cmd.Flags().StringVar(&agentID, "agent", "", "Target agent ID (defaults to authenticated caller)")
 	cmd.Flags().StringVar(&project, "project", "", "Project the worker acts for (must match the caller's lead)")
 	cmd.Flags().StringVar(&workItem, "work-item", "", "Flow work item ID (audit only)")
+	cmd.Flags().StringVar(&model, "model", "", "Model the runtime actually runs; selects memory by its tier (default: the profile's model)")
+	cmd.Flags().Int64Var(&contextWindow, "context-window", 0, "Context window in tokens the harness really gets; sets the memory budget (default: the catalog's)")
 	return cmd
 }
 
-func runProvisioning(cmd *cobra.Command, c *client.Client, agentID, project, workItem string, jsonOut bool) error {
+func runProvisioning(cmd *cobra.Command, c *client.Client, agentID, project, workItem string, opts client.ProvisioningOptions, jsonOut bool) error {
 	var resp *client.ProvisioningResponse
 	var err error
 	if agentID != "" {
-		resp, err = c.GetAgentProvisioning(cmd.Context(), agentID)
+		resp, err = c.GetAgentProvisioningWith(cmd.Context(), agentID, opts)
 	} else {
-		resp, err = c.GetMyProvisioningFor(cmd.Context(), project, workItem)
+		resp, err = c.GetMyProvisioningWith(cmd.Context(), project, workItem, opts)
 	}
 	if err != nil {
 		return err
@@ -135,6 +142,24 @@ func printProvisioningMarkdown(w io.Writer, p *client.ProvisioningResponse) {
 	}
 
 	printReferenceCounts(w, p.ReferenceCounts)
+	printMemorySelection(w, p)
+}
+
+// printMemorySelection says which model and tier the memory was selected for
+// and the budget it fit in; nothing for servers that do not report it.
+func printMemorySelection(w io.Writer, p *client.ProvisioningResponse) {
+	if p.Tier == "" {
+		return
+	}
+	fmt.Fprintf(w, "\n## Memory Selection\n- Model: %s\n- Tier: %s\n", p.Model, p.Tier)
+	if p.MemoryBudgetTokens > 0 {
+		fmt.Fprintf(w, "- Memory: ~%d of %d tokens (context window %d)\n", p.MemoryTokens, p.MemoryBudgetTokens, p.ContextWindow)
+	} else {
+		fmt.Fprintf(w, "- Memory: ~%d tokens (no budget: context window unknown)\n", p.MemoryTokens)
+	}
+	if len(p.ScaffoldDropped) > 0 {
+		fmt.Fprintf(w, "- Scaffold documents left out to fit the budget (read them as reference): %s\n", strings.Join(p.ScaffoldDropped, ", "))
+	}
 }
 
 // printReferenceCounts says how many reference memory documents provisioning
