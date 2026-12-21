@@ -158,3 +158,58 @@ func TestRoutingEncodeDecode(t *testing.T) {
 		t.Fatalf("decode empty = %+v, %v", p, err)
 	}
 }
+
+func TestAutoSwitchValidate(t *testing.T) {
+	ok := &AutoSwitch{Enabled: true, Accounts: []AutoSwitchAccount{{Account: "claude-work", Model: "claude-opus-5-5"}, {Account: "claude-personal"}}}
+	if err := ok.Validate(); err != nil {
+		t.Errorf("valid: %v", err)
+	}
+	if err := (*AutoSwitch)(nil).Validate(); err != nil {
+		t.Errorf("nil: %v", err)
+	}
+	for name, a := range map[string]*AutoSwitch{
+		"empty and on": {Enabled: true},
+		"duplicate":    {Enabled: true, Accounts: []AutoSwitchAccount{{Account: "a"}, {Account: "a", Model: "m"}}},
+		"bad slug":     {Enabled: true, Accounts: []AutoSwitchAccount{{Account: "No Way"}}},
+		"too many": {Enabled: false, Accounts: func() []AutoSwitchAccount {
+			var l []AutoSwitchAccount
+			for i := 0; i <= MaxAutoSwitchAccounts; i++ {
+				l = append(l, AutoSwitchAccount{Account: "a" + string(rune('a'+i))})
+			}
+			return l
+		}()},
+	} {
+		if err := a.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// Off with a list is fine; Lists is exact about the model.
+	off := &AutoSwitch{Accounts: []AutoSwitchAccount{{Account: "a", Model: "m"}, {Account: "b"}}}
+	if err := off.Validate(); err != nil || off.On() {
+		t.Errorf("off: %v", err)
+	}
+	if !off.Lists("a", "") || !off.Lists("a", "m") || off.Lists("a", "x") || !off.Lists("b", "") || off.Lists("b", "m") || off.Lists("c", "") {
+		t.Error("Lists")
+	}
+}
+
+func TestAutoSwitchIsNotMergedOrHashed(t *testing.T) {
+	as := &AutoSwitch{Enabled: true, Accounts: []AutoSwitchAccount{{Account: "a"}}}
+	team := &ProfileSpec{Routing: RoutingPolicy{AutoSwitch: as}}
+	if m := MergedRouting(nil, team); m.AutoSwitch != nil {
+		t.Errorf("team default merged: %+v", m)
+	}
+	plain := &ProfileSpec{Account: "a", Model: "m"}
+	with := &ProfileSpec{Account: "a", Model: "m", Routing: RoutingPolicy{AutoSwitch: as}}
+	if OwnProfileHash(plain) != OwnProfileHash(with) {
+		t.Error("auto switch changes the hash of what a VM runs on")
+	}
+	if with.Routing.IsZero() {
+		t.Error("IsZero ignores auto switch")
+	}
+	c := with.Routing.Clone()
+	c.AutoSwitch.Accounts[0].Account = "z"
+	if as.Accounts[0].Account != "a" {
+		t.Error("Clone is shallow")
+	}
+}

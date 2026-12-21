@@ -41,6 +41,8 @@ type Request struct {
 	// CallerID is the agent ID of the caller, empty for people.
 	CallerID string
 	Actor    string
+	// Auto marks an auto switch rollout (never pauses at a failure).
+	Auto bool
 	// Authorize is called once for every distinct team of the selected
 	// agents before anything else is read; an error refuses the rollout.
 	Authorize func(teamID string) error

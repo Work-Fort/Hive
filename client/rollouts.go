@@ -90,7 +90,7 @@ type AccountRollout struct {
 	Account          string         `json:"account"`
 	Model            string         `json:"model,omitempty"`
 	Preset           string         `json:"preset,omitempty"`
-	Scope            string         `json:"scope"`
+	Scope            string         `json:"scope"` // all, team, agents or auto
 	TeamID           string         `json:"team_id,omitempty"`
 	Actor            string         `json:"actor,omitempty"`
 	Message          string         `json:"message,omitempty"`

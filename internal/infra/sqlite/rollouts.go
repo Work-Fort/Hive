@@ -15,7 +15,7 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
-const rolloutCols = "id, state, account, model, preset, scope, team_id, actor, message, confirmed, version, created_at, updated_at, finished_at"
+const rolloutCols = "id, state, account, model, preset, scope, team_id, actor, message, confirmed, version, created_at, updated_at, finished_at, auto"
 
 const rolloutAgentCols = "rollout_id, agent_id, position, agent_name, team_id, action, status, reason, from_account, from_model, to_model, prev_profile, prev_saved, replacement_id, updated_at"
 
@@ -40,7 +40,7 @@ func (r rolloutSpec) toSpec() *domain.ProfileSpec {
 func scanRollout(row interface{ Scan(dest ...any) error }) (*domain.AccountRollout, error) {
 	var r domain.AccountRollout
 	if err := row.Scan(&r.ID, &r.State, &r.Account, &r.Model, &r.Preset, &r.Scope, &r.TeamID, &r.Actor, &r.Message, &r.Confirmed,
-		&r.Version, replacementTime{&r.CreatedAt}, replacementTime{&r.UpdatedAt}, replacementTime{&r.FinishedAt}); err != nil {
+		&r.Version, replacementTime{&r.CreatedAt}, replacementTime{&r.UpdatedAt}, replacementTime{&r.FinishedAt}, &r.Auto); err != nil {
 		return nil, err
 	}
 	return &r, nil
@@ -88,9 +88,9 @@ func (s *Store) CreateAccountRollout(ctx context.Context, r *domain.AccountRollo
 	}
 	defer func() { _ = tx.Rollback() }()
 	_, err = tx.ExecContext(ctx, profileQ(
-		`INSERT INTO account_rollouts (id, state, account, model, preset, scope, team_id, actor, message, confirmed, version, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`),
-		r.ID, string(r.State), r.Account, r.Model, r.Preset, string(r.Scope), r.TeamID, r.Actor, r.Message, r.Confirmed, profileTS(now), profileTS(now))
+		`INSERT INTO account_rollouts (id, state, account, model, preset, scope, team_id, actor, message, confirmed, version, created_at, updated_at, auto)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`),
+		r.ID, string(r.State), r.Account, r.Model, r.Preset, string(r.Scope), r.TeamID, r.Actor, r.Message, r.Confirmed, profileTS(now), profileTS(now), r.Auto)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return domain.ErrRolloutActive

@@ -27,6 +27,43 @@ type createRolloutBody struct {
 	Confirm bool     `json:"confirm_all_agents,omitempty" doc:"Start although no agent would be left on another account (see the preview's danger)"`
 }
 
+type autoSwitchTargetResponse struct {
+	Account string `json:"account"`
+	Model   string `json:"model" doc:"The model listed for the account; empty when none is listed"`
+	Usable  bool   `json:"usable" doc:"Whether a switch to this account can work now (the profile resolves and its credential is mounted or Hive can attach it)"`
+	Reason  string `json:"reason,omitempty" doc:"Present only when the account is not usable: why"`
+}
+
+type autoSwitchAgentResponse struct {
+	ID        string                     `json:"id" doc:"Agent ID"`
+	Name      string                     `json:"name"`
+	Account   string                     `json:"account" doc:"Current account (effective profile)"`
+	Model     string                     `json:"model" doc:"Current model (effective profile)"`
+	Switching bool                       `json:"switching" doc:"An unfinished account rollout includes this agent"`
+	Accounts  []autoSwitchTargetResponse `json:"accounts" doc:"The agent's auto switch list, best first"`
+}
+
+type AutoSwitchAgentsOutput struct {
+	Body struct {
+		Agents []autoSwitchAgentResponse `json:"agents" doc:"Every agent with auto switch enabled that the caller may switch"`
+	}
+}
+
+type StartAutoSwitchInput struct {
+	Body struct {
+		Account string   `json:"account" minLength:"1" doc:"Account to switch to; every agent must list it"`
+		Model   string   `json:"model,omitempty" doc:"Model; when given, every agent must list the account with this model. Default: the model the agents list for the account (if they agree), else each agent keeps its model when the account offers it"`
+		Agents  []string `json:"agents" minItems:"1" maxItems:"1000" doc:"Agent IDs or names"`
+	}
+}
+
+type StartAutoSwitchOutput struct {
+	Status int
+	Body   struct {
+		ID string `json:"id" doc:"Rollout ID; status: GET /v1/account-rollouts/{id}"`
+	}
+}
+
 type CreateRolloutInput struct {
 	Body createRolloutBody
 }
@@ -85,7 +122,7 @@ type rolloutResponse struct {
 	Account    string                 `json:"account"`
 	Model      string                 `json:"model,omitempty"`
 	Preset     string                 `json:"preset,omitempty"`
-	Scope      string                 `json:"scope" enum:"all,team,agents"`
+	Scope      string                 `json:"scope" enum:"all,team,agents,auto"`
 	TeamID     string                 `json:"team_id,omitempty"`
 	Actor      string                 `json:"actor,omitempty"`
 	Message    string                 `json:"message,omitempty" doc:"Why it paused, failed or ended"`
@@ -154,6 +191,9 @@ func rolloutToResponse(r *domain.AccountRollout) rolloutResponse {
 		ID: r.ID, State: string(r.State), Account: r.Account, Model: r.Model, Preset: r.Preset, Scope: string(r.Scope), TeamID: r.TeamID,
 		Actor: r.Actor, Message: r.Message, Confirmed: r.Confirmed, Switched: done, Total: total,
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, FinishedAt: timePtr(r.FinishedAt),
+	}
+	if r.Auto {
+		out.Scope = "auto"
 	}
 	for _, a := range r.Agents {
 		out.Agents = append(out.Agents, rolloutAgentResponse{
@@ -243,6 +283,93 @@ func registerRolloutRoutes(api huma.API, store domain.Store, svc *rollout.Servic
 		return out, nil
 	})
 
+	// autoSwitchAuth is the permission of the auto switch calls: agent:auto-switch
+	// (or agent:manage) on the team. Both calls then still only cover agents
+	// that have the setting on.
+	autoSwitchAuth := func(ctx context.Context, teamID string) error {
+		return authz.AuthorizeRESTAny(ctx, teamID, "agent:auto-switch", "agent:manage")
+	}
+
+	autoSwitchAll := func(ctx context.Context, r *domain.AccountRollout) bool {
+		seen := map[string]bool{}
+		for _, a := range r.Agents {
+			if !seen[a.TeamID] {
+				seen[a.TeamID] = true
+				if autoSwitchAuth(ctx, a.TeamID) != nil {
+					return false
+				}
+			}
+		}
+		return true
+	}
+
+	huma.Register(api, huma.Operation{
+		OperationID: "list-auto-switch-agents",
+		Method:      http.MethodGet,
+		Path:        "/v1/auto-switch/agents",
+		Summary:     "List the agents that may be switched by themselves",
+		Description: "Every agent with auto_switch.enabled in its profile: its list of accounts, its current account and model, whether an account rollout is running " +
+			"for it, and for each listed account whether a switch can work now (usable, reason; an unmounted credential_ref that Hive cannot attach shows as not usable). " +
+			"Needs agent:auto-switch (or agent:manage); only agents of teams the caller holds it for are listed.",
+		Tags: []string{"Auto switch"},
+	}, func(ctx context.Context, _ *struct{}) (*AutoSwitchAgentsOutput, error) {
+		if err := authorizeAnyTeam(ctx, store, authz, "agent:auto-switch", "agent:manage"); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		list, err := svc.AutoSwitchAgents(ctx)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		out := &AutoSwitchAgentsOutput{}
+		out.Body.Agents = []autoSwitchAgentResponse{}
+		for _, a := range list {
+			if autoSwitchAuth(ctx, a.Agent.TeamID) != nil {
+				continue
+			}
+			r := autoSwitchAgentResponse{
+				ID: a.Agent.ID, Name: a.Agent.Name,
+				Account: a.Account, Model: a.Model, Switching: a.RolloutActive, Accounts: []autoSwitchTargetResponse{},
+			}
+			for _, t := range a.Targets {
+				r.Accounts = append(r.Accounts, autoSwitchTargetResponse{Account: t.Account, Model: t.Model, Usable: t.Usable, Reason: t.Reason})
+			}
+			out.Body.Agents = append(out.Body.Agents, r)
+		}
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "start-auto-switch",
+		Method:      http.MethodPost,
+		Path:        "/v1/auto-switch",
+		Summary:     "Switch agents with auto switch on to one of their listed accounts",
+		Description: "Starts ONE account rollout (scope agents) with exactly the given agents: drain, replace the VM, verify, give the old profile back on failure. " +
+			"409 when another rollout is active; 422 when an agent has not got auto switch on or does not list the account (and model). " +
+			"Needs agent:auto-switch (or agent:manage) on the team of every agent. Returns 201 with {id}; follow it with GET /v1/account-rollouts/{id} (scope auto: it never pauses, a failed agent gets its old profile back and the rollout goes on and ends done; agent:auto-switch may read it, not pause, resume, skip or cancel it).",
+		Tags:          []string{"Auto switch"},
+		DefaultStatus: http.StatusCreated,
+	}, func(ctx context.Context, input *StartAutoSwitchInput) (*StartAutoSwitchOutput, error) {
+		req := rollout.AutoSwitchRequest{
+			Account: input.Body.Account, Model: input.Body.Model, Agents: input.Body.Agents, Actor: callerName(ctx),
+			Authorize: func(teamID string) error { return autoSwitchAuth(ctx, teamID) },
+		}
+		if caller := callerAgent(ctx, store); caller != nil {
+			req.CallerID = caller.ID
+		}
+		r, err := svc.CreateAutoSwitch(ctx, req)
+		switch {
+		case errors.Is(err, rollout.ErrAutoSwitchRefused), errors.Is(err, rollout.ErrConfirmationRequired):
+			return nil, huma.Error422UnprocessableEntity(err.Error())
+		case errors.Is(err, domain.ErrRolloutActive):
+			return nil, activeErr(ctx)
+		case err != nil:
+			return nil, mapDomainErr(err)
+		}
+		out := &StartAutoSwitchOutput{Status: http.StatusCreated}
+		out.Body.ID = r.ID
+		return out, nil
+	})
+
 	huma.Register(api, huma.Operation{
 		OperationID: "list-account-rollouts",
 		Method:      http.MethodGet,
@@ -273,11 +400,14 @@ func registerRolloutRoutes(api huma.API, store domain.Store, svc *rollout.Servic
 		Description: "The ID active returns the running, paused or cancelling rollout (404 without one).",
 		Tags:        tags,
 	}, func(ctx context.Context, input *RolloutIDInput) (*RolloutOutput, error) {
-		if err := authorizeAnyTeam(ctx, store, authz, "agent:manage", "agent:read"); err != nil {
-			return nil, mapDomainErr(err)
-		}
 		r, err := svc.Get(ctx, input.ID)
-		if err != nil {
+		if aerr := authorizeAnyTeam(ctx, store, authz, "agent:manage", "agent:read"); aerr != nil {
+			// An auto rollout may also be read with agent:auto-switch on the
+			// team of every agent (and nothing else about rollouts).
+			if err != nil || !r.Auto || !autoSwitchAll(ctx, r) {
+				return nil, mapDomainErr(aerr)
+			}
+		} else if err != nil {
 			return nil, mapDomainErr(err)
 		}
 		return &RolloutOutput{Body: rolloutToResponse(r)}, nil

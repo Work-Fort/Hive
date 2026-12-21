@@ -422,6 +422,7 @@ Seeded permissions:
 | `agent:read` | List and look up agents (`GET /v1/agents`, `/v1/agents/{id}`, `/v1/agents/me`); read-only |
 | `agent:manage` | Create, update, and delete agents; assign roles; pool claims; mint API keys; manage provider accounts, curated presets, team default profiles and all agent profiles |
 | `agent:configure` | Team Leads: set worker profiles (select existing accounts/presets, adjust settings, apply immediately) of agents whose `lead_id` is the caller; read the catalog without `base_url`/`credential_ref` |
+| `agent:auto-switch` | Flow's service identity: `GET /v1/auto-switch/agents` and `POST /v1/auto-switch`, and only for agents whose profile has `auto_switch.enabled` (the setting itself needs `agent:manage` or `agent:configure` to change). `agent:manage` allows the two calls too. Granted by @infrastructure to Flow's identity after release |
 | `profile:resolve` | Dispatchers (Flow's service identity): `POST /v1/profiles/resolve-candidates`, the routing candidates of an agent including `credential_ref` and `base_url`; read-only, grants no agent management |
 | `team:read` | Read teams, team members and the team directory |
 | `team:memory:write` | Create, change and delete the shared memory of target teams (implied by `team:manage`). Members need no permission to read it |
@@ -744,6 +745,14 @@ Enforced in two places:
     verbatim; omitted when unset so Allot applies its default), `allowed_accounts` (ordered allowlist, also the
     preference order), `denied_accounts` and `allow_overflow` (default `false`). The policy does not change the
     resolved (pinned) profile, its revisions or provisioning.
+  - **Auto switch** (agent profile only; a team default with it is refused with 422): `auto_switch: {enabled, accounts:
+    [{account, model?}]}`, best first (at most 16, no duplicate account, every account exists and offers the model
+    when one is given). Default off; with it off nothing changes anywhere. It is stored in the `routing` JSON column
+    (no migration) but is **not** part of the merged policy, the resolved profile or `OwnProfileHash`: a `PUT` that
+    only changes it (`apply_immediately` not set) stores it without bumping `profile_revision` or
+    `restart_requested_revision` and without queuing a replacement. Omitted on a `PUT`: the current setting stays; send
+    `enabled: false` to turn it off. `hive profile set <agent> --auto-switch-account claude-work[:model] ...
+    [--auto-switch on|off]` sets it, keeping the rest of the profile when no other profile flag is given.
   - `POST /v1/profiles/resolve-candidates {"agent": "<id or name>", "model": "<canonical override>"}`
     (`profile:resolve` or `agent:manage` on the agent's team) returns `agent_id`, `canonical_model`, `strategy`,
     `avoid_cold_start` and `candidates[]`: every discovered model whose effective canonical model matches, on
@@ -1383,6 +1392,30 @@ Starting, previewing and changing a rollout need `agent:manage` on the team of e
   of `total` plus each agent's status and reason
 - `POST /v1/account-rollouts/{id}/pause|resume|cancel`, `POST /v1/account-rollouts/{id}/skip/{agent}` — 409 when the
   rollout or agent is not in a state that allows it
+
+### Auto Switch
+
+Lets Flow move agents to another account by itself when an account resets. Built on account rollouts; the setting is
+described under Worker Profiles. Both calls need `agent:auto-switch` (or `agent:manage`) on the team of every agent
+and only cover agents whose profile has `auto_switch.enabled`.
+
+- `GET /v1/auto-switch/agents` — `{agents: [{id, name, account, model, switching, accounts: [{account, model, usable,
+  reason?}]}]}`: every opted-in agent (of teams the caller holds the permission for); `account` and `model` are the
+  current effective ones, `switching` says an unfinished rollout includes the agent, `accounts` is the agent's list,
+  best first (`model` empty when none is listed). `usable` is false when the profile does not resolve on that account,
+  the account is unknown, or the credential preflight (`replace.Service.PreflightCredential`) refuses: the
+  credential_ref is not mounted in the agent's running VM and Hive cannot attach it; `reason` is present only then
+- `POST /v1/auto-switch {account, model?, agents: [id|name]}` — starts ONE account rollout with exactly those agents
+  (no confirmation flag): drain, replace the VM, verify, give the old profile back on failure. 201 `{id}`; the
+  rollout's actor is the caller. 409 while another rollout is active (checked first); 422 when an agent has not got
+  the setting on, or does not list the account (with that exact model, if `model` is given; without `model` the model
+  the agents list for the account is used when they agree), or no agent needs a switch. It never asks for the
+  all-on-one-account confirmation: the agents opted in, and the rollout records it as confirmed; 403 without the permission for the team of every agent
+- **Auto rollouts** (`account_rollouts.auto`, migration 045) show `scope: "auto"`. They never pause: a failed agent
+  gets its old profile back, has status `failed` with a `reason`, and the rollout goes on with the next agent and
+  ends `done`. Normal rollouts pause as before. `agent:auto-switch` allows `GET /v1/account-rollouts/{id}` for them
+  (state and `agents[].status`: `switched` or `updated` moved; `failed`, `skipped`, `cancelled` did not) and nothing
+  else: not the list, pause, resume, skip or cancel
 
 ### Tool Sets
 
