@@ -42,7 +42,8 @@ func TestRetiredModels_REST(t *testing.T) {
 	}
 
 	e.expect(http.StatusOK, http.MethodPut, path, root, models("claude-opus-4-6", "claude-opus-5-5", "claude-sonnet-5-5"))
-	// An empty complete report is refused and changes nothing.
+	// Empty partial reports are no-ops; empty complete reports are refused.
+	e.expect(http.StatusOK, http.MethodPut, path, root, models())
 	e.expect(http.StatusUnprocessableEntity, http.MethodPut, path, root, complete())
 	if got := list(); len(got) != 3 || got["claude-opus-4-6"].UnavailableSince != nil {
 		t.Fatalf("after refused = %+v", got)

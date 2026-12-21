@@ -467,7 +467,7 @@ func (c *Client) PutCatalogModels(ctx context.Context, account string, models []
 
 // ReportCatalogModels is PutCatalogModels. With complete, models is the
 // account's whole current list: every other model is marked unavailable (kept,
-// not deleted). An empty list is refused.
+// not deleted). Only complete reports require a nonempty list.
 func (c *Client) ReportCatalogModels(ctx context.Context, account string, models []DiscoveredModelInput, complete bool) (*CatalogModels, error) {
 	body := &hivev1.PutCatalogModelsRequest{Complete: complete, Models: make([]*hivev1.DiscoveredModel, len(models))}
 	for i, m := range models {
@@ -489,7 +489,7 @@ func (c *Client) ReportCatalogModels(ctx context.Context, account string, models
 		}
 		body.Models[i] = d
 	}
-	return c.catalog(ctx, http.MethodPut, account, body)
+	return c.catalog(ctx, http.MethodPut, account, catalogwire.Request{PutCatalogModelsRequest: body, Models: body.Models})
 }
 
 // --- credential inventory ---

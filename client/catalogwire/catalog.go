@@ -9,6 +9,12 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
+// Request keeps the required models array even for an empty partial report.
+type Request struct {
+	*hivev1.PutCatalogModelsRequest
+	Models []*hivev1.DiscoveredModel `json:"models"`
+}
+
 // Response shadows omitempty fields required even for a zero-result list.
 type Response struct {
 	*hivev1.CatalogModelsResponse

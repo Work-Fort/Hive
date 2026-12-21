@@ -76,6 +76,12 @@ func TestProfilesClient(t *testing.T) {
 		string(got) != `[{"default_settings":{"max_output_tokens":8192},"features":["vision"],"id":"kimi-k3"}]` {
 		t.Errorf("put models: %s %s", gotPath, got)
 	}
+	if _, err := c.PutCatalogModels(ctx, "local", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := json.Marshal(gotBody["models"]); gotMethod != http.MethodPut || string(got) != "[]" || gotBody["complete"] == true {
+		t.Errorf("empty partial report: %s %v", gotMethod, gotBody)
+	}
 	if _, err := c.DeleteTeamProfile(ctx, "tm-1", true); err != nil {
 		t.Fatal(err)
 	}
