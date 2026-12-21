@@ -279,6 +279,7 @@ func run(version string) error {
 	// Provisioning
 	maxRoleDepth := viper.GetInt("max-role-depth")
 	provisioning := hiveDaemon.NewProvisioningService(store, health, maxRoleDepth)
+	provisioning.SetMemoryShare(viper.GetFloat64("memory-budget-share"))
 
 	var mtr *metrics.Metrics // nil: off
 	if metricsAddr != "" {

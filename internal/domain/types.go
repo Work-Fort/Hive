@@ -64,6 +64,11 @@ const (
 	// response only counts them per level (ProvisioningReferenceCounts) and
 	// agents fetch them on demand, such as through memory search.
 	DocumentLoadReference DocumentLoad = "reference"
+	// DocumentLoadScaffold documents hold worked examples, step-by-step
+	// procedures and expanded checklists. Models of tier frontier get them as
+	// reference; standard and basic models get them loaded with the always
+	// documents, within the memory budget (see SelectScaffold).
+	DocumentLoadScaffold DocumentLoad = "scaffold"
 )
 
 // ParseDocumentLoad validates a load value; empty means DocumentLoadAlways.
@@ -73,15 +78,17 @@ func ParseDocumentLoad(s string) (DocumentLoad, error) {
 		return DocumentLoadAlways, nil
 	case DocumentLoadReference:
 		return DocumentLoadReference, nil
+	case DocumentLoadScaffold:
+		return DocumentLoadScaffold, nil
 	}
-	return "", fmt.Errorf("%w %q: must be always or reference", ErrInvalidDocumentLoad, s)
+	return "", fmt.Errorf("%w %q: must be always, reference or scaffold", ErrInvalidDocumentLoad, s)
 }
 
 // ValidateDocumentLoad checks that a document of kind may have load: role
 // documents are always loaded.
 func ValidateDocumentLoad(kind DocumentKind, load DocumentLoad) error {
-	if load == DocumentLoadReference && !kind.IsMemory() {
-		return fmt.Errorf("%w: only memory documents can have load reference", ErrInvalidDocumentLoad)
+	if (load == DocumentLoadReference || load == DocumentLoadScaffold) && !kind.IsMemory() {
+		return fmt.Errorf("%w: only memory documents can have load %s", ErrInvalidDocumentLoad, load)
 	}
 	return nil
 }
@@ -331,6 +338,22 @@ type ProvisioningResponse struct {
 	// reference that the levels above leave out, so the agent knows they
 	// exist and can search or fetch them on demand.
 	ReferenceCounts ProvisioningReferenceCounts `json:"reference_counts"`
+	// Model is the model the memory was selected for: the one the caller
+	// reported, else the profile's, else the agent's configured model.
+	Model string `json:"model,omitempty"`
+	// Tier is the model's tier (frontier, standard or basic).
+	Tier ModelTier `json:"tier,omitempty"`
+	// ContextWindow is the window the budget was computed from, in tokens:
+	// the reported one, else the catalog's. 0 when unknown (no budget).
+	ContextWindow int64 `json:"context_window,omitempty"`
+	// MemoryBudgetTokens is the most memory (estimated tokens, chars/4) that
+	// loads at start for this model. 0 means no budget.
+	MemoryBudgetTokens int64 `json:"memory_budget_tokens,omitempty"`
+	// MemoryTokens is the estimated size of the memory loaded at start.
+	MemoryTokens int64 `json:"memory_tokens,omitempty"`
+	// ScaffoldDropped lists the scaffold documents left out to stay within
+	// the budget; they are counted as reference.
+	ScaffoldDropped []string `json:"scaffold_dropped,omitempty"`
 	// Profile is the resolved effective worker profile (account, model,
 	// settings, revisions). Absent when no agent/team profile resolves;
 	// the runtime then keeps its env-based configuration.

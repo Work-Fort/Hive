@@ -27,6 +27,9 @@ func WithLoad(load string) MemoryOption {
 const (
 	LoadAlways    = "always"
 	LoadReference = "reference"
+	// LoadScaffold documents hold examples and procedures: reference for
+	// frontier models, loaded at start for standard and basic ones.
+	LoadScaffold = "scaffold"
 )
 
 func memoryBody(title, content string, opts []MemoryOption) map[string]string {

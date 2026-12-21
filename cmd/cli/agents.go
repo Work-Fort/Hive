@@ -64,7 +64,7 @@ func newAgentsCmd() *cobra.Command {
 			if len(args) == 1 {
 				targetID = strings.TrimSpace(args[0])
 			}
-			return runProvisioning(cmd, c, targetID, "", "", jsonOut)
+			return runProvisioning(cmd, c, targetID, "", "", client.ProvisioningOptions{}, jsonOut)
 		},
 	}
 

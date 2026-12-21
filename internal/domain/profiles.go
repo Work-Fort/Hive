@@ -146,6 +146,9 @@ type ModelPreset struct {
 	// model is not offered, resolved or newly selectable. Any matching hidden
 	// preset hides, whatever the priorities.
 	Hidden bool
+	// Tier is the tier of the models the preset matches (empty = not set,
+	// treated as standard). It decides how much memory loads at start.
+	Tier ModelTier
 	// HiddenSince is when Hidden was switched on (nil when not hidden): set
 	// then, cleared when switched off, and left alone by other edits.
 	HiddenSince *time.Time
@@ -711,6 +714,9 @@ func ValidateModelPreset(p *ModelPreset) error {
 	}
 	if len(p.Description) > 1024 {
 		return invalid("description must be at most 1024 characters")
+	}
+	if _, err := ParseModelTier(string(p.Tier)); err != nil {
+		return err
 	}
 	return ValidateSettings(p.Settings)
 }

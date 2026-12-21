@@ -24,6 +24,24 @@ type ProvisioningService struct {
 	profiles     *ProfileService
 	maxRoleDepth int
 	metrics      *metrics.Metrics
+	memoryShare  float64
+}
+
+// ProvisioningOptions are what the caller reports about itself. Both are
+// optional: the model is the one the runtime really runs (it follows
+// auto-switches), the window the harness really gets.
+type ProvisioningOptions struct {
+	Model         string
+	ContextWindow int64
+}
+
+// SetMemoryShare sets the share of the context window that the memory loaded
+// at start may take (default domain.DefaultMemoryShare). Values outside
+// (0, 1] are ignored.
+func (ps *ProvisioningService) SetMemoryShare(share float64) {
+	if share > 0 && share <= 1 {
+		ps.memoryShare = share
+	}
 }
 
 // NewProvisioningService creates a new ProvisioningService.
@@ -36,6 +54,7 @@ func NewProvisioningService(store domain.Store, health *HealthService, maxRoleDe
 		health:       health,
 		profiles:     NewProfileService(store),
 		maxRoleDepth: maxRoleDepth,
+		memoryShare:  domain.DefaultMemoryShare,
 	}
 }
 
@@ -50,8 +69,12 @@ func (ps *ProvisioningService) SetMetrics(m *metrics.Metrics) {
 }
 
 // Resolve builds the complete provisioning response for an agent.
-func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*domain.ProvisioningResponse, error) {
-	resp, err := ps.resolve(ctx, agentID)
+func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string, opts ...ProvisioningOptions) (*domain.ProvisioningResponse, error) {
+	var opt ProvisioningOptions
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
+	resp, err := ps.resolve(ctx, agentID, opt)
 	ps.metrics.Provisioning(err)
 	return resp, err
 }
@@ -60,8 +83,8 @@ func (ps *ProvisioningService) Resolve(ctx context.Context, agentID string) (*do
 // versions the agent was given. Someone else looking at an agent's
 // provisioning must use Resolve, or the record would show documents the agent
 // never loaded.
-func (ps *ProvisioningService) Serve(ctx context.Context, agentID string) (*domain.ProvisioningResponse, error) {
-	resp, err := ps.Resolve(ctx, agentID)
+func (ps *ProvisioningService) Serve(ctx context.Context, agentID string, opts ...ProvisioningOptions) (*domain.ProvisioningResponse, error) {
+	resp, err := ps.Resolve(ctx, agentID, opts...)
 	if err == nil {
 		ps.recordLoaded(ctx, agentID, resp)
 	}
@@ -99,7 +122,7 @@ func (ps *ProvisioningService) recordLoaded(ctx context.Context, agentID string,
 	}
 }
 
-func (ps *ProvisioningService) resolve(ctx context.Context, agentID string) (*domain.ProvisioningResponse, error) {
+func (ps *ProvisioningService) resolve(ctx context.Context, agentID string, opt ProvisioningOptions) (*domain.ProvisioningResponse, error) {
 	agent, err := ps.store.GetAgent(ctx, agentID)
 	if err != nil {
 		return nil, fmt.Errorf("get agent: %w", err)
@@ -265,6 +288,11 @@ func (ps *ProvisioningService) resolve(ctx context.Context, agentID string) (*do
 		return nil, fmt.Errorf("get agent handoff: %w", err)
 	}
 
+	sel, err := ps.selectMemory(ctx, agent, profile, provider, opt, &memory, &teamMemory, &orgMemory, &projectMemory, &refs)
+	if err != nil {
+		return nil, err
+	}
+
 	return &domain.ProvisioningResponse{
 		Profile: profile,
 		Agent: domain.AgentIdentity{
@@ -286,12 +314,20 @@ func (ps *ProvisioningService) resolve(ctx context.Context, agentID string) (*do
 		Memory:            memory,
 		ReferenceCounts:   refs,
 
+		Model:              sel.model,
+		Tier:               sel.tier,
+		ContextWindow:      sel.window,
+		MemoryBudgetTokens: sel.budget,
+		MemoryTokens:       sel.tokens,
+		ScaffoldDropped:    sel.dropped,
+
 		Handoff:               handoff,
 		ShutdownHandoffPrompt: shutdownPrompt,
 	}, nil
 }
 
-// splitReference returns the documents loaded always, and how many have load
+// splitReference returns the documents that may load (always and scaffold; the
+// scaffold ones are decided by selectMemory), and how many have load
 // reference: those are left out of provisioning and only counted.
 func splitReference(docs []*domain.Document) ([]*domain.Document, int) {
 	kept := docs[:0:0]
@@ -453,4 +489,136 @@ func (ps *ProvisioningService) AuditRoleDepths(ctx context.Context) {
 	}
 
 	log.Debug("role depth audit complete", "roles_checked", checked, "violations", violations)
+}
+
+// memorySelection is what selectMemory decided, for the response.
+type memorySelection struct {
+	model   string
+	tier    domain.ModelTier
+	window  int64
+	budget  int64
+	tokens  int64
+	dropped []string
+}
+
+// selectMemory decides which scaffold documents load for the model the agent
+// runs, and removes the others from the memory levels (counting them as
+// reference). The model is the one the caller reports, else the profile's,
+// else the agent's configured one; its tier comes from the matching preset
+// and its window from the report, else the catalog. Frontier models get all
+// scaffold documents as reference; standard and basic models load them within
+// a share of the window, dropping the lowest priority ones first.
+func (ps *ProvisioningService) selectMemory(ctx context.Context, agent *domain.Agent, profile *domain.ResolvedProfile, provider string, opt ProvisioningOptions,
+	memory, team, org, project *[]domain.Document, refs *domain.ProvisioningReferenceCounts) (memorySelection, error) {
+	model := opt.Model
+	if model == "" && profile != nil {
+		model = profile.Model
+	}
+	if model == "" {
+		model = agent.Model
+	}
+	sel := memorySelection{model: model, tier: domain.ModelTierStandard}
+
+	presets, err := ps.store.ListModelPresets(ctx)
+	if err != nil {
+		return sel, fmt.Errorf("list model presets: %w", err)
+	}
+	var preset *domain.ModelPreset
+	profileModel := profile != nil && model == profile.Model
+	if profileModel && profile.Preset != "" {
+		for _, p := range presets {
+			if p != nil && p.Name == profile.Preset {
+				preset = p
+			}
+		}
+	}
+	if preset == nil && model != "" {
+		preset = domain.MatchPreset(presets, provider, model)
+	}
+	if preset != nil {
+		sel.tier = preset.Tier.Effective()
+	}
+
+	// The window: reported, else the catalog's (discovered, then the
+	// preset's settings), else the profile's when it is the same model.
+	sel.window = opt.ContextWindow
+	if sel.window <= 0 && profile != nil && model != "" {
+		models, err := ps.store.ListDiscoveredModels(ctx, profile.Account)
+		if err != nil {
+			return sel, fmt.Errorf("list discovered models: %w", err)
+		}
+		for _, m := range models {
+			if m.ModelID == model && m.ContextWindow > 0 {
+				sel.window = m.ContextWindow
+			}
+		}
+	}
+	if sel.window <= 0 && preset != nil {
+		sel.window = settingInt(preset.Settings, "context_window")
+	}
+	if sel.window <= 0 && profileModel {
+		sel.window = settingInt(profile.Settings, "context_window")
+	}
+	sel.budget = domain.MemoryBudget(sel.window, ps.memoryShare)
+
+	// Gather what loads at start: always documents are fixed, scaffold ones
+	// are candidates.
+	levels := []struct {
+		docs  *[]domain.Document
+		rank  domain.MemoryLevelRank
+		count *int
+	}{
+		{org, domain.MemoryLevelOrg, &refs.Org},
+		{team, domain.MemoryLevelTeam, &refs.Team},
+		{project, domain.MemoryLevelProject, &refs.Project},
+		{memory, domain.MemoryLevelAgent, &refs.Memory},
+	}
+	var always int64
+	var cands []domain.ScaffoldCandidate
+	for _, l := range levels {
+		for i := range *l.docs {
+			d := &(*l.docs)[i]
+			if d.Load == domain.DocumentLoadScaffold {
+				cands = append(cands, domain.ScaffoldCandidate{ID: d.ID, Level: l.rank, UpdatedAt: d.UpdatedAt, Tokens: domain.DocumentTokens(d)})
+			} else {
+				always += domain.DocumentTokens(d)
+			}
+		}
+	}
+	keep, dropped, tokens := domain.SelectScaffold(sel.tier, always, sel.budget, cands)
+	sel.tokens = tokens
+	for _, c := range cands {
+		if dropped[c.ID] {
+			sel.dropped = append(sel.dropped, c.ID)
+		}
+	}
+	slices.Sort(sel.dropped)
+	for _, l := range levels {
+		kept := (*l.docs)[:0:0]
+		for _, d := range *l.docs {
+			if d.Load == domain.DocumentLoadScaffold && !keep[d.ID] {
+				*l.count++
+				continue
+			}
+			kept = append(kept, d)
+		}
+		if len(kept) == 0 {
+			kept = nil
+		}
+		*l.docs = kept
+	}
+	return sel, nil
+}
+
+// settingInt reads an integer setting such as context_window.
+func settingInt(settings map[string]any, key string) int64 {
+	switch v := settings[key].(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case float64:
+		return int64(v)
+	}
+	return 0
 }

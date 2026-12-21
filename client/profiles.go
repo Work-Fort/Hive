@@ -105,7 +105,9 @@ type ModelPreset struct {
 	Settings        map[string]any `json:"settings"`
 	Description     string         `json:"description,omitempty"`
 	// Hidden hides the models the preset matches (an admin's choice).
-	Hidden    bool      `json:"hidden"`
+	Hidden bool `json:"hidden"`
+	// Tier is frontier, standard or basic ("" = not set, counts as standard).
+	Tier      string    `json:"tier,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -119,6 +121,8 @@ type CreateModelPresetRequest struct {
 	Settings        map[string]any `json:"settings,omitempty"`
 	Description     string         `json:"description,omitempty"`
 	Hidden          bool           `json:"hidden,omitempty"`
+	// Tier is frontier, standard or basic; empty leaves it unset.
+	Tier string `json:"tier,omitempty"`
 }
 
 // UpdateModelPresetRequest is the PATCH body; nil fields are unchanged and a
@@ -130,6 +134,8 @@ type UpdateModelPresetRequest struct {
 	Settings        map[string]any `json:"settings,omitempty"`
 	Description     *string        `json:"description,omitempty"`
 	Hidden          *bool          `json:"hidden,omitempty"`
+	// Tier is frontier, standard or basic; a pointer to "" clears it.
+	Tier *string `json:"tier,omitempty"`
 }
 
 // DiscoveredModel is a catalog entry with its auto-matched preset.
@@ -141,12 +147,14 @@ type DiscoveredModel struct {
 	Features        []string       `json:"features,omitempty"`
 	// CanonicalModel is the effective canonical model ID (the native ID when
 	// no mapping is set).
-	CanonicalModel string         `json:"canonical_model,omitempty"`
-	AllotGroup     string         `json:"allot_group,omitempty"`
-	Preset         string         `json:"preset,omitempty"`
-	Settings       map[string]any `json:"settings"`
-	DiscoveredAt   time.Time      `json:"discovered_at"`
-	LastSeenAt     time.Time      `json:"last_seen_at"`
+	CanonicalModel string `json:"canonical_model,omitempty"`
+	AllotGroup     string `json:"allot_group,omitempty"`
+	Preset         string `json:"preset,omitempty"`
+	// Tier is the model's tier from its matched preset (standard when none).
+	Tier         string         `json:"tier,omitempty"`
+	Settings     map[string]any `json:"settings"`
+	DiscoveredAt time.Time      `json:"discovered_at"`
+	LastSeenAt   time.Time      `json:"last_seen_at"`
 	// UnavailableSince is set for a model a complete report left out.
 	UnavailableSince *time.Time `json:"unavailable_since,omitempty"`
 	// Hidden is set when a hidden preset matches the model.

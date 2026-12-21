@@ -100,6 +100,7 @@ type modelPresetResponse struct {
 	Settings        map[string]any `json:"settings" doc:"Settings applied to matching models"`
 	Description     string         `json:"description,omitempty" doc:"Free-form description"`
 	Hidden          bool           `json:"hidden" doc:"Models this preset matches are hidden: not offered, resolved or newly selectable (any matching hidden preset hides, whatever the priorities)"`
+	Tier            string         `json:"tier,omitempty" enum:"frontier,standard,basic" doc:"Tier of the models this preset matches; unset counts as standard"`
 	CreatedAt       time.Time      `json:"created_at" doc:"Creation timestamp"`
 	UpdatedAt       time.Time      `json:"updated_at" doc:"Last update timestamp"`
 }
@@ -125,6 +126,7 @@ type CreateModelPresetInput struct {
 		Settings        map[string]any `json:"settings,omitempty" doc:"Settings (context_window, temperature, top_p, echo_reasoning_content, extra_body, ...)"`
 		Description     string         `json:"description,omitempty" doc:"Free-form description"`
 		Hidden          bool           `json:"hidden,omitempty" doc:"Hide the models this preset matches"`
+		Tier            string         `json:"tier,omitempty" enum:"frontier,standard,basic" doc:"Tier of the models this preset matches (default: unset, counts as standard). Decides how much memory loads at start."`
 	}
 }
 
@@ -137,6 +139,7 @@ type UpdateModelPresetInput struct {
 		Settings        map[string]any `json:"settings,omitempty" doc:"Replacement settings"`
 		Description     *string        `json:"description,omitempty" doc:"Free-form description"`
 		Hidden          *bool          `json:"hidden,omitempty" doc:"Hide (or show again) the models this preset matches"`
+		Tier            *string        `json:"tier,omitempty" doc:"Tier (frontier, standard or basic) of the models this preset matches; empty clears it (counts as standard)"`
 	}
 }
 
@@ -149,6 +152,7 @@ type discoveredModelResponse struct {
 	CanonicalModel   string         `json:"canonical_model" doc:"Effective canonical (logical) model ID: the mapped ID, or the native ID"`
 	AllotGroup       string         `json:"allot_group,omitempty" doc:"Allot quota group / model family filter"`
 	Preset           string         `json:"preset,omitempty" doc:"Auto-matched curated preset"`
+	Tier             string         `json:"tier" enum:"frontier,standard,basic" doc:"Tier of the model from the matched preset; standard when none sets one"`
 	Settings         map[string]any `json:"settings" doc:"Settings from discovery metadata and the matched preset that the account's kind supports"`
 	DiscoveredAt     time.Time      `json:"discovered_at" doc:"First discovery"`
 	LastSeenAt       time.Time      `json:"last_seen_at" doc:"Last report"`
@@ -470,7 +474,7 @@ func presetToResponse(p *domain.ModelPreset) modelPresetResponse {
 	}
 	return modelPresetResponse{
 		Name: p.Name, ProviderPattern: p.ProviderPattern, ModelPattern: p.ModelPattern,
-		Priority: p.Priority, Settings: settings, Description: p.Description, Hidden: p.Hidden,
+		Priority: p.Priority, Settings: settings, Description: p.Description, Hidden: p.Hidden, Tier: string(p.Tier),
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 	}
 }
@@ -859,7 +863,9 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 				UnavailableSince: m.UnavailableSince,
 				Hidden:           domain.ModelHidden(presets, provider, m.ModelID),
 			}
+			dm.Tier = string(domain.ModelTierStandard)
 			if p := domain.MatchPreset(presets, provider, m.ModelID); p != nil {
+				dm.Tier = string(p.Tier.Effective())
 				dm.Preset = p.Name
 				layers = append(layers, p.Settings)
 			}
@@ -1000,7 +1006,7 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		in := input.Body
 		p := &domain.ModelPreset{
 			Name: in.Name, ProviderPattern: in.ProviderPattern, ModelPattern: in.ModelPattern,
-			Priority: defaultModelPresetPriority, Settings: in.Settings, Description: in.Description, Hidden: in.Hidden,
+			Priority: defaultModelPresetPriority, Settings: in.Settings, Description: in.Description, Hidden: in.Hidden, Tier: domain.ModelTier(in.Tier),
 		}
 		if in.Priority != nil {
 			p.Priority = *in.Priority
@@ -1068,6 +1074,9 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		}
 		if in.Hidden != nil {
 			p.Hidden = *in.Hidden
+		}
+		if in.Tier != nil {
+			p.Tier = domain.ModelTier(*in.Tier)
 		}
 		if err := domain.ValidateModelPreset(p); err != nil {
 			return nil, mapDomainErr(err)

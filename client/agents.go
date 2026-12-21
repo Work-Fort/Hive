@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 )
 
 // RoleAssignment is the input type for SetAgentRoles.
@@ -98,6 +99,47 @@ func (c *Client) GetMyProvisioningFor(ctx context.Context, project, workItem str
 	}
 	var out ProvisioningResponse
 	return &out, c.doWithQuery(ctx, http.MethodGet, "/v1/agents/me/provisioning", params, &out)
+}
+
+// ProvisioningOptions is what a caller reports about itself so that memory is
+// selected for the model it really runs. Zero values are omitted.
+type ProvisioningOptions struct {
+	// Model is the model the runtime actually runs (it follows auto-switches).
+	Model string
+	// ContextWindow is the window in tokens the harness really gets; it
+	// overrides the catalog's for the memory budget.
+	ContextWindow int64
+}
+
+func (o ProvisioningOptions) values(params url.Values) url.Values {
+	if o.Model != "" {
+		params.Set("model", o.Model)
+	}
+	if o.ContextWindow > 0 {
+		params.Set("context_window", strconv.FormatInt(o.ContextWindow, 10))
+	}
+	return params
+}
+
+// GetMyProvisioningWith is GetMyProvisioningFor with the model the runtime
+// reports (see ProvisioningOptions).
+func (c *Client) GetMyProvisioningWith(ctx context.Context, project, workItem string, opts ProvisioningOptions) (*ProvisioningResponse, error) {
+	params := url.Values{}
+	if project != "" {
+		params.Set("project", project)
+	}
+	if workItem != "" {
+		params.Set("work_item", workItem)
+	}
+	var out ProvisioningResponse
+	return &out, c.doWithQuery(ctx, http.MethodGet, "/v1/agents/me/provisioning", opts.values(params), &out)
+}
+
+// GetAgentProvisioningWith is GetAgentProvisioning with the model the runtime
+// reports (see ProvisioningOptions).
+func (c *Client) GetAgentProvisioningWith(ctx context.Context, id string, opts ProvisioningOptions) (*ProvisioningResponse, error) {
+	var out ProvisioningResponse
+	return &out, c.doWithQuery(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(id)+"/provisioning", opts.values(url.Values{}), &out)
 }
 
 // GetAgentProvisioning returns the composed provisioning payload for agent id.

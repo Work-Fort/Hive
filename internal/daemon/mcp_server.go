@@ -141,7 +141,7 @@ func registerTools(s *server.MCPServer, deps MCPDeps) {
 			mcp.WithDescription("Create a memory document at a level: your own (default), or shared with the organization, a team or a project, where you may write it."),
 			mcp.WithString("title", mcp.Required(), mcp.Description("Document title")),
 			mcp.WithString("content", mcp.Required(), mcp.Description("Markdown content")),
-			mcp.WithString("load", mcp.Description("always (in your provisioning at every start, the default) or reference (left out of provisioning, only counted; find it with search_memory)"), mcp.Enum("always", "reference")),
+			mcp.WithString("load", mcp.Description("always (in your provisioning at every start, the default) reference (left out of provisioning, only counted; find it with search_memory) or scaffold (examples and procedures: reference for frontier models, loaded for standard and basic ones within their memory budget)"), mcp.Enum("always", "reference", "scaffold")),
 		}, levelArgs...)...),
 		makeCreateMemory(deps),
 	)
@@ -151,7 +151,7 @@ func registerTools(s *server.MCPServer, deps MCPDeps) {
 			mcp.WithString("id", mcp.Required(), mcp.Description("Document ID")),
 			mcp.WithString("title", mcp.Description("New title (omit to keep current)")),
 			mcp.WithString("content", mcp.Description("New content (omit to keep current)")),
-			mcp.WithString("load", mcp.Description("New load (omit to keep current): always (in your provisioning at every start, the default) or reference (left out of provisioning, only counted; find it with search_memory)"), mcp.Enum("always", "reference")),
+			mcp.WithString("load", mcp.Description("New load (omit to keep current): always (in your provisioning at every start, the default) reference (left out of provisioning, only counted; find it with search_memory) or scaffold (examples and procedures: reference for frontier models, loaded for standard and basic ones within their memory budget)"), mcp.Enum("always", "reference", "scaffold")),
 		),
 		makeUpdateMemory(deps),
 	)

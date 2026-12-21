@@ -215,6 +215,9 @@ func newCatalogCmd() *cobra.Command {
 				if p.Hidden {
 					name += "\t[hidden]"
 				}
+				if p.Tier != "" {
+					name += "\ttier=" + p.Tier
+				}
 				fmt.Fprintf(cmd.OutOrStdout(), "%s\tpriority=%d\tprovider=%q model=%q\t%s\n",
 					name, p.Priority, p.ProviderPattern, p.ModelPattern, settings)
 			}
@@ -225,6 +228,7 @@ func newCatalogCmd() *cobra.Command {
 	var presetSettings string
 	var presetPriority int
 	var presetHidden bool
+	var presetTier string
 	createPreset := &cobra.Command{
 		Use: "create <name>", Short: "Create a curated preset (agent:manage)", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -240,6 +244,7 @@ func newCatalogCmd() *cobra.Command {
 				presetReq.Priority = &presetPriority
 			}
 			presetReq.Hidden = presetHidden
+			presetReq.Tier = presetTier
 			p, err := c.CreateModelPreset(cmd.Context(), presetReq)
 			if err != nil {
 				return err
@@ -253,7 +258,34 @@ func newCatalogCmd() *cobra.Command {
 	createPreset.Flags().StringVar(&presetSettings, "settings", "", "Settings JSON object")
 	createPreset.Flags().StringVar(&presetReq.Description, "description", "", "Description")
 	createPreset.Flags().BoolVar(&presetHidden, "hidden", false, "Hide the models this preset matches: not offered, resolved or newly selectable")
-	presets.AddCommand(createPreset, &cobra.Command{
+	createPreset.Flags().StringVar(&presetTier, "tier", "", "Tier of the models the preset matches: frontier, standard or basic (default: unset, counts as standard)")
+	var presetUpdateTier string
+	updatePreset := &cobra.Command{
+		Use: "update <name>", Short: "Change the tier of a curated preset (agent:manage)", Args: cobra.ExactArgs(1),
+		Long: "Sets the tier of the models a preset matches: frontier models get scaffold memory as reference,\n" +
+			"standard and basic models get it loaded at start within their memory budget. --tier \"\" clears it.",
+		Example: "  hive catalog presets update kimi --tier basic",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !cmd.Flags().Changed("tier") {
+				return fmt.Errorf("specify --tier")
+			}
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			p, err := c.UpdateModelPreset(cmd.Context(), args[0], client.UpdateModelPresetRequest{Tier: &presetUpdateTier})
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), p)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s: tier=%s\n", p.Name, p.Tier)
+			return nil
+		},
+	}
+	updatePreset.Flags().StringVar(&presetUpdateTier, "tier", "", "frontier, standard or basic; empty clears it")
+	presets.AddCommand(createPreset, updatePreset, &cobra.Command{
 		Use: "delete <name>", Short: "Delete a curated preset (agent:manage)", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newClient(cmd, &opts)
@@ -281,8 +313,8 @@ func newCatalogCmd() *cobra.Command {
 			if d.Hidden {
 				id += "\t[hidden]"
 			}
-			fmt.Fprintf(w, "%s\tcanonical=%s group=%s\tpreset=%s\t%s\tfeatures=%s\n",
-				id, d.CanonicalModel, d.AllotGroup, d.Preset, settings, strings.Join(d.Features, ","))
+			fmt.Fprintf(w, "%s\tcanonical=%s group=%s\tpreset=%s tier=%s\t%s\tfeatures=%s\n",
+				id, d.CanonicalModel, d.AllotGroup, d.Preset, d.Tier, settings, strings.Join(d.Features, ","))
 		}
 		return nil
 	}
