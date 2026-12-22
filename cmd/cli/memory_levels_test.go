@@ -3,9 +3,11 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -82,7 +84,7 @@ func TestSuggestProjects(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	printProjectSuggestions(&buf, got)
+	printProjectSuggestions(&buf, got, "")
 	out := buf.String()
 	for _, want := range []string{
 		"Preview only",
@@ -96,6 +98,59 @@ func TestSuggestProjects(t *testing.T) {
 	}
 	if strings.Contains(out, "project create sharkfin") || strings.Contains(out, "a4") || strings.Contains(out, "loner") {
 		t.Errorf("unexpected suggestion:\n%s", out)
+	}
+}
+
+func TestProjectSuggestCommand(t *testing.T) {
+	var requests []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, r.URL.Path+"?"+r.URL.RawQuery)
+		team := r.URL.Query().Get("team_id")
+		switch {
+		case r.URL.Path == "/v1/agents/me":
+			_, _ = io.WriteString(w, `{"ID":"self","TeamID":"tm_own"}`)
+		case r.URL.Path == "/v1/agents" && team == "":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"detail":"permission denied: agent:read"}`)
+		case r.URL.Path == "/v1/agents":
+			_, _ = io.WriteString(w, `[{"ID":"a1","Name":"nexus-lead","TeamID":"`+team+`"},{"ID":"a2","Name":"nexus-dev","TeamID":"tm_elsewhere"}]`)
+		case r.URL.Path == "/v1/projects":
+			_, _ = io.WriteString(w, `[]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	run := func(args ...string) (string, error) {
+		requests = nil
+		var out bytes.Buffer
+		cmd := newProjectsCmd()
+		cmd.SetArgs(append(append([]string{"suggest"}, args...), "--url", srv.URL))
+		cmd.SetOut(&out)
+		cmd.SetErr(io.Discard)
+		err := cmd.Execute()
+		return out.String(), err
+	}
+
+	_, err := run()
+	if err == nil || !strings.Contains(err.Error(), "--team <team-id>") || !strings.Contains(err.Error(), "permission denied: agent:read") || !errors.Is(err, client.ErrForbidden) {
+		t.Errorf("global suggest error = %v; want the API error and a --team hint", err)
+	}
+
+	for team, want := range map[string]string{"tm_wf": "tm_wf", "me": "tm_own"} {
+		out, err := run("--team", team)
+		if err != nil {
+			t.Fatalf("suggest --team %s: %v", team, err)
+		}
+		for _, q := range []string{"/v1/agents?team_id=" + want, "/v1/projects?team_id=" + want} {
+			if !slices.Contains(requests, q) {
+				t.Errorf("suggest --team %s: requests %v, missing %s", team, requests, q)
+			}
+		}
+		if !strings.Contains(out, "hive project create nexus --team "+want+"\n") {
+			t.Errorf("suggest --team %s output:\n%s", team, out)
+		}
 	}
 }
 

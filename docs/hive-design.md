@@ -360,7 +360,8 @@ agents that work across projects have none. A project cannot be deleted while
 agents belong to it; deleting it deletes its memory. Deleting a team deletes its
 projects, and is refused while agents (of any team) belong to them. Hive never
 assigns projects from agent names: `hive project suggest` only previews the
-`<project>-<role>` prefixes for an operator to confirm. The name `me` is
+`<project>-<role>` prefixes for an operator to confirm (`--team <team-id>`
+limits it to one team, so agent:read on that team is enough). The name `me` is
 reserved: the CLI and MCP tools use it for the caller's own project.
 
 ### Base Prompts
