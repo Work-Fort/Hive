@@ -94,17 +94,23 @@ type VMHold struct {
 // Held reports whether Nexus holds the VM.
 func (vm *VM) Held() bool { return vm.Hold != nil && vm.Hold.Held }
 
+// CheckHeld is the check Nexus (v0.75.0 and later) sets on a 409 when it
+// refuses to start or resume a held VM.
+const CheckHeld = "held"
+
 // IsHoldRefusal reports whether Nexus refused a call because the VM is held:
-// a 4xx whose detail has "held" or "hold" as a whole word.
-//
-// TODO: switch to a structured check once Nexus gives start-refused-while-held
-// its own check code.
+// a 409 with check "held". Nexus releases before v0.75.0 set no check; for
+// them it falls back to a 4xx whose detail has "held" or "hold" as a whole
+// word.
 func IsHoldRefusal(err error) bool {
 	var ae *APIError
-	if !errors.As(err, &ae) || ae.Status < 400 || ae.Status > 499 {
+	if !errors.As(err, &ae) {
 		return false
 	}
-	return holdWord.MatchString(ae.Detail)
+	if ae.Check != "" {
+		return ae.Status == http.StatusConflict && ae.Check == CheckHeld
+	}
+	return ae.Status >= 400 && ae.Status <= 499 && holdWord.MatchString(ae.Detail)
 }
 
 var holdWord = regexp.MustCompile(`(?i)\b(held|hold)\b`)
@@ -166,6 +172,10 @@ type APIError struct {
 	Op     string
 	Status int
 	Detail string
+	// Code and Check are the machine-readable code and check of the error
+	// body; empty when Nexus sent none.
+	Code  string
+	Check string
 	// RetryAfter is the Retry-After header in seconds; 0 when absent.
 	RetryAfter int
 }
@@ -290,9 +300,15 @@ func (c *Client) do(ctx context.Context, op, method, path string, secret bool, b
 		ae := &APIError{Op: op, Status: resp.StatusCode, RetryAfter: retryAfter(resp.Header.Get("Retry-After"))}
 		var problem struct {
 			Detail string `json:"detail"`
+			Code   string `json:"code"`
+			Check  string `json:"check"`
 		}
-		if !secret && json.Unmarshal(raw, &problem) == nil {
-			ae.Detail = clip(problem.Detail)
+		if json.Unmarshal(raw, &problem) == nil {
+			// Code and check are fixed identifiers, never secrets.
+			ae.Code, ae.Check = clip(problem.Code), clip(problem.Check)
+			if !secret {
+				ae.Detail = clip(problem.Detail)
+			}
 		}
 		return ae
 	}

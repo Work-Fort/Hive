@@ -326,10 +326,46 @@ func TestIsHoldRefusal(t *testing.T) {
 			t.Errorf("IsHoldRefusal(409 %q) = %v, want %v", detail, got, want)
 		}
 	}
+	for _, tc := range []struct {
+		name string
+		err  *APIError
+		want bool
+	}{
+		{"409 check held", &APIError{Status: http.StatusConflict, Code: "held", Check: "held", Detail: "start refused"}, true},
+		{"409 no check, not held", &APIError{Status: http.StatusConflict, Detail: "vm is already running"}, false},
+		{"409 no check, old held text", &APIError{Status: http.StatusConflict, Detail: "vm X is held; release the hold first"}, true},
+		{"409 other check", &APIError{Status: http.StatusConflict, Check: "running", Detail: "vm is held"}, false},
+		{"400 other check", &APIError{Status: http.StatusBadRequest, Check: "quota", Detail: "on hold"}, false},
+		{"500 check held", &APIError{Status: http.StatusInternalServerError, Check: "held"}, false},
+	} {
+		if got := IsHoldRefusal(tc.err); got != tc.want {
+			t.Errorf("%s: IsHoldRefusal = %v, want %v", tc.name, got, tc.want)
+		}
+	}
 	if IsHoldRefusal(&APIError{Status: http.StatusInternalServerError, Detail: "vm is held"}) {
 		t.Error("a 500 is not a hold refusal")
 	}
 	if IsHoldRefusal(errors.New("vm is held")) {
 		t.Error("a non-API error is not a hold refusal")
+	}
+}
+
+func TestStartHeldRefusalDecodesCheck(t *testing.T) {
+	ctx := context.Background()
+	for body, want := range map[string]bool{
+		`{"detail":"start refused","code":"held","check":"held"}`: true,
+		`{"detail":"vm is already running","code":"conflict"}`:    false,
+		`{"detail":"vm vm1 is held; release the hold first"}`:     true,
+	} {
+		c, _ := serve(t, map[string]reply{"POST /v1/vms/vm1/start": {http.StatusConflict, body}})
+		err := c.Start(ctx, "vm1")
+		if got := IsHoldRefusal(err); got != want {
+			t.Errorf("start answered %s: IsHoldRefusal(%v) = %v, want %v", body, err, got, want)
+		}
+	}
+	c, _ := serve(t, map[string]reply{"POST /v1/vms/vm1/start": {http.StatusConflict, `{"detail":"x","code":"held","check":"held"}`}})
+	var ae *APIError
+	if err := c.Start(ctx, "vm1"); !errors.As(err, &ae) || ae.Code != "held" || ae.Check != "held" {
+		t.Errorf("start error = %#v", err)
 	}
 }
