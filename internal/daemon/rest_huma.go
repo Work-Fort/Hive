@@ -28,7 +28,7 @@ func mapDomainErr(err error) error {
 		return huma.NewError(http.StatusForbidden, err.Error())
 	case errors.Is(err, domain.ErrNotFound):
 		return huma.NewError(http.StatusNotFound, err.Error())
-	case errors.Is(err, domain.ErrAlreadyExists), errors.Is(err, domain.ErrRestoreConflict):
+	case errors.Is(err, domain.ErrAlreadyExists), errors.Is(err, domain.ErrRestoreConflict), errors.Is(err, domain.ErrRevisionConflict):
 		return huma.NewError(http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrBuiltinReadOnly):
 		return huma.NewError(http.StatusConflict, err.Error())

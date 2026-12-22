@@ -268,7 +268,7 @@ func newBundlesCmd(opts *cliclient.Options) *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(list, get, create, update, del)
+	cmd.AddCommand(list, get, create, update, del, newBundleRevisionsCmd(opts), newBundleRollbackCmd(opts))
 	return cmd
 }
 

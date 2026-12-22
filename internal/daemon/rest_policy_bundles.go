@@ -31,6 +31,9 @@ var (
 	maxBundleGrants  = 256
 	maxScopeEntries  = 16
 	maxScopeValueLen = 256
+
+	// reservedBundleNames are path segments under /v1/policy/bundles.
+	reservedBundleNames = map[string]bool{"revisions": true, "rollback": true}
 )
 
 type BundleListOutput struct {
@@ -115,8 +118,8 @@ func (b *bundleAPI) privileged(bundle *domain.PolicyBundle) bool {
 
 // guard returns the privileged rules the store checks in the write's
 // transaction.
-func (b *bundleAPI) guard(admin bool) domain.BundleGuard {
-	return domain.BundleGuard{Privileged: b.privilegedGrants, AllowPrivileged: admin}
+func (b *bundleAPI) guard(ctx context.Context, admin bool) domain.BundleGuard {
+	return domain.BundleGuard{Privileged: b.privilegedGrants, AllowPrivileged: admin, Author: callerName(ctx)}
 }
 
 // mapBundleErr maps a store error of a bundle write; path locates the
@@ -179,6 +182,9 @@ func (b *bundleAPI) normalizeBundle(name string, body *policyv1.Bundle) (*domain
 	}
 	if !bundleNameRe.MatchString(name) {
 		return nil, invalidBundle("invalid_name", "name", "bundle name %q must match %s", name, bundleNameRe)
+	}
+	if reservedBundleNames[name] {
+		return nil, invalidBundle("invalid_name", "name", "bundle name %q is reserved", name)
 	}
 	if len(body.Grants) == 0 {
 		return nil, invalidBundle("invalid_bundle", "grants", "a bundle needs at least one grant")
@@ -282,6 +288,7 @@ func (b *bundleAPI) authorizeWrite(ctx context.Context) (bool, error) {
 func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzService, rules *policy.BundleRules, maxAge time.Duration) {
 	b := &bundleAPI{store: store, authz: authz, rules: rules}
 	registerSharedBundleRoutes(api, authz, b, maxAge)
+	registerBundleRevisionRoutes(api, b)
 	tags := []string{"Policy bundles"}
 
 	huma.Register(api, huma.Operation{
@@ -346,9 +353,9 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if b.privileged(bundle) && !admin {
 			return nil, forbiddenAdmin("the bundle grants a privileged permission")
 		}
-		rev, err := store.CreatePolicyBundle(ctx, bundle)
+		rev, err := store.CreatePolicyBundle(ctx, bundle, b.guard(ctx, admin))
 		if err != nil {
-			return nil, mapDomainErr(err)
+			return nil, mapBundleErr(err, "grants")
 		}
 		b.authz.InvalidateBundles()
 		return &BundleOutput{Revision: rev, Body: b.toProto(bundle)}, nil
@@ -370,7 +377,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 			return nil, err
 		}
 		// The store checks the privileged rules in the update's transaction.
-		rev, err := store.UpdatePolicyBundle(ctx, bundle, b.guard(admin))
+		rev, err := store.UpdatePolicyBundle(ctx, bundle, b.guard(ctx, admin))
 		if err != nil {
 			return nil, mapBundleErr(err, "grants")
 		}
@@ -387,7 +394,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		rev, err := store.DeletePolicyBundle(ctx, in.Name, b.guard(admin))
+		rev, err := store.DeletePolicyBundle(ctx, in.Name, b.guard(ctx, admin))
 		if err != nil {
 			return nil, mapBundleErr(err, "")
 		}
@@ -457,7 +464,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		rev, err := store.CreateBundleAssignment(ctx, a, b.guard(admin))
+		rev, err := store.CreateBundleAssignment(ctx, a, b.guard(ctx, admin))
 		if err != nil {
 			return nil, mapBundleErr(err, "scope")
 		}
@@ -480,7 +487,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		rev, err := store.UpdateBundleAssignment(ctx, a, b.guard(admin))
+		rev, err := store.UpdateBundleAssignment(ctx, a, b.guard(ctx, admin))
 		if err != nil {
 			return nil, mapBundleErr(err, "scope")
 		}
@@ -497,7 +504,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		rev, err := store.DeleteBundleAssignment(ctx, in.ID, b.guard(admin))
+		rev, err := store.DeleteBundleAssignment(ctx, in.ID, b.guard(ctx, admin))
 		if err != nil {
 			return nil, mapBundleErr(err, "")
 		}

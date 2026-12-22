@@ -15,6 +15,7 @@ import (
 	"time"
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
+	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/policy"
 )
 
@@ -30,6 +31,13 @@ func newBundleTestServer(t *testing.T) *bundleTestServer {
 		t.Fatalf("open test store: %v", err)
 	}
 	t.Cleanup(func() { store.Close() })
+	return newBundleTestServerWith(t, store, nil)
+}
+
+// newBundleTestServerWith serves store with the given bundle rules (nil =
+// Hive's defaults).
+func newBundleTestServerWith(t *testing.T, store domain.Store, rules *policy.BundleRules) *bundleTestServer {
+	t.Helper()
 
 	polPath := filepath.Join(t.TempDir(), "permissions.hujson")
 	if err := os.WriteFile(polPath, []byte(`{
@@ -56,7 +64,7 @@ func newBundleTestServer(t *testing.T) *bundleTestServer {
 	}
 	health := NewHealthService()
 	srv := NewServer(ServerConfig{
-		OIDCValidator: validator, Policy: rel, Health: health, Store: store,
+		OIDCValidator: validator, Policy: rel, Health: health, Store: store, BundleRules: rules,
 		Provisioning: NewProvisioningService(store, health, 10),
 	})
 	return &bundleTestServer{t: t, srv: srv}

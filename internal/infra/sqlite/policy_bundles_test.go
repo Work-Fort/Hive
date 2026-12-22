@@ -41,9 +41,9 @@ func TestBundleStore_CRUDAndRevision(t *testing.T) {
 	}
 	b := &domain.PolicyBundle{Name: "reader", Label: "Reader", Description: "read everything",
 		Grants: []domain.BundleGrant{{Permission: "*:*:read"}, {Permission: "combine:repo:write", Scope: map[string]string{"repo": "proto"}}}}
-	rev, err := s.CreatePolicyBundle(ctx, b)
+	rev, err := s.CreatePolicyBundle(ctx, b, domain.BundleGuard{})
 	bump("create bundle", rev, err)
-	if _, err := s.CreatePolicyBundle(ctx, &domain.PolicyBundle{Name: "reader"}); !errors.Is(err, domain.ErrAlreadyExists) {
+	if _, err := s.CreatePolicyBundle(ctx, &domain.PolicyBundle{Name: "reader"}, domain.BundleGuard{}); !errors.Is(err, domain.ErrAlreadyExists) {
 		t.Errorf("duplicate bundle err = %v", err)
 	}
 	got, err := s.GetPolicyBundle(ctx, "reader")
