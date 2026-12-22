@@ -23,14 +23,19 @@ type WakeRequest struct {
 
 // Wake is any answer of POST /v1/agents/{id}/wake. Status is waking,
 // already_running, disabled, locked, not_wakeable, capacity_exceeded,
-// drive_attached, nexus_unavailable or runtime_unavailable.
+// drive_attached, nexus_unavailable, runtime_unavailable, held or
+// hold_unavailable.
 type Wake struct {
 	Status            string `json:"status"`
 	AgentID           string `json:"agent_id,omitempty"`
 	NexusVMID         string `json:"nexus_vm_id,omitempty"`
 	Recreated         bool   `json:"recreated,omitempty"`
 	RetryAfterSeconds int    `json:"retry_after_seconds,omitempty"`
-	Error             string `json:"error,omitempty"`
+	// HoldCheck is held, nexus_held or unavailable with the statuses held
+	// and hold_unavailable; HoldID names the hold when known.
+	HoldCheck string `json:"hold_check,omitempty"`
+	HoldID    string `json:"hold_id,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 // WakeAgent asks Hive to start the agent's VM, or to recreate it from its

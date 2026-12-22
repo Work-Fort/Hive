@@ -293,3 +293,14 @@ func TestWakeErrorOut_RuntimeUnavailable(t *testing.T) {
 		t.Errorf("unknown = %d %+v", out.Status, out.Body)
 	}
 }
+
+func TestWakeErrorOut_Holds(t *testing.T) {
+	out := wakeErrorOut(&replace.WakeError{Status: replace.WakeHeld, HoldCheck: replace.HoldCheckHeld, HoldID: "hld_1", Err: errors.New("held by Flow hold hld_1")})
+	if out.Status != http.StatusConflict || out.Body.Status != replace.WakeHeld || out.Body.HoldCheck != "held" || out.Body.HoldID != "hld_1" {
+		t.Errorf("held = %d %+v", out.Status, out.Body)
+	}
+	out = wakeErrorOut(&replace.WakeError{Status: replace.WakeHoldUnavailable, HoldCheck: replace.HoldCheckUnavailable, Err: errors.New("the Flow hold lookup is unavailable")})
+	if out.Status != http.StatusServiceUnavailable || out.Body.Status != replace.WakeHoldUnavailable || out.Body.HoldCheck != "unavailable" || out.Body.HoldID != "" {
+		t.Errorf("unavailable = %d %+v", out.Status, out.Body)
+	}
+}

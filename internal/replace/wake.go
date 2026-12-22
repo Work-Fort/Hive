@@ -94,11 +94,25 @@ type WakeError struct {
 	Status string
 	// RetryAfterSec is set for WakeCapacityExceeded.
 	RetryAfterSec int
-	Err           error
+	// HoldCheck and HoldID are set for WakeHeld and WakeHoldUnavailable
+	// (see HoldCheck*).
+	HoldCheck string
+	HoldID    string
+	Err       error
 }
 
 func (e *WakeError) Error() string { return e.Err.Error() }
 func (e *WakeError) Unwrap() error { return e.Err }
+
+// holdWakeErr turns a *HoldBlock into a *WakeError with status held or
+// hold_unavailable; other errors are returned as they are.
+func holdWakeErr(err error) error {
+	b, ok := asHoldBlock(err)
+	if !ok {
+		return err
+	}
+	return &WakeError{Status: b.WakeStatus(), HoldCheck: b.Check, HoldID: b.HoldID, Err: b}
+}
 
 func wakeErr(status string, format string, args ...any) *WakeError {
 	return &WakeError{Status: status, Err: fmt.Errorf(format, args...)}
@@ -185,7 +199,17 @@ func (s *Service) Wake(ctx context.Context, agentID, actor string, req WakeReque
 	if err != nil {
 		return nil, err
 	}
-	res, image, err = s.agentRuntime().Start(ctx, agent, spec)
+	rt := s.agentRuntime()
+	if _, ok := rt.(nexusRuntime); !ok {
+		// Another runtime does not tell Hive beforehand whether it will
+		// start anything, so check the hold before asking it to. Nexus
+		// checks it only on the paths that start or recreate a VM, so that
+		// waking a running agent stays already_running.
+		if err := s.checkHold(ctx, agent.ID, "wake"); err != nil {
+			return nil, holdWakeErr(err)
+		}
+	}
+	res, image, err = rt.Start(ctx, agent, spec)
 	return res, err
 }
 
@@ -237,6 +261,9 @@ func (r nexusRuntime) Start(ctx context.Context, agent *domain.Agent, spec *doma
 			return nil, "", nexusWakeErr("read the agent's VM", err)
 		default:
 			res, err := s.wakeExisting(ctx, vms, agent, vm)
+			if err != nil {
+				err = holdWakeErr(err)
+			}
 			return res, vm.Image, err
 		}
 	}
@@ -280,6 +307,14 @@ func (s *Service) wakeExisting(ctx context.Context, vms VMs, agent *domain.Agent
 	case vm.Draining:
 		return nil, wakeErr(WakeLocked, "VM %s is stopping; wake the agent once it stopped", vm.ID)
 	}
+	// Never override a direct Nexus hold, whatever Flow says.
+	if err := nexusHeld(vm); err != nil {
+		return nil, err
+	}
+	// Something will change or start: ask Flow first.
+	if err := s.checkHold(ctx, agent.ID, "wake"); err != nil {
+		return nil, err
+	}
 	prof, err := s.Resolve(ctx, agent)
 	if err != nil {
 		return nil, &WakeError{Status: WakeNotWakeable, Err: fmt.Errorf("the agent's profile does not resolve: %w", err)}
@@ -311,7 +346,16 @@ func (s *Service) wakeExisting(ctx context.Context, vms VMs, agent *domain.Agent
 			return nil, nexusWakeErr("change the VM's environment", err)
 		}
 	}
+	if image != "" || len(set) > 0 {
+		// Recheck right before the start: the changes took a while.
+		if err := s.checkHold(ctx, agent.ID, "wake start"); err != nil {
+			return nil, err
+		}
+	}
 	if err := vms.Start(ctx, vm.ID); err != nil {
+		if b, ok := asHoldBlock(nexusRefusal(err, "start the VM")); ok {
+			return nil, b
+		}
 		return nil, nexusWakeErr("start the VM", err)
 	}
 	res.Status = WakeWaking
@@ -396,6 +440,10 @@ func (s *Service) recreate(ctx context.Context, node WakeVMs, agent *domain.Agen
 	if err := s.CheckWakeShares(spec); err != nil {
 		return nil, "", &WakeError{Status: WakeNotWakeable, Err: err}
 	}
+	// Ask Flow before a VM is created.
+	if err := s.checkHold(ctx, agent.ID, "wake recreate"); err != nil {
+		return nil, "", holdWakeErr(err)
+	}
 	prof, err := s.Resolve(ctx, agent)
 	if err != nil {
 		return nil, "", &WakeError{Status: WakeNotWakeable, Err: fmt.Errorf("the agent's profile does not resolve: %w", err)}
@@ -476,6 +524,9 @@ func (s *Service) recreate(ctx context.Context, node WakeVMs, agent *domain.Agen
 	}
 	registered = true
 	if err := node.Start(ctx, vm.ID); err != nil {
+		if b, ok := asHoldBlock(nexusRefusal(err, "start the new VM")); ok {
+			return fail(holdWakeErr(b))
+		}
 		return fail(nexusWakeErr("start the new VM", err))
 	}
 	s.recordManagedImage(ctx, agent.ID, image)
@@ -497,6 +548,9 @@ func (s *Service) auditWake(agentID, actor string, req WakeRequest, image string
 	var we *WakeError
 	if errors.As(err, &we) {
 		outcome = we.Status
+		if we.HoldCheck != "" {
+			kv = append(kv, "hold_check", we.HoldCheck, "hold_id", we.HoldID)
+		}
 	}
 	s.log().Warn("audit", append(kv, "outcome", outcome, "error", scrubValues(err.Error(), nil))...)
 }

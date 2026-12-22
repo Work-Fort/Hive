@@ -25,11 +25,13 @@ const wakeStatusForbidden = "forbidden"
 // wakeResponse is every answer of POST /v1/agents/{id}/wake: it always has a
 // status (locked contract, #workfort#1396).
 type wakeResponse struct {
-	Status            string `json:"status" enum:"waking,already_running,disabled,locked,not_wakeable,capacity_exceeded,drive_attached,nexus_unavailable,runtime_unavailable,forbidden,internal_error"`
+	Status            string `json:"status" enum:"waking,already_running,disabled,locked,not_wakeable,capacity_exceeded,drive_attached,nexus_unavailable,runtime_unavailable,held,hold_unavailable,forbidden,internal_error"`
 	AgentID           string `json:"agent_id,omitempty"`
 	NexusVMID         string `json:"nexus_vm_id,omitempty"`
 	Recreated         *bool  `json:"recreated,omitempty" doc:"Set on success: Hive created a new VM from the wake spec"`
 	RetryAfterSeconds int    `json:"retry_after_seconds,omitempty" doc:"With capacity_exceeded: when to try again"`
+	HoldCheck         string `json:"hold_check,omitempty" enum:"held,nexus_held,unavailable" doc:"With held or hold_unavailable: held (a Flow hold), nexus_held (a direct Nexus hold of the VM) or unavailable (Flow could not say)"`
+	HoldID            string `json:"hold_id,omitempty" doc:"With held: the hold's ID, when known"`
 	Error             string `json:"error,omitempty"`
 }
 
@@ -75,6 +77,12 @@ func wakeErrorOut(err error) *WakeAgentOutput {
 		return wakeOut(http.StatusServiceUnavailable, body)
 	case replace.WakeRuntimeUnavailable:
 		return wakeOut(http.StatusBadGateway, body)
+	case replace.WakeHeld:
+		body.HoldCheck, body.HoldID = we.HoldCheck, we.HoldID
+		return wakeOut(http.StatusConflict, body)
+	case replace.WakeHoldUnavailable:
+		body.HoldCheck = we.HoldCheck
+		return wakeOut(http.StatusServiceUnavailable, body)
 	}
 	body.Status = replace.WakeNexusUnavailable
 	return wakeOut(http.StatusBadGateway, body)
@@ -175,7 +183,7 @@ func registerWakeRoutes(api huma.API, store domain.Store, svc *replace.Service, 
 		Description: "Starts the agent's stopped VM, or recreates the VM that Nexus reaped from the agent's wake spec, on its last image and with its current profile. " +
 			"In local mode Flow's local agent runtime starts the agent instead (--wake-backend flow). " +
 			"Returns at once. Every answer has a status: 202 waking, 200 already_running, 409 disabled or locked, 404 or 422 not_wakeable, " +
-			"503 capacity_exceeded (with Retry-After) or drive_attached, 502 nexus_unavailable or runtime_unavailable (Flow's agent runtime cannot be reached). Needs agent:wake or agent:manage.",
+			"503 capacity_exceeded (with Retry-After) or drive_attached, 502 nexus_unavailable or runtime_unavailable (Flow's agent runtime cannot be reached), 409 held (a Flow or direct Nexus hold), 503 hold_unavailable (Flow could not say whether the agent is held). Needs agent:wake or agent:manage.",
 		Tags: tags,
 	}, func(ctx context.Context, input *WakeAgentInput) (*WakeAgentOutput, error) {
 		agent, err := load(ctx, input.ID, "agent:wake", "agent:manage")

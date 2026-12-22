@@ -143,6 +143,9 @@ type Config struct {
 	Node NodeFunc
 	// Runtime wakes agents. Nil: Nexus, through VMs and Node.
 	Runtime AgentRuntime
+	// Holds looks up Flow holds before a wake, a replacement start, each
+	// retry and a rollback start (see checkHold). Nil: no hold checks.
+	Holds Holds
 	// Images lists the images of each runtime. Empty: never change an image.
 	Images Images
 	// Env maps a runtime to the VM environment variables it needs.
@@ -398,6 +401,9 @@ func (s *Service) preflight(ctx context.Context, r *domain.AgentReplacement) (bo
 	if !agent.Switch.Enabled {
 		return true, s.finish(ctx, r, domain.ReplacementFailed, "Not started: "+ErrSwitchedOff.Error()+".")
 	}
+	if b, ok := asHoldBlock(s.checkHold(ctx, r.AgentID, "replacement start")); ok {
+		return true, s.deferReplacement(ctx, r, b, false, "Not started, the agent was left as it was.")
+	}
 	prof, err := s.Resolve(ctx, agent)
 	if err != nil {
 		return false, err
@@ -410,6 +416,9 @@ func (s *Service) preflight(ctx context.Context, r *domain.AgentReplacement) (bo
 	satisfied, asleep, err := s.check(ctx, r, agent, prof)
 	if errors.Is(err, errReports) {
 		return false, err
+	}
+	if b, ok := asHoldBlock(err); ok {
+		return true, s.deferReplacement(ctx, r, b, false, "Not started, the agent was left as it was.")
 	}
 	if err != nil {
 		return true, s.finish(ctx, r, domain.ReplacementFailed, "Not started, the agent was left as it was: "+err.Error())
@@ -452,6 +461,9 @@ func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *
 	}
 	// Must come before anything that compares vm.Env, which may be omitted.
 	if err := CheckVMAgent(vm, agent.ID); err != nil {
+		return false, false, err
+	}
+	if err := nexusHeld(vm); err != nil {
 		return false, false, err
 	}
 	if vm.Asleep() {
@@ -556,6 +568,10 @@ func (s *Service) drain(ctx context.Context, r *domain.AgentReplacement) error {
 		case err != nil:
 			lastErr = err
 		case st.State == stateDrained:
+			// A hold may have appeared while the agent finished its turn.
+			if b, ok := asHoldBlock(s.checkHold(ctx, r.AgentID, "stop after drain")); ok {
+				return s.deferReplacement(ctx, r, b, true, "The agent was not stopped.")
+			}
 			r.DrainedAt = time.Now().UTC()
 			return s.advance(ctx, r, domain.ReplacementStopping)
 		case requested && st.State == stateRunning:
@@ -604,6 +620,9 @@ func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
 		if err != nil {
 			return s.vmGone(ctx, r, err)
 		}
+		if b, ok := asHoldBlock(nexusHeld(vm)); ok {
+			return s.deferReplacement(ctx, r, b, false, "Hive did not change the VM.")
+		}
 		switch {
 		case vm.StoppedItself() && !held && attempts < maxAttempts:
 			// Keep Nexus from restarting it during the update.
@@ -646,6 +665,10 @@ func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
 				return s.abort(ctx, r, "The agent went back to work before it could be stopped.")
 			}
 			if err == nil {
+				// Recheck right before the stop: the drain may have taken long.
+				if b, ok := asHoldBlock(s.checkHold(ctx, r.AgentID, "stop")); ok {
+					return s.deferReplacement(ctx, r, b, true, "The agent was not stopped.")
+				}
 				err = s.VMs.Stop(ctx, r.NexusVMID, stopGraceSec)
 			}
 			// An accepted stop counts too: getting here again means that the VM
@@ -666,6 +689,13 @@ func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
 // update changes the stopped VM in place.
 func (s *Service) update(ctx context.Context, r *domain.AgentReplacement) error {
 	changed, err := s.updateVM(ctx, r)
+	if b, ok := asHoldBlock(err); ok {
+		note := "The VM stays stopped; wake the agent once the hold is released."
+		if changed {
+			note += " It may already run the new image."
+		}
+		return s.deferReplacement(ctx, r, b, false, note)
+	}
 	if err != nil && !changed {
 		return s.rollBackFrom(ctx, r, "The VM could not be updated", err)
 	}
@@ -724,6 +754,10 @@ func (s *Service) updateVM(ctx context.Context, r *domain.AgentReplacement) (cha
 
 func (s *Service) start(ctx context.Context, r *domain.AgentReplacement) error {
 	err := s.attempt(ctx, r, func() error { return s.ensureStarted(ctx, r) })
+	if b, ok := asHoldBlock(err); ok {
+		return s.deferReplacement(ctx, r, b, false,
+			"Hive did not start the VM, which has the new image and environment; wake the agent once the hold is released.")
+	}
 	return s.advanceOrRollBack(ctx, r, domain.ReplacementVerifying, "The VM could not be started", err)
 }
 
@@ -735,17 +769,24 @@ func (s *Service) ensureStarted(ctx context.Context, r *domain.AgentReplacement)
 	if vm.State == nexus.StateRunning && !vm.Draining {
 		return nil
 	}
-	return s.VMs.Start(ctx, r.NexusVMID)
+	if err := nexusHeld(vm); err != nil {
+		return err
+	}
+	return nexusRefusal(s.VMs.Start(ctx, r.NexusVMID), "start the VM")
 }
 
-// attempt runs a change to the stopped VM up to maxAttempts times.
+// attempt runs a change to the stopped VM up to maxAttempts times. Every try
+// first checks that the agent is not held; a *HoldBlock ends it at once.
 func (s *Service) attempt(ctx context.Context, r *domain.AgentReplacement, change func() error) error {
 	for n := 1; ; n++ {
 		if err := s.awaitLock(ctx, r); err != nil {
 			return err
 		}
+		if err := s.checkHold(ctx, r.AgentID, string(r.State)); err != nil {
+			return err
+		}
 		err := change()
-		if err == nil || n >= maxAttempts || errors.Is(err, errImageGone) {
+		if _, held := asHoldBlock(err); err == nil || held || n >= maxAttempts || errors.Is(err, errImageGone) {
 			return err
 		}
 		s.log().Warn("replacement: retrying", "replacement_id", r.ID, "agent_id", r.AgentID, "state", r.State, "err", s.scrub(r, err.Error()))
@@ -860,6 +901,9 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 		if err != nil {
 			return s.vmGone(ctx, r, err)
 		}
+		if b, ok := asHoldBlock(nexusHeld(vm)); ok {
+			return s.deferReplacement(ctx, r, b, false, "It was not rolled back; an operator must check its image and environment.")
+		}
 		switch {
 		case vm.StoppedItself() && !held && failures < maxRollbackErrors:
 			// Keep Nexus from restarting it while it is restored.
@@ -868,6 +912,11 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 				continue
 			}
 		case vm.State != nexus.StateRunning:
+			// Checked before every try, as the rollback ends by starting the VM.
+			if b, ok := asHoldBlock(s.checkHold(ctx, r.AgentID, "rollback start")); ok {
+				return s.deferReplacement(ctx, r, b, false,
+					"The VM stays stopped and was not rolled back; an operator must check its image and environment before waking it.")
+			}
 			// The agent must find its previous profile when it starts again.
 			if !profileDone {
 				if err := s.restoreProfile(ctx, r); err != nil {
@@ -880,6 +929,9 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 			if err == nil || giveUp {
 				// Even a half-restored agent is better off running.
 				if startErr := s.VMs.Start(ctx, r.NexusVMID); startErr != nil {
+					if b, ok := asHoldBlock(nexusRefusal(startErr, "start the VM")); ok {
+						return s.deferReplacement(ctx, r, b, false, "The VM stays stopped; it was restored, but not started.")
+					}
 					err = startErr
 				}
 			}
@@ -909,6 +961,9 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 			}
 			return s.finish(ctx, r, domain.ReplacementFailed, r.Error+" The agent runs its previous image and environment.")
 		default:
+			if b, ok := asHoldBlock(s.checkHold(ctx, r.AgentID, "rollback stop")); ok {
+				return s.deferReplacement(ctx, r, b, false, "The agent was left on the new image and environment.")
+			}
 			idle, qerr := s.quiesce(ctx, r)
 			if qerr != nil {
 				return qerr

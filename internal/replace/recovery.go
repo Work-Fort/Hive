@@ -310,6 +310,9 @@ func (s *Service) recoverPreflight(ctx context.Context, r *domain.AgentReplaceme
 	if !agent.Switch.Enabled {
 		return true, s.finish(ctx, r, domain.ReplacementFailed, "Recovery not started: "+ErrSwitchedOff.Error()+".")
 	}
+	if b, ok := asHoldBlock(s.checkHold(ctx, r.AgentID, "recovery start")); ok {
+		return true, s.deferReplacement(ctx, r, b, false, "Recovery not started, the agent was left as it was.")
+	}
 	prof, err := s.Resolve(ctx, agent)
 	if err != nil {
 		return false, err
@@ -404,6 +407,9 @@ func (s *Service) recoverUpdate(ctx context.Context, r *domain.AgentReplacement)
 	})
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if b, ok := asHoldBlock(err); ok {
+		return s.deferReplacement(ctx, r, b, false, "The VM stays stopped.")
 	}
 	if err != nil {
 		return s.failRecovery(ctx, r, "The VM could not be updated", err)
