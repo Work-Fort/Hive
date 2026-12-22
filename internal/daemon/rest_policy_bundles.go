@@ -343,6 +343,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
+		b.authz.InvalidateBundles()
 		return &BundleOutput{Revision: rev, Body: b.toProto(bundle)}, nil
 	})
 
@@ -384,6 +385,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
+		b.authz.InvalidateBundles()
 		bundle.CreatedAt = cur.CreatedAt
 		return &BundleOutput{Revision: rev, Body: b.toProto(bundle)}, nil
 	})
@@ -408,6 +410,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
+		b.authz.InvalidateBundles()
 		return &BundleDeleteOutput{Revision: rev}, nil
 	})
 
@@ -480,6 +483,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
+		b.authz.InvalidateBundles()
 		return &BundleAssignmentOutput{Revision: rev, Body: assignmentToProto(a)}, nil
 	})
 
@@ -515,6 +519,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
+		b.authz.InvalidateBundles()
 		return &BundleAssignmentOutput{Revision: rev, Body: assignmentToProto(a)}, nil
 	})
 
@@ -540,6 +545,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
+		b.authz.InvalidateBundles()
 		return &BundleDeleteOutput{Revision: rev}, nil
 	})
 }

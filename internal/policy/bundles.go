@@ -80,6 +80,11 @@ func CanonicalBundlePermission(perm string) (string, error) {
 	if perm == "*" {
 		return "", fmt.Errorf("the bare %q is not allowed in a bundle", "*")
 	}
+	// Hive capabilities are looked up, never derived: "team:memory:write"
+	// already has three parts and is "hive:team:memory:write".
+	if IsKnownCapability(perm) {
+		return HiveService + ":" + CanonicalCapability(perm), nil
+	}
 	parts := strings.Split(perm, ":")
 	if len(parts) == 2 {
 		parts = []string{"hive", parts[0], parts[1]}

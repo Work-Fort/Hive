@@ -99,7 +99,7 @@ func (p *checkPrincipal) member() (domain.MemberKind, string) {
 // when the caller asks for another principal without authz:check, and
 // ErrInvalidAuthzCheck for a malformed request.
 func (a *AuthzService) CheckAuthz(ctx context.Context, req AuthzCheckRequest) (AuthzDecision, error) {
-	if _, ok := policy.KnownCapabilities[req.Capability]; !ok {
+	if !policy.IsKnownCapability(req.Capability) {
 		return AuthzDecision{}, fmt.Errorf("%w: unknown capability %q", ErrInvalidAuthzCheck, req.Capability)
 	}
 	if err := validateCheckResource(req); err != nil {
@@ -246,7 +246,20 @@ func (a *AuthzService) principalHolds(ctx context.Context, p *checkPrincipal, ca
 	if err != nil {
 		return false, err
 	}
-	return pol.CanWithAuthMethod(p.subject, p.username, p.groups, p.authMethod, capability, targetTeamName, callerTeamName), nil
+	if pol.CanWithAuthMethod(p.subject, p.username, p.groups, p.authMethod, capability, targetTeamName, callerTeamName) {
+		return true, nil
+	}
+	if !a.bundlesActive(ctx) {
+		return false, nil
+	}
+	who := bundleWho{agent: p.agent}
+	if p.authMethod == "oidc" {
+		who.userSubject = p.subject
+	} else {
+		who.name = p.username
+	}
+	src, err := a.newBundleMatcher(ctx, who).matchTeamID(ctx, capability, targetTeamID)
+	return src != nil, err
 }
 
 // callerPrincipal resolves the authenticated caller. OIDC callers are humans

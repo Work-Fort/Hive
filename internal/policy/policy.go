@@ -83,10 +83,41 @@ var PrivilegedCapabilities = map[string]struct{}{
 	"policy:manage": {},
 }
 
-// IsPrivilegedCapability reports whether capability is in PrivilegedCapabilities.
+// IsPrivilegedCapability reports whether capability (or its "hive:" alias)
+// is in PrivilegedCapabilities.
 func IsPrivilegedCapability(capability string) bool {
-	_, ok := PrivilegedCapabilities[capability]
+	_, ok := PrivilegedCapabilities[CanonicalCapability(capability)]
 	return ok
+}
+
+// HiveService is the service part of Hive's three-part permission names.
+const HiveService = "hive"
+
+// CanonicalCapability returns Hive's own name of a capability:
+// "hive:<capability>" and "<capability>" are aliases of each other (for
+// example "hive:team:memory:write" and "team:memory:write"), so the "hive:"
+// prefix is dropped when the rest is a known capability. Other values are
+// returned unchanged.
+func CanonicalCapability(capability string) string {
+	if rest, ok := strings.CutPrefix(capability, HiveService+":"); ok {
+		if _, known := KnownCapabilities[rest]; known {
+			return rest
+		}
+	}
+	return capability
+}
+
+// IsKnownCapability reports whether capability, in either alias form, is a
+// known Hive capability (the bare "*" is not one).
+func IsKnownCapability(capability string) bool {
+	_, ok := KnownCapabilities[CanonicalCapability(capability)]
+	return ok
+}
+
+// SameCapability reports whether a and b name the same capability, in
+// either alias form.
+func SameCapability(a, b string) bool {
+	return a == b || CanonicalCapability(a) == CanonicalCapability(b)
 }
 
 // Provider returns the currently active authorization policy. Implemented by
@@ -199,7 +230,7 @@ func ValidateRule(rule Rule) error {
 		if capName == "*" {
 			continue
 		}
-		if _, ok := KnownCapabilities[capName]; !ok {
+		if !IsKnownCapability(capName) {
 			return fmt.Errorf(".capabilities[%d]: unknown capability %q", j, capName)
 		}
 	}
@@ -430,6 +461,7 @@ func (p *Policy) matchRule(subject, username string, tokenGroups []string, kind 
 	if p == nil {
 		return -1
 	}
+	capability = CanonicalCapability(capability)
 	if _, valid := KnownCapabilities[capability]; !valid {
 		return -1
 	}
@@ -471,7 +503,7 @@ func matchTeam(pattern, targetTeam, callerTeam string) bool {
 
 func matchCapability(caps []string, want string) bool {
 	for _, c := range caps {
-		if c == "*" || c == want {
+		if c == "*" || SameCapability(c, want) {
 			return true
 		}
 	}

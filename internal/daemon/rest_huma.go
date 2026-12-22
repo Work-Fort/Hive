@@ -1405,7 +1405,7 @@ func normalizeAndValidateScopes(raw []string) ([]string, error) {
 		if s == "" {
 			continue
 		}
-		if _, ok := policy.KnownCapabilities[s]; !ok {
+		if !policy.IsKnownCapability(s) {
 			return nil, huma.Error400BadRequest("unknown scope capability: " + s)
 		}
 		if _, dup := seen[s]; !dup {
