@@ -184,6 +184,10 @@ type ProjectStore interface {
 	// DeleteProject deletes the project and its memory. ErrHasDependencies
 	// while agents belong to it.
 	DeleteProject(ctx context.Context, id string, actor Actor) error
+	// UpdateProject renames and/or moves the project to another live team; ""
+	// keeps the current value. ErrHasDependencies when renaming a project that
+	// agents belong to, ErrAlreadyExists when the name is taken.
+	UpdateProject(ctx context.Context, id, name, teamID string) (*Project, error)
 }
 
 // TaskStore persists tasks scoped to teams.

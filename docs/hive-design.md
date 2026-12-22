@@ -1193,7 +1193,7 @@ Documents deleted directly or with their owner keep their history (see Document 
 - `GET /v1/teams/:id/members` — effective members; `explicit: false` marks agents that belong only through their primary team
 - `PUT /v1/teams/:id/members` — add or replace `{kind, principal, username, can_hold_handle}`
 - `DELETE /v1/teams/:id/members/:kind/:principal` — remove an explicit member (percent-encode the principal)
-- `GET /v1/directory/teams` — all live teams with effective members, ordered by slug
+- `GET /v1/directory/teams` — all live teams with effective members and owned projects, ordered by slug
 
 The directory returns an `ETag` and answers `304` when `If-None-Match` equals it.
 Treat the value (`<epoch>-<revision>-<content hash>`) as opaque and compare it for
@@ -1204,8 +1204,11 @@ The answer is `{etag, team_count, teams}`. `team_count` is the number of entries
 in `teams` and is always sent, also when it is 0, so readers can tell an empty
 directory from a broken or missing `teams` field. `teams` and every `members`
 are `[]` when empty, never `null` or left out; `sharkfin_handle` is `null` when
-the team has none. The ETag is computed from the teams only, so `team_count`
-does not change it.
+the team has none. Each team's `projects` lists the projects it owns as
+`{id, name}` (Proto `workfort.hive.v1.DirectoryProject`), ordered by name, `[]`
+when it owns none; match projects by `id` only. The ETag is computed from the
+teams only, so `team_count` does not change it. Adding, renaming, moving or
+deleting a project bumps the directory revision, so the ETag changes.
 
 Every team and membership change, including agent create, reassign, rename and
 delete, writes an `audit` log entry with `actor`, `action`, `team_id`, `principal`
@@ -1369,6 +1372,7 @@ of `memory:read`, `agent:read` or `agent:manage` across all teams. Changes need 
 
 - `GET /v1/projects` (`?team_id=`), `POST /v1/projects` (`{name, team_id}`) — list readable projects, create one
 - `GET /v1/projects/:id`, `DELETE /v1/projects/:id` — `:id` is the project ID or name
+- `PATCH /v1/projects/:id` (`{name?, team_id?}`) — rename or move to another team; needs `agent:manage` on the current team and on the new one. A rename is refused with 409 while agents belong to the project (they refer to it by name)
 - `GET|POST /v1/projects/:id/memory`, `PUT|DELETE /v1/projects/:id/memory/:doc_id` — project memory
 
 Creating and deleting a project needs `agent:manage` on its team, as does setting an agent's `project` (on

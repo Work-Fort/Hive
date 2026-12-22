@@ -44,6 +44,14 @@ type CreateProjectInput struct {
 	}
 }
 
+type UpdateProjectInput struct {
+	ID   string `path:"id" doc:"Project ID or name"`
+	Body struct {
+		Name   string `json:"name,omitempty" doc:"New unique project name; omit to keep it. Refused with 409 while agents belong to the project" maxLength:"64"`
+		TeamID string `json:"team_id,omitempty" doc:"Team to move the project to; omit to keep it"`
+	}
+}
+
 type ProjectPathInput struct {
 	ID string `path:"id" doc:"Project ID or name"`
 }
@@ -250,6 +258,35 @@ func registerProjectRoutes(api huma.API, store domain.Store, authz *AuthzService
 			return nil, mapDomainErr(err)
 		}
 		return &ProjectOutput{Body: projectToResponse(p)}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "update-project",
+		Method:      http.MethodPatch,
+		Path:        "/v1/projects/{id}",
+		Summary:     "Rename a project or move it to another team",
+		Description: "Needs agent:manage on the project's team, and on the new team when moving it. " +
+			"A rename is refused with 409 while agents belong to the project.",
+		Tags: tags,
+	}, func(ctx context.Context, input *UpdateProjectInput) (*ProjectOutput, error) {
+		p, err := authorizedProject(ctx, store, authz, input.ID, func(ctx context.Context, p *domain.Project) error {
+			return authz.AuthorizeREST(ctx, "agent:manage", p.TeamID)
+		})
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if input.Body.TeamID != "" && input.Body.TeamID != p.TeamID {
+			if err := authz.AuthorizeREST(ctx, "agent:manage", input.Body.TeamID); err != nil {
+				return nil, mapDomainErr(err)
+			}
+		}
+		updated, err := store.UpdateProject(ctx, p.ID, input.Body.Name, input.Body.TeamID)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		auditTeam(ctx, "project.update", updated.TeamID, "", "project_id", p.ID, "project", updated.Name,
+			"old_project", p.Name, "old_team_id", p.TeamID)
+		return &ProjectOutput{Body: projectToResponse(updated)}, nil
 	})
 
 	huma.Register(api, huma.Operation{

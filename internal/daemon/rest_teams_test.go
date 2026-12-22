@@ -289,3 +289,158 @@ func TestDirectoryETagIgnoresTeamCount(t *testing.T) {
 		t.Fatalf("etag %q, want %q", resp.ETag, want)
 	}
 }
+
+// Each team lists the projects it owns, and every project change (add, rename,
+// move, delete) changes the ETag; anything else leaves it alone.
+func TestREST_TeamDirectoryProjects(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	e.grant("rita", "*", "team:read")
+
+	read := func() (teamDirectoryResponse, string, string) {
+		t.Helper()
+		rr := e.directory("reader-tok", "")
+		if rr.Code != http.StatusOK {
+			t.Fatalf("directory = %d %s", rr.Code, rr.Body)
+		}
+		var dir teamDirectoryResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &dir); err != nil {
+			t.Fatal(err)
+		}
+		return dir, rr.Body.String(), rr.Header().Get("ETag")
+	}
+	projectsOf := func(dir teamDirectoryResponse, slug string) string {
+		t.Helper()
+		for _, team := range dir.Teams {
+			if team.Slug == slug {
+				var out []string
+				for _, p := range team.Projects {
+					out = append(out, p.GetId()+"="+p.GetName())
+				}
+				return strings.Join(out, " ")
+			}
+		}
+		t.Fatalf("team %s missing: %+v", slug, dir)
+		return ""
+	}
+	changed := func(step, old string) string {
+		t.Helper()
+		if rr := e.directory("reader-tok", old); rr.Code != http.StatusOK || rr.Header().Get("ETag") == old {
+			t.Fatalf("%s: If-None-Match old ETag = %d, ETag %q", step, rr.Code, rr.Header().Get("ETag"))
+		}
+		_, _, etag := read()
+		return etag
+	}
+	unchanged := func(step, etag string) {
+		t.Helper()
+		if rr := e.directory("reader-tok", etag); rr.Code != http.StatusNotModified {
+			t.Fatalf("%s: If-None-Match = %d, want 304", step, rr.Code)
+		}
+	}
+
+	var teamB struct{ ID string }
+	if err := json.Unmarshal(e.expect(http.StatusCreated, http.MethodPost, "/v1/teams", "root-tok",
+		map[string]any{"name": "Team B", "slug": "team-b"}), &teamB); err != nil {
+		t.Fatal(err)
+	}
+
+	// No projects yet: every team sends projects [].
+	dir, raw, etag := read()
+	if strings.Count(raw, `"projects":[]`) != 2 {
+		t.Fatalf("teams without projects should send projects []: %s", raw)
+	}
+	unchanged("no change", etag)
+
+	// Add.
+	var pr struct{ ID, Name string }
+	if err := json.Unmarshal(e.expect(http.StatusCreated, http.MethodPost, "/v1/projects", "root-tok",
+		map[string]any{"name": "arcade", "team_id": e.teamA.ID}), &pr); err != nil {
+		t.Fatal(err)
+	}
+	etag = changed("add", etag)
+	dir, raw, _ = read()
+	if got := projectsOf(dir, "team-a"); got != pr.ID+"=arcade" {
+		t.Fatalf("team-a projects = %q: %s", got, raw)
+	}
+	if got := projectsOf(dir, "team-b"); got != "" {
+		t.Fatalf("team-b projects = %q", got)
+	}
+	if !strings.Contains(raw, `"projects":[{"id":"`+pr.ID+`","name":"arcade"}]`) {
+		t.Fatalf("project JSON: %s", raw)
+	}
+	unchanged("after add", etag)
+
+	// Unrelated reads and failed writes leave the ETag alone.
+	e.expect(http.StatusOK, http.MethodGet, "/v1/projects/"+pr.ID, "root-tok", nil)
+	e.expect(http.StatusConflict, http.MethodPost, "/v1/projects", "root-tok",
+		map[string]any{"name": "arcade", "team_id": e.teamA.ID})
+	unchanged("failed add", etag)
+
+	// Rename.
+	e.expect(http.StatusOK, http.MethodPatch, "/v1/projects/"+pr.ID, "root-tok", map[string]any{"name": "arcade-ga"})
+	etag = changed("rename", etag)
+	dir, _, _ = read()
+	if got := projectsOf(dir, "team-a"); got != pr.ID+"=arcade-ga" {
+		t.Fatalf("after rename team-a projects = %q", got)
+	}
+	unchanged("after rename", etag)
+
+	// Move.
+	e.expect(http.StatusOK, http.MethodPatch, "/v1/projects/"+pr.ID, "root-tok", map[string]any{"team_id": teamB.ID})
+	etag = changed("move", etag)
+	dir, _, _ = read()
+	if got := projectsOf(dir, "team-a"); got != "" {
+		t.Fatalf("after move team-a projects = %q", got)
+	}
+	if got := projectsOf(dir, "team-b"); got != pr.ID+"=arcade-ga" {
+		t.Fatalf("after move team-b projects = %q", got)
+	}
+	unchanged("after move", etag)
+
+	// Moving to a missing team fails and changes nothing.
+	e.expect(http.StatusNotFound, http.MethodPatch, "/v1/projects/"+pr.ID, "root-tok", map[string]any{"team_id": "tm_missing"})
+	unchanged("failed move", etag)
+
+	// Delete.
+	e.expect(http.StatusNoContent, http.MethodDelete, "/v1/projects/"+pr.ID, "root-tok", nil)
+	etag = changed("delete", etag)
+	_, raw, _ = read()
+	if strings.Count(raw, `"projects":[]`) != 2 {
+		t.Fatalf("after delete: %s", raw)
+	}
+	unchanged("after delete", etag)
+}
+
+// A project's agents refer to it by name, so it cannot be renamed while they
+// belong to it; moving it is fine.
+func TestREST_UpdateProjectWithAgents(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	ctx := context.Background()
+	p := &domain.Project{ID: NewID("prj"), Name: "busy", TeamID: e.teamA.ID}
+	if err := e.store.CreateProject(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.CreateAgent(ctx, &domain.Agent{ID: "agent-busy", Name: "agent-busy", TeamID: e.teamA.ID, Project: "busy"}); err != nil {
+		t.Fatal(err)
+	}
+	e.expect(http.StatusConflict, http.MethodPatch, "/v1/projects/busy", "root-tok", map[string]any{"name": "renamed"})
+	e.expect(http.StatusOK, http.MethodPatch, "/v1/projects/busy", "root-tok", map[string]any{"name": "busy"})
+}
+
+// Moving a project needs agent:manage on both the old and the new team.
+func TestREST_MoveProjectNeedsBothTeams(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	var teamB struct{ ID string }
+	if err := json.Unmarshal(e.expect(http.StatusCreated, http.MethodPost, "/v1/teams", "root-tok",
+		map[string]any{"name": "Team B", "slug": "team-b"}), &teamB); err != nil {
+		t.Fatal(err)
+	}
+	p := &domain.Project{ID: NewID("prj"), Name: "mover", TeamID: e.teamA.ID}
+	if err := e.store.CreateProject(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	e.grant("carol", "team-a", "agent:manage")
+	e.expect(http.StatusOK, http.MethodPatch, "/v1/projects/mover", "carol-tok", map[string]any{"name": "mover-two"})
+	e.expect(http.StatusForbidden, http.MethodPatch, "/v1/projects/mover-two", "carol-tok", map[string]any{"team_id": teamB.ID})
+	e.grant("carol", "Team B", "agent:manage")
+	e.expect(http.StatusOK, http.MethodPatch, "/v1/projects/mover-two", "carol-tok", map[string]any{"team_id": teamB.ID})
+}

@@ -13,6 +13,8 @@ import (
 	"github.com/charmbracelet/log"
 	"github.com/danielgtaylor/huma/v2"
 
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
 )
@@ -111,6 +113,8 @@ type directoryTeam struct {
 	DisplayName    string            `json:"display_name" doc:"Display name"`
 	SharkfinHandle *string           `json:"sharkfin_handle" doc:"Sharkfin mention handle (null if none)"`
 	Members        []directoryMember `json:"members" doc:"Effective members"`
+	// Projects uses the generated Proto type (workfort.hive.v1.DirectoryTeam.projects).
+	Projects []*hivev1.DirectoryProject `json:"projects" doc:"Projects the team owns, ordered by name; [] when it owns none"`
 }
 
 type teamDirectoryResponse struct {
@@ -155,7 +159,13 @@ func toMemberResponse(m domain.TeamMember) teamMemberResponse {
 func directoryToResponse(dir *domain.TeamDirectory) (*teamDirectoryResponse, error) {
 	resp := &teamDirectoryResponse{TeamCount: len(dir.Teams), Teams: make([]directoryTeam, len(dir.Teams))}
 	for i, t := range dir.Teams {
-		dt := directoryTeam{ID: t.ID, Slug: t.Slug, DisplayName: t.DisplayName, Members: make([]directoryMember, len(t.Members))}
+		dt := directoryTeam{
+			ID: t.ID, Slug: t.Slug, DisplayName: t.DisplayName, Members: make([]directoryMember, len(t.Members)),
+			Projects: make([]*hivev1.DirectoryProject, len(t.Projects)),
+		}
+		for j, p := range t.Projects {
+			dt.Projects[j] = &hivev1.DirectoryProject{Id: p.ID, Name: p.Name}
+		}
 		if t.SharkfinHandle != "" {
 			handle := t.SharkfinHandle
 			dt.SharkfinHandle = &handle
@@ -206,7 +216,7 @@ func registerTeamRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		Method:      http.MethodGet,
 		Path:        "/v1/directory/teams",
 		Summary:     "Get the team directory",
-		Description: "All live teams with their effective members: explicit members plus agents whose primary team it is. " +
+		Description: "All live teams with their effective members (explicit members plus agents whose primary team it is) and the projects they own. " +
 			"Send the last ETag in If-None-Match to get 304 when nothing changed.",
 		Tags: tags,
 	}, func(ctx context.Context, input *TeamDirectoryInput) (*TeamDirectoryOutput, error) {
