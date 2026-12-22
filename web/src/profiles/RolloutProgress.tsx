@@ -14,6 +14,9 @@ export function RolloutProgress(props: { store: ProfilesStore }) {
   const rollout = () => store.state.rollout!;
   const view = () => ROLLOUT_STATE_VIEW[rollout().state];
   const active = () => isActive(rollout().state);
+  // Started by auto switch: it never pauses and is not paused, resumed, skipped or cancelled by hand.
+  const auto = () => rollout().scope === 'auto';
+  const controls = () => active() && !auto();
   const teamName = (id?: string) => store.state.teams.find((t) => t.team.ID === id)?.team.Name ?? id ?? '';
 
   /** Runs one change; a failure shows as a toast and leaves the view as it is. */
@@ -36,13 +39,21 @@ export function RolloutProgress(props: { store: ProfilesStore }) {
 
   return (
     <Show when={store.state.rollout}>
-      <void-section aria-label="Account rollout" data-rollout={rollout().id}>
+      <void-section aria-label="Account rollout" data-rollout={rollout().id} data-rollout-scope={rollout().scope}>
         <void-section-head>
           <h3>
-            {active() ? 'Switching agents' : 'Switched agents'} to {rollout().account}
+            {active() ? 'Switching agents' : 'Switched agents'}
+            {auto() ? ' automatically' : ''} to {rollout().account}
             <Show when={rollout().model}> ({rollout().model})</Show>
           </h3>
-          <void-badge color={view().color}>{view().label}</void-badge>
+          <span style={{ display: 'inline-flex', gap: '0.5rem', 'align-items': 'center' }}>
+            <Show when={auto()}>
+              <void-badge variant="outline" color="info" data-rollout-auto="">
+                Automatic
+              </void-badge>
+            </Show>
+            <void-badge color={view().color}>{view().label}</void-badge>
+          </span>
         </void-section-head>
         <void-stack gap="inside">
           <p role="status">
@@ -62,16 +73,21 @@ export function RolloutProgress(props: { store: ProfilesStore }) {
           <Show when={rollout().message}>
             <p>{rollout().message}</p>
           </Show>
-          <Show when={rollout().state === 'paused'}>
+          <Show when={auto()}>
+            <p data-void-type="caption">
+              Started by automatic account switching. It never pauses: an agent that fails gets its previous profile back and the rollout goes on.
+            </p>
+          </Show>
+          <Show when={rollout().state === 'paused' && !auto()}>
             <p data-void-type="caption">Resume retries the failed agents. Skip one to leave it on its current account.</p>
           </Show>
           <void-actions justify="start">
-            <Show when={rollout().state === 'running'}>
+            <Show when={controls() && rollout().state === 'running'}>
               <void-button size="sm" disabled={sending()} ref={on('void-button', { 'void-click': () => void send('The rollout was not paused', (c, id) => c.pauseRollout(id)) })}>
                 Pause
               </void-button>
             </Show>
-            <Show when={rollout().state === 'paused'}>
+            <Show when={controls() && rollout().state === 'paused'}>
               <void-button
                 size="sm"
                 variant="filled"
@@ -81,7 +97,7 @@ export function RolloutProgress(props: { store: ProfilesStore }) {
                 Resume
               </void-button>
             </Show>
-            <Show when={active()}>
+            <Show when={controls()}>
               <void-button
                 size="sm"
                 color="error"
@@ -105,7 +121,9 @@ export function RolloutProgress(props: { store: ProfilesStore }) {
                     <th data-stack="title">Agent</th>
                     <th>Model</th>
                     <th>Status</th>
-                    <th data-stack="actions">Actions</th>
+                    <Show when={!auto()}>
+                      <th data-stack="actions">Actions</th>
+                    </Show>
                   </tr>
                 </thead>
                 <tbody>
@@ -132,18 +150,20 @@ export function RolloutProgress(props: { store: ProfilesStore }) {
                             <div data-void-type="caption">{a.reason}</div>
                           </Show>
                         </td>
-                        <td>
-                          <Show when={active() && a.status === 'failed'}>
-                            <void-button
-                              size="sm"
-                              aria-label={`Skip ${a.agent_name} and continue`}
-                              disabled={sending() || rollout().state === 'cancelling'}
-                              ref={on('void-button', { 'void-click': () => void skipAndContinue(a) })}
-                            >
-                              Skip and continue
-                            </void-button>
-                          </Show>
-                        </td>
+                        <Show when={!auto()}>
+                          <td>
+                            <Show when={controls() && a.status === 'failed'}>
+                              <void-button
+                                size="sm"
+                                aria-label={`Skip ${a.agent_name} and continue`}
+                                disabled={sending() || rollout().state === 'cancelling'}
+                                ref={on('void-button', { 'void-click': () => void skipAndContinue(a) })}
+                              >
+                                Skip and continue
+                              </void-button>
+                            </Show>
+                          </td>
+                        </Show>
                       </tr>
                     )}
                   </For>

@@ -26,6 +26,8 @@ import {
   specToForm,
 } from './model';
 import { ApplyImmediately, Choice, ErrorAlert, FormDrawer, SettingsFields } from './shared';
+import { AutoSwitchSection } from './AutoSwitch';
+import { AutoSwitchForm, autoSwitchInput, autoSwitchToForm, routingOf, sameAutoSwitch } from './autoswitchform';
 import { ProfilesStore, TeamRow, errorText } from './store';
 
 export type EditorTarget =
@@ -71,6 +73,14 @@ export function ProfileEditor(props: {
   const [busy, setBusy] = createSignal(false);
   const [submitted, setSubmitted] = createSignal(false);
   const [failure, setFailure] = createSignal('');
+
+  // The auto switch setting: one agent's own, changed only with agent:manage.
+  const autoTarget = target.type === 'agent' ? target.row : undefined;
+  const autoEditable = !!autoTarget?.manageable;
+  const autoInitial = autoSwitchToForm(own?.auto_switch);
+  const [autoForm, setAutoForm] = createSignal<AutoSwitchForm>(autoInitial);
+  const autoChanged = () => autoEditable && !sameAutoSwitch(autoForm(), autoInitial);
+  const autoResult = createMemo(() => autoSwitchInput(autoForm()));
 
   const accountName = () => form.account || team?.account || '';
   const account = createMemo(() => store.account(accountName()));
@@ -208,13 +218,19 @@ export function ProfileEditor(props: {
     };
   });
 
-  const result = createMemo(() => formToInput({ ...form, model: model() }, { team, account: account(), applyImmediately: apply() }));
+  const result = createMemo(() => {
+    const r = formToInput({ ...form, model: model() }, { team, account: account(), applyImmediately: apply() });
+    // A save keeps the stored routing fields, and sends auto switch only when it changed.
+    const input = { ...routingOf(own), ...r.input, ...(autoChanged() ? { auto_switch: autoResult().value } : {}) };
+    return { input, errors: r.errors };
+  });
   const errors = (): Errors => (submitted() ? result().errors : {});
 
   const save = async (): Promise<boolean> => {
     setSubmitted(true);
     setFailure('');
-    if (!isEmpty(result().errors)) return false;
+    if (!isEmpty(result().errors) || (autoChanged() && autoResult().error)) return false;
+    const onlyAutoSwitch = autoChanged() && !profileDirty();
     setBusy(true);
     try {
       if (target.type === 'bulk') {
@@ -227,6 +243,12 @@ export function ProfileEditor(props: {
             color: 'success',
             title: `${target.row.agent.Name} restarts on the new image`,
             description: 'After its current turn; a sleeping agent switches at its next wake.',
+          });
+        } else if (onlyAutoSwitch && !saved.warnings?.length) {
+          toast({
+            color: 'success',
+            title: `${target.row.agent.Name}: automatic switching ${autoForm().enabled ? 'on' : 'off'}`,
+            description: 'Saved. The agent was not restarted.',
           });
         } else if (saved.warnings?.length) {
           toast({
@@ -260,8 +282,9 @@ export function ProfileEditor(props: {
     }
   };
 
-  const dirty = () =>
+  const profileDirty = () =>
     draft() !== undefined || apply() || JSON.stringify({ ...form, settings: { ...form.settings } }) !== JSON.stringify(initial);
+  const dirty = () => profileDirty() || autoChanged();
   props.bind?.({ save, busy, dirty });
 
   /** Saves each agent on its own; failed ones stay selected for another try. */
@@ -419,6 +442,17 @@ export function ProfileEditor(props: {
           </void-collapsible>
           <StagingWarning notice={stagingWarning()} />
           <ApplyImmediately checked={apply()} onChange={setApply} />
+          <Show when={autoTarget}>
+            {(row) => (
+              <AutoSwitchSection
+                store={store}
+                row={row()}
+                form={autoForm()}
+                onChange={autoEditable ? setAutoForm : undefined}
+                error={submitted() && autoChanged() ? autoResult().error : undefined}
+              />
+            )}
+          </Show>
         </void-stack>
         <button type="submit" hidden />
       </form>

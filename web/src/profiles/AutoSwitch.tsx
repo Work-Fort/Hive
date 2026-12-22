@@ -1,0 +1,269 @@
+import { For, Show, createEffect, createStore } from 'solid-js';
+import { on } from '../events';
+import type { AutoSwitchAgent, AutoSwitchTarget } from '../api';
+import { APIError } from '../api';
+import { createReload } from '../reactive';
+import type { AgentRow } from './model';
+import { ROLLOUT_STATE_VIEW, ROLLOUT_STATUS_VIEW } from './rollout';
+import { AutoSwitchForm, AutoRolloutOfAgent, MAX_AUTO_SWITCH_ACCOUNTS, lastAutoRollout, moveEntry } from './autoswitchform';
+import { ProfilesStore, errorText } from './store';
+
+const SAME_MODEL = '';
+
+/**
+ * The auto switch setting of one agent: a switch and an ordered list of
+ * accounts (best first), each with an optional model. Read only without
+ * agent:manage. For an agent with it on, shows whether a switch to each
+ * account can work now and the agent's last automatic rollout.
+ */
+export function AutoSwitchSection(props: {
+  store: ProfilesStore;
+  row: AgentRow;
+  form: AutoSwitchForm;
+  /** Absent: read only. */
+  onChange?: (form: AutoSwitchForm) => void;
+  error?: string;
+  refresh?: number;
+}) {
+  const { store } = props;
+  const editable = () => !!props.onChange;
+  const agentID = () => props.row.agent.ID;
+  const storedOn = () => !!props.row.profile?.profile?.auto_switch?.enabled;
+  const inherits = () => !props.row.profile?.profile;
+
+  const change = (update: (f: AutoSwitchForm) => AutoSwitchForm) => props.onChange?.(update(props.form));
+
+  // Models of each listed account, read once per account.
+  const [models, setModels] = createStore<Record<string, { ids: string[]; loading: boolean; error: string }>>({});
+  createEffect(
+    () => (editable() ? props.form.accounts.map((e) => e.account).join('\n') : ''),
+    (joined) => {
+      for (const name of joined ? joined.split('\n') : []) {
+        if (models[name]) continue;
+        setModels((m) => {
+          m[name] = { ids: [], loading: true, error: '' };
+        });
+        void store
+          .client()
+          .listModels(name)
+          .then(
+            (r) => ({ ids: (r?.models ?? []).map((x) => x.id), error: '' }),
+            (err: unknown) => ({ ids: [] as string[], error: errorText(err) }),
+          )
+          .then((r) =>
+            setModels((m) => {
+              m[name] = { ...r, loading: false };
+            }),
+          );
+      }
+    },
+  );
+
+  const status = createReload(
+    () => [store.client(), agentID(), storedOn(), props.refresh],
+    async (): Promise<AutoSwitchAgent | undefined> => {
+      if (!storedOn()) return undefined;
+      try {
+        return (await store.client().listAutoSwitchAgents()).find((a) => a.id === agentID());
+      } catch (err) {
+        if (err instanceof APIError && (err.status === 401 || err.status === 403 || err.status === 404)) return undefined;
+        throw err;
+      }
+    },
+    undefined as AutoSwitchAgent | undefined,
+  );
+  const last = createReload(
+    () => [store.client(), agentID(), storedOn(), props.refresh],
+    async () => (storedOn() ? lastAutoRollout(store.client(), agentID()) : undefined),
+    undefined as AutoRolloutOfAgent | undefined,
+  );
+  const target = (account: string): AutoSwitchTarget | undefined =>
+    status.value()?.accounts.find((t) => t.account === account);
+
+  const known = (name: string) => store.state.accounts.some((a) => a.name === name);
+  const addable = () => store.state.accounts.filter((a) => !props.form.accounts.some((e) => e.account === a.name));
+  const full = () => props.form.accounts.length >= MAX_AUTO_SWITCH_ACCOUNTS;
+
+  return (
+    <void-section aria-label="Automatic account switching" data-auto-switch={props.form.enabled ? 'on' : 'off'}>
+      <void-section-head>
+        <h3>Automatic account switching</h3>
+        <p>When an account resets, Flow may move this agent to the first listed account that works. Saving this does not restart the agent.</p>
+      </void-section-head>
+      <void-stack gap="inside">
+        <void-field
+          label="Switch accounts automatically"
+          error={props.error ?? ''}
+          helper={editable() ? '' : 'Read only: changing this needs agent:manage on the agent\u2019s team.'}
+        >
+          <void-switch
+            aria-label="Switch accounts automatically"
+            checked={props.form.enabled}
+            disabled={!editable()}
+            ref={on('void-switch', { 'void-change': (ev) => change((f) => ({ ...f, enabled: !!ev.detail.checked })) })}
+          />
+        </void-field>
+        <Show when={editable() && inherits() && props.form.enabled && !storedOn()}>
+          <p data-void-type="caption" data-auto-switch-inherits="">
+            This agent follows the team default. Saving gives it a profile of its own with the same account and model.
+          </p>
+        </Show>
+        <Show when={status.value()?.switching}>
+          <p data-void-type="caption">An account rollout is switching this agent now.</p>
+        </Show>
+
+        <Show
+          when={props.form.accounts.length > 0}
+          fallback={<p data-void-type="caption">No accounts listed{editable() ? ': add the accounts it may switch to, best first.' : '.'}</p>}
+        >
+          <void-rows aria-label="Accounts to switch to">
+            <For each={props.form.accounts}>
+              {(entry, i) => {
+                const t = () => target(entry.account);
+                const m = () => models[entry.account];
+                return (
+                  <void-row data-value={entry.account}>
+                    <void-row-text>
+                      <span>
+                        {i() + 1}. {entry.account}
+                      </span>
+                      <span data-void-type="caption">
+                        <Show when={!known(entry.account) && store.state.accounts.length > 0}>No longer exists · </Show>
+                        <Show when={!editable()}>{entry.model || 'Keeps its model'}</Show>
+                        <Show when={editable() && m()?.error}> Models unavailable: {m()!.error}</Show>
+                        <Show when={t()}>
+                          {(x) => (
+                            <>
+                              {' '}
+                              <void-badge size="sm" variant="outline" color={x().usable ? 'success' : 'warning'} data-usable={x().usable ? 'yes' : 'no'}>
+                                {x().usable ? 'Can switch now' : 'Not usable now'}
+                              </void-badge>
+                              <Show when={!x().usable && x().reason}> {x().reason}</Show>
+                            </>
+                          )}
+                        </Show>
+                      </span>
+                    </void-row-text>
+                    <Show when={editable()}>
+                      <void-actions>
+                        <void-select
+                          aria-label={`Model on ${entry.account}`}
+                          value={entry.model}
+                          ref={on('void-select', {
+                            'void-change': (ev) =>
+                              change((f) => ({
+                                ...f,
+                                accounts: f.accounts.map((e, j) => (j === i() ? { ...e, model: ev.detail.value } : e)),
+                              })),
+                          })}
+                        >
+                          <select>
+                            <option value={SAME_MODEL}>{m()?.loading ? 'Loading models...' : 'Keeps its model'}</option>
+                            <Show when={entry.model && !m()?.ids.includes(entry.model)}>
+                              <option value={entry.model}>{entry.model}</option>
+                            </Show>
+                            <For each={m()?.ids ?? []}>{(id) => <option value={id}>{id}</option>}</For>
+                          </select>
+                        </void-select>
+                        <void-button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Move ${entry.account} up`}
+                          disabled={i() === 0}
+                          ref={on('void-button', { 'void-click': () => change((f) => ({ ...f, accounts: moveEntry(f.accounts, i(), -1) })) })}
+                        >
+                          ↑
+                        </void-button>
+                        <void-button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Move ${entry.account} down`}
+                          disabled={i() === props.form.accounts.length - 1}
+                          ref={on('void-button', { 'void-click': () => change((f) => ({ ...f, accounts: moveEntry(f.accounts, i(), 1) })) })}
+                        >
+                          ↓
+                        </void-button>
+                        <void-button
+                          size="sm"
+                          variant="ghost"
+                          color="error"
+                          aria-label={`Remove ${entry.account}`}
+                          ref={on('void-button', {
+                            'void-click': () => change((f) => ({ ...f, accounts: f.accounts.filter((_, j) => j !== i()) })),
+                          })}
+                        >
+                          Remove
+                        </void-button>
+                      </void-actions>
+                    </Show>
+                  </void-row>
+                );
+              }}
+            </For>
+          </void-rows>
+        </Show>
+
+        <Show when={editable() && addable().length > 0 && !full()}>
+          <void-field label="Add account" helper="Only existing accounts. The list is best first.">
+            <void-select
+              value=""
+              ref={on('void-select', {
+                'void-change': (ev) => {
+                  const name = ev.detail.value;
+                  const field = ev.currentTarget as HTMLElement & { value: string };
+                  if (name) change((f) => ({ ...f, accounts: [...f.accounts, { account: name, model: SAME_MODEL }] }));
+                  field.value = '';
+                },
+              })}
+            >
+              <select>
+                <option value="">Choose an account</option>
+                <For each={addable()}>{(a) => <option value={a.name}>{`${a.name} (${a.kind})`}</option>}</For>
+              </select>
+            </void-select>
+          </void-field>
+        </Show>
+
+        <Show when={storedOn()}>
+          <LastAutoRollout last={last.value()} loading={last.loading()} error={last.error()} />
+        </Show>
+      </void-stack>
+    </void-section>
+  );
+}
+
+function LastAutoRollout(props: { last?: AutoRolloutOfAgent; loading: boolean; error: unknown }) {
+  return (
+    <void-rows aria-label="Last automatic rollout">
+      <void-row data-last-auto-rollout={props.last?.rollout.id ?? ''}>
+        <void-row-text>
+          <span>Last automatic switch</span>
+          <span data-void-type="caption">
+            <Show
+              when={props.last}
+              fallback={props.error ? `Unavailable: ${errorText(props.error)}` : props.loading ? 'Loading…' : 'None yet.'}
+            >
+              {(l) => (
+                <>
+                  To {l().rollout.account}
+                  {l().agent.to_model ? ` (${l().agent.to_model})` : ''} · {new Date(l().rollout.created_at).toLocaleString()}
+                  {l().agent.reason ? ` · ${l().agent.reason}` : ''}
+                </>
+              )}
+            </Show>
+          </span>
+        </void-row-text>
+        <Show when={props.last}>
+          {(l) => (
+            <void-stack gap="inside">
+              <void-state color={ROLLOUT_STATUS_VIEW[l().agent.status]?.color ?? 'default'}>
+                {ROLLOUT_STATUS_VIEW[l().agent.status]?.label ?? l().agent.status}
+              </void-state>
+              <span data-void-type="caption">Rollout {ROLLOUT_STATE_VIEW[l().rollout.state]?.label.toLowerCase() ?? l().rollout.state}</span>
+            </void-stack>
+          )}
+        </Show>
+      </void-row>
+    </void-rows>
+  );
+}

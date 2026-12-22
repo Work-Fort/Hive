@@ -89,6 +89,7 @@ describe('ChatGPT accounts', () => {
     emit(control('Provider account', 'void-select'), 'void-change', { value: 'gpt' });
     expect(labels()).toEqual([
       'Model preset', 'Provider account', 'Model', 'Context window', 'Compact threshold', 'Reasoning effort', 'Compaction reasoning effort',
+      'Switch accounts automatically', 'Add account',
     ]);
     expect(el.querySelector('void-drawer')!.textContent).not.toContain('Other settings');
     emit(control('Reasoning effort', 'void-input'), 'void-input', { value: '' });

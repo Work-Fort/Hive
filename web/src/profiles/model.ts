@@ -135,6 +135,8 @@ export interface AgentRow {
   teamName: string;
   category: AgentCategory;
   editable: boolean;
+  /** agent:manage on the agent's team (a lead may edit without it). */
+  manageable?: boolean;
   profile?: AgentProfile;
   /** Why the profile could not be read. */
   error?: string;

@@ -122,6 +122,7 @@ export function createProfilesStore(client: () => HiveClient) {
           teamName: teamNames.get(agent.TeamID) ?? agent.TeamID,
           category: categorize(agent, leadIDs),
           editable: canManage(agent.TeamID) || (!!me && agent.LeadID === me.ID),
+          manageable: canManage(agent.TeamID),
           replacements: known.get(agent.ID),
           ...(p?.error ? { error: p.error } : p?.profile ? { profile: p.profile } : {}),
         };
