@@ -470,6 +470,7 @@ type Store interface {
 	BasePromptStore
 	HandoffStore
 	PolicyStore
+	BundleStore
 	ProfileStore
 	ReplacementStore
 	WakeSpecStore

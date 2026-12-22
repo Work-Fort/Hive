@@ -33,6 +33,9 @@ type ServerConfig struct {
 	Policy policy.Provider
 	// BootstrapAdmins are immutable super-admin principals (--bootstrap-admin).
 	BootstrapAdmins []string
+	// BundleRules marks shared bundles privileged; nil uses Hive's
+	// privileged capabilities and policy.DefaultPrivilegedPermissions.
+	BundleRules *policy.BundleRules
 	// LocalHumanSub is the token sub of the seeded local user. No other
 	// identity may use that name.
 	LocalHumanSub string
@@ -107,6 +110,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	registerPermissionEntityRoutes(api, cfg.Store, authz)
 	registerAPIKeyRoutes(api, cfg.Store, authz)
 	registerPolicyRoutes(api, cfg.Store, authz)
+	registerPolicyBundleRoutes(api, cfg.Store, authz, cfg.bundleRules())
 	registerCatalogRoutes(api, cfg.Store, authz, cfg.DefaultKeeper)
 	registerSignInRoutes(api, cfg.Store, authz, cfg.DefaultKeeper, cfg.DefaultLoginKeeper)
 	profiles := NewProfileService(cfg.Store)
@@ -247,4 +251,15 @@ func nonEmpty(s ...string) []string {
 		}
 	}
 	return out
+}
+
+func (cfg ServerConfig) bundleRules() *policy.BundleRules {
+	if cfg.BundleRules != nil {
+		return cfg.BundleRules
+	}
+	r, err := policy.NewBundleRules(nil)
+	if err != nil {
+		panic(err) // the built-in defaults are valid
+	}
+	return r
 }
