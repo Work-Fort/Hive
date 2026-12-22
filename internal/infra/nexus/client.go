@@ -75,6 +75,32 @@ type VM struct {
 	Health *Health `json:"health,omitempty"`
 	// RestartGaveUp is set when Nexus stopped restarting the VM.
 	RestartGaveUp bool `json:"restart_gave_up,omitempty"`
+	// Hold is the VM's Nexus hold (workfort.nexus.v1 VmHold); nil when the
+	// VM was never held or Nexus does not report holds.
+	Hold *VMHold `json:"hold,omitempty"`
+}
+
+// VMHold is a Nexus VM hold. While held, Nexus starts nothing on the VM until
+// an explicit release; Hive never overrides it.
+type VMHold struct {
+	Held       bool   `json:"held"`
+	Generation uint32 `json:"generation"`
+	// HoldID is the caller's opaque ID; Flow passes its own hold ID.
+	HoldID string `json:"hold_id,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// Held reports whether Nexus holds the VM.
+func (vm *VM) Held() bool { return vm.Hold != nil && vm.Hold.Held }
+
+// IsHoldRefusal reports whether Nexus refused a call because the VM is held.
+func IsHoldRefusal(err error) bool {
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Status < 400 || ae.Status > 499 {
+		return false
+	}
+	d := strings.ToLower(ae.Detail)
+	return strings.Contains(d, "held") || strings.Contains(d, "hold")
 }
 
 // Health is how Nexus' restart supervision sees a VM.

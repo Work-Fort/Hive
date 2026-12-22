@@ -24,7 +24,8 @@ func newWakeCmds(opts *cliclient.Options, jsonOut *bool) []*cobra.Command {
 		Short: "Start a persistent agent's VM, or recreate it from its wake spec",
 		Long: "Starts the agent's stopped VM, or recreates the VM that Nexus reaped from the agent's wake spec\n" +
 			"(see 'hive agents wake-spec'). Returns at once with a status: waking, already_running, disabled,\n" +
-			"locked, not_wakeable, capacity_exceeded, drive_attached, nexus_unavailable or runtime_unavailable. Exits non-zero unless\n" +
+			"locked, not_wakeable, capacity_exceeded, drive_attached, nexus_unavailable, runtime_unavailable,\n" +
+			"held or hold_unavailable. Exits non-zero unless\n" +
 			"the agent is waking or running.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

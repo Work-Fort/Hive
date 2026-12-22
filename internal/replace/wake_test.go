@@ -29,9 +29,13 @@ type fakeNode struct {
 	calls   []string
 	fail    map[string]error // by operation
 	created []nexus.CreateVMRequest
+	onCall  func(op string) // runs before each change
 }
 
 func (f *fakeNode) failed(op string) error {
+	if f.onCall != nil {
+		f.onCall(op)
+	}
 	f.calls = append(f.calls, op)
 	for prefix, err := range f.fail {
 		if strings.HasPrefix(op, prefix) {

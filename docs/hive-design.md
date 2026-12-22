@@ -1063,6 +1063,52 @@ Flow like to Nexus: an mTLS client certificate or a Bearer token file.
 
 Every wake is an `audit` log entry (`agent.wake`) with its outcome; it never logs environment values.
 
+### Holds (Flow hold lookup)
+
+Flow owns holds (`workfort.flow.v1.Hold`, #adjutant#1409): it stores, delegates and releases them, and tells the
+runner and Nexus. Hive only **looks a hold up** before it wakes, starts or changes an agent's VM. It never stores,
+creates, delegates or releases one, and never resumes an interrupted turn. Hive's service identity needs
+`agent_control:read` in Flow's policy and nothing more.
+
+| Flag / environment | Meaning |
+|---|---|
+| `--flow-url` / `HIVE_FLOW_URL` | Flow base URL for hold lookups. Empty: no hold checks (behaviour as before; one warning at startup) |
+
+Hive authenticates with its existing outbound identity: the `--flow-runtime-*` client certificate, CA or token file
+when one is set, else the `--nexus-*` ones.
+
+Each lookup is `GET {flow}/v1/holds?target=agent:<agent ID>&active=true`, decoded as `ActiveHoldResponse`, with a 3s
+timeout and no caching. It has three outcomes:
+
+| Outcome | When | Hive |
+|---|---|---|
+| `clear` | Only an explicit `"active": false` | Goes ahead |
+| `held` | `"active": true` with the hold | Does not mutate or start; names the hold |
+| `unavailable` | Network error or timeout, any non-2xx (also 404, 401, 403), a malformed body, `active` missing, or a hold naming another target | Defers without mutating |
+
+A **direct Nexus hold** (the VM reports `hold.held`, or Nexus refuses a start because the VM is held) is never
+overridden, even when Flow says `clear`; it counts as `held` (`hold_check: nexus_held`).
+
+Where Hive checks, always right before it acts:
+
+- **Wake**: under the wake lock, before the agent runtime starts anything; again right before the VM starts when the
+  wake changed its image or environment first. `held` answers **409 `held`**, `unavailable` **503 `hold_unavailable`**,
+  each with `hold_check` (`held`, `nexus_held` or `unavailable`) and, when known, `hold_id`.
+- **Replacement start** (and recovery start), before the drain.
+- **After the drain**, right before the stop, and again before the stop when Hive resumes a replacement after a
+  restart.
+- **Every try** of updating and starting the stopped VM (so retries too), and **rollback** before it restores and
+  starts the VM or stops a running one.
+
+A replacement stopped by a check ends `failed` with an error that starts `Deferred (held): ...` or
+`Deferred (hold lookup unavailable): ...` and says in what state the agent was left. Before the stop, a `held` agent
+keeps its drain (it must not take new work) while an `unavailable` one has its drain cancelled and goes back to work.
+After the stop the VM stays stopped; a wake brings the agent back once the hold is released, and is checked like any
+other. Every deferral is an `audit` entry (`agent.replacement.deferred`, or `agent.wake` with outcome `held` /
+`hold_unavailable`) with `hold_check` and `hold_id`.
+
+Profile fan-out, rollouts and automatic switching skipping held agents follow in a later change.
+
 ### Tool Sets (migration 021)
 
 ```sql
