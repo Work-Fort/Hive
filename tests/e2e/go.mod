@@ -13,7 +13,7 @@ require (
 )
 
 require (
-	github.com/Work-Fort/Proto v0.22.0 // indirect
+	github.com/Work-Fort/Proto v0.31.0 // indirect
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.0 // indirect
 	github.com/goccy/go-json v0.10.3 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
