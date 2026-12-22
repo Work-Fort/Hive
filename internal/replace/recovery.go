@@ -393,8 +393,9 @@ func (s *Service) recoverUpdate(ctx context.Context, r *domain.AgentReplacement)
 			s.recordManagedImage(ctx, r.AgentID, r.TargetImage)
 		}
 		set := map[string]string{}
-		for k := range s.changedEnv(r.TargetRuntime, vm.Env) {
-			set[k] = s.envFor(r.TargetRuntime)[k]
+		want := s.wantEnv(r.TargetRuntime, r.AgentID)
+		for k := range s.changedEnv(r.TargetRuntime, r.AgentID, vm.Env) {
+			set[k] = want[k]
 		}
 		if len(set) > 0 {
 			return s.VMs.PatchEnv(ctx, r.NexusVMID, set, nil)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -325,5 +326,20 @@ func TestOIDCObserver_Throttles(t *testing.T) {
 	o.Observe(ctx, hiveauth.Identity{Subject: "s2", Username: "bob", AuthMethod: "oidc"})
 	if len(st.writes) != 4 || st.writes[3].Subject != "s2" {
 		t.Fatalf("failed write not retried: %+v", st.writes)
+	}
+}
+
+// New agent IDs must fit Flow and Sharkfin hold targets ("agent:<id>").
+func TestPrincipalNamespaces_AgentIDFormat(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	e.importPolicy(delegatedOpsDoc)
+	for _, id := range []string{"has space", "a:b", "a/b", strings.Repeat("a", 129)} {
+		body := e.expect(http.StatusUnprocessableEntity, http.MethodPost, "/v1/agents", "root-tok", e.newAgentBody(id))
+		if !strings.Contains(string(body), "1 to 128 characters") {
+			t.Errorf("%q: %s", id, body)
+		}
+	}
+	for _, id := range []string{"agent-hive-claude.v2_x", strings.Repeat("a", 128)} {
+		e.expect(http.StatusCreated, http.MethodPost, "/v1/agents", "root-tok", e.newAgentBody(id))
 	}
 }

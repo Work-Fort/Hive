@@ -910,6 +910,11 @@ stopped. A failure before the stop leaves the agent running as it was.
   exactly; the VM's name does not matter. Another value means that the VM belongs to another agent. A missing or
   empty one is refused as "missing or not readable", because Nexus (from `v0.36.0`) omits `env` unless Hive has
   `vm:launch` or `vm:exec` on the VM. Hive checks this before the drain and before it compares any other variable.
+- **Flow hold target**: every VM Hive starts for a persistent agent also gets `FLOW_HOLD_TARGET=agent:<Hive agent ID>`,
+  so the Adjutant runner can send `hold_target` on Flow hold cards. The agent's ID wins over a value in the wake spec's
+  `env` or in `--runtime-env`. Hive keeps it like the runtime's variables: a wake, a switch-on or a replacement sets it
+  when it is missing or wrong, a rollback restores the previous value (or removes it), and running VMs are not patched
+  outside these.
 - **Stops are async**: Hive sends `{"async": true, "grace_sec": 10}`, gets a 202 and reads the VM until it is no longer
   `draining` but `stopped`; only then it changes or starts it. Nexus kills the VM after the grace period. A VM stopped
   this way stays stopped until it is started explicitly, whatever its restart policy. After a plain stop, a VM with
@@ -1404,7 +1409,8 @@ change that team's prompts; moving a prompt needs access to both its old and new
 ### Agents
 
 - `GET /v1/agents` — list agents (optional `?team_id=`, `?assigned=`, `?workflow_id=`, `?role=`, `?project=` filters)
-- `POST /v1/agents` — create agent
+- `POST /v1/agents` — create agent. A new ID must match `^[A-Za-z0-9._-]{1,128}$` (it is used in Flow and Sharkfin
+  hold targets), otherwise 422; existing agents are not checked
 - `GET /v1/agents/:id` — get agent with role assignments
 - `PUT /v1/agents/:id` — update agent
 - `DELETE /v1/agents/:id` — delete agent

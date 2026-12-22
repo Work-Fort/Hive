@@ -483,8 +483,9 @@ func (s *Service) switchUpdate(ctx context.Context, w *switchWork) (time.Duratio
 		s.recordManagedImage(ctx, w.ID, image)
 	}
 	set := map[string]string{}
-	for k := range s.changedEnv(runtime, w.vm.Env) {
-		set[k] = s.envFor(runtime)[k]
+	want := s.wantEnv(runtime, w.ID)
+	for k := range s.changedEnv(runtime, w.ID, w.vm.Env) {
+		set[k] = want[k]
 	}
 	if len(set) > 0 {
 		if err := s.VMs.PatchEnv(ctx, w.vm.ID, set, nil); err != nil {

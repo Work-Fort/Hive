@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -159,6 +160,20 @@ func (a *AuthzService) CurrentGuard(ctx context.Context) (*policy.Guard, error) 
 //   - bootstrap admins and known humans are rejected for every caller (403);
 //   - without policy:admin, privileged principals and principals named
 //     directly by a policy rule or group are rejected (403).
+//
+// agentIDFormat is what new agent IDs must match: Flow and Sharkfin use the
+// ID in hold targets ("agent:<id>"), which allow only these characters.
+var agentIDFormat = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+
+// checkNewAgentIDFormat refuses new agent IDs that agentIDFormat does not
+// match. Existing agents are not checked.
+func checkNewAgentIDFormat(id string) error {
+	if !agentIDFormat.MatchString(id) {
+		return huma.Error422UnprocessableEntity("agent id must be 1 to 128 characters of letters, digits, '.', '_' and '-'")
+	}
+	return nil
+}
+
 func authorizeNewAgentID(ctx context.Context, authz *AuthzService, id string) error {
 	if strings.Contains(id, "*") || policy.IsReservedPrincipalPrefix(id) {
 		return huma.Error400BadRequest(fmt.Sprintf("agent id %q must not contain '*' or start with group:, user:, agent:, or oidc:", id))

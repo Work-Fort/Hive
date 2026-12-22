@@ -186,7 +186,8 @@ func newAccountSharesEnv(t *testing.T) *accountSharesEnv {
 		}
 		e.expect(http.StatusOK, http.MethodPut, "/v1/agents/"+id+"/profile", "root-tok", map[string]any{"account": "claude", "model": "m"})
 		vm := &fakeNexusVM{VM: nexus.VM{ID: "vm-" + id, State: nexus.StateRunning, Image: "img:v1",
-			Env: map[string]string{replace.AgentNameEnv: id}, Shares: []string{"models", share}}}
+			Env:    map[string]string{replace.AgentNameEnv: id, replace.FlowHoldTargetEnv: "agent:" + id},
+			Shares: []string{"models", share}}}
 		fake.vms[vm.ID] = vm
 		fake.boot(vm)
 	}

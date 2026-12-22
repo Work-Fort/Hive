@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -31,12 +32,13 @@ type stubNexus struct {
 	ttl      int      // stopped_ttl_sec
 	bootErr  string   // reported by images other than the first
 	calls    []string // changes and commands, without repeated status reads
+	env      map[string]string
 }
 
 const stubOldImage, stubNewImage = "localhost/old:1", "localhost/new:1"
 
 func newStubNexus(t *testing.T) *stubNexus {
-	s := &stubNexus{state: "running", image: stubOldImage}
+	s := &stubNexus{state: "running", image: stubOldImage, env: map[string]string{"ADJUTANT_AGENT_NAME": "dev"}}
 	reply := func(w http.ResponseWriter, v any) { _ = json.NewEncoder(w).Encode(v) }
 	mux := http.NewServeMux()
 	handle := func(pattern string, fn func(w http.ResponseWriter, r *http.Request)) {
@@ -56,7 +58,21 @@ func newStubNexus(t *testing.T) *stubNexus {
 		reply(w, map[string]any{"images": []map[string]any{{"ref": stubOldImage}, {"ref": stubNewImage}}})
 	})
 	handle("GET /v1/vms/vm1", func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, map[string]any{"id": "vm1", "node_id": "n1", "name": "other-name", "state": s.state, "image": s.image, "stopped_ttl_sec": s.ttl, "tags": []string{"agent"}, "env": map[string]string{"ADJUTANT_AGENT_NAME": "dev"}})
+		reply(w, map[string]any{"id": "vm1", "node_id": "n1", "name": "other-name", "state": s.state, "image": s.image, "stopped_ttl_sec": s.ttl, "tags": []string{"agent"}, "env": s.env})
+	})
+	handle("PATCH /v1/vms/vm1/env", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Set   map[string]string `json:"set"`
+			Unset []string          `json:"unset"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		env := maps.Clone(s.env)
+		maps.Copy(env, in.Set)
+		for _, k := range in.Unset {
+			delete(env, k)
+		}
+		s.env = env
+		reply(w, map[string]any{"id": "vm1"})
 	})
 	handle("POST /v1/vms/vm1/exec", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -270,7 +286,13 @@ func TestAgentReplacement(t *testing.T) {
 			r := awaitReplacement(t, h.Client, "dev")
 			nexus.mu.Lock()
 			image, state, calls := nexus.image, nexus.state, slices.Clone(nexus.calls)
+			hold, hasHold := nexus.env["FLOW_HOLD_TARGET"]
 			nexus.mu.Unlock()
+			// An applied replacement gives the VM its hold target; a rollback
+			// restores the previous env, in which it was not set.
+			if wantHold := tc.bootErr == ""; hasHold != wantHold || (wantHold && hold != "agent:dev") {
+				t.Errorf("FLOW_HOLD_TARGET = %q (set %v), want set %v", hold, hasHold, wantHold)
+			}
 			if r.State != tc.wantState || image != tc.wantImage || state != "running" || r.TargetRevision != 1 || r.Source != "profile" {
 				t.Errorf("replacement = %+v; image = %s, VM %s, calls %q", r, image, state, calls)
 			}
