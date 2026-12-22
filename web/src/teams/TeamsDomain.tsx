@@ -4,7 +4,7 @@ import { on } from '../events';
 import type { Agent, HiveClient, Role, RoleLock, Team } from '../api';
 import { ProjectsCard } from '../projects/ProjectsCard';
 import { EditorTarget, ProfileEditor } from '../profiles/ProfileEditor';
-import { ConfirmDialog, ErrorAlert, PermissionNotice } from '../profiles/shared';
+import { ConfirmDialog, ErrorAlert, ListProblem, ListProblemNotice, PermissionNotice } from '../profiles/shared';
 import { errorText } from '../profiles/store';
 import { EXEMPT_HELP, LOCK_HELP, LOCK_LABELS, lockOf } from '../roles/access';
 import type { ProfilesStore, TeamRow } from '../profiles/store';
@@ -19,7 +19,11 @@ export function TeamsDomain(props: {
   teams: Team[];
   /** Why Hive refused the team list, or '' when it was listed. */
   teamsDenied?: string;
+  /** Why the team list could not be read (refused or failed). */
+  teamsProblem?: ListProblem;
   agents: Agent[];
+  /** Why the agent list could not be read; agent counts are then unknown. */
+  agentsProblem?: ListProblem;
   roles?: Role[];
   /** Called after a lock changed, to reload teams and roles. */
   onRolesChanged?: () => void;
@@ -66,17 +70,29 @@ export function TeamsDomain(props: {
           <PermissionNotice
             what="the team list"
             capability="team:read"
-            instead="Only the teams of the agents you can read are shown, by ID."
+            instead={props.agentsProblem ? undefined : 'Only the teams of the agents you can read are shown, by ID.'}
             detail={props.teamsDenied}
           />
         </Show>
+        <Show when={props.teamsProblem && !props.teamsProblem.denied}>
+          <ListProblemNotice problem={props.teamsProblem} what="the team list" capability="team:read" />
+        </Show>
+        <ListProblemNotice
+          problem={props.agentsProblem}
+          what="the agent list"
+          capability="agent:read"
+          instead="Agent counts are not shown."
+        />
         <Show
           when={rows().length > 0}
           fallback={
-            <void-empty size="sm">
-              <h3>No teams</h3>
-              <p>{props.teamsDenied ? 'None of the agents you can read belong to a team.' : 'Teams appear here once one exists.'}</p>
-            </void-empty>
+            // A team list that could not be read is not an empty one.
+            <Show when={!(props.teamsProblem && (!props.teamsProblem.denied || props.agentsProblem))}>
+              <void-empty size="sm">
+                <h3>No teams</h3>
+                <p>{props.teamsDenied ? 'None of the agents you can read belong to a team.' : 'Teams appear here once one exists.'}</p>
+              </void-empty>
+            </Show>
           }
         >
           <void-table stack="48rem" hoverable aria-label="Team defaults">
@@ -110,7 +126,7 @@ export function TeamsDomain(props: {
                             <span data-void-type="code">{row.team.ID}</span>
                           </div>
                         </td>
-                        <td data-align="end">{members(row.team.ID).length}</td>
+                        <td data-align="end">{props.agentsProblem ? '—' : members(row.team.ID).length}</td>
                         <td>
                           <Show when={!row.error} fallback={<void-state color="error">{row.error}</void-state>}>
                             <Show when={spec()} fallback={<span data-void-type="caption">Not set</span>}>
@@ -125,7 +141,7 @@ export function TeamsDomain(props: {
                         <td>
                           <SettingsSummary settings={spec()?.settings} />
                         </td>
-                        <td>{spec() ? `${followers(row)} of ${members(row.team.ID).length}` : '—'}</td>
+                        <td>{spec() && !props.agentsProblem ? `${followers(row)} of ${members(row.team.ID).length}` : '—'}</td>
                         <td>
                           <void-actions>
                             <void-button
@@ -160,6 +176,7 @@ export function TeamsDomain(props: {
       <RoleLocks
         client={props.client}
         teams={props.teams}
+        teamsUnread={!!props.teamsProblem}
         roles={props.roles ?? []}
         refresh={props.refresh}
         onChanged={() => props.onRolesChanged?.()}
@@ -187,7 +204,15 @@ export function TeamsDomain(props: {
 }
 
 /** Locks a team's roles as a whole, or sets the lock of each role it owns. */
-function RoleLocks(props: { client: HiveClient; teams: Team[]; roles: Role[]; refresh: number; onChanged: () => void }) {
+function RoleLocks(props: {
+  client: HiveClient;
+  teams: Team[];
+  /** Whether the team list could not be read, so that no teams is not an empty list. */
+  teamsUnread?: boolean;
+  roles: Role[];
+  refresh: number;
+  onChanged: () => void;
+}) {
   const [error, setError] = createSignal('');
   const [busy, setBusy] = createSignal('');
   const owned = (t: Team) => props.roles.filter((r) => r.owner_team_id === t.ID && !r.builtin);
@@ -254,7 +279,9 @@ function RoleLocks(props: { client: HiveClient; teams: Team[]; roles: Role[]; re
         <p>{LOCK_HELP} {EXEMPT_HELP}</p>
       </void-section-head>
       <ErrorAlert title="Nothing was changed" message={error()} />
-      <Show when={props.teams.length > 0} fallback={<p data-void-type="caption">No teams to show.</p>}>
+      <Show when={props.teams.length > 0} fallback={
+          <p data-void-type="caption">{props.teamsUnread ? 'The team list could not be read, so no team locks are shown.' : 'No teams to show.'}</p>
+        }>
         <void-table stack="48rem" aria-label="Role locks by team">
           <table>
             <thead>

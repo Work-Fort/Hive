@@ -112,6 +112,34 @@ describe('history', () => {
     await vi.waitFor(() => expect(scrolled).toContain('Comparison'));
   });
 
+  it('folds long unchanged parts of a comparison', async () => {
+    const lines = Array.from({ length: 120 }, (_, i) => `line ${i}`);
+    const was = [full[1].Content, full[4].Content];
+    full[1].Content = lines.join('\n');
+    full[4].Content = lines.map((l, i) => (i === 60 ? 'changed' : l)).join('\n');
+    try {
+      await open();
+      for (const n of [1, 4]) {
+        drawer().querySelector(`void-checkbox[aria-label="Compare version ${n}"]`)!.dispatchEvent(new CustomEvent('void-change', { detail: { checked: true } }));
+        flush();
+      }
+      await vi.waitFor(() => expect(drawer().querySelector('[data-diff="add"]')?.textContent).toContain('changed'));
+      const diff = () => drawer().querySelector('void-section[aria-label="Comparison"]')!;
+      // Title and lines 0-56 before the change, 64-119 after it: the change keeps three lines on each side.
+      expect([...diff().querySelectorAll('[data-diff="fold"]')].map((f) => f.textContent?.trim())).toEqual([
+        '… 58 unchanged lines',
+        '… 56 unchanged lines',
+      ]);
+      expect(diff().querySelectorAll('[data-diff="same"]')).toHaveLength(6);
+      expect(diff().textContent).not.toContain('line 10');
+      click(button('Show 58 unchanged lines', diff()));
+      expect(diff().querySelectorAll('[data-diff="fold"]')).toHaveLength(1);
+      expect(diff().textContent).toContain('line 10');
+    } finally {
+      [full[1].Content, full[4].Content] = was;
+    }
+  });
+
   it('shows the difference before a restore, and writes a new version', async () => {
     await open();
     click(button('Restore version 2', drawer()));

@@ -7,7 +7,7 @@ import { issueSummary, modelIssueFromRoute } from './profiles/issues';
 import { AccountsView } from './profiles/AccountsView';
 import { AgentsView } from './profiles/AgentsView';
 import { PresetsView } from './profiles/PresetsView';
-import { ErrorAlert } from './profiles/shared';
+import { ErrorAlert, ListProblem, listProblem } from './profiles/shared';
 import { ROLLOUT_POLL_MS } from './profiles/rollout';
 import { createProfilesStore } from './profiles/store';
 import { MemoryFocus, MemoryLevel } from './memory/MemoryList';
@@ -213,10 +213,14 @@ export function App(props: HiveAppProps) {
   const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
   const [health, setHealth] = createSignal<HealthReport | null>(null);
   const [teams, setTeams] = createSignal<Team[]>([]);
-  /** Why Hive refused the team list (403), or '' when it was listed. */
-  const [teamsDenied, setTeamsDenied] = createSignal('');
   const [roles, setRoles] = createSignal<Role[]>([]);
   const [agents, setAgents] = createSignal<Agent[]>([]);
+  // Each list loads on its own: one that is refused or fails says so, and the others still show.
+  const [teamsProblem, setTeamsProblem] = createSignal<ListProblem>();
+  const [rolesProblem, setRolesProblem] = createSignal<ListProblem>();
+  const [agentsProblem, setAgentsProblem] = createSignal<ListProblem>();
+  /** Why Hive refused the team list (403), or '' when it was listed. */
+  const teamsDenied = () => (teamsProblem()?.denied ? teamsProblem()!.message || 'team:read required' : '');
   /** The models in use that are no longer offered, and whether they were read. */
   const [modelIssues, setModelIssues] = createSignal<ModelIssue[]>([]);
   const [issuesLoaded, setIssuesLoaded] = createSignal(false);
@@ -426,14 +430,6 @@ export function App(props: HiveAppProps) {
     };
   });
 
-  const formatErr = (err: unknown): string => {
-    if (err instanceof APIError) {
-      if (err.status === 403) return `Permission denied: ${err.message}`;
-      return err.message;
-    }
-    return err instanceof Error ? err.message : 'Request failed';
-  };
-
   /** Reads the model issues; a denied or failed read leaves the last answer. */
   const refreshIssues = async () => {
     try {
@@ -455,37 +451,52 @@ export function App(props: HiveAppProps) {
     syncHistory('model-issues', 'push');
   };
 
+  /**
+   * Reads one list. A refused list is emptied, since nothing of it may be shown;
+   * a failed one keeps its last answer. Either way its problem is recorded and returned.
+   */
+  const readList = async <T,>(
+    read: Promise<T[]>,
+    set: (v: T[]) => void,
+    setProblem: (p: ListProblem | undefined) => void,
+  ): Promise<ListProblem | undefined> => {
+    try {
+      const v = await read;
+      set(v);
+      setProblem(undefined);
+      return undefined;
+    } catch (err) {
+      const p = listProblem(err);
+      if (p.denied) set([]);
+      setProblem(p);
+      return p;
+    }
+  };
+
   const refreshAll = async () => {
     setLoading(true);
     setErrorMsg(null);
     const c = client();
     try {
-      const [h, ts, rs, ags] = await Promise.all([
-        c.health().catch(() => null),
-        c.listTeams().then(
-          (ts) => {
-            setTeamsDenied('');
-            return ts;
-          },
-          (err: unknown) => {
-            // Team Leads may read agents without team:read: the pages say why
-            // teams are missing and fall back to the teams of their agents.
-            if (err instanceof APIError && err.status === 403) {
-              setTeamsDenied(err.message || 'team:read required');
-              return [] as Team[];
-            }
-            throw err;
-          },
+      const [, teamsP, rolesP, agentsP] = await Promise.all([
+        c.health().then(
+          (h) => setHealth(h),
+          () => setHealth(null),
         ),
-        c.listRoles().catch(() => [] as Role[]),
-        c.listAgents(),
+        // Team Leads may read agents without team:read: the pages say why
+        // teams are missing and fall back to the teams of their agents.
+        readList(c.listTeams(), setTeams, setTeamsProblem),
+        readList(c.listRoles(), setRoles, setRolesProblem),
+        readList(c.listAgents(), setAgents, setAgentsProblem),
       ]);
-      setHealth(h);
-      setTeams(ts);
-      setRoles(rs);
-      setAgents(ags);
-    } catch (err) {
-      setErrorMsg(formatErr(err));
+      // The team list's refusal is explained on the pages that use it.
+      const problems: [string, ListProblem | undefined][] = [
+        ['Teams', teamsP?.denied ? undefined : teamsP],
+        ['Roles', rolesP],
+        ['Agents', agentsP],
+      ];
+      const notes = problems.flatMap(([what, p]) => (p ? [`${what}: ${p.denied ? `Permission denied: ${p.message}` : p.message}`] : []));
+      if (notes.length > 0) setErrorMsg(notes.join(' · '));
     } finally {
       setLoading(false);
       setReady(true);
@@ -602,7 +613,8 @@ export function App(props: HiveAppProps) {
             <void-state color={healthColor(health()?.status)}>Hive {health()?.status ?? 'unknown'}</void-state>
             <span data-void-type="caption">
               {props.fort ? `${props.fort} · ` : ''}
-              {plural(agents().length, 'agent')} · {plural(teams().length, 'team')}
+              {agentsProblem() ? 'agents not loaded' : plural(agents().length, 'agent')} ·{' '}
+              {teamsProblem() ? 'teams not loaded' : plural(teams().length, 'team')}
             </span>
             <void-button
               variant="ghost"
@@ -636,7 +648,9 @@ export function App(props: HiveAppProps) {
                 store={store}
                 teams={teams()}
                 teamsDenied={teamsDenied()}
+                teamsProblem={teamsProblem()}
                 agents={agents()}
+                agentsProblem={agentsProblem()}
                 roles={roles()}
                 onRolesChanged={() => void refreshAll()}
                 refresh={refreshCount()}
@@ -652,7 +666,9 @@ export function App(props: HiveAppProps) {
               <RolesDomain
                 client={client()}
                 teams={teams()}
+                teamsProblem={teamsProblem()}
                 roles={roles()}
+                rolesProblem={rolesProblem()}
                 refresh={refreshCount()}
                 view={rolesView()}
                 onView={(view) => {
