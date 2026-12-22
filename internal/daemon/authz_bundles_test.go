@@ -98,7 +98,7 @@ func newBundleAuthzEnv(t *testing.T) *bundleAuthzEnv {
 
 func (e *bundleAuthzEnv) bundle(name string, grants ...domain.BundleGrant) {
 	e.t.Helper()
-	if _, err := e.store.CreatePolicyBundle(context.Background(), &domain.PolicyBundle{Name: name, Grants: grants}); err != nil {
+	if _, err := e.store.CreatePolicyBundle(context.Background(), &domain.PolicyBundle{Name: name, Grants: grants}, domain.BundleGuard{}); err != nil {
 		e.t.Fatalf("create bundle %s: %v", name, err)
 	}
 	e.authz.InvalidateBundles()

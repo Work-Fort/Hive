@@ -28,6 +28,8 @@ type BundleGuard struct {
 	// AllowPrivileged lets the write create, change or remove privileged
 	// bundles and their assignments (the caller holds policy:admin).
 	AllowPrivileged bool
+	// Author is the principal recorded on the revision the write saves.
+	Author string
 }
 
 // IsPrivileged reports whether grants are privileged under g.
@@ -67,8 +69,8 @@ type BundleAssignment struct {
 }
 
 // BundleStore persists shared bundles and their central assignments. Every
-// mutating method runs in a single transaction and increments the bundles
-// revision. Methods taking a BundleGuard enforce it in that transaction:
+// mutating method runs in a single transaction, increments the bundles
+// revision and saves an immutable BundlesRevision of the result. Methods taking a BundleGuard enforce it in that transaction:
 // ErrPrivilegedBundle when a privileged bundle (before or after the write)
 // is touched without AllowPrivileged, ErrPrivilegedScoped when a privileged
 // bundle would end up with a scoped assignment.
@@ -77,7 +79,7 @@ type BundleStore interface {
 
 	ListPolicyBundles(ctx context.Context) ([]PolicyBundle, error)
 	GetPolicyBundle(ctx context.Context, name string) (*PolicyBundle, error)
-	CreatePolicyBundle(ctx context.Context, b *PolicyBundle) (int64, error)
+	CreatePolicyBundle(ctx context.Context, b *PolicyBundle, guard BundleGuard) (int64, error)
 	// UpdatePolicyBundle replaces label, description and grants of b.Name
 	// and sets b.CreatedAt and b.UpdatedAt.
 	UpdatePolicyBundle(ctx context.Context, b *PolicyBundle, guard BundleGuard) (int64, error)
@@ -93,4 +95,43 @@ type BundleStore interface {
 	// assignment had before.
 	UpdateBundleAssignment(ctx context.Context, a *BundleAssignment, guard BundleGuard) (int64, error)
 	DeleteBundleAssignment(ctx context.Context, id string, guard BundleGuard) (int64, error)
+
+	// ListBundlesRevisions returns up to limit saved revisions older than
+	// before (0 = newest), newest first.
+	ListBundlesRevisions(ctx context.Context, before int64, limit int) ([]BundlesRevision, error)
+	// GetBundlesRevisionSnapshot returns a saved revision and its snapshot,
+	// or ErrNotFound.
+	GetBundlesRevisionSnapshot(ctx context.Context, revision int64) (*BundlesRevision, *BundlesSnapshot, error)
+	// RollbackBundles replaces every bundle and assignment with the snapshot
+	// of revision and saves the result as a new revision with
+	// RolledBackFrom set. validate runs on the snapshot in the transaction;
+	// its error aborts the rollback unchanged. The guard applies to every
+	// bundle or assignment the rollback changes. A non-zero baseRevision
+	// that is not the current revision returns ErrRevisionConflict.
+	RollbackBundles(ctx context.Context, revision, baseRevision int64, note string, validate func(*BundlesSnapshot) error, guard BundleGuard) (*BundlesRevision, error)
+}
+
+// ErrRevisionConflict is returned when a write names a base revision that
+// is no longer the current one.
+var ErrRevisionConflict = errors.New("revision conflict")
+
+// BundlesSnapshot is the full content of the shared bundles and central
+// assignments at one revision, bundles ordered by name and assignments by
+// ID. Timestamps are not part of it.
+type BundlesSnapshot struct {
+	Bundles     []PolicyBundle
+	Assignments []BundleAssignment
+}
+
+// BundlesRevision is the metadata of one immutable saved revision of the
+// shared bundles (workfort.policy.v1 PolicyRevision).
+type BundlesRevision struct {
+	Revision int64
+	// Sha256 is the hex SHA-256 of the stored canonical snapshot.
+	Sha256    string
+	CreatedBy string
+	Note      string
+	CreatedAt time.Time
+	// RolledBackFrom is set when a rollback to that revision saved this one.
+	RolledBackFrom *int64
 }

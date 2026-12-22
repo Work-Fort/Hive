@@ -134,7 +134,7 @@ func TestSharedBundles_ServesExpandedRoles(t *testing.T) {
 	ctx := context.Background()
 	if _, err := e.store.CreatePolicyBundle(ctx, &domain.PolicyBundle{
 		Name: "reader", Label: "Read", Grants: []domain.BundleGrant{{Permission: "*:*:read"}},
-	}); err != nil {
+	}, domain.BundleGuard{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, a := range []*domain.BundleAssignment{

@@ -39,7 +39,7 @@ func TestBundleGuard_ScopedAssignmentThenPrivileged(t *testing.T) {
 	ctx := context.Background()
 	admin, manager := guardTestRules(true), guardTestRules(false)
 
-	if _, err := s.CreatePolicyBundle(ctx, &domain.PolicyBundle{Name: "ops", Grants: ordinaryGrants()}); err != nil {
+	if _, err := s.CreatePolicyBundle(ctx, &domain.PolicyBundle{Name: "ops", Grants: ordinaryGrants()}, domain.BundleGuard{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: "ba_plain", Bundle: "ops", Target: "team:core"}, manager); err != nil {
@@ -83,7 +83,7 @@ func TestBundleGuard_PrivilegedThenScopedAssignment(t *testing.T) {
 	admin, manager := guardTestRules(true), guardTestRules(false)
 
 	for _, name := range []string{"ops", "plain"} {
-		if _, err := s.CreatePolicyBundle(ctx, &domain.PolicyBundle{Name: name, Grants: ordinaryGrants()}); err != nil {
+		if _, err := s.CreatePolicyBundle(ctx, &domain.PolicyBundle{Name: name, Grants: ordinaryGrants()}, domain.BundleGuard{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -144,7 +144,7 @@ func TestBundleGuard_ConcurrentPrivilegeAndScope(t *testing.T) {
 
 	for i := range 20 {
 		name := fmt.Sprintf("race-%d", i)
-		if _, err := s.CreatePolicyBundle(ctx, &domain.PolicyBundle{Name: name, Grants: ordinaryGrants()}); err != nil {
+		if _, err := s.CreatePolicyBundle(ctx, &domain.PolicyBundle{Name: name, Grants: ordinaryGrants()}, domain.BundleGuard{}); err != nil {
 			t.Fatal(err)
 		}
 		start := make(chan struct{})
