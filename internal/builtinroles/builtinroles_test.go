@@ -10,11 +10,12 @@ import (
 	"github.com/Work-Fort/Hive/internal/builtinroles"
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/sqlite"
+	"github.com/Work-Fort/Hive/internal/infra/sqlite/sqlitetest"
 )
 
 func newStore(t *testing.T) domain.Store {
 	t.Helper()
-	store, err := sqlite.Open(":memory:")
+	store, err := sqlite.Open(sqlitetest.Path(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

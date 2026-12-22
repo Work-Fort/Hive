@@ -162,7 +162,7 @@ func errIf(t *testing.T, res *mcp.CallToolResult) string {
 // TestProvisioning_ProjectMemoryNewestFirst checks that the memory of the
 // agent's own project and of its claimed project is sorted together.
 func TestProvisioning_ProjectMemoryNewestFirst(t *testing.T) {
-	store, err := openTestStore("")
+	store, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

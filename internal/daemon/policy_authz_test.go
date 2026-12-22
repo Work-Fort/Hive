@@ -29,7 +29,7 @@ func (m mapTokenValidator) Validate(_ context.Context, token string) (hiveauth.I
 }
 
 func TestPolicyMode_OverridesDBAndEnforcesRESTAndMCP(t *testing.T) {
-	store, err := openTestStore("")
+	store, err := openTestStore(t)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
 	}
@@ -161,7 +161,7 @@ func TestPolicyMode_OverridesDBAndEnforcesRESTAndMCP(t *testing.T) {
 }
 
 func TestAPIKeys_ScopeNarrowingAndGlobalAdminOnly(t *testing.T) {
-	store, err := openTestStore("")
+	store, err := openTestStore(t)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
 	}
@@ -273,7 +273,7 @@ func TestAPIKeys_ScopeNarrowingAndGlobalAdminOnly(t *testing.T) {
 }
 
 func TestProvisioningREST_CompoundAndScopeNarrowing(t *testing.T) {
-	store, err := openTestStore("")
+	store, err := openTestStore(t)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
 	}

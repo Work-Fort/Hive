@@ -6,8 +6,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
@@ -161,19 +159,16 @@ func TestPolicyStore_ReplacePolicyAtomic(t *testing.T) {
 }
 
 func TestPolicyStore_MigrationDownUp(t *testing.T) {
+	t.Parallel()
 	s := openPolicyTestStore(t)
-	goose.SetBaseFS(embedMigrations)
-	if err := goose.SetDialect(gooseDialect); err != nil {
-		t.Fatal(err)
-	}
-	if err := goose.DownTo(s.db, "migrations", 8); err != nil {
+	if err := migrateDownTo(s, 8); err != nil {
 		t.Fatalf("migrate down to 8: %v", err)
 	}
 	var n int
 	if err := s.db.QueryRow("SELECT COUNT(*) FROM policy_rules").Scan(&n); err == nil {
 		t.Error("policy_rules still exists after down migration")
 	}
-	if err := goose.Up(s.db, "migrations"); err != nil {
+	if err := migrateUp(s); err != nil {
 		t.Fatalf("migrate up: %v", err)
 	}
 	if rev, err := s.GetPolicyRevision(context.Background()); err != nil || rev != 1 {

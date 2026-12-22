@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/pressly/goose/v3"
 )
 
 func TestCreateAndGetRole(t *testing.T) {
@@ -99,11 +98,6 @@ func TestRoleChainCTEQueryPlan(t *testing.T) {
 		t.Fatalf("open db: %v", err)
 	}
 	defer db.Close()
-
-	goose.SetBaseFS(nil) // reset any embedded FS from other tests
-	if err := goose.SetDialect("sqlite3"); err != nil {
-		t.Fatalf("set dialect: %v", err)
-	}
 
 	// Run the migration SQL inline so the test is self-contained.
 	_, err = db.Exec(`

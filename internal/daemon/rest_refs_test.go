@@ -101,7 +101,7 @@ func TestREST_Refs(t *testing.T) {
 }
 
 func TestREST_RefsOwnerFallback(t *testing.T) {
-	store, err := openTestStore("")
+	store, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

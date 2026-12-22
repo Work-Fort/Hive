@@ -11,12 +11,7 @@ import (
 
 func newTestStore(t *testing.T) domain.Store {
 	t.Helper()
-	store, err := sqlite.Open(":memory:")
-	if err != nil {
-		t.Fatalf("open test store: %v", err)
-	}
-	t.Cleanup(func() { store.Close() })
-	return store
+	return sqlite.OpenTestStore(t)
 }
 
 func TestCreateAndGetTeam(t *testing.T) {

@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
@@ -173,15 +171,12 @@ func TestReplacementLockStore(t *testing.T) {
 }
 
 func TestReplacementMigrationDown(t *testing.T) {
+	t.Parallel()
 	s := newReplacementStore(t)
-	goose.SetBaseFS(embedMigrations)
-	if err := goose.SetDialect(gooseDialect); err != nil {
-		t.Fatal(err)
-	}
-	if err := goose.DownTo(s.db, "migrations", 16); err != nil {
+	if err := migrateDownTo(s, 16); err != nil {
 		t.Fatalf("down: %v", err)
 	}
-	if err := goose.Up(s.db, "migrations"); err != nil {
+	if err := migrateUp(s); err != nil {
 		t.Fatalf("up: %v", err)
 	}
 	if a, err := s.GetAgent(context.Background(), "a1"); err != nil || a.NexusVMID != "" {

@@ -16,7 +16,7 @@ import (
 )
 
 func TestUIHealth_HeadlessAndEnabled(t *testing.T) {
-	store, err := openTestStore("")
+	store, err := openTestStore(t)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
 	}

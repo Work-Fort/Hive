@@ -11,12 +11,13 @@ import (
 
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/sqlite"
+	"github.com/Work-Fort/Hive/internal/infra/sqlite/sqlitetest"
 	"github.com/Work-Fort/Hive/internal/transfer"
 )
 
 func openMem(t *testing.T) domain.Store {
 	t.Helper()
-	s, err := sqlite.Open(":memory:")
+	s, err := sqlite.Open(sqlitetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}

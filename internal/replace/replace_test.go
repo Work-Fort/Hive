@@ -7,9 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -22,6 +20,7 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/nexus"
 	"github.com/Work-Fort/Hive/internal/infra/sqlite"
+	"github.com/Work-Fort/Hive/internal/infra/sqlite/sqlitetest"
 )
 
 const (
@@ -290,51 +289,13 @@ type env struct {
 	logs  *bytes.Buffer
 }
 
-var (
-	templateOnce sync.Once
-	templateData []byte
-	templateErr  error
-)
-
-// templateCopy returns a fresh copy of a fully migrated database, so the
-// many tests each get their own store without running every migration again.
-func templateCopy(t *testing.T) string {
-	t.Helper()
-	templateOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "replace-template")
-		if err != nil {
-			templateErr = err
-			return
-		}
-		defer os.RemoveAll(dir)
-		path := filepath.Join(dir, "hive.db")
-		s, err := sqlite.Open(path)
-		if err != nil {
-			templateErr = err
-			return
-		}
-		if templateErr = s.Close(); templateErr != nil {
-			return
-		}
-		templateData, templateErr = os.ReadFile(path)
-	})
-	if templateErr != nil {
-		t.Fatal(templateErr)
-	}
-	path := filepath.Join(t.TempDir(), "hive.db")
-	if err := os.WriteFile(path, templateData, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
 // newEnv must run in a synctest bubble: its fake clock only moves while all
 // goroutines wait, so the tests use the production timing and do not depend on
 // the machine's speed. It has an agent on the ACP image whose profile now wants the OpenAI one.
 // The VM's name differs from the agent's, which must not matter.
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	store, err := sqlite.Open(templateCopy(t))
+	store, err := sqlite.Open(sqlitetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}

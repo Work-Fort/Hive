@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
@@ -112,6 +110,7 @@ func TestBasePromptTeamAndMemberships(t *testing.T) {
 }
 
 func TestTeamPromptsAndMemoryMigration(t *testing.T) {
+	t.Parallel()
 	s := openPolicyTestStore(t)
 	ctx := context.Background()
 	mustDo(t, s.CreateTeam(ctx, &domain.Team{ID: "t1", Name: "one"}),
@@ -124,8 +123,7 @@ func TestTeamPromptsAndMemoryMigration(t *testing.T) {
 	before, err := s.GetDocument(ctx, "mem")
 	mustDo(t, err)
 
-	goose.SetBaseFS(embedMigrations)
-	mustDo(t, goose.SetDialect(gooseDialect), goose.DownTo(s.db, "migrations", 15), goose.Up(s.db, "migrations"))
+	mustDo(t, migrateDownTo(s, 15), migrateUp(s))
 
 	after, err := s.GetDocument(ctx, "mem")
 	mustDo(t, err)

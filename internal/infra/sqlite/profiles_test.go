@@ -10,8 +10,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
@@ -182,12 +180,9 @@ func TestProfileStore(t *testing.T) {
 }
 
 func TestDiscoveredModelDefaults_MigrationDownUp(t *testing.T) {
+	t.Parallel()
 	s := openPolicyTestStore(t)
 	ctx := context.Background()
-	goose.SetBaseFS(embedMigrations)
-	if err := goose.SetDialect(gooseDialect); err != nil {
-		t.Fatal(err)
-	}
 	acct := &domain.ProviderAccount{Name: "agy", Kind: domain.AccountKindAgyACP}
 	if err := s.CreateProviderAccount(ctx, acct); err != nil {
 		t.Fatal(err)
@@ -197,13 +192,13 @@ func TestDiscoveredModelDefaults_MigrationDownUp(t *testing.T) {
 	}, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := goose.DownTo(s.db, "migrations", 12); err != nil {
+	if err := migrateDownTo(s, 12); err != nil {
 		t.Fatalf("migrate down to 12: %v", err)
 	}
 	if _, err := s.db.Exec("SELECT default_settings FROM discovered_models"); err == nil {
 		t.Error("default_settings still exists after down migration")
 	}
-	if err := goose.Up(s.db, "migrations"); err != nil {
+	if err := migrateUp(s); err != nil {
 		t.Fatalf("migrate up: %v", err)
 	}
 	// Rows from before the migration read back with empty defaults.

@@ -172,7 +172,7 @@ func TestREST_CommandRoster(t *testing.T) {
 }
 
 func TestREST_CommandRosterEmptyAndCapped(t *testing.T) {
-	store, err := openTestStore("")
+	store, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

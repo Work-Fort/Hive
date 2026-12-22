@@ -11,12 +11,13 @@ import (
 	"github.com/Work-Fort/Hive/internal/daemon"
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/sqlite"
+	"github.com/Work-Fort/Hive/internal/infra/sqlite/sqlitetest"
 )
 
 // testSetup creates an in-memory store and ProvisioningService for testing.
 func testSetup(t *testing.T, maxDepth int) (domain.Store, *daemon.ProvisioningService) {
 	t.Helper()
-	store, err := sqlite.Open("")
+	store, err := sqlite.Open(sqlitetest.Path(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -29,7 +30,7 @@ func testSetup(t *testing.T, maxDepth int) (domain.Store, *daemon.ProvisioningSe
 // testSetupWithHealth creates an in-memory store, HealthService, and ProvisioningService.
 func testSetupWithHealth(t *testing.T, maxDepth int) (domain.Store, *daemon.HealthService, *daemon.ProvisioningService) {
 	t.Helper()
-	store, err := sqlite.Open("")
+	store, err := sqlite.Open(sqlitetest.Path(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

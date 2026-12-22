@@ -10,8 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
@@ -192,6 +190,7 @@ func TestToolSetImageStore(t *testing.T) {
 }
 
 func TestToolSetMigrationDown(t *testing.T) {
+	t.Parallel()
 	s := newReplacementStore(t)
 	ctx := context.Background()
 	putToolSet(t, s, "base", "", "git")
@@ -206,14 +205,10 @@ func TestToolSetMigrationDown(t *testing.T) {
 	if err := s.AddToolSetImage(ctx, &domain.ToolSetImage{ToolSet: "base", Runtime: "acp", NodeID: "n1", Image: "acp:1", SetRevision: 1}); err != nil {
 		t.Fatal(err)
 	}
-	goose.SetBaseFS(embedMigrations)
-	if err := goose.SetDialect(gooseDialect); err != nil {
-		t.Fatal(err)
-	}
-	if err := goose.DownTo(s.db, "migrations", 20); err != nil {
+	if err := migrateDownTo(s, 20); err != nil {
 		t.Fatalf("down: %v", err)
 	}
-	if err := goose.Up(s.db, "migrations"); err != nil {
+	if err := migrateUp(s); err != nil {
 		t.Fatalf("up: %v", err)
 	}
 	if a, err := s.GetAgent(ctx, "a1"); err != nil || a.ToolSet != "" || a.NexusVMID != "vm-a1" {

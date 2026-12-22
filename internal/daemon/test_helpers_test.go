@@ -9,11 +9,12 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/postgres"
 	"github.com/Work-Fort/Hive/internal/infra/sqlite"
+	"github.com/Work-Fort/Hive/internal/infra/sqlite/sqlitetest"
 )
 
-// openTestStore opens an in-memory SQLite store for testing.
-func openTestStore(dsn string) (domain.Store, error) {
-	return sqlite.Open(dsn)
+// openTestStore opens a SQLite store on a fresh copy of the migrated template.
+func openTestStore(t testing.TB) (domain.Store, error) {
+	return sqlite.Open(sqlitetest.Path(t))
 }
 
 // forEachTestStore runs fn on an in-memory SQLite store and, when
@@ -22,7 +23,7 @@ func openTestStore(dsn string) (domain.Store, error) {
 // disposable database.
 func forEachTestStore(t *testing.T, fn func(t *testing.T, store domain.Store)) {
 	t.Run("sqlite", func(t *testing.T) {
-		store, err := openTestStore("")
+		store, err := openTestStore(t)
 		if err != nil {
 			t.Fatalf("open sqlite: %v", err)
 		}

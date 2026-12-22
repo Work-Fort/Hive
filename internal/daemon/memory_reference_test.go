@@ -17,7 +17,7 @@ import (
 // TestProvisioning_ReferenceMemory checks that reference documents are left
 // out of provisioning and counted per level.
 func TestProvisioning_ReferenceMemory(t *testing.T) {
-	store, err := openTestStore("")
+	store, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
