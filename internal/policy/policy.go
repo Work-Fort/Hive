@@ -42,6 +42,13 @@ var KnownCapabilities = map[string]struct{}{
 	// /v1/auto-switch/agents, POST /v1/auto-switch), and only those agents.
 	// Changing the setting itself needs agent:manage.
 	"agent:auto-switch": {},
+	// catalog:report lets a model reporter (the catalog refresh job) list
+	// the provider accounts (without base_url, credential_ref or keeper) and
+	// read and report each account's models (GET and PUT
+	// /v1/catalog/accounts/{account}/models). Only a global grant (team "*")
+	// counts. It allows nothing else: no profiles, presets, account changes
+	// or sign-ins.
+	"catalog:report": {},
 	// profile:resolve lets dispatchers (Flow) read an agent's routing
 	// candidates, including credential refs, without managing agents.
 	"profile:resolve": {},

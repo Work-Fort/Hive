@@ -695,10 +695,25 @@ func checkSignInCredential(ctx context.Context, store domain.Store, a, old *doma
 	return domain.CheckSignInCredential(a, accounts, shared, ownFolder)
 }
 
+// authorizeCatalogReport allows the callers holding one of caps (on any
+// team, as authorizeAnyTeam), and the holders of a global catalog:report.
+// catalog:report covers only the account list and the account models; a
+// team-scoped grant of it allows nothing. The denial of caps is returned.
+func authorizeCatalogReport(ctx context.Context, store domain.Store, authz *AuthzService, caps ...string) error {
+	err := authorizeAnyTeam(ctx, store, authz, caps...)
+	if !errors.Is(err, domain.ErrPermissionDenied) {
+		return err
+	}
+	if authz.AuthorizeREST(ctx, "catalog:report", "") == nil {
+		return nil
+	}
+	return err
+}
+
 // authorizeModelReport allows the callers that may read the catalog, and the
 // keeper of the account.
 func authorizeModelReport(ctx context.Context, store domain.Store, authz *AuthzService, account string, caps ...string) error {
-	err := authorizeAnyTeam(ctx, store, authz, caps...)
+	err := authorizeCatalogReport(ctx, store, authz, caps...)
 	if !errors.Is(err, domain.ErrPermissionDenied) {
 		return err
 	}
@@ -720,10 +735,10 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		Method:      http.MethodGet,
 		Path:        "/v1/catalog/accounts",
 		Summary:     "List provider accounts",
-		Description: "base_url and credential_ref are returned to agent:manage holders only.",
+		Description: "base_url and credential_ref are returned to agent:manage holders only. Besides agent:manage and agent:configure, a global catalog:report may list the accounts.",
 		Tags:        tags,
 	}, func(ctx context.Context, _ *struct{}) (*ProviderAccountListOutput, error) {
-		if err := authorizeAnyTeam(ctx, store, authz, readCaps...); err != nil {
+		if err := authorizeCatalogReport(ctx, store, authz, readCaps...); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		all, err := store.ListProviderAccounts(ctx)
@@ -920,7 +935,7 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		Method:      http.MethodGet,
 		Path:        "/v1/catalog/accounts/{account}/models",
 		Summary:     "List discovered models for an account",
-		Description: "Each model carries the auto-matched curated preset (by provider and model pattern) and the resulting settings. Unavailable models (unavailable_since) and hidden ones (hidden) are always included so a reporter can keep reporting them. The account's keeper may read its own account.",
+		Description: "Each model carries the auto-matched curated preset (by provider and model pattern) and the resulting settings. Unavailable models (unavailable_since) and hidden ones (hidden) are always included so a reporter can keep reporting them. Requires agent:manage, agent:configure or a global catalog:report; the account's keeper may read its own account.",
 		Tags:        tags,
 	}, func(ctx context.Context, input *AccountPathInput) (*CatalogModelsOutput, error) {
 		if err := authorizeModelReport(ctx, store, authz, input.Account, readCaps...); err != nil {
@@ -938,7 +953,7 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 			"default_settings, features) of an existing ID is replaced, so omitted fields are reset, except with complete: omitted display_name, default_settings or features keep the stored value; null or omitted context metadata is unknown (kept on complete, reset otherwise); "+
 			"canonical_model and allot_group are kept when omitted. "+
 			"At most %d models per request and %d per account. Never modifies accounts, presets, base_url or credential_ref. "+
-			"The account's keeper may call this without a policy grant.",
+			"Requires agent:manage, agent:configure or a global catalog:report; the account's keeper may call this without a policy grant.",
 			MaxDiscoveredModelsPerRequest, MaxDiscoveredModelsPerAccount),
 		Tags: tags,
 	}, func(ctx context.Context, input *PutCatalogModelsInput) (*CatalogModelsOutput, error) {
