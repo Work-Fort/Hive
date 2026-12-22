@@ -49,3 +49,38 @@ export function diffLines(before: string[], after: string[]): DiffLine[] {
 }
 
 export const changed = (d: DiffLine[]) => d.some((l) => l.kind !== "same");
+
+/** A run of unchanged lines folded away, shown as one line until expanded. */
+export interface DiffFold {
+  kind: "fold";
+  lines: DiffLine[];
+}
+
+/**
+ * Folds runs of unchanged lines, keeping `context` lines next to each change.
+ * A run is folded only when that hides more than `context` lines, so that a
+ * fold never stands for just a line or two.
+ */
+export function foldDiff(lines: DiffLine[], context = 3): (DiffLine | DiffFold)[] {
+  const out: (DiffLine | DiffFold)[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    if (lines[i].kind !== "same") {
+      out.push(lines[i++]);
+      continue;
+    }
+    let end = i;
+    while (end < lines.length && lines[end].kind === "same") end++;
+    const keepBefore = i === 0 ? 0 : context;
+    const keepAfter = end === lines.length ? 0 : context;
+    if (end - i - keepBefore - keepAfter > context) {
+      out.push(...lines.slice(i, i + keepBefore));
+      out.push({ kind: "fold", lines: lines.slice(i + keepBefore, end - keepAfter) });
+      out.push(...lines.slice(end - keepAfter, end));
+    } else {
+      out.push(...lines.slice(i, end));
+    }
+    i = end;
+  }
+  return out;
+}

@@ -6,7 +6,7 @@ import { DocumentList, MemoryOps } from '../memory/MemoryList';
 import { mapLimit } from '../profiles/model';
 import { BasePromptsPanel } from '../prompts/BasePromptsPanel';
 import { createReload } from '../reactive';
-import { Choice, ErrorAlert } from '../profiles/shared';
+import { Choice, ErrorAlert, ListProblem, ListProblemNotice } from '../profiles/shared';
 import { errorText } from '../profiles/store';
 import { plural } from '../ui';
 import { EXEMPT_HELP, LOCK_HELP, LOCK_LABELS, RoleAccess, lockOf, lockSummary, roleAccess, teamName, whyReadOnly } from './access';
@@ -38,7 +38,11 @@ export function roleDocOps(client: HiveClient, roleID: string): MemoryOps {
 export function RolesDomain(props: {
   client: HiveClient;
   teams: Team[];
+  /** Why the team list could not be read; owner teams then show by ID. */
+  teamsProblem?: ListProblem;
   roles: Role[];
+  /** Why the role list could not be read; no empty state is shown then. */
+  rolesProblem?: ListProblem;
   refresh: number;
   view: RolesView;
   onView: (view: RolesView) => void;
@@ -72,6 +76,12 @@ export function RolesDomain(props: {
     }),
   );
   const open = () => props.roles.find((r) => r.ID === props.openRole);
+  /** Listed teams, and the owners of roles that are not listed, by ID. */
+  const ownerTeams = () => {
+    const listed = new Set(props.teams.map((t) => t.ID));
+    const others = [...new Set(props.roles.map((r) => r.owner_team_id).filter((id): id is string => !!id && !listed.has(id)))];
+    return [...props.teams.map((t) => ({ value: t.ID, label: t.Name })), ...others.map((id) => ({ value: id, label: id }))];
+  };
   const parentText = (r: Role) =>
     roleChain(props.roles, r.ID)
       .slice(0, -1)
@@ -111,19 +121,25 @@ export function RolesDomain(props: {
                     options: [
                       { value: '', label: 'All teams' },
                       { value: 'none', label: 'No owner' },
-                      ...props.teams.map((t) => ({ value: t.ID, label: t.Name })),
+                      ...ownerTeams(),
                     ],
                   },
                 ]}
               />
             </void-actions>
           </void-section-head>
+          <ListProblemNotice problem={props.rolesProblem} what="the role list" capability="role:read" />
+          <Show when={props.roles.length > 0}>
+            <ListProblemNotice problem={props.teamsProblem} what="the team list" capability="team:read" instead="Teams are shown by ID." />
+          </Show>
           <Show
             when={sorted().length > 0}
             fallback={
-              <void-empty size="sm">
-                <h3>No roles defined</h3>
-              </void-empty>
+              <Show when={!props.rolesProblem}>
+                <void-empty size="sm">
+                  <h3>No roles defined</h3>
+                </void-empty>
+              </Show>
             }
           >
             <void-table stack="40rem" hoverable aria-label="Roles">
@@ -354,7 +370,18 @@ function RoleAccessCard(props: {
             disabled={!mayChange() || busy()}
             value={chosen().owner ?? props.role.owner_team_id ?? ''}
             helper="The team that owns this role. Without one, only people or agents who may edit all roles can change it."
-            groups={[{ options: [{ value: '', label: 'No owner' }, ...props.teams.map((t) => ({ value: t.ID, label: t.Name }))] }]}
+            groups={[
+              {
+                options: [
+                  { value: '', label: 'No owner' },
+                  ...props.teams.map((t) => ({ value: t.ID, label: t.Name })),
+                  // An owner whose team may not be listed still shows, by ID.
+                  ...(props.role.owner_team_id && !props.teams.some((t) => t.ID === props.role.owner_team_id)
+                    ? [{ value: props.role.owner_team_id, label: props.role.owner_team_id }]
+                    : []),
+                ],
+              },
+            ]}
             onChange={(v) => {
               if (v === (props.role.owner_team_id ?? '')) return;
               setChosen({ owner: v });

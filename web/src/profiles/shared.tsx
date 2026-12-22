@@ -175,6 +175,52 @@ export function PermissionNotice(props: {
   );
 }
 
+/** Why a list could not be read: refused (403) or failed otherwise. */
+export interface ListProblem {
+  denied: boolean;
+  /** The reason Hive gave, or the error. */
+  message: string;
+}
+
+/** The problem with a failed read; `undefined` reads as no problem. */
+export const listProblem = (err: unknown): ListProblem =>
+  isDenied(err)
+    ? { denied: true, message: err.message }
+    : { denied: false, message: err instanceof Error ? err.message : 'Request failed' };
+
+/**
+ * Says that a list could not be loaded, and which permission is missing when
+ * it was refused, so that its page never shows an empty state instead.
+ */
+export function ListProblemNotice(props: {
+  problem?: ListProblem;
+  /** What could not be read, such as "the role list". */
+  what: string;
+  capability: string;
+  instead?: string;
+}) {
+  return (
+    <Show when={props.problem}>
+      {(p) => (
+        <Show
+          when={p().denied}
+          fallback={
+            <void-alert color="error" aria-label="Not loaded">
+              <void-alert-title>{`${props.what[0].toUpperCase()}${props.what.slice(1)} could not be loaded`}</void-alert-title>
+              <void-alert-description>
+                {p().message}
+                {props.instead ? ` ${props.instead}` : ''}
+              </void-alert-description>
+            </void-alert>
+          }
+        >
+          <PermissionNotice what={props.what} capability={props.capability} instead={props.instead} detail={p().message} />
+        </Show>
+      )}
+    </Show>
+  );
+}
+
 /** Asks before a destructive change; stays open and shows the error if it fails. */
 export function ConfirmDialog(props: {
   title: string;
