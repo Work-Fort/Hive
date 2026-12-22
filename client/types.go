@@ -58,6 +58,15 @@ type DirectoryTeam struct {
 	DisplayName    string            `json:"display_name"`
 	SharkfinHandle *string           `json:"sharkfin_handle"`
 	Members        []DirectoryMember `json:"members"`
+	// Projects the team owns, ordered by name; empty when it owns none.
+	Projects []DirectoryProject `json:"projects"`
+}
+
+// DirectoryProject is one project owned by a DirectoryTeam. Match projects by
+// ID only: the name can change.
+type DirectoryProject struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // TeamDirectory lists all live teams ordered by slug. ETag is opaque: compare

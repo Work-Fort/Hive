@@ -65,6 +65,8 @@ type TeamMember struct {
 type DirectoryTeam struct {
 	Team
 	Members []TeamMember
+	// Projects the team owns, ordered by name.
+	Projects []Project
 }
 
 // TeamDirectory is a consistent snapshot of all live teams.

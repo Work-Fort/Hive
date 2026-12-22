@@ -393,8 +393,24 @@ func (s *Store) GetTeamDirectory(ctx context.Context) (*domain.TeamDirectory, er
 	for _, m := range members {
 		byTeam[m.TeamID] = append(byTeam[m.TeamID], m)
 	}
+	projects, err := tx.QueryContext(ctx, policySQL("SELECT "+projectCols+" FROM projects ORDER BY name"))
+	if err != nil {
+		return nil, fmt.Errorf("list directory projects: %w", err)
+	}
+	defer projects.Close()
+	projectsByTeam := make(map[string][]domain.Project, len(teams))
+	for projects.Next() {
+		p, err := scanProject(projects)
+		if err != nil {
+			return nil, fmt.Errorf("scan directory project: %w", err)
+		}
+		projectsByTeam[p.TeamID] = append(projectsByTeam[p.TeamID], *p)
+	}
+	if err := projects.Err(); err != nil {
+		return nil, fmt.Errorf("list directory projects: %w", err)
+	}
 	for _, t := range teams {
-		dir.Teams = append(dir.Teams, domain.DirectoryTeam{Team: *t, Members: byTeam[t.ID]})
+		dir.Teams = append(dir.Teams, domain.DirectoryTeam{Team: *t, Members: byTeam[t.ID], Projects: projectsByTeam[t.ID]})
 	}
 	return dir, nil
 }

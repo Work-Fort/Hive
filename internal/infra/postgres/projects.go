@@ -31,6 +31,10 @@ func (s *Store) CreateProject(ctx context.Context, p *domain.Project) error {
 	now := time.Now().UTC()
 	p.CreatedAt, p.UpdatedAt = now, now
 	return s.withLiveTeamTx(ctx, p.TeamID, func(tx *sql.Tx) error {
+		// Projects are listed in the team directory.
+		if err := bumpDirectory(ctx, tx); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, policySQL("INSERT INTO projects ("+projectCols+") VALUES (?, ?, ?, ?, ?)"),
 			p.ID, p.Name, p.TeamID, now, now)
 		if isUniqueViolation(err) {
@@ -90,6 +94,11 @@ func (s *Store) DeleteProject(ctx context.Context, id string, actor domain.Actor
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback()
+	// Projects are listed in the team directory; the bump also takes the
+	// directory lock first, as lockDirectory requires.
+	if err := bumpDirectory(ctx, tx); err != nil {
+		return err
+	}
 	var n int
 	if err := tx.QueryRowContext(ctx, policySQL(
 		"SELECT COUNT(*) FROM agents WHERE project = (SELECT name FROM projects WHERE id = ?)"), id).Scan(&n); err != nil {
@@ -115,4 +124,61 @@ func (s *Store) DeleteProject(ctx context.Context, id string, actor domain.Actor
 		return fmt.Errorf("%w: project %q", domain.ErrNotFound, id)
 	}
 	return tx.Commit()
+}
+
+// UpdateProject renames and/or moves a project; an empty name or teamID keeps
+// the current value. Agents refer to their project by name, so a rename is
+// refused with ErrHasDependencies while agents belong to the project.
+func (s *Store) UpdateProject(ctx context.Context, id, name, teamID string) (*domain.Project, error) {
+	if name != "" {
+		if err := domain.ValidateProjectName(name); err != nil {
+			return nil, err
+		}
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+	// Projects are listed in the team directory.
+	if err := bumpDirectory(ctx, tx); err != nil {
+		return nil, err
+	}
+	p, err := scanProject(tx.QueryRowContext(ctx,
+		policySQL("SELECT "+projectCols+" FROM projects WHERE id = ?"+profileForUpdate), id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("%w: project %q", domain.ErrNotFound, id)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get project: %w", err)
+	}
+	if name != "" && name != p.Name {
+		var n int
+		if err := tx.QueryRowContext(ctx, policySQL("SELECT COUNT(*) FROM agents WHERE project = ?"), p.Name).Scan(&n); err != nil {
+			return nil, fmt.Errorf("count project agents: %w", err)
+		}
+		if n > 0 {
+			return nil, fmt.Errorf("%w: %d agent(s) belong to project %q; rename refused", domain.ErrHasDependencies, n, p.Name)
+		}
+		p.Name = name
+	}
+	if teamID != "" && teamID != p.TeamID {
+		if err := requireLiveTeam(ctx, tx, teamID); err != nil {
+			return nil, err
+		}
+		p.TeamID = teamID
+	}
+	p.UpdatedAt = time.Now().UTC()
+	_, err = tx.ExecContext(ctx, policySQL("UPDATE projects SET name = ?, team_id = ?, updated_at = ? WHERE id = ?"),
+		p.Name, p.TeamID, p.UpdatedAt, p.ID)
+	if isUniqueViolation(err) {
+		return nil, fmt.Errorf("%w: project %q", domain.ErrAlreadyExists, p.Name)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("update project: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit tx: %w", err)
+	}
+	return p, nil
 }
