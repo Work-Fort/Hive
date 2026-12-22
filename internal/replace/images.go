@@ -145,34 +145,15 @@ func (m Images) target(runtime, current string) (string, error) {
 	if len(m) == 0 || runtime == "" { // nothing configured, or no runtime wanted
 		return "", nil
 	}
-	runtime = strings.ToLower(runtime)
-	// An exact match wins, so that agents move between a runtime and its
-	// alias when both are configured.
-	if m[runtime] == nil {
-		if alias, ok := domain.PairedRuntime(runtime); ok && m[alias] != nil {
-			runtime = alias
-		}
-	}
-
-	// Rollout tools own image versions, so another tag of a listed repository
-	// is the same variant. An exact match goes first: some images are told
-	// apart by their tag only.
-	variants := m.find(func(image string) bool { return image == current })
-	if len(variants) == 0 {
-		variants = m.find(func(image string) bool { return imageRepo(image) == imageRepo(current) })
-	}
+	runtime = m.pairedName(strings.ToLower(runtime))
+	variants := m.variantsOf(current)
 	if len(variants) == 0 {
 		return "", fmt.Errorf("image %s is not listed in --runtime-images, so its runtime is unknown; add it there", current)
 	}
 	if len(variants[runtime]) > 0 {
 		return "", nil
 	}
-	var names []string
-	for _, v := range variants {
-		names = append(names, v...)
-	}
-	slices.Sort(names)
-	names = slices.Compact(names)
+	names := variantNames(variants)
 	if len(names) > 1 {
 		return "", fmt.Errorf("image %s could be any of the variants %s in --runtime-images; add its exact tag there", current, strings.Join(names, ", "))
 	}
@@ -181,6 +162,41 @@ func (m Images) target(runtime, current string) (string, error) {
 		return "", fmt.Errorf("no image is configured for variant %q of runtime %q; add it to --runtime-images", names[0], runtime)
 	}
 	return image, nil
+}
+
+// pairedName returns runtime (in lower case), or its alias (see
+// domain.PairedRuntime) when only the alias is configured. An exact match
+// wins, so that agents move between a runtime and its alias when both are
+// configured.
+func (m Images) pairedName(runtime string) string {
+	if m[runtime] == nil {
+		if alias, ok := domain.PairedRuntime(runtime); ok && m[alias] != nil {
+			return alias
+		}
+	}
+	return runtime
+}
+
+// variantsOf returns the variants by runtime that image current is. Rollout
+// tools own image versions, so another tag of a listed repository is the same
+// variant. An exact match goes first: some images are told apart by their tag
+// only.
+func (m Images) variantsOf(current string) map[string][]string {
+	variants := m.find(func(image string) bool { return image == current })
+	if len(variants) == 0 {
+		variants = m.find(func(image string) bool { return imageRepo(image) == imageRepo(current) })
+	}
+	return variants
+}
+
+// variantNames returns the distinct variant names in variants, sorted.
+func variantNames(variants map[string][]string) []string {
+	var names []string
+	for _, v := range variants {
+		names = append(names, v...)
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // find returns the names of the matching variants by runtime.

@@ -125,6 +125,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	registerModelIssueRoutes(api, cfg.Store, authz, cfg.PublicURL)
 	registerReplacementRoutes(api, cfg.Store, cfg.Replacements, cfg.Wake, profiles, authz)
 	registerToolSetRoutes(api, cfg.Store, cfg.Replacements, authz)
+	registerRuntimeImageRoutes(api, cfg.Replacements, authz)
 	rollouts := cfg.Rollouts
 	if rollouts == nil {
 		var holds rollout.Holds
