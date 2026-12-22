@@ -30,6 +30,8 @@ var permissionMap = map[string][]string{
 	"update_memory":           {"memory:write"},
 	"delete_memory":           {"memory:write"},
 	"search_memory":           {"memory:read"},
+	"review_memory":           {"memory:read"},
+	"mark_memory":             {"memory:write"},
 	"list_memory_revisions":   {"memory:read"},
 	"get_memory_revision":     {"memory:read"},
 	"restore_memory_revision": {"memory:write"},
@@ -165,6 +167,40 @@ func registerTools(s *server.MCPServer, deps MCPDeps) {
 			mcp.WithNumber("limit", mcp.Description("Maximum number of results, 1 to 100 (default 20)")),
 		),
 		makeSearchMemory(deps),
+	)
+	s.AddTool(
+		mcp.NewTool("review_memory",
+			mcp.WithDescription("For memory reviews (nap time): list the memory of a level together with the levels below it. "+
+				"org: organization memory, then every project's and team's memory. project: the project's memory, then its agents'. "+
+				"team: the team's memory, then its agents'. agent: the agent's own memory. Each document shows its review marks: "+
+				"given_by (a rule a person gave: never delete it on your own judgment) and promoted_from (where a promoted rule came from: "+
+				"do not move it back down). Documents you may not read are counted in unreadable."),
+			mcp.WithString("level", mcp.Required(), mcp.Description("Reviewer level"),
+				mcp.Enum(memoryLevelOrg, memoryLevelProject, memoryLevelTeam, memoryLevelAgent)),
+			mcp.WithString("owner", mcp.Description("Project, team or agent under review (ID or name; default: your own); not with level org")),
+			mcp.WithBoolean("content", mcp.Description("Include each document's content (default false)")),
+		),
+		makeReviewMemory(deps),
+	)
+	s.AddTool(
+		mcp.NewTool("mark_memory",
+			mcp.WithDescription("Set the review marks of a memory document you may write. given_by names the person who gave the rule "+
+				"(memory reviews never delete it on their own judgment); promoted_from records the lower-level documents a promoted rule "+
+				"was made from. Omitted marks are kept; each change is a new version."),
+			mcp.WithString("id", mcp.Required(), mcp.Description("Memory document ID")),
+			mcp.WithString("given_by", mcp.Description("Person who gave the rule; empty string clears it")),
+			mcp.WithArray("promoted_from", mcp.Description("Replaces the sources: objects with document_id, level (agent, team or project) and owner_id; empty array clears them"),
+				mcp.Items(map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"document_id": map[string]any{"type": "string"},
+						"level":       map[string]any{"type": "string", "enum": []string{"agent", "team", "project"}},
+						"owner_id":    map[string]any{"type": "string"},
+					},
+					"required": []string{"document_id", "level", "owner_id"},
+				})),
+		),
+		makeMarkMemory(deps),
 	)
 	s.AddTool(
 		mcp.NewTool("delete_memory",

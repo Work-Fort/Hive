@@ -30,6 +30,10 @@ func (s *Store) RestoreDocumentRevision(ctx context.Context, id string, number i
 		now := time.Now().UTC()
 		cur, err := scanDocument(tx.QueryRowContext(ctx,
 			policySQL("SELECT "+documentCols+" FROM documents WHERE id = ?"+profileForUpdate), id))
+		promotedFrom, encErr := domain.EncodeMemorySources(rev.PromotedFrom)
+		if encErr != nil {
+			return encErr
+		}
 		switch {
 		case err == nil:
 			updatedBy := cur.UpdatedBy
@@ -37,12 +41,12 @@ func (s *Store) RestoreDocumentRevision(ctx context.Context, id string, number i
 				updatedBy = actor.Name()
 			}
 			if _, err := tx.ExecContext(ctx,
-				policySQL("UPDATE documents SET title = ?, content = ?, load_mode = ?, updated_by = ?, updated_at = ? WHERE id = ?"),
-				rev.Title, rev.Content, rev.Load, updatedBy, now, id); err != nil {
+				policySQL("UPDATE documents SET title = ?, content = ?, load_mode = ?, given_by = ?, promoted_from = ?, updated_by = ?, updated_at = ? WHERE id = ?"),
+				rev.Title, rev.Content, rev.Load, rev.GivenBy, promotedFrom, updatedBy, now, id); err != nil {
 				return conflictOnUnique(err, "update document", id)
 			}
 		case errors.Is(err, sql.ErrNoRows):
-			if err := restoreDeleted(ctx, tx, rev, actor, now); err != nil {
+			if err := restoreDeleted(ctx, tx, rev, promotedFrom, actor, now); err != nil {
 				return err
 			}
 		default:
@@ -72,7 +76,7 @@ func conflictOnUnique(err error, what, id string) error {
 
 // restoreDeleted inserts the document of rev again under its ID, if its owner
 // still exists.
-func restoreDeleted(ctx context.Context, tx *sql.Tx, rev *domain.DocumentRevision, actor domain.Actor, now time.Time) error {
+func restoreDeleted(ctx context.Context, tx *sql.Tx, rev *domain.DocumentRevision, promotedFrom string, actor domain.Actor, now time.Time) error {
 	gone := func(what string) error {
 		return fmt.Errorf("%w: the %s of document %q no longer exists", domain.ErrRestoreConflict, what, rev.DocumentID)
 	}
@@ -105,8 +109,9 @@ func restoreDeleted(ctx context.Context, tx *sql.Tx, rev *domain.DocumentRevisio
 		author = actor.Name()
 	}
 	_, err := tx.ExecContext(ctx,
-		policySQL("INSERT INTO documents ("+documentCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
-		rev.DocumentID, rev.Kind, rev.Title, rev.Content, roleID, agentID, teamID, projectID, author, author, rev.Load, created.UTC(), now)
+		policySQL("INSERT INTO documents ("+documentCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+		rev.DocumentID, rev.Kind, rev.Title, rev.Content, roleID, agentID, teamID, projectID, author, author, rev.Load, created.UTC(), now,
+		rev.GivenBy, promotedFrom)
 	if err != nil {
 		if isForeignKeyViolation(err) {
 			return gone("owner")

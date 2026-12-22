@@ -72,16 +72,17 @@ func TestTieredMemoryMigrationDownUp(t *testing.T) {
 	if _, err := s.db.Exec("SELECT tier FROM model_presets"); err == nil {
 		t.Error("tier still exists after the down migration")
 	}
-	d, err := s.GetDocument(ctx, "sc")
-	mustDo(t, err)
-	if d.Load != domain.DocumentLoadReference {
-		t.Errorf("scaffold after down = %q, want reference", d.Load)
+	// Raw SQL: the store's queries need the columns of later migrations.
+	var load string
+	mustDo(t, s.db.QueryRow(policySQL("SELECT load_mode FROM documents WHERE id = ?"), "sc").Scan(&load))
+	if load != string(domain.DocumentLoadReference) {
+		t.Errorf("scaffold after down = %q, want reference", load)
 	}
-	if err := s.CreateDocument(ctx, &domain.Document{ID: "x", Kind: domain.DocumentKindTeamMemory, TeamID: "t1", Title: "X", Load: domain.DocumentLoadScaffold}, ann); err == nil {
+	if _, err := s.db.Exec(policySQL("INSERT INTO documents (id, kind, title, team_id, load_mode) VALUES (?, 'team_memory', 'X', 't1', 'scaffold')"), "x"); err == nil {
 		t.Error("scaffold accepted after the down migration")
 	}
 	mustDo(t, goose.Up(s.db, "migrations"))
-	d, err = s.GetDocument(ctx, "ref")
+	d, err := s.GetDocument(ctx, "ref")
 	mustDo(t, err)
 	if d.Load != domain.DocumentLoadReference || d.Content != "giraffe" {
 		t.Errorf("document after up = %+v", d)

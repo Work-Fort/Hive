@@ -168,9 +168,50 @@ type Document struct {
 	// Load is "always" (provisioned) or "reference" (left out of
 	// provisioning, only counted; found with SearchMemory). Older servers
 	// leave it empty, which means always.
-	Load      string    `json:"Load,omitempty"`
-	CreatedAt time.Time `json:"CreatedAt"`
-	UpdatedAt time.Time `json:"UpdatedAt"`
+	Load string `json:"Load,omitempty"`
+	// GivenBy names the person who gave the rule the document holds; memory
+	// reviews never delete such a rule on their own judgment.
+	GivenBy string `json:"GivenBy,omitempty"`
+	// PromotedFrom lists the lower-level documents a promoted rule was made
+	// from.
+	PromotedFrom []MemorySource `json:"PromotedFrom,omitempty"`
+	CreatedAt    time.Time      `json:"CreatedAt"`
+	UpdatedAt    time.Time      `json:"UpdatedAt"`
+}
+
+// MemorySource is a lower-level memory document a promoted rule was made
+// from.
+type MemorySource struct {
+	DocumentID string `json:"document_id"`
+	Level      string `json:"level"` // agent, team or project
+	OwnerID    string `json:"owner_id"`
+}
+
+// MemoryReview is the memory a reviewer at one level sees: the level's own
+// memory, then the levels below it.
+type MemoryReview struct {
+	Level     string                 `json:"level"`
+	OwnerID   string                 `json:"owner_id"`
+	OwnerName string                 `json:"owner_name"`
+	Documents []MemoryReviewDocument `json:"documents"`
+	// Unreadable counts documents in scope the caller may not read.
+	Unreadable int `json:"unreadable"`
+}
+
+// MemoryReviewDocument is one document of a MemoryReview.
+type MemoryReviewDocument struct {
+	ID           string         `json:"id"`
+	Title        string         `json:"title"`
+	Level        string         `json:"level"`
+	OwnerID      string         `json:"owner_id"`
+	OwnerName    string         `json:"owner_name"`
+	Load         string         `json:"load"`
+	GivenBy      string         `json:"given_by,omitempty"`
+	PromotedFrom []MemorySource `json:"promoted_from,omitempty"`
+	AuthorID     string         `json:"author_id,omitempty"`
+	UpdatedBy    string         `json:"updated_by,omitempty"`
+	UpdatedAt    time.Time      `json:"updated_at"`
+	Content      string         `json:"content,omitempty"`
 }
 
 // DocumentRevision is one version of a document.

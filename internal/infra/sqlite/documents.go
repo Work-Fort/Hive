@@ -17,16 +17,21 @@ import (
 // This file is shared verbatim (modulo package clause) between the sqlite and
 // postgres stores.
 
-const documentCols = "id, kind, title, content, role_id, agent_id, team_id, project_id, author_id, updated_by, load_mode, created_at, updated_at"
+const documentCols = "id, kind, title, content, role_id, agent_id, team_id, project_id, author_id, updated_by, load_mode, created_at, updated_at, given_by, promoted_from"
 
 func scanDocument(row interface{ Scan(dest ...any) error }) (*domain.Document, error) {
 	var d domain.Document
 	var roleID, agentID, teamID, projectID sql.NullString
+	var promotedFrom string
 	if err := row.Scan(&d.ID, &d.Kind, &d.Title, &d.Content, &roleID, &agentID, &teamID, &projectID,
-		&d.AuthorID, &d.UpdatedBy, &d.Load, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		&d.AuthorID, &d.UpdatedBy, &d.Load, &d.CreatedAt, &d.UpdatedAt, &d.GivenBy, &promotedFrom); err != nil {
 		return nil, err
 	}
 	d.RoleID, d.AgentID, d.TeamID, d.ProjectID = roleID.String, agentID.String, teamID.String, projectID.String
+	var err error
+	if d.PromotedFrom, err = domain.DecodeMemorySources(promotedFrom); err != nil {
+		return nil, err
+	}
 	return &d, nil
 }
 
@@ -46,11 +51,20 @@ func (s *Store) CreateDocument(ctx context.Context, d *domain.Document, actor do
 		return err
 	}
 	d.Load = load
+	if d.GivenBy != "" || len(d.PromotedFrom) > 0 {
+		if err := domain.ValidateDocumentMarks(d.Kind, domain.DocumentMarks{GivenBy: &d.GivenBy, PromotedFrom: &d.PromotedFrom}); err != nil {
+			return err
+		}
+	}
+	promotedFrom, err := domain.EncodeMemorySources(d.PromotedFrom)
+	if err != nil {
+		return err
+	}
 	return s.withLiveTeamTx(ctx, d.TeamID, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
-			policySQL("INSERT INTO documents ("+documentCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+			policySQL("INSERT INTO documents ("+documentCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
 			d.ID, d.Kind, d.Title, d.Content, nullableString(d.RoleID), nullableString(d.AgentID), nullableString(d.TeamID),
-			nullableString(d.ProjectID), d.AuthorID, d.UpdatedBy, d.Load, d.CreatedAt.UTC(), d.UpdatedAt.UTC())
+			nullableString(d.ProjectID), d.AuthorID, d.UpdatedBy, d.Load, d.CreatedAt.UTC(), d.UpdatedAt.UTC(), d.GivenBy, promotedFrom)
 		if err != nil {
 			if d.ProjectID != "" && isForeignKeyViolation(err) {
 				return fmt.Errorf("%w: project %q", domain.ErrNotFound, d.ProjectID)
@@ -183,6 +197,115 @@ func (s *Store) DeleteDocument(ctx context.Context, id string, actor domain.Acto
 		}
 		return err
 	})
+}
+
+// SetDocumentMarks changes the review marks of memory document id. See
+// domain.DocumentStore.
+func (s *Store) SetDocumentMarks(ctx context.Context, id string, m domain.DocumentMarks, actor domain.Actor) (*domain.Document, error) {
+	var out *domain.Document
+	err := s.withLiveTeamTx(ctx, "", func(tx *sql.Tx) error {
+		cur, err := scanDocument(tx.QueryRowContext(ctx,
+			policySQL("SELECT "+documentCols+" FROM documents WHERE id = ?"+profileForUpdate), id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: document %q", domain.ErrNotFound, id)
+		}
+		if err != nil {
+			return fmt.Errorf("get document: %w", err)
+		}
+		if err := domain.ValidateDocumentMarks(cur.Kind, m); err != nil {
+			return err
+		}
+		givenBy, sources := cur.GivenBy, cur.PromotedFrom
+		if m.GivenBy != nil {
+			givenBy = *m.GivenBy
+		}
+		if m.PromotedFrom != nil {
+			sources = *m.PromotedFrom
+		}
+		oldSources, err := domain.EncodeMemorySources(cur.PromotedFrom)
+		if err != nil {
+			return err
+		}
+		newSources, err := domain.EncodeMemorySources(sources)
+		if err != nil {
+			return err
+		}
+		if givenBy == cur.GivenBy && newSources == oldSources {
+			out = cur
+			return nil
+		}
+		updatedBy := cur.UpdatedBy
+		if cur.Kind.IsSharedMemory() {
+			updatedBy = actor.Name()
+		}
+		now := time.Now().UTC()
+		if _, err := tx.ExecContext(ctx,
+			policySQL("UPDATE documents SET given_by = ?, promoted_from = ?, updated_by = ?, updated_at = ? WHERE id = ?"),
+			givenBy, newSources, updatedBy, now, id); err != nil {
+			return fmt.Errorf("update document marks: %w", err)
+		}
+		if err := recordRevisions(ctx, tx, actor.Action(domain.RevisionUpdate), actor, now, "d.id = ?", id); err != nil {
+			return err
+		}
+		out, err = scanDocument(tx.QueryRowContext(ctx, policySQL("SELECT "+documentCols+" FROM documents WHERE id = ?"), id))
+		if err != nil {
+			return fmt.Errorf("get document: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// memoryOwnerCol is the documents column naming the owner of memory of kind;
+// "" for organization memory.
+func memoryOwnerCol(kind domain.DocumentKind) (string, error) {
+	switch kind {
+	case domain.DocumentKindMemory:
+		return "agent_id", nil
+	case domain.DocumentKindTeamMemory:
+		return "team_id", nil
+	case domain.DocumentKindProjectMemory:
+		return "project_id", nil
+	case domain.DocumentKindOrgMemory:
+		return "", nil
+	}
+	return "", fmt.Errorf("list memory: %q is not a memory kind", kind)
+}
+
+// ListMemoryOf returns the memory documents of kind held by ownerIDs. See
+// domain.DocumentStore.
+func (s *Store) ListMemoryOf(ctx context.Context, kind domain.DocumentKind, ownerIDs []string) ([]*domain.Document, error) {
+	col, err := memoryOwnerCol(kind)
+	if err != nil {
+		return nil, err
+	}
+	if ownerIDs != nil && (col == "" || len(ownerIDs) == 0) {
+		return nil, nil
+	}
+	query, args := "SELECT "+documentCols+" FROM documents WHERE kind = ?", []any{kind}
+	if ownerIDs != nil {
+		query += " AND " + col + " IN (" + strings.TrimSuffix(strings.Repeat("?, ", len(ownerIDs)), ", ") + ")"
+		for _, id := range ownerIDs {
+			args = append(args, id)
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, policySQL(query+" ORDER BY title, id"), args...)
+	if err != nil {
+		return nil, fmt.Errorf("list memory: %w", err)
+	}
+	defer rows.Close()
+	var docs []*domain.Document
+	for rows.Next() {
+		d, err := scanDocument(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan document: %w", err)
+		}
+		docs = append(docs, d)
+	}
+	return docs, rows.Err()
 }
 
 func (s *Store) ListRoleDocuments(ctx context.Context, roleID string) ([]*domain.Document, error) {

@@ -19,9 +19,9 @@ import (
 // because it just wrote them, so that numbers are consecutive.
 func recordRevisions(ctx context.Context, tx *sql.Tx, action domain.RevisionAction, actor domain.Actor, at time.Time, where string, args ...any) error {
 	_, err := tx.ExecContext(ctx, policySQL(`
-		INSERT INTO document_revisions (document_id, number, kind, owner_id, title, content, load_mode, action, actor, created_at)
+		INSERT INTO document_revisions (document_id, number, kind, owner_id, title, content, load_mode, given_by, promoted_from, action, actor, created_at)
 		SELECT d.id, COALESCE((SELECT MAX(r.number) FROM document_revisions r WHERE r.document_id = d.id), 0) + 1,
-		       d.kind, COALESCE(d.role_id, d.agent_id, d.team_id, d.project_id, ''), d.title, d.content, d.load_mode,
+		       d.kind, COALESCE(d.role_id, d.agent_id, d.team_id, d.project_id, ''), d.title, d.content, d.load_mode, d.given_by, d.promoted_from,
 		       CAST(? AS TEXT), CAST(? AS TEXT), `+timestampParam+`
 		FROM documents d WHERE `+where),
 		append([]any{string(action), actor.Name(), at}, args...)...)
@@ -103,10 +103,11 @@ func getRevision(ctx context.Context, q revisionQuerier, documentID string, numb
 	var r revisionRow
 	var purgedAt sql.NullTime
 	var purgedBy sql.NullString
+	var promotedFrom string
 	err := q.QueryRowContext(ctx, policySQL(
-		"SELECT document_id, number, kind, owner_id, title, content, load_mode, action, actor, created_at, purged_at, purged_by FROM document_revisions WHERE document_id = ? AND number = ?"),
+		"SELECT document_id, number, kind, owner_id, title, content, load_mode, given_by, promoted_from, action, actor, created_at, purged_at, purged_by FROM document_revisions WHERE document_id = ? AND number = ?"),
 		documentID, number).
-		Scan(&r.DocumentID, &r.Number, &r.Kind, &r.OwnerID, &r.Title, &r.Content, &r.Load, &r.Action, &r.Actor, &r.CreatedAt, &purgedAt, &purgedBy)
+		Scan(&r.DocumentID, &r.Number, &r.Kind, &r.OwnerID, &r.Title, &r.Content, &r.Load, &r.GivenBy, &promotedFrom, &r.Action, &r.Actor, &r.CreatedAt, &purgedAt, &purgedBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: revision %d of document %q", domain.ErrNotFound, number, documentID)
 	}
@@ -114,6 +115,9 @@ func getRevision(ctx context.Context, q revisionQuerier, documentID string, numb
 		return nil, fmt.Errorf("get document revision: %w", err)
 	}
 	r.setPurged(purgedAt, purgedBy)
+	if r.PromotedFrom, err = domain.DecodeMemorySources(promotedFrom); err != nil {
+		return nil, err
+	}
 	return &r.DocumentRevision, nil
 }
 

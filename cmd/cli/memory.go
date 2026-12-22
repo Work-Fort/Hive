@@ -125,7 +125,9 @@ func newMemoryCmd() *cobra.Command {
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), d)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "# %s (%s)\n\n%s\n", d.Title, d.ID, d.Content)
+			fmt.Fprintf(cmd.OutOrStdout(), "# %s (%s)\n\n", d.Title, d.ID)
+			printMemoryMarks(cmd, d.GivenBy, d.PromotedFrom)
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\n", d.Content)
 			return nil
 		},
 	}
@@ -384,7 +386,7 @@ func newMemoryCmd() *cobra.Command {
 	searchCmd.Flags().StringVar(&searchOwner, "owner", "", "Only memory of this team, project or agent (ID or name)")
 	searchCmd.Flags().IntVar(&searchLimit, "limit", 0, "Maximum number of results, 1 to 100 (default 20)")
 
-	cmd.AddCommand(listCmd, getCmd, createCmd, updateCmd, deleteCmd, searchCmd)
+	cmd.AddCommand(listCmd, getCmd, createCmd, updateCmd, deleteCmd, searchCmd, newMemoryReviewCmd(&opts, &jsonOut), newMemoryMarkCmd(&opts, &jsonOut))
 	cmd.AddCommand(newHistoryCmds(&opts, &jsonOut, "memory")...)
 	return cmd
 }
