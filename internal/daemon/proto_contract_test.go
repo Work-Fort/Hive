@@ -17,14 +17,20 @@ package daemon
 //     "settings"; ProfileRef also carries them as top-level fields.
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -428,5 +434,351 @@ func TestProtoContract_StandardWebhookEvents(t *testing.T) {
 				t.Fatalf("event carries a secret-looking value: %s", raw)
 			}
 		})
+	}
+}
+
+// --- REST answers read by other services ---------------------------------
+//
+// The tests below decode Hive's real answers (served by the HTTP handlers
+// over a test store) with Proto's types and compare every field by value.
+// Hive keeps sending its own JSON; Proto only describes it.
+
+// assertWireDecodes decodes raw into msg with wire.Unmarshal and then walks
+// Hive's JSON alongside msg's descriptor: every key must be a field of the
+// message (wire.Unmarshal drops unknown keys, so a renamed key would
+// otherwise go unnoticed), every JSON value must have the JSON type Proto's
+// encoding uses for that field (strict: a number sent as text fails, except
+// 64-bit integers, which Proto itself writes as text), and the decoded value
+// must equal Hive's value. Values are compared, not raw text.
+func assertWireDecodes(t *testing.T, raw []byte, msg proto.Message) {
+	t.Helper()
+	if err := wire.Unmarshal(raw, msg); err != nil {
+		t.Fatalf("wire.Unmarshal into %T: %v\n%s", msg, err, raw)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var obj map[string]any
+	if err := dec.Decode(&obj); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	compareWireMessage(t, string(msg.ProtoReflect().Descriptor().Name()), obj, msg.ProtoReflect())
+}
+
+func compareWireMessage(t *testing.T, path string, obj map[string]any, m protoreflect.Message) {
+	t.Helper()
+	fields := m.Descriptor().Fields()
+	for key, v := range obj {
+		if strings.HasPrefix(key, "$") {
+			continue // huma's "$schema" link, not part of the answer's shape
+		}
+		fd := fields.ByName(protoreflect.Name(key))
+		if fd == nil {
+			t.Errorf("%s.%s: Hive sends a key that %s does not have", path, key, m.Descriptor().FullName())
+			continue
+		}
+		p := path + "." + key
+		if v == nil {
+			if fd.IsList() || fd.IsMap() {
+				if m.Get(fd).List().Len() != 0 {
+					t.Errorf("%s: null decoded as non-empty", p)
+				}
+			} else if m.Has(fd) {
+				t.Errorf("%s: null decoded as set (%v)", p, m.Get(fd))
+			}
+			continue
+		}
+		switch {
+		case fd.IsMap():
+			jm, ok := v.(map[string]any)
+			if !ok {
+				t.Errorf("%s: want an object, Hive sends %T", p, v)
+				continue
+			}
+			pm := m.Get(fd).Map()
+			if pm.Len() != len(jm) {
+				t.Errorf("%s: %d entries decoded, Hive sends %d", p, pm.Len(), len(jm))
+			}
+			for k, jv := range jm {
+				pv := pm.Get(protoreflect.ValueOfString(k).MapKey())
+				if !pv.IsValid() {
+					t.Errorf("%s[%q]: missing after decoding", p, k)
+					continue
+				}
+				compareWireValue(t, fmt.Sprintf("%s[%q]", p, k), fd.MapValue(), jv, pv)
+			}
+		case fd.IsList():
+			jl, ok := v.([]any)
+			if !ok {
+				t.Errorf("%s: want an array, Hive sends %T", p, v)
+				continue
+			}
+			pl := m.Get(fd).List()
+			if pl.Len() != len(jl) {
+				t.Errorf("%s: %d elements decoded, Hive sends %d", p, pl.Len(), len(jl))
+				continue
+			}
+			for i, jv := range jl {
+				compareWireValue(t, fmt.Sprintf("%s[%d]", p, i), fd, jv, pl.Get(i))
+			}
+		default:
+			compareWireValue(t, p, fd, v, m.Get(fd))
+		}
+	}
+}
+
+func compareWireValue(t *testing.T, path string, fd protoreflect.FieldDescriptor, v any, pv protoreflect.Value) {
+	t.Helper()
+	switch fd.Kind() {
+	case protoreflect.MessageKind, protoreflect.GroupKind:
+		if fd.Message().FullName() == "google.protobuf.Timestamp" {
+			s, ok := v.(string)
+			if !ok {
+				t.Errorf("%s: want an RFC 3339 string, Hive sends %T", path, v)
+				return
+			}
+			want, err := time.Parse(time.RFC3339Nano, s)
+			if err != nil {
+				t.Errorf("%s: %v", path, err)
+				return
+			}
+			if got := pv.Message().Interface().(*timestamppb.Timestamp).AsTime(); !got.Equal(want) {
+				t.Errorf("%s: decoded %v, Hive sends %v", path, got, want)
+			}
+			return
+		}
+		jm, ok := v.(map[string]any)
+		if !ok {
+			t.Errorf("%s: want an object, Hive sends %T", path, v)
+			return
+		}
+		compareWireMessage(t, path, jm, pv.Message())
+	case protoreflect.StringKind:
+		if s, ok := v.(string); !ok || s != pv.String() {
+			t.Errorf("%s: decoded %q, Hive sends %#v", path, pv.String(), v)
+		}
+	case protoreflect.BoolKind:
+		if b, ok := v.(bool); !ok || b != pv.Bool() {
+			t.Errorf("%s: decoded %v, Hive sends %#v", path, pv.Bool(), v)
+		}
+	case protoreflect.Int32Kind, protoreflect.Sint32Kind, protoreflect.Sfixed32Kind,
+		protoreflect.Int64Kind, protoreflect.Sint64Kind, protoreflect.Sfixed64Kind:
+		n, ok := v.(json.Number)
+		if s, isStr := v.(string); isStr && fd.Kind() != protoreflect.Int32Kind &&
+			fd.Kind() != protoreflect.Sint32Kind && fd.Kind() != protoreflect.Sfixed32Kind {
+			n, ok = json.Number(s), true // 64-bit integers may be sent as text
+		}
+		if !ok {
+			t.Errorf("%s: want a number, Hive sends %#v", path, v)
+			return
+		}
+		if i, err := n.Int64(); err != nil || i != pv.Int() {
+			t.Errorf("%s: decoded %d, Hive sends %v", path, pv.Int(), v)
+		}
+	default:
+		t.Errorf("%s: comparison for %s not implemented", path, fd.Kind())
+	}
+}
+
+// requireKeys fails unless obj has a non-empty value for each key in want,
+// so a test fixture can't leave a field empty and hide a type change.
+func requireKeys(t *testing.T, label string, obj map[string]any, want ...string) {
+	t.Helper()
+	for _, k := range want {
+		v, ok := obj[k]
+		if !ok || v == nil || v == "" {
+			t.Errorf("%s: fixture leaves %q empty (%v)", label, k, v)
+		}
+		if l, isList := v.([]any); isList && len(l) == 0 {
+			t.Errorf("%s: fixture leaves %q empty", label, k)
+		}
+	}
+}
+
+func jsonObject(t *testing.T, raw []byte) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatalf("%v: %s", err, raw)
+	}
+	return m
+}
+
+func TestProtoContract_TeamDirectory(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	e.grant("rita", "*", "team:read")
+	ctx := context.Background()
+	// Team B has no handle (null) and no members; team A has a handle and
+	// agent members.
+	if err := e.store.CreateTeam(ctx, &domain.Team{ID: NewID("tm"), Name: "team-b"}); err != nil {
+		t.Fatal(err)
+	}
+	e.expect(http.StatusOK, http.MethodPatch, "/v1/teams/"+e.teamA.ID, "root-tok", map[string]any{"sharkfin_handle": "team-a"})
+	if err := e.store.UpsertTeamMember(ctx, &domain.TeamMember{
+		TeamID: e.teamA.ID, Kind: domain.MemberKindUser, Principal: "sub-dana", Username: "dana", CanHoldHandle: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/projects", "root-tok",
+		map[string]any{"name": "proj-a", "team_id": e.teamA.ID})
+
+	rr := e.directory("reader-tok", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("directory = %d %s", rr.Code, rr.Body)
+	}
+	raw := rr.Body.Bytes()
+	top := jsonObject(t, raw)
+	requireKeys(t, "directory", top, "etag", "team_count", "teams")
+	teams := top["teams"].([]any)
+	a, b := teams[0].(map[string]any), teams[1].(map[string]any)
+	requireKeys(t, "team-a", a, "id", "slug", "display_name", "sharkfin_handle", "members", "projects")
+	requireKeys(t, "team-a member", a["members"].([]any)[0].(map[string]any), "kind", "principal", "username")
+	requireKeys(t, "team-a project", a["projects"].([]any)[0].(map[string]any), "id", "name")
+	if b["sharkfin_handle"] != nil {
+		t.Fatalf("team-b handle = %v, want null", b["sharkfin_handle"])
+	}
+
+	var dir hivev1.TeamDirectory
+	assertWireDecodes(t, raw, &dir)
+	if dir.TeamCount == nil || int(dir.GetTeamCount()) != len(dir.GetTeams()) || len(dir.GetTeams()) != 2 {
+		t.Fatalf("team_count = %v, teams = %d", dir.TeamCount, len(dir.GetTeams()))
+	}
+	if dir.GetTeams()[1].SharkfinHandle != nil {
+		t.Errorf("null handle decoded as %q", dir.GetTeams()[1].GetSharkfinHandle())
+	}
+
+	// can_hold_handle true for at least one member, so a rename of the bool
+	// can't hide behind false.
+	var holder bool
+	for _, m := range dir.GetTeams()[0].GetMembers() {
+		holder = holder || m.GetCanHoldHandle()
+	}
+	if !holder {
+		t.Errorf("fixture has no member with can_hold_handle: %s", raw)
+	}
+
+	// An empty directory: team_count 0 is sent and still present after
+	// decoding. Built from the handler's own response type, which huma
+	// encodes with encoding/json.
+	emptyRaw, err := json.Marshal(teamDirectoryResponse{ETag: "1-0-x", Teams: []directoryTeam{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var none hivev1.TeamDirectory
+	assertWireDecodes(t, emptyRaw, &none)
+	if none.TeamCount == nil || none.GetTeamCount() != 0 || len(none.GetTeams()) != 0 {
+		t.Errorf("empty directory = %v (%s)", &none, emptyRaw)
+	}
+}
+
+// modelIssueFixture makes one retired model (m-old) used by team A's default
+// profile, inherited by its other agents, and by agent a-own's own profile.
+func modelIssueFixture(t *testing.T, e *dbPolicyEnv) {
+	t.Helper()
+	const root = "root-tok"
+	const models = "/v1/catalog/accounts/claude-work/models"
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/catalog/accounts", root,
+		map[string]any{"name": "claude-work", "kind": "claude-acp", "credential_ref": "claude-work"})
+	if err := e.store.CreateAgent(context.Background(), &domain.Agent{ID: "a-own", Name: "a-own", TeamID: e.teamA.ID}); err != nil {
+		t.Fatal(err)
+	}
+	report := func(complete bool, ids ...string) {
+		ms := []map[string]any{}
+		for _, id := range ids {
+			ms = append(ms, map[string]any{"id": id, "display_name": "Name " + id})
+		}
+		e.expect(http.StatusOK, http.MethodPut, models, root, map[string]any{"models": ms, "complete": complete})
+	}
+	report(false, "m-old", "m-new")
+	e.expect(http.StatusOK, http.MethodPut, "/v1/teams/"+e.teamA.ID+"/profile", root, map[string]any{"account": "claude-work", "model": "m-old"})
+	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/a-own/profile", root, map[string]any{"account": "claude-work", "model": "m-old"})
+	report(true, "m-new")
+}
+
+func TestProtoContract_ModelIssues(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	modelIssueFixture(t, e)
+	// A second server on the same store with --public-url, so "url" is sent.
+	srv := NewServer(ServerConfig{
+		OIDCValidator: e.tokens, Policy: e.prov, BootstrapAdmins: []string{"root-admin"},
+		Health: NewHealthService(), Store: e.store, PublicURL: "https://hive.example/hive",
+	})
+	r := httptest.NewRequest(http.MethodGet, "/v1/model-issues", nil)
+	r.Header.Set("Authorization", "Bearer root-tok")
+	rr := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rr, r)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("model-issues = %d %s", rr.Code, rr.Body)
+	}
+	raw := rr.Body.Bytes()
+
+	issues := jsonObject(t, raw)["issues"].([]any)
+	if len(issues) != 1 {
+		t.Fatalf("issues = %s", raw)
+	}
+	is := issues[0].(map[string]any)
+	requireKeys(t, "issue", is, "id", "account", "model", "display_name", "reason", "since", "url", "teams", "agents")
+	requireKeys(t, "issue team", is["teams"].([]any)[0].(map[string]any), "id", "name", "inheriting_agents")
+	requireKeys(t, "issue agent", is["agents"].([]any)[0].(map[string]any), "id", "name", "team_id")
+
+	var got hivev1.ListModelIssuesResponse
+	assertWireDecodes(t, raw, &got)
+	if n := got.GetIssues()[0].GetTeams()[0].GetInheritingAgents(); n < 1 {
+		t.Errorf("inheriting_agents = %d, fixture wants at least 1", n)
+	}
+
+	// Without --public-url "url" and with no display name "display_name" are
+	// left out; without issues the list is [], never null.
+	var plain hivev1.ListModelIssuesResponse
+	assertWireDecodes(t, e.expect(http.StatusOK, http.MethodGet, "/v1/model-issues", "root-tok", nil), &plain)
+	if plain.GetIssues()[0].GetUrl() != "" {
+		t.Errorf("url without --public-url = %q", plain.GetIssues()[0].GetUrl())
+	}
+	fresh := newDBPolicyEnv(t, []string{"root-admin"})
+	var none hivev1.ListModelIssuesResponse
+	assertWireDecodes(t, fresh.expect(http.StatusOK, http.MethodGet, "/v1/model-issues", "root-tok", nil), &none)
+	if len(none.GetIssues()) != 0 {
+		t.Errorf("no issues = %v", &none)
+	}
+}
+
+func TestProtoContract_Refs(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	modelIssueFixture(t, e)
+	ctx := context.Background()
+	doc := &domain.Document{ID: NewID("doc"), Kind: domain.DocumentKindTeamMemory, Title: "Team rules", Content: "body", TeamID: e.teamA.ID}
+	if err := e.store.CreateDocument(ctx, doc, domain.ActorNamed("test")); err != nil {
+		t.Fatal(err)
+	}
+	var issues issuesBody
+	if err := json.Unmarshal(e.expect(http.StatusOK, http.MethodGet, "/v1/model-issues", "root-tok", nil), &issues); err != nil || len(issues.Issues) != 1 {
+		t.Fatalf("issues = %+v, %v", issues, err)
+	}
+	issueID := issues.Issues[0].ID
+
+	raw := e.expect(http.StatusOK, http.MethodPost, "/v1/refs", "root-tok",
+		map[string]any{"ids": []string{doc.ID, issueID, "doc_0000000000000000"}})
+	refs := jsonObject(t, raw)["refs"].(map[string]any)
+	if len(refs) != 2 {
+		t.Fatalf("refs = %s", raw)
+	}
+	for id, v := range refs {
+		requireKeys(t, "ref "+id, v.(map[string]any), "id", "kind", "title", "url", "status", "subtitle", "tone")
+	}
+
+	var got commonv1.ResolveRefsResponse
+	assertWireDecodes(t, raw, &got)
+	if got.GetRefs()[doc.ID].GetKind() != "memory_doc" || got.GetRefs()[issueID].GetKind() != "model_issue" {
+		t.Errorf("refs = %v", &got)
+	}
+	// Status is display text and may contain spaces.
+	if s := got.GetRefs()[issueID].GetStatus(); s != "no longer offered" {
+		t.Errorf("model issue status = %q", s)
+	}
+
+	// Nothing resolvable: an empty object.
+	var none commonv1.ResolveRefsResponse
+	assertWireDecodes(t, e.expect(http.StatusOK, http.MethodPost, "/v1/refs", "root-tok", map[string]any{"ids": []string{"bogus"}}), &none)
+	if len(none.GetRefs()) != 0 {
+		t.Errorf("empty refs = %v", &none)
 	}
 }
