@@ -407,8 +407,12 @@ export interface AgentProfile {
   profile?: ProfileSpec;
   team_default?: ProfileSpec;
   effective?: EffectiveProfile;
-  /** Advisory notes on a change saved without apply_immediately that needs a replacement. */
+  /** Advisory notes on a change saved without apply_immediately that does not reach the running agent. */
   warnings?: string[];
+  /** Save answers only: the change needs a new image and Hive queued a graceful replacement by itself. */
+  replacement_queued?: boolean;
+  /** Save answers only: why a change that needs a new image waits instead (no VM, switched off, ...). */
+  pending_reason?: string;
 }
 
 export interface TeamProfile {

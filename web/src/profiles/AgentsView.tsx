@@ -23,6 +23,7 @@ import {
   isOnDemand,
   isPersistent,
   isReplacing,
+  driftView,
   profileDrift,
   isSwitching,
   paginate,
@@ -702,18 +703,8 @@ function AgentTableRow(props: {
           {(d) => (
             <>
               {' '}
-              <void-badge
-                size="sm"
-                variant="outline"
-                color={d().kind === 'replace' ? 'warning' : 'info'}
-                data-drift={d().kind}
-                title={
-                  d().kind === 'replace'
-                    ? `Runs rev ${d().applied}; rev ${d().target} changes the runtime or harness and needs Replace.`
-                    : `Runs rev ${d().applied}; picks up rev ${d().target} at its next turn.`
-                }
-              >
-                {d().kind === 'replace' ? 'Replace needed' : `Pending rev ${d().target}`}
+              <void-badge size="sm" variant="outline" color={driftView(d()).color} data-drift={d().kind} title={driftView(d()).title}>
+                {driftView(d()).badge}
               </void-badge>
             </>
           )}

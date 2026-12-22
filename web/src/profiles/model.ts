@@ -165,12 +165,16 @@ function sameRuntime(a: string, b: string): boolean {
 /**
  * How the profile an agent runs differs from its target: `pending` when a
  * turn-boundary reload picks it up, `replace` when the runtime or ACP harness
- * changes and only a replacement applies it.
+ * changes and only a replacement applies it, `failed` when the replacement for
+ * the saved profile failed (it stays saved and pending; `reason` says why),
+ * and `asleep` when a sleeping agent was switched and starts on the new image
+ * at its next wake (not verified until it reports).
  */
 export interface ProfileDrift {
-  kind: 'pending' | 'replace';
+  kind: 'pending' | 'replace' | 'failed' | 'asleep';
   applied: number;
   target: number;
+  reason?: string;
 }
 
 /**
@@ -182,7 +186,51 @@ export function profileDrift(row: AgentRow): ProfileDrift | undefined {
   const eff = row.profile?.effective;
   const applied = eff?.applied_profile_revision;
   if (!eff || applied == null || applied >= eff.profile_revision || isReplacing(row)) return undefined;
-  return { kind: needsReplacement(eff) ? 'replace' : 'pending', applied, target: eff.profile_revision };
+  const target = eff.profile_revision;
+  if (!needsReplacement(eff)) return { kind: 'pending', applied, target };
+  // The latest replacement was for this revision (or a later one).
+  const last = row.replacements?.replacements[0];
+  if (last && last.target_revision >= target) {
+    if (last.state === 'failed') return { kind: 'failed', applied, target, reason: last.error };
+    if (last.state === 'applied') return { kind: 'asleep', applied, target };
+  }
+  return { kind: 'replace', applied, target };
+}
+
+/** Badge, colour, tooltip and caption of a drift. */
+export function driftView(d: ProfileDrift): { badge: string; color: 'info' | 'warning' | 'error'; title: string; caption: string } {
+  switch (d.kind) {
+    case 'pending':
+      return {
+        badge: `Pending rev ${d.target}`,
+        color: 'info',
+        title: `Runs rev ${d.applied}; picks up rev ${d.target} at its next turn.`,
+        caption: 'It picks up the new profile at its next turn.',
+      };
+    case 'asleep':
+      return {
+        badge: 'Switches at wake',
+        color: 'info',
+        title: `Switched while asleep; starts on rev ${d.target} at its next wake (not verified).`,
+        caption: 'Switched while asleep: it starts on the new image at its next wake (not verified until it reports).',
+      };
+    case 'failed':
+      return {
+        badge: `Pending rev ${d.target}`,
+        color: 'error',
+        title: `Runs rev ${d.applied}; the replacement to rev ${d.target} failed${d.reason ? `: ${d.reason}` : ''}.`,
+        caption:
+          `Saved, but not running: the replacement failed${d.reason ? ` (${d.reason})` : ''}. ` +
+          `It stays on rev ${d.applied}; save again or use Replace to retry.`,
+      };
+    default:
+      return {
+        badge: 'Replace needed',
+        color: 'warning',
+        title: `Runs rev ${d.applied}; rev ${d.target} changes the runtime or harness and needs Replace.`,
+        caption: `The runtime or ACP harness changes: it stays on rev ${d.applied} until it is replaced.`,
+      };
+  }
 }
 
 /** Whether the target profile changes the runtime or ACP harness the agent reported running. */

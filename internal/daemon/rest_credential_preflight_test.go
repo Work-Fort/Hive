@@ -130,9 +130,11 @@ func TestREST_DeleteProfileCredentialPreflight(t *testing.T) {
 	team := "/v1/teams/" + e.teamA.ID + "/profile"
 	e.expect(http.StatusOK, http.MethodPut, team, "root-tok", map[string]any{"account": "claude", "model": "m"})
 	e.expect(http.StatusOK, http.MethodPut, own, "root-tok", map[string]any{"account": "agy", "model": "m"})
+	// The harness change (claude -> agy) queued a replacement by itself.
+	open := e.openReplacements()
 	// The team default needs "work", which is not mounted.
 	out := string(e.expect(http.StatusUnprocessableEntity, http.MethodDelete, own+"?apply_immediately=true", "root-tok", nil))
-	if !strings.Contains(out, "/run/workfort-auth/work") || e.ownAccount() != "agy/m" || e.openReplacements() != 0 {
+	if !strings.Contains(out, "/run/workfort-auth/work") || e.ownAccount() != "agy/m" || e.openReplacements() != open {
 		t.Errorf("delete: %s, %s, %d open", out, e.ownAccount(), e.openReplacements())
 	}
 	e.expect(http.StatusOK, http.MethodDelete, own, "root-tok", nil)

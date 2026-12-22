@@ -477,6 +477,15 @@ func newProfileCmd() *cobra.Command {
 		printSpec(w, "profile", p.Profile)
 		printSpec(w, "team_default", p.TeamDefault)
 		printEffective(w, p.Effective)
+		if p.ReplacementQueued {
+			fmt.Fprintln(w, "replacement: queued (new image: an awake agent restarts after its current turn, a sleeping one switches at its next wake)")
+		}
+		if p.PendingReason != "" {
+			fmt.Fprintf(w, "pending: %s\n", p.PendingReason)
+		}
+		for _, warn := range p.Warnings {
+			fmt.Fprintf(w, "warning: %s\n", warn)
+		}
 		return nil
 	}
 

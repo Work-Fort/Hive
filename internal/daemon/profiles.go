@@ -259,6 +259,14 @@ func (s *ProfileService) validateRefs(ctx context.Context, spec *domain.ProfileS
 // (restart requested when applyImmediately). The merged result (agent over
 // team default) must resolve an account and a model.
 func (s *ProfileService) SaveAgentProfile(ctx context.Context, agent *domain.Agent, spec domain.ProfileSpec, applyImmediately bool) (*domain.ResolvedProfile, error) {
+	r, _, err := s.saveAgentProfile(ctx, agent, spec, applyImmediately, true)
+	return r, err
+}
+
+// SaveAgentProfileStaged is SaveAgentProfile that also says what a change
+// saved without applyImmediately did about a new image it needs (see
+// ImageChange).
+func (s *ProfileService) SaveAgentProfileStaged(ctx context.Context, agent *domain.Agent, spec domain.ProfileSpec, applyImmediately bool) (*domain.ResolvedProfile, *ImageChange, error) {
 	return s.saveAgentProfile(ctx, agent, spec, applyImmediately, true)
 }
 
@@ -266,7 +274,8 @@ func (s *ProfileService) SaveAgentProfile(ctx context.Context, agent *domain.Age
 // restart only records the requested restart. The caller replaces the agent
 // itself.
 func (s *ProfileService) SaveAgentProfileQuietly(ctx context.Context, agent *domain.Agent, spec domain.ProfileSpec, restart bool) (*domain.ResolvedProfile, error) {
-	return s.saveAgentProfile(ctx, agent, spec, restart, false)
+	r, _, err := s.saveAgentProfile(ctx, agent, spec, restart, false)
+	return r, err
 }
 
 // ComputeSpec resolves the profile the agent would have with spec as its own
@@ -371,105 +380,131 @@ func (s *ProfileService) SpecUnavailableWarnings(ctx context.Context, spec *doma
 	return s.UnavailableWarnings(ctx, &domain.ResolvedProfile{Account: spec.Account, Model: spec.Model})
 }
 
-func (s *ProfileService) saveAgentProfile(ctx context.Context, agent *domain.Agent, spec domain.ProfileSpec, applyImmediately, hook bool) (*domain.ResolvedProfile, error) {
+func (s *ProfileService) saveAgentProfile(ctx context.Context, agent *domain.Agent, spec domain.ProfileSpec, applyImmediately, hook bool) (*domain.ResolvedProfile, *ImageChange, error) {
 	if err := s.validateRefs(ctx, &spec); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	_, teamP, err := s.loadLayers(ctx, agent)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ownBefore, err := s.ownProfile(ctx, agent.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if spec.Routing.AutoSwitch == nil && ownBefore != nil {
 		// Omitted: the setting stays as it is.
 		spec.Routing.AutoSwitch = ownBefore.Routing.AutoSwitch.Clone()
 	}
 	if err := s.validateAutoSwitch(ctx, spec.Routing.AutoSwitch); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := s.refuseNewUnavailable(ctx, ownBefore, teamP, &spec, teamP); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	r, err := s.computeLayers(ctx, &spec, teamP)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return nil, fmt.Errorf("%w: %v", domain.ErrInvalidProfile, err)
+			return nil, nil, fmt.Errorf("%w: %v", domain.ErrInvalidProfile, err)
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	if r == nil {
-		return nil, fmt.Errorf("%w: profile must select an account and a model (directly or via the team default)", domain.ErrInvalidProfile)
+		return nil, nil, fmt.Errorf("%w: profile must select an account and a model (directly or via the team default)", domain.ErrInvalidProfile)
 	}
 	if err := domain.ValidateOwnSettings(r.AccountKind, spec.Settings); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if applyImmediately && hook && s.preflight != nil {
 		if err := s.preflight(ctx, agent, r); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+	}
+	// The profile resolved before the change, to tell whether it needs a new
+	// image (one that does not resolve is treated as none).
+	var before *domain.ResolvedProfile
+	if !applyImmediately && hook {
+		before, _ = s.computeLayers(ctx, ownBefore, teamP)
 	}
 	var prev PrevProfile
 	if applyImmediately && hook {
 		if prev.Spec, err = s.ownProfile(ctx, agent.ID); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		prev.Saved = true
 	}
 	if err := s.store.PutAgentProfile(ctx, &domain.AgentProfile{AgentID: agent.ID, ProfileSpec: spec}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !applyImmediately && ownBefore != nil && domain.OwnProfileHash(ownBefore) == domain.OwnProfileHash(&spec) &&
 		!reflect.DeepEqual(ownBefore.Routing.AutoSwitch, spec.Routing.AutoSwitch) {
 		// Only the auto switch setting differs: not a profile change, so no revision bump and no restart.
 		// Resolve bumps the revision only when the resolved content changed.
-		return s.Resolve(ctx, agent)
+		r, err := s.Resolve(ctx, agent)
+		return r, nil, err
 	}
-	return s.syncHook(ctx, agent.ID, r, true, applyImmediately, hook, prev)
+	if applyImmediately || !hook {
+		r, err := s.syncHook(ctx, agent.ID, r, true, applyImmediately, hook, prev)
+		return r, nil, err
+	}
+	return s.syncStaged(ctx, agent, before, r)
 }
 
 // DeleteAgentProfile removes the agent's own profile (the team default, if
 // any, then applies) and bumps the revision.
 func (s *ProfileService) DeleteAgentProfile(ctx context.Context, agent *domain.Agent, applyImmediately bool) (*domain.ResolvedProfile, error) {
+	r, _, err := s.DeleteAgentProfileStaged(ctx, agent, applyImmediately)
+	return r, err
+}
+
+// DeleteAgentProfileStaged is DeleteAgentProfile that also says what a change
+// without applyImmediately did about a new image it needs (see ImageChange).
+func (s *ProfileService) DeleteAgentProfileStaged(ctx context.Context, agent *domain.Agent, applyImmediately bool) (*domain.ResolvedProfile, *ImageChange, error) {
+	var before *domain.ResolvedProfile
+	if !applyImmediately {
+		before, _ = s.Compute(ctx, agent)
+	}
 	var prev PrevProfile
 	if applyImmediately {
 		if s.preflight != nil {
 			_, teamP, err := s.loadLayers(ctx, agent)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			// The profile the agent restarts with; one that does not resolve
 			// is treated as none, as below.
 			next, err := s.computeLayers(ctx, nil, teamP)
 			if err != nil && !errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrInvalidProfile) {
-				return nil, err
+				return nil, nil, err
 			}
 			if err != nil {
 				next = nil
 			}
 			if err := s.preflight(ctx, agent, next); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		var err error
 		if prev.Spec, err = s.ownProfile(ctx, agent.ID); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		prev.Saved = true
 	}
 	if err := s.store.DeleteAgentProfile(ctx, agent.ID); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	r, err := s.Compute(ctx, agent)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrInvalidProfile) {
-		return nil, err
+		return nil, nil, err
 	}
 	if err != nil {
 		r = nil
 	}
-	return s.syncHook(ctx, agent.ID, r, true, applyImmediately, true, prev)
+	if applyImmediately || r == nil {
+		r, err := s.syncHook(ctx, agent.ID, r, true, applyImmediately, true, prev)
+		return r, nil, err
+	}
+	return s.syncStaged(ctx, agent, before, r)
 }
 
 // SaveTeamProfile stores the team default profile and re-syncs the
@@ -720,6 +755,116 @@ func targetRevisionOf(p *domain.ResolvedProfile) int64 {
 	return p.ProfileRevision
 }
 
+// ImageChange is what a profile change saved without apply_immediately did
+// about a runtime or ACP harness change, which the running agent cannot pick
+// up at a turn boundary: it needs a new image, so a replacement.
+type ImageChange struct {
+	// Reasons say what changes ("runtime changes from x to y"); empty when
+	// the change needs no new image.
+	Reasons []string
+	// Queued is set when Hive queued a graceful replacement by itself. The
+	// replacement restarts an awake agent after its current turn and switches
+	// a sleeping one without waking it.
+	Queued bool
+	// Pending says why the change waits instead, when it was not queued.
+	Pending string
+}
+
+// imageChanges lists what in after needs a new image compared with the
+// previously resolved profile before and with what the agent last reported
+// running.
+func (s *ProfileService) imageChanges(ctx context.Context, agent *domain.Agent, before, after *domain.ResolvedProfile) []string {
+	if after == nil {
+		return nil
+	}
+	type ref struct{ runtime, harness string }
+	refs := []ref{}
+	if before != nil {
+		refs = append(refs, ref{before.Runtime, before.Harness})
+	}
+	if a, err := s.store.GetAppliedProfile(ctx, agent.ID); err == nil && a != nil && a.Runtime != "" {
+		refs = append(refs, ref{a.Runtime, a.Harness})
+	}
+	var out []string
+	runtimeSeen, harnessSeen := false, false
+	for _, r := range refs {
+		switch {
+		case !domain.RuntimesEquivalent(r.runtime, after.Runtime):
+			if !runtimeSeen {
+				out = append(out, fmt.Sprintf("runtime changes from %s to %s", r.runtime, after.Runtime))
+				runtimeSeen = true
+			}
+		// An unreported harness ("") is unknown, not a change.
+		case r.harness != "" && r.harness != after.Harness && domain.RuntimesEquivalent(after.Runtime, runtimeACP):
+			if !harnessSeen {
+				out = append(out, fmt.Sprintf("ACP harness changes from %s to %s", r.harness, orNone(after.Harness)))
+				harnessSeen = true
+			}
+		}
+	}
+	return out
+}
+
+// syncStaged saves the revision of a change made without apply_immediately.
+// When the change needs a new image and Hive can replace agents, it requests
+// the restart and queues a graceful replacement, as apply_immediately does
+// but without the preflight refusal: the replacement checks the image, the
+// credential and holds itself, and a failed one leaves the saved profile in
+// place, pending with the replacement's reason, so it can be retried. Agents
+// without a VM of their own, or switched off, get it at their next start.
+func (s *ProfileService) syncStaged(ctx context.Context, agent *domain.Agent, before, r *domain.ResolvedProfile) (*domain.ResolvedProfile, *ImageChange, error) {
+	change := &ImageChange{Reasons: s.imageChanges(ctx, agent, before, r)}
+	if len(change.Reasons) == 0 {
+		if reason := s.failedChange(ctx, agent); reason != "" {
+			change.Reasons = []string{reason}
+		}
+	}
+	replace := len(change.Reasons) > 0 && s.onRestart != nil && agent.NexusVMID != "" && agent.Switch.Enabled
+	r, err := s.syncHook(ctx, agent.ID, r, true, replace, false, PrevProfile{})
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(change.Reasons) == 0 {
+		return r, change, nil
+	}
+	switch {
+	case s.onRestart == nil:
+		change.Pending = "Hive cannot restart agents (no Nexus); the agent gets the new image at its next start"
+	case agent.NexusVMID == "":
+		change.Pending = "the agent has no VM of its own; it gets the new image at its next start"
+	case !agent.Switch.Enabled:
+		change.Pending = "the agent is switched off; it gets the new image when it is switched on"
+	default:
+		// The profile stays saved either way: no previous profile to restore.
+		if err := s.onRestart(ctx, agent.ID, PrevProfile{}); err != nil {
+			log.Warn("profile: automatic replacement not queued", "agent_id", agent.ID, "err", err)
+			change.Pending = "the replacement could not be queued: " + err.Error()
+		} else {
+			change.Queued = true
+		}
+	}
+	return r, change, nil
+}
+
+// failedChange says when the agent's last replacement for a profile change
+// failed and left the saved profile pending (it kept the profile instead of
+// restoring the previous one), and the agent has not reported running it
+// since: saving again retries the replacement. "" otherwise.
+func (s *ProfileService) failedChange(ctx context.Context, agent *domain.Agent) string {
+	rs, err := s.store.ListAgentReplacements(ctx, agent.ID, 1)
+	if err != nil || len(rs) == 0 {
+		return ""
+	}
+	last := rs[0]
+	if last.State != domain.ReplacementFailed || last.Source != domain.ReplacementSourceProfile || last.PrevProfileSaved {
+		return ""
+	}
+	if a, err := s.store.GetAppliedProfile(ctx, agent.ID); err == nil && a != nil && a.Revision >= last.TargetRevision {
+		return ""
+	}
+	return "the last replacement failed and the agent does not run the saved profile yet"
+}
+
 // StagingWarnings explains why a change saved without apply_immediately will
 // not reach the running agent at its next turn: the runtime or the ACP harness
 // changes (from the previously resolved profile before, or from what the agent
@@ -730,38 +875,25 @@ func (s *ProfileService) StagingWarnings(ctx context.Context, agent *domain.Agen
 	if after == nil {
 		return nil
 	}
-	const tail = "; the running agent stays on its current profile until it is replaced (Apply immediately or Replace)"
 	var warnings []string
-	type ref struct{ runtime, harness string }
-	refs := []ref{}
-	if before != nil {
-		refs = append(refs, ref{before.Runtime, before.Harness})
+	for _, w := range s.imageChanges(ctx, agent, before, after) {
+		warnings = append(warnings, w+stagingTail)
 	}
-	if a, err := s.store.GetAppliedProfile(ctx, agent.ID); err == nil && a != nil && a.Runtime != "" {
-		refs = append(refs, ref{a.Runtime, a.Harness})
+	return append(warnings, s.CredentialWarnings(ctx, agent, after)...)
+}
+
+const stagingTail = "; the running agent stays on its current profile until it is replaced (Apply immediately or Replace)"
+
+// CredentialWarnings is the part of StagingWarnings about the credential:
+// the agent's running VM reports that after's credential_ref is not mounted.
+func (s *ProfileService) CredentialWarnings(ctx context.Context, agent *domain.Agent, after *domain.ResolvedProfile) []string {
+	if after == nil || s.stagingWarning == nil {
+		return nil
 	}
-	runtimeWarned, harnessWarned := false, false
-	for _, r := range refs {
-		switch {
-		case !domain.RuntimesEquivalent(r.runtime, after.Runtime):
-			if !runtimeWarned {
-				warnings = append(warnings, fmt.Sprintf("runtime changes from %s to %s%s", r.runtime, after.Runtime, tail))
-				runtimeWarned = true
-			}
-		// An unreported harness ("") is unknown, not a change.
-		case r.harness != "" && r.harness != after.Harness && domain.RuntimesEquivalent(after.Runtime, runtimeACP):
-			if !harnessWarned {
-				warnings = append(warnings, fmt.Sprintf("ACP harness changes from %s to %s%s", r.harness, orNone(after.Harness), tail))
-				harnessWarned = true
-			}
-		}
+	if msg := s.stagingWarning(ctx, agent, after); msg != "" {
+		return []string{msg + stagingTail}
 	}
-	if s.stagingWarning != nil {
-		if msg := s.stagingWarning(ctx, agent, after); msg != "" {
-			warnings = append(warnings, msg+tail)
-		}
-	}
-	return warnings
+	return nil
 }
 
 const runtimeACP = "adjutant-acp"

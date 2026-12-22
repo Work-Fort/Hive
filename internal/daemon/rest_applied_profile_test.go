@@ -2,6 +2,7 @@
 package daemon
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -19,7 +20,9 @@ type appliedView struct {
 		AppliedModel           string  `json:"applied_model"`
 		AppliedAt              *string `json:"applied_at"`
 	} `json:"effective"`
-	Warnings []string `json:"warnings"`
+	Warnings          []string `json:"warnings"`
+	ReplacementQueued bool     `json:"replacement_queued"`
+	PendingReason     string   `json:"pending_reason"`
 }
 
 func TestREST_AppliedProfileReport(t *testing.T) {
@@ -127,51 +130,65 @@ func TestREST_AppliedProfileObserved(t *testing.T) {
 
 func TestREST_StagedProfileWarnings(t *testing.T) {
 	e, vms := newPreflightEnv(t)
+	ctx := context.Background()
 	own := "/v1/agents/" + e.agentA.ID + "/profile"
 	e.grant(e.agentA.ID, "self", "role:read")
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/catalog/accounts", "root-tok",
 		map[string]any{"name": "native", "kind": "openai-compatible", "base_url": "https://llm.example/v1"})
-	put := func(account string) []string {
+	put := func(account string) appliedView {
 		t.Helper()
-		return decodeJSON[appliedView](t, e.expect(http.StatusOK, http.MethodPut, own, "root-tok", map[string]any{"account": account, "model": "m"})).Warnings
+		return decodeJSON[appliedView](t, e.expect(http.StatusOK, http.MethodPut, own, "root-tok", map[string]any{"account": account, "model": "m"}))
 	}
-	if w := put("agy"); len(w) != 0 {
-		t.Errorf("first save: %v", w)
+	if v := put("agy"); len(v.Warnings) != 0 || v.ReplacementQueued {
+		t.Errorf("first save: %+v", v)
 	}
-	if w := put("agy"); len(w) != 0 {
-		t.Errorf("same runtime: %v", w)
+	if v := put("agy"); len(v.Warnings) != 0 || v.ReplacementQueued || e.openReplacements() != 0 {
+		t.Errorf("same runtime: %+v, %d open", v, e.openReplacements())
 	}
-	// Different ACP harness (agy -> copilot), and copilot's secret is not mounted.
-	w := put("copilot")
-	if len(w) != 2 || !strings.Contains(w[0], "ACP harness changes from agy to copilot") || !strings.Contains(w[1], "/run/secrets/copilot-token") {
-		t.Errorf("harness change: %q", w)
+	// Different ACP harness (agy -> copilot): a new image, so Hive queues the
+	// replacement itself and nothing is left to warn about.
+	if v := put("copilot"); len(v.Warnings) != 0 || !v.ReplacementQueued || v.PendingReason != "" || e.openReplacements() != 1 {
+		t.Errorf("harness change: %+v, %d open", v, e.openReplacements())
 	}
-	// Saved again, mounted: nothing to warn about (nothing reported yet).
+	// Same harness again: copilot's secret is not mounted, which still warns.
+	v := put("copilot")
+	if len(v.Warnings) != 1 || !strings.Contains(v.Warnings[0], "/run/secrets/copilot-token") || v.ReplacementQueued {
+		t.Errorf("unmounted credential: %+v", v)
+	}
 	vms.st.SecretRefs = []string{"copilot-token"}
-	if w := put("copilot"); len(w) != 0 {
-		t.Errorf("mounted, same harness: %q", w)
+	if v := put("copilot"); len(v.Warnings) != 0 {
+		t.Errorf("mounted, same harness: %+v", v)
 	}
-	// Cross-runtime.
-	w = put("native")
-	if len(w) != 1 || !strings.Contains(w[0], "runtime changes from adjutant-acp to") || !strings.Contains(w[0], "Replace") {
-		t.Errorf("runtime change: %q", w)
+	// Cross-runtime: queued too; the pending replacement is reused.
+	if v := put("native"); len(v.Warnings) != 0 || !v.ReplacementQueued || e.openReplacements() != 1 {
+		t.Errorf("runtime change: %+v, %d open", v, e.openReplacements())
 	}
-	// apply_immediately: never warnings.
-	if w := decodeJSON[appliedView](t, e.expect(http.StatusOK, http.MethodPut, own, "root-tok",
-		map[string]any{"account": "copilot", "model": "m", "apply_immediately": true})).Warnings; len(w) != 0 {
-		t.Errorf("apply_immediately: %q", w)
+	// apply_immediately: never warnings, and its own replacement path.
+	if v := decodeJSON[appliedView](t, e.expect(http.StatusOK, http.MethodPut, own, "root-tok",
+		map[string]any{"account": "copilot", "model": "m", "apply_immediately": true})); len(v.Warnings) != 0 || v.ReplacementQueued {
+		t.Errorf("apply_immediately: %+v", v)
 	}
 	// The agent still runs what it last reported: staging the same profile
-	// again warns against that.
+	// again queues a replacement against that (a retry).
 	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/me/applied-profile", "agent-tok",
 		map[string]any{"applied_profile_revision": 1, "runtime": "adjutant-native"})
-	w = put("copilot")
-	if len(w) != 1 || !strings.Contains(w[0], "runtime changes from adjutant-native to adjutant-acp") {
-		t.Errorf("against applied: %q", w)
+	if v := put("copilot"); !v.ReplacementQueued || len(v.Warnings) != 0 {
+		t.Errorf("against applied: %+v", v)
+	}
+	// Without a VM of its own Hive cannot replace the agent: the change waits,
+	// and the answer says why.
+	e.agentA.NexusVMID = ""
+	if err := e.store.UpdateAgent(ctx, e.agentA); err != nil {
+		t.Fatal(err)
+	}
+	v = put("native")
+	if v.ReplacementQueued || !strings.Contains(v.PendingReason, "no VM of its own") ||
+		len(v.Warnings) != 1 || !strings.Contains(v.Warnings[0], "runtime changes from adjutant-acp to") {
+		t.Errorf("no VM: %+v", v)
 	}
 	// DELETE without apply_immediately: nothing resolves without a team
 	// default, so there is nothing to warn about.
-	if w := decodeJSON[appliedView](t, e.expect(http.StatusOK, http.MethodDelete, own, "root-tok", nil)).Warnings; len(w) != 0 {
-		t.Errorf("delete to nothing: %q", w)
+	if v := decodeJSON[appliedView](t, e.expect(http.StatusOK, http.MethodDelete, own, "root-tok", nil)); len(v.Warnings) != 0 || v.ReplacementQueued {
+		t.Errorf("delete to nothing: %+v", v)
 	}
 }

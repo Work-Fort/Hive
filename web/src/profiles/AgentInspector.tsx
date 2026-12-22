@@ -9,7 +9,7 @@ import { MemoryList } from '../memory/MemoryList';
 import { DocumentBody, Markdown, SourceCode, plural } from '../ui';
 import { AgentSwitchCell } from './AgentSwitch';
 import { InlineEditor, ProfileEditor } from './ProfileEditor';
-import { AgentRow, REPLACEMENT_VIEW, agentState, isReplacing, isSwitching, profileDrift, profileState, roleOf } from './model';
+import { AgentRow, REPLACEMENT_VIEW, agentState, driftView, isReplacing, isSwitching, profileDrift, profileState, roleOf } from './model';
 import { ErrorAlert } from './shared';
 import { ProfilesStore, errorText } from './store';
 
@@ -396,14 +396,11 @@ export function AgentInspector(props: {
                         <void-row-text>
                           <span>Running profile</span>
                           <span data-void-type="caption">
-                            rev {d().applied} → rev {d().target} ·{' '}
-                            {d().kind === 'replace'
-                              ? `The runtime or ACP harness changes: it stays on rev ${d().applied} until it is replaced.`
-                              : 'It picks up the new profile at its next turn.'}
+                            rev {d().applied} → rev {d().target} · {driftView(d()).caption}
                           </span>
                         </void-row-text>
-                        <void-badge size="sm" variant="outline" color={d().kind === 'replace' ? 'warning' : 'info'}>
-                          {d().kind === 'replace' ? 'Replace needed' : `Pending rev ${d().target}`}
+                        <void-badge size="sm" variant="outline" color={driftView(d()).color}>
+                          {driftView(d()).badge}
                         </void-badge>
                       </void-row>
                     )}
