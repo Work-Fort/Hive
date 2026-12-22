@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/Work-Fort/Hive/internal/domain"
 )
@@ -34,10 +35,21 @@ type AutoSwitchAgent struct {
 	Targets       []AutoSwitchTarget
 }
 
+// autoSwitchWorkers bounds how many agents AutoSwitchAgents works out at once.
+const autoSwitchWorkers = 8
+
+// CredentialsBatch is implemented by Credentials that can check several
+// profiles of one agent with one read of its VM (see
+// replace.Service.PreflightCredentials).
+type CredentialsBatch interface {
+	PreflightCredentials(ctx context.Context, agent *domain.Agent, profs []*domain.ResolvedProfile) []error
+}
+
 // AutoSwitchAgents lists the agents with the setting on, each with the usable
 // state of every listed account. Usable means the profile on that account
 // resolves and the credential is mounted in the agent's VM or Hive can attach
-// it (the credential preflight of a rollout).
+// it (the credential preflight of a rollout). Agents are worked out
+// concurrently; each agent's VM is read once, not once per account.
 func (s *Service) AutoSwitchAgents(ctx context.Context) ([]*AutoSwitchAgent, error) {
 	everyone, err := s.Store.ListAgents(ctx, "")
 	if err != nil {
@@ -58,6 +70,8 @@ func (s *Service) AutoSwitchAgents(ctx context.Context) ([]*AutoSwitchAgent, err
 	if len(on) == 0 {
 		return []*AutoSwitchAgent{}, nil
 	}
+	// offeredModels and defaultModel read the models every agent runs, so
+	// the effective profiles of all agents are needed.
 	effective := map[string]*domain.ResolvedProfile{}
 	for _, a := range everyone {
 		if r, err := s.Profiles.Compute(ctx, a); err == nil && r != nil {
@@ -74,47 +88,105 @@ func (s *Service) AutoSwitchAgents(ctx context.Context) ([]*AutoSwitchAgent, err
 	} else if !errors.Is(err, domain.ErrNotFound) {
 		return nil, err
 	}
+	// Accounts first, in list order: a store error here fails the list, as
+	// it did before; nothing after it can.
 	accounts := map[string]*domain.ProviderAccount{}
 	offered := map[string]map[string]bool{}
-	out := make([]*AutoSwitchAgent, 0, len(on))
 	for _, a := range on {
-		eff := effective[a.ID]
-		res := &AutoSwitchAgent{Agent: a, RolloutActive: inRollout[a.ID]}
-		if eff != nil {
-			res.Account, res.Model = eff.Account, eff.Model
-		}
 		for _, e := range owns[a.ID].Routing.AutoSwitch.Accounts {
-			t := AutoSwitchTarget{Account: e.Account, Model: e.Model}
-			acct, ok := accounts[e.Account]
-			if !ok {
-				acct, err = s.Store.GetProviderAccount(ctx, e.Account)
-				if err != nil && !errors.Is(err, domain.ErrNotFound) {
-					return nil, err
-				}
-				accounts[e.Account] = acct // nil when unknown
-				if acct != nil {
-					_, _, provider := acct.Effective()
-					if offered[e.Account], err = s.offeredModels(ctx, acct, provider, effective); err != nil {
-						return nil, err
-					}
-				}
-			}
-			if acct == nil {
-				t.Reason = fmt.Sprintf("unknown account %q", e.Account)
-				res.Targets = append(res.Targets, t)
+			if _, ok := accounts[e.Account]; ok {
 				continue
 			}
-			t.Usable, t.Reason = s.autoSwitchUsable(ctx, a, owns[a.ID], acct, e.Model, eff, offered[e.Account],
-				defaultModel(acct.Name, offered[e.Account], effective))
-			res.Targets = append(res.Targets, t)
+			acct, err := s.Store.GetProviderAccount(ctx, e.Account)
+			if err != nil && !errors.Is(err, domain.ErrNotFound) {
+				return nil, err
+			}
+			accounts[e.Account] = acct // nil when unknown
+			if acct != nil {
+				_, _, provider := acct.Effective()
+				if offered[e.Account], err = s.offeredModels(ctx, acct, provider, effective); err != nil {
+					return nil, err
+				}
+			}
 		}
-		out = append(out, res)
 	}
+	defaults := map[string]string{}
+	for name, acct := range accounts {
+		if acct != nil {
+			defaults[name] = defaultModel(acct.Name, offered[name], effective)
+		}
+	}
+	out := make([]*AutoSwitchAgent, len(on))
+	sem := make(chan struct{}, autoSwitchWorkers)
+	var wg sync.WaitGroup
+	for i, a := range on {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			res := &AutoSwitchAgent{Agent: a, RolloutActive: inRollout[a.ID]}
+			eff := effective[a.ID]
+			if eff != nil {
+				res.Account, res.Model = eff.Account, eff.Model
+			}
+			res.Targets = s.autoSwitchTargets(ctx, a, owns[a.ID], eff, accounts, offered, defaults)
+			out[i] = res
+		}()
+	}
+	wg.Wait()
 	return out, nil
 }
 
-// autoSwitchUsable says whether the agent could be switched to acct now.
-func (s *Service) autoSwitchUsable(ctx context.Context, a *domain.Agent, own *domain.ProfileSpec, acct *domain.ProviderAccount, model string, eff *domain.ResolvedProfile, offered map[string]bool, def string) (bool, string) {
+// autoSwitchTargets works out every listed account of one agent. The read
+// maps are shared between goroutines and must not be written.
+func (s *Service) autoSwitchTargets(ctx context.Context, a *domain.Agent, own *domain.ProfileSpec, eff *domain.ResolvedProfile,
+	accounts map[string]*domain.ProviderAccount, offered map[string]map[string]bool, defaults map[string]string) []AutoSwitchTarget {
+	list := own.Routing.AutoSwitch.Accounts
+	targets := make([]AutoSwitchTarget, len(list))
+	// Profiles still to be preflighted, and the target each belongs to.
+	var profs []*domain.ResolvedProfile
+	var at []int
+	for i, e := range list {
+		t := AutoSwitchTarget{Account: e.Account, Model: e.Model}
+		acct := accounts[e.Account]
+		if acct == nil {
+			t.Reason = fmt.Sprintf("unknown account %q", e.Account)
+			targets[i] = t
+			continue
+		}
+		var prof *domain.ResolvedProfile
+		t.Usable, t.Reason, prof = s.autoSwitchUsable(ctx, a, own, acct, e.Model, eff, offered[e.Account], defaults[e.Account])
+		if prof != nil {
+			profs = append(profs, prof)
+			at = append(at, i)
+		}
+		targets[i] = t
+	}
+	if len(profs) == 0 {
+		return targets
+	}
+	var errs []error
+	if b, ok := s.Credentials.(CredentialsBatch); ok {
+		errs = b.PreflightCredentials(ctx, a, profs)
+	} else {
+		errs = make([]error, len(profs))
+		for j, prof := range profs {
+			errs[j] = s.Credentials.PreflightCredential(ctx, a, prof)
+		}
+	}
+	for j, i := range at {
+		if j < len(errs) && errs[j] != nil {
+			targets[i].Usable, targets[i].Reason = false, errs[j].Error()
+		}
+	}
+	return targets
+}
+
+// autoSwitchUsable says whether the agent could be switched to acct now, but
+// for the credential preflight: when that is still to be done it returns the
+// profile to check (the target is then usable if the check passes).
+func (s *Service) autoSwitchUsable(ctx context.Context, a *domain.Agent, own *domain.ProfileSpec, acct *domain.ProviderAccount, model string, eff *domain.ResolvedProfile, offered map[string]bool, def string) (bool, string, *domain.ResolvedProfile) {
 	switch {
 	case model != "":
 	case eff != nil && offered[eff.Model]:
@@ -123,22 +195,20 @@ func (s *Service) autoSwitchUsable(ctx context.Context, a *domain.Agent, own *do
 		model = def
 	}
 	if model == "" {
-		return false, fmt.Sprintf("account %s has no default model and does not offer the model of the agent; list a model", acct.Name)
+		return false, fmt.Sprintf("account %s has no default model and does not offer the model of the agent; list a model", acct.Name), nil
 	}
 	spec := targetSpec(own, acct, model, "", eff)
 	prof, err := s.resolve(ctx, a, spec)
 	if err != nil {
-		return false, "the profile does not resolve on this account: " + strings.TrimPrefix(err.Error(), domain.ErrInvalidProfile.Error()+": ")
+		return false, "the profile does not resolve on this account: " + strings.TrimPrefix(err.Error(), domain.ErrInvalidProfile.Error()+": "), nil
 	}
 	if eff != nil && eff.Account == acct.Name && eff.Model == model {
-		return true, fmt.Sprintf("already on %s with %s", acct.Name, model)
+		return true, fmt.Sprintf("already on %s with %s", acct.Name, model), nil
 	}
 	if s.Credentials != nil && a.Switch.Enabled && a.NexusVMID != "" {
-		if err := s.Credentials.PreflightCredential(ctx, a, prof); err != nil {
-			return false, err.Error()
-		}
+		return true, "", prof
 	}
-	return true, ""
+	return true, "", nil
 }
 
 // AutoSwitchRequest asks to move agents to one account.

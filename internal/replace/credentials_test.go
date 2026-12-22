@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -184,6 +185,60 @@ func TestPreflightCredential(t *testing.T) {
 	}
 	if err := (*Service)(nil).PreflightCredential(ctx, &domain.Agent{NexusVMID: "vm1"}, &domain.ResolvedProfile{CredentialRef: "x"}); err != nil {
 		t.Errorf("disabled err = %v", err)
+	}
+}
+
+// PreflightCredentials gives what PreflightCredential gives for each profile,
+// with one read of the VM and its status.
+func TestPreflightCredentials(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for name, setup := range map[string]func(e *env){
+		"read":         func(e *env) { e.vms.authRefs = []string{"claude-work"} },
+		"switched off": func(e *env) { e.agent.Switch.Enabled = false },
+		"vm stopped":   func(e *env) { e.vms.vm.State = "stopped" },
+		"status fails": func(e *env) { e.vms.fail["status"] = errors.New("exited with code 1") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t)
+				e.agent.Switch.Enabled = true
+				e.withCredential(domain.AccountKindClaudeACP, "claude-work")
+				e.vms.authRefs, e.vms.secretRefs = []string{}, []string{}
+				setup(e)
+				other := *e.prof
+				other.CredentialRef = "other"
+				none := *e.prof
+				none.CredentialRef = ""
+				profs := []*domain.ResolvedProfile{e.prof, &other, nil, &none}
+				var want []error
+				for _, p := range profs {
+					want = append(want, e.svc.PreflightCredential(ctx, e.agent, p))
+				}
+				var reads atomic.Int64
+				e.vms.hook = func(op string) {
+					if op == "get" || op == "status" {
+						reads.Add(1)
+					}
+				}
+				got := e.svc.PreflightCredentials(ctx, e.agent, profs)
+				if len(got) != len(profs) {
+					t.Fatalf("len = %d", len(got))
+				}
+				for i := range profs {
+					if (got[i] == nil) != (want[i] == nil) || (got[i] != nil && got[i].Error() != want[i].Error()) {
+						t.Errorf("%d: got %v, want %v", i, got[i], want[i])
+					}
+				}
+				if n := reads.Load(); n > 2 {
+					t.Errorf("Nexus reads = %d, want at most 2", n)
+				}
+			})
+		})
+	}
+	if errs := (*Service)(nil).PreflightCredentials(ctx, &domain.Agent{NexusVMID: "vm1"}, []*domain.ResolvedProfile{{CredentialRef: "x"}}); len(errs) != 1 || errs[0] != nil {
+		t.Errorf("disabled errs = %v", errs)
 	}
 }
 
