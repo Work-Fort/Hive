@@ -32,7 +32,10 @@ type AutoSwitchAgent struct {
 	Account       string
 	Model         string
 	RolloutActive bool
-	Targets       []AutoSwitchTarget
+	// OffList is set when Account is not in the agent's own list: it was
+	// moved outside the list by hand, and a switch would move it back.
+	OffList bool
+	Targets []AutoSwitchTarget
 }
 
 // autoSwitchWorkers bounds how many agents AutoSwitchAgents works out at once.
@@ -130,6 +133,7 @@ func (s *Service) AutoSwitchAgents(ctx context.Context) ([]*AutoSwitchAgent, err
 			if eff != nil {
 				res.Account, res.Model = eff.Account, eff.Model
 			}
+			res.OffList = owns[a.ID].Routing.AutoSwitch.OffList(res.Account)
 			res.Targets = s.autoSwitchTargets(ctx, a, owns[a.ID], eff, accounts, offered, defaults)
 			out[i] = res
 		}()

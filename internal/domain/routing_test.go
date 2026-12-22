@@ -213,3 +213,23 @@ func TestAutoSwitchIsNotMergedOrHashed(t *testing.T) {
 		t.Error("Clone is shallow")
 	}
 }
+
+func TestAutoSwitchOffList(t *testing.T) {
+	as := &AutoSwitch{Enabled: true, Accounts: []AutoSwitchAccount{{Account: "claude-work", Model: "m"}, {Account: "claude-personal"}}}
+	for _, c := range []struct {
+		as      *AutoSwitch
+		account string
+		want    bool
+	}{
+		{as, "claude-work", false}, // listed with a model: the account is what counts
+		{as, "claude-personal", false},
+		{as, "chatgpt-work", true},
+		{as, "", false},
+		{&AutoSwitch{Enabled: false, Accounts: as.Accounts}, "chatgpt-work", false},
+		{nil, "chatgpt-work", false},
+	} {
+		if got := c.as.OffList(c.account); got != c.want {
+			t.Errorf("OffList(%q) on %+v = %v, want %v", c.account, c.as, got, c.want)
+		}
+	}
+}

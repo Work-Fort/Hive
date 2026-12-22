@@ -2,10 +2,13 @@
 package cli
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -591,18 +594,24 @@ func newProfileCmd() *cobra.Command {
 				if cur.Profile == nil {
 					return fmt.Errorf("agent %s has no profile of its own; set account and model first", args[0])
 				}
-				as := req.AutoSwitch
-				req = client.SetProfileRequest{
-					Account: cur.Profile.Account, Preset: cur.Profile.Preset, Model: cur.Profile.Model,
-					Settings: cur.Profile.Settings, RoutingPolicy: cur.Profile.RoutingPolicy,
-				}
-				req.AutoSwitch = as
-				if len(req.AutoSwitch.Accounts) == 0 && cur.Profile.AutoSwitch != nil {
-					req.AutoSwitch.Accounts = cur.Profile.AutoSwitch.Accounts
-				}
+				req = autoSwitchOnlyRequest(cur, req.AutoSwitch)
 			}
 			applyRoutingFlags(cmd)
 			p, err := c.SetAgentProfile(cmd.Context(), args[0], req)
+			if err != nil {
+				return err
+			}
+			if err := printAgent(cmd.OutOrStdout(), p); err != nil {
+				return err
+			}
+			if !p.AutoSwitchOffList || jsonOut || !stdinIsTerminal() {
+				return nil
+			}
+			fixed, err := offerOffListFix(cmd.InOrStdin(), cmd.OutOrStdout(), p)
+			if err != nil || fixed == nil {
+				return err
+			}
+			p, err = c.SetAgentProfile(cmd.Context(), args[0], autoSwitchOnlyRequest(p, fixed))
 			if err != nil {
 				return err
 			}
@@ -760,4 +769,50 @@ func newProfileCmd() *cobra.Command {
 	}
 	cmd.AddCommand(getCmd, setCmd, clearCmd, teamGet, teamSet, cardCmd, resolveCmd, issuesCmd)
 	return cmd
+}
+
+// autoSwitchOnlyRequest keeps the agent's own profile as it is and sets only
+// its auto switch (as.Accounts empty: the current list stays).
+func autoSwitchOnlyRequest(cur *client.AgentProfile, as *client.AutoSwitch) client.SetProfileRequest {
+	req := client.SetProfileRequest{
+		Account: cur.Profile.Account, Preset: cur.Profile.Preset, Model: cur.Profile.Model,
+		Settings: cur.Profile.Settings, RoutingPolicy: cur.Profile.RoutingPolicy,
+	}
+	req.AutoSwitch = as
+	if len(req.AutoSwitch.Accounts) == 0 && cur.Profile.AutoSwitch != nil {
+		req.AutoSwitch.Accounts = cur.Profile.AutoSwitch.Accounts
+	}
+	return req
+}
+
+// stdinIsTerminal reports whether stdin is an interactive terminal.
+func stdinIsTerminal() bool {
+	fi, err := os.Stdin.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// offerOffListFix asks, after a save that left the agent on an account
+// outside its auto switch list, whether to turn auto switch off or add the
+// account. It returns the auto switch setting to save, or nil to keep it.
+func offerOffListFix(in io.Reader, out io.Writer, p *client.AgentProfile) (*client.AutoSwitch, error) {
+	if p.Profile == nil || p.Profile.AutoSwitch == nil || p.Effective == nil {
+		return nil, nil
+	}
+	acct := p.Effective.Account
+	fmt.Fprintf(out, "Auto switch: [o] turn it off, [a] add %s to the list, [Enter] keep it as it is? ", acct)
+	line, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && line == "" {
+		fmt.Fprintln(out)
+		return nil, nil
+	}
+	cur := p.Profile.AutoSwitch
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "o", "off":
+		return &client.AutoSwitch{Enabled: false, Accounts: slices.Clone(cur.Accounts)}, nil
+	case "a", "add":
+		accts := append(slices.Clone(cur.Accounts), client.AutoSwitchAccount{Account: acct})
+		return &client.AutoSwitch{Enabled: true, Accounts: accts}, nil
+	default:
+		return nil, nil
+	}
 }

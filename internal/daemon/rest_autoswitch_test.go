@@ -86,6 +86,38 @@ func TestREST_AutoSwitchSetting(t *testing.T) {
 	if g.Effective.ProfileRevision != rev {
 		t.Errorf("setting-only save bumped: %d -> %d", rev, g.Effective.ProfileRevision)
 	}
+	if g.AutoSwitchOffList || hasOffListWarning(g.Warnings) {
+		t.Errorf("agy is listed: off_list = %v, warnings = %v", g.AutoSwitchOffList, g.Warnings)
+	}
+
+	// Moved by hand to an account outside the list: the save warns, and says how out.
+	onlyClaude := map[string]any{"enabled": true, "accounts": []map[string]any{{"account": "claude", "model": "m"}}}
+	g = decodeJSON[agentProfileResponse](t, e.expect(http.StatusOK, http.MethodPut, own, "root-tok", with(onlyClaude)))
+	if !g.AutoSwitchOffList || !hasOffListWarning(g.Warnings) {
+		t.Fatalf("off the list: off_list = %v, warnings = %v", g.AutoSwitchOffList, g.Warnings)
+	}
+	if w := strings.Join(g.Warnings, " "); !strings.Contains(w, "--auto-switch off") || !strings.Contains(w, "--auto-switch-account agy") {
+		t.Errorf("warning names no way out: %s", w)
+	}
+	// A read shows the flag too, but warnings stay for saves.
+	got = decodeJSON[agentProfileResponse](t, e.expect(http.StatusOK, http.MethodGet, own, "root-tok", nil))
+	if !got.AutoSwitchOffList || hasOffListWarning(got.Warnings) {
+		t.Errorf("get: off_list = %v, warnings = %v", got.AutoSwitchOffList, got.Warnings)
+	}
+	// Turned off: no warning.
+	g = decodeJSON[agentProfileResponse](t, e.expect(http.StatusOK, http.MethodPut, own, "root-tok", with(map[string]any{"enabled": false, "accounts": onlyClaude["accounts"]})))
+	if g.AutoSwitchOffList || hasOffListWarning(g.Warnings) {
+		t.Errorf("off: off_list = %v, warnings = %v", g.AutoSwitchOffList, g.Warnings)
+	}
+}
+
+func hasOffListWarning(ws []string) bool {
+	for _, w := range ws {
+		if strings.Contains(w, "not in the auto switch list") {
+			return true
+		}
+	}
+	return false
 }
 
 func TestREST_AutoSwitchCalls(t *testing.T) {
@@ -124,9 +156,21 @@ func TestREST_AutoSwitchCalls(t *testing.T) {
 
 	setOn("hive-lead")
 	l := decodeJSON[autoSwitchListResp](t, e.expect(http.StatusOK, http.MethodGet, list, flow, nil))
-	if len(l.Agents) != 1 || l.Agents[0].ID != "hive-lead" || l.Agents[0].Switching || len(l.Agents[0].Accounts) != 2 {
+	if len(l.Agents) != 1 || l.Agents[0].ID != "hive-lead" || l.Agents[0].Switching || len(l.Agents[0].Accounts) != 2 || l.Agents[0].OffList {
 		t.Fatalf("list = %+v", l)
 	}
+	// The wire carries off_list even when false, so Flow reads it explicitly.
+	if raw := string(e.expect(http.StatusOK, http.MethodGet, list, flow, nil)); !strings.Contains(raw, `"off_list":false`) {
+		t.Errorf("off_list missing: %s", raw)
+	}
+	// Moved by hand outside its list: flagged, so Flow leaves it there.
+	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/hive-lead/profile", "root-tok",
+		map[string]any{"account": "agy", "model": "gemini-pro", "auto_switch": map[string]any{"enabled": true, "accounts": []map[string]any{{"account": "claude", "model": "m"}}}})
+	l = decodeJSON[autoSwitchListResp](t, e.expect(http.StatusOK, http.MethodGet, list, flow, nil))
+	if len(l.Agents) != 1 || !l.Agents[0].OffList {
+		t.Fatalf("off the list: %+v", l)
+	}
+	setOn("hive-lead")
 	// hive-lead has no VM of its own: the credential is not checked. The
 	// account claude needs a mounted login for an agent with a VM.
 	setOn(e.agentA.ID)

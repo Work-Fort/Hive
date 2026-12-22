@@ -250,6 +250,12 @@ export function ProfileEditor(props: {
             title: `${target.row.agent.Name}: automatic switching ${autoForm().enabled ? 'on' : 'off'}`,
             description: 'Saved. The agent was not restarted.',
           });
+        } else if (saved.auto_switch_off_list) {
+          toast({
+            color: 'warning',
+            title: `${target.row.agent.Name} saved; automatic switching would move it back`,
+            description: (saved.warnings ?? []).join(' '),
+          });
         } else if (saved.warnings?.length) {
           toast({
             color: 'warning',
@@ -448,6 +454,7 @@ export function ProfileEditor(props: {
                 store={store}
                 row={row()}
                 form={autoForm()}
+                account={accountName()}
                 onChange={autoEditable ? setAutoForm : undefined}
                 error={submitted() && autoChanged() ? autoResult().error : undefined}
               />
