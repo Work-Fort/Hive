@@ -155,19 +155,22 @@ type DocumentListOutput struct {
 }
 
 type documentResponse struct {
-	ID        string    `json:"ID" doc:"Document ID"`
-	Kind      string    `json:"Kind" doc:"Document kind: role, memory, team_memory, org_memory or project_memory"`
-	Title     string    `json:"Title" doc:"Document title"`
-	Content   string    `json:"Content" doc:"Markdown content"`
-	RoleID    string    `json:"RoleID" doc:"Owning role ID (set when kind=role)"`
-	AgentID   string    `json:"AgentID" doc:"Owning agent ID (set when kind=memory)"`
-	TeamID    string    `json:"TeamID,omitempty" doc:"Owning team ID (set when kind=team_memory)"`
-	ProjectID string    `json:"ProjectID,omitempty" doc:"Owning project ID (set when kind=project_memory)"`
-	AuthorID  string    `json:"AuthorID,omitempty" doc:"Caller who created the document (shared memory only)"`
-	UpdatedBy string    `json:"UpdatedBy,omitempty" doc:"Caller who last changed the document (shared memory only)"`
-	Load      string    `json:"Load" doc:"When agents get the document: always (provisioned) or reference (only counted; fetched on demand)" enum:"always,reference,scaffold"`
-	CreatedAt time.Time `json:"CreatedAt" doc:"Creation timestamp"`
-	UpdatedAt time.Time `json:"UpdatedAt" doc:"Last update timestamp"`
+	ID        string `json:"ID" doc:"Document ID"`
+	Kind      string `json:"Kind" doc:"Document kind: role, memory, team_memory, org_memory or project_memory"`
+	Title     string `json:"Title" doc:"Document title"`
+	Content   string `json:"Content" doc:"Markdown content"`
+	RoleID    string `json:"RoleID" doc:"Owning role ID (set when kind=role)"`
+	AgentID   string `json:"AgentID" doc:"Owning agent ID (set when kind=memory)"`
+	TeamID    string `json:"TeamID,omitempty" doc:"Owning team ID (set when kind=team_memory)"`
+	ProjectID string `json:"ProjectID,omitempty" doc:"Owning project ID (set when kind=project_memory)"`
+	AuthorID  string `json:"AuthorID,omitempty" doc:"Caller who created the document (shared memory only)"`
+	UpdatedBy string `json:"UpdatedBy,omitempty" doc:"Caller who last changed the document (shared memory only)"`
+	Load      string `json:"Load" doc:"When agents get the document: always (provisioned) or reference (only counted; fetched on demand)" enum:"always,reference,scaffold"`
+	GivenBy   string `json:"GivenBy,omitempty" doc:"Person who gave the rule this memory document holds; memory reviews never delete it on their own judgment"`
+	// PromotedFrom is omitted when empty.
+	PromotedFrom []memorySourceBody `json:"PromotedFrom,omitempty" doc:"Lower-level memory documents this promoted rule was made from"`
+	CreatedAt    time.Time          `json:"CreatedAt" doc:"Creation timestamp"`
+	UpdatedAt    time.Time          `json:"UpdatedAt" doc:"Last update timestamp"`
 }
 
 // --- agents ---

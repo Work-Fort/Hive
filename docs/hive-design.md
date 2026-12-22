@@ -41,6 +41,8 @@ Config hierarchy: CLI flags > env vars (`HIVE_*`) > workspace walk-up (`.hive/co
 /v1/agents/me/handoff         Single-slot handoff the caller leaves for its next session (also /v1/agents/{id}/handoff)
 /v1/memory/search             Full-text search of the memory documents the caller may read (?q=&level=&owner=&limit=)
 /v1/memory/counts             Memory document counts per level and owner the caller may read
+/v1/memory/review             Memory of a level with the levels below it, for memory reviews (?level=&owner=&content=)
+/v1/memory/{id}/marks         PATCH: review marks of a memory document (given_by, promoted_from)
 /v1/documents/{id}/revisions  Every version of a memory or role document (also /{number}, with its content;
                               POST /{number}/restore writes a version as a new one)
 /v1/document-revisions/purge  POST: remove the title and content of old versions (history:purge)
@@ -513,6 +515,50 @@ or a prefix; query syntax is not interpreted. `level` is `org`, `team`,
 returned, with the read rule of each level (MCP: the agent's own agent memory
 and the shared memory it may read). `snippet` is an excerpt of the content with
 the matched words in `**bold**`. `limit` defaults to 20, at most 100.
+
+### Memory reviews (migration 051)
+
+Memory reviews ("nap time", run by Flow on quota resets) go bottom up: each
+agent reviews its own memory, then each team, project and finally the
+organization reviews its memory together with the level below. Hive supports
+them with a listing and two marks; versions, restore and search do the rest.
+
+`GET /v1/memory/review?level=&owner=&content=` (MCP `review_memory`, CLI
+`hive memory review`) lists what a reviewer at `level` sees:
+
+| level | lists |
+|---|---|
+| `org` | organization memory, then every project's and team's memory |
+| `project` | the project's memory, then the memory of the agents working on it (`agents.project`) |
+| `team` | the team's memory, then the memory of the agents whose primary team it is |
+| `agent` | the agent's own memory |
+
+`owner` is the project, team or agent (ID or name; the CLI and MCP default to
+the caller's own) and is refused with `org`. The caller needs read access to
+the level's own memory (403 otherwise); documents below it are checked with
+the read rule of their level, and those the caller may not read are left out
+and only counted in `unreadable`. Through MCP the same REST rules apply, so a
+Lead with `memory:read` on its team sees its agents' memory there too. Each
+document carries `id, title, level, owner_id, owner_name, load, given_by,
+promoted_from, author_id, updated_by, updated_at`, and `content` with
+`content=true`. The level's own memory comes first by title, then the levels
+below grouped by owner name.
+
+`PATCH /v1/memory/{id}/marks` (MCP `mark_memory`, CLI `hive memory mark`)
+sets the review marks of a memory document the caller may write:
+
+- `given_by`: the person who gave the rule. Reviews never delete such a rule on
+  their own judgment; conflicting rules from that person go back to them.
+- `promoted_from`: `[{document_id, level, owner_id}]`, the lower-level
+  documents (agent, team or project) a promoted rule was made from, so later
+  reviews do not move it back down. The sources are usually deleted after the
+  promotion; their versions stay readable.
+
+Omitted marks are kept; `""` and `[]` clear them. Marks are stored on the
+document and in every version (`given_by`, `promoted_from` columns), so a
+change of marks is a new version and a restore brings them back. Content
+updates keep them. Hive does not block deletes of marked documents: the
+guardrail is the reviewers' procedure, with restore as the safety net.
 
 ### Memory counts
 
@@ -1599,6 +1645,8 @@ Agent identity comes from the mTLS client certificate SAN label/CN, the `hvk_` A
 | `create_memory` | Create a memory doc at a `level` (default: own) | `memory:write` |
 | `update_memory` | Update a memory doc, at any level | `memory:write` |
 | `delete_memory` | Delete a memory doc, at any level | `memory:write` |
+| `review_memory` | Memory of a level with the levels below it (see Memory reviews) | `memory:read` |
+| `mark_memory` | Set `given_by` / `promoted_from` on a memory doc | `memory:write` |
 | `list_tasks` | List team tasks | `task:read` |
 | `get_task` | Get a specific task | `task:read` |
 | `create_task` | Create a task | `task:write` |

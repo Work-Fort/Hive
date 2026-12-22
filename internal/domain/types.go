@@ -230,9 +230,15 @@ type Document struct {
 	UpdatedBy string `json:"UpdatedBy,omitempty"`
 	// Load says whether the document is provisioned (always) or only counted
 	// and fetched on demand (reference). Empty is read as always.
-	Load      DocumentLoad `json:"Load,omitempty"`
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Load DocumentLoad `json:"Load,omitempty"`
+	// GivenBy names the person who gave the rule this memory document holds;
+	// memory reviews never delete such a rule on their own judgment.
+	GivenBy string `json:"GivenBy,omitempty"`
+	// PromotedFrom lists the lower-level memory documents a promoted rule was
+	// made from, so later reviews do not move it back down.
+	PromotedFrom []MemorySource `json:"PromotedFrom,omitempty"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 // MemorySearch is a full-text search over memory documents.

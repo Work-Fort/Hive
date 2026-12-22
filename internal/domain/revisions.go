@@ -76,8 +76,12 @@ type DocumentRevision struct {
 	Title   string
 	Content string // empty in lists
 	Load    DocumentLoad
-	Action  RevisionAction
-	Actor   string
+	// GivenBy and PromotedFrom are the document's review marks at this
+	// version (see Document).
+	GivenBy      string
+	PromotedFrom []MemorySource
+	Action       RevisionAction
+	Actor        string
 	// CreatedAt is when the change was made.
 	CreatedAt time.Time
 	// PurgedAt and PurgedBy say when and by whom the title and content were

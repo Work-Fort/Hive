@@ -540,6 +540,7 @@ func TestToolFilterHidesUnpermittedTools(t *testing.T) {
 	wantTools := map[string]bool{
 		"list_memory":           true,
 		"get_memory":            true,
+		"review_memory":         true,
 		"search_memory":         true,
 		"list_memory_revisions": true,
 		"get_memory_revision":   true,

@@ -65,6 +65,36 @@ func (c *Client) SearchMemory(ctx context.Context, query string, opts MemorySear
 	return out, c.do(ctx, http.MethodGet, "/v1/memory/search?"+v.Encode(), nil, &out)
 }
 
+// ReviewMemory lists the memory a reviewer at level (org, project, team or
+// agent) sees: the memory of owner (a team, project or agent ID or name; empty
+// for org) and of the levels below it, with content when withContent is set.
+func (c *Client) ReviewMemory(ctx context.Context, level, owner string, withContent bool) (*MemoryReview, error) {
+	v := url.Values{"level": {level}}
+	if owner != "" {
+		v.Set("owner", owner)
+	}
+	if withContent {
+		v.Set("content", "true")
+	}
+	var out MemoryReview
+	return &out, c.do(ctx, http.MethodGet, "/v1/memory/review?"+v.Encode(), nil, &out)
+}
+
+// MemoryMarks changes the review marks of a memory document; nil keeps a
+// mark.
+type MemoryMarks struct {
+	// GivenBy names the person who gave the rule; "" clears it.
+	GivenBy *string `json:"given_by,omitempty"`
+	// PromotedFrom replaces the sources of a promoted rule; empty clears it.
+	PromotedFrom *[]MemorySource `json:"promoted_from,omitempty"`
+}
+
+// SetMemoryMarks changes the review marks of memory document id.
+func (c *Client) SetMemoryMarks(ctx context.Context, id string, m MemoryMarks) (*Document, error) {
+	var out Document
+	return &out, c.do(ctx, http.MethodPatch, "/v1/memory/"+url.PathEscape(id)+"/marks", m, &out)
+}
+
 // ListRoleDocuments returns all documents attached to the given role.
 func (c *Client) ListRoleDocuments(ctx context.Context, roleID string) ([]Document, error) {
 	var out []Document

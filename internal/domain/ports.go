@@ -118,6 +118,13 @@ type DocumentStore interface {
 	// content nor load records no revision.
 	UpdateDocument(ctx context.Context, id string, u DocumentUpdate, actor Actor) error
 	DeleteDocument(ctx context.Context, id string, actor Actor) error
+	// SetDocumentMarks changes the review marks of memory document id and
+	// records a version when that changes them.
+	SetDocumentMarks(ctx context.Context, id string, m DocumentMarks, actor Actor) (*Document, error)
+	// ListMemoryOf returns the memory documents of kind held by ownerIDs
+	// (agent, team or project IDs), with content, by title; every document
+	// of kind when ownerIDs is nil. Organization memory has no owners.
+	ListMemoryOf(ctx context.Context, kind DocumentKind, ownerIDs []string) ([]*Document, error)
 	// ListDocumentRevisions returns up to limit revisions of a document,
 	// newest first and without content, only those numbered below before when
 	// it is positive. Empty for an unknown document.
