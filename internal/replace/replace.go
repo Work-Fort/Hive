@@ -43,6 +43,13 @@ var (
 // agent running in the VM.
 const AgentNameEnv = "ADJUTANT_AGENT_NAME"
 
+// FlowHoldTargetEnv is the VM environment variable that tells the runner whom
+// Flow hold cards are for: "agent:" and the Hive ID of the agent.
+const FlowHoldTargetEnv = "FLOW_HOLD_TARGET"
+
+// flowHoldTarget returns the value of FlowHoldTargetEnv for the agent.
+func flowHoldTarget(agentID string) string { return "agent:" + agentID }
+
 const (
 	stateRunning = "running"
 	stateDrained = "drained"
@@ -485,7 +492,7 @@ func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *
 	// An explicit request always restarts the agent.
 	upToDate := *st.Ready && *st.ProfileRevision >= r.TargetRevision && (r.TargetRevision > 0 || *st.ProfileRevision == 0)
 	if r.Source == domain.ReplacementSourceProfile && upToDate &&
-		r.TargetImage == "" && len(s.changedEnv(r.TargetRuntime, vm.Env)) == 0 {
+		r.TargetImage == "" && len(s.changedEnv(r.TargetRuntime, r.AgentID, vm.Env)) == 0 {
 		return true, false, nil
 	}
 	// The restarted agent could not start without its credential.
@@ -509,10 +516,10 @@ func CheckVMAgent(vm *nexus.VM, agentID string) error {
 }
 
 // changedEnv returns the previous values of the environment keys that differ
-// from what runtime needs.
-func (s *Service) changedEnv(runtime string, env map[string]string) map[string]*string {
+// from what runtime and the agent need (see wantEnv).
+func (s *Service) changedEnv(runtime, agentID string, env map[string]string) map[string]*string {
 	prev := map[string]*string{}
-	for k, want := range s.envFor(runtime) {
+	for k, want := range s.wantEnv(runtime, agentID) {
 		if have, ok := env[k]; !ok {
 			prev[k] = nil
 		} else if have != want {
@@ -610,7 +617,7 @@ func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
 			continue
 		case vm.State != nexus.StateRunning:
 			r.PrevImage, r.NodeID = vm.Image, vm.NodeID
-			r.PrevEnv = s.changedEnv(r.TargetRuntime, vm.Env)
+			r.PrevEnv = s.changedEnv(r.TargetRuntime, r.AgentID, vm.Env)
 			if r.TargetShare != "" {
 				r.PrevShares = accountShares(r, vm)
 			}
@@ -669,8 +676,9 @@ func (s *Service) update(ctx context.Context, r *domain.AgentReplacement) error 
 // the stopped VM. changed is set when the image was, or Nexus at least tried.
 func (s *Service) updateVM(ctx context.Context, r *domain.AgentReplacement) (changed bool, err error) {
 	set := map[string]string{}
+	want := s.wantEnv(r.TargetRuntime, r.AgentID)
 	for k := range r.PrevEnv {
-		if v, ok := s.envFor(r.TargetRuntime)[k]; ok {
+		if v, ok := want[k]; ok {
 			set[k] = v
 		}
 	}

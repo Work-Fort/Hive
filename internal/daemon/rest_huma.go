@@ -790,6 +790,9 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if err := authorizeNewAgentID(ctx, authz, input.Body.ID); err != nil {
 			return nil, err
 		}
+		if err := checkNewAgentIDFormat(input.Body.ID); err != nil {
+			return nil, err
+		}
 		if _, err := store.GetTeam(ctx, input.Body.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}

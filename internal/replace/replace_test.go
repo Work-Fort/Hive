@@ -312,7 +312,7 @@ func newEnv(t *testing.T) *env {
 	e.prof = &domain.ResolvedProfile{Runtime: "adjutant-openai", ProfileRevision: 5}
 	e.vms = &fakeVMs{
 		vm: nexus.VM{ID: "vm1", NodeID: "node-1", Name: "allot", State: "running", Image: acpImage,
-			Env: map[string]string{AgentNameEnv: "dev", "TOKEN": oldSecret, "KEEP": "unrelated-secret"}},
+			Env: map[string]string{AgentNameEnv: "dev", FlowHoldTargetEnv: "agent:dev", "TOKEN": oldSecret, "KEEP": "unrelated-secret"}},
 		container: true, drain: "running", ready: true, rev: 4, bootRev: 5, polls: 2, stopPolls: 2,
 		images: []string{acpImage, openaiImage, openaiAllotImage}, fail: map[string]error{}, failTimes: map[string]int{}, brokenBoot: map[string]bool{},
 	}
@@ -1298,5 +1298,61 @@ func TestReplace_NativeExactWins(t *testing.T) {
 		e.finished(domain.ReplacementApplied, "")
 		e.calls("drain", "stop", "env", "start")
 		e.config(nativeImage, oldSecret, true)
+	})
+}
+
+func TestReplace_FlowHoldTarget(t *testing.T) {
+	t.Parallel()
+	t.Run("added and rolled back", func(t *testing.T) {
+		t.Parallel()
+		for name, wrong := range map[string]*string{"missing": nil, "wrong": new(string)} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					e := newEnv(t)
+					e.prof.Runtime = "adjutant-acp" // nothing else to change
+					if wrong == nil {
+						delete(e.vms.vm.Env, FlowHoldTargetEnv)
+					} else {
+						e.vms.vm.Env[FlowHoldTargetEnv] = "agent:other"
+					}
+					e.request(domain.ReplacementSourceProfile)
+					e.finished(domain.ReplacementApplied, "")
+					e.calls("drain", "stop", "env", "start")
+					if got := e.vms.vm.Env[FlowHoldTargetEnv]; got != "agent:dev" {
+						t.Errorf("%s = %q", FlowHoldTargetEnv, got)
+					}
+
+					// A failed replacement restores the previous value.
+					e2 := newEnv(t)
+					if wrong == nil {
+						delete(e2.vms.vm.Env, FlowHoldTargetEnv)
+					} else {
+						e2.vms.vm.Env[FlowHoldTargetEnv] = "agent:other"
+					}
+					e2.vms.brokenBoot[openaiImage] = true
+					e2.request(domain.ReplacementSourceManual)
+					e2.finished(domain.ReplacementFailed, "credential folder is not mounted")
+					got, ok := e2.vms.vm.Env[FlowHoldTargetEnv]
+					if wrong == nil && ok {
+						t.Errorf("rollback kept %s = %q", FlowHoldTargetEnv, got)
+					}
+					if wrong != nil && got != "agent:other" {
+						t.Errorf("rollback set %s = %q", FlowHoldTargetEnv, got)
+					}
+				})
+			})
+		}
+	})
+	t.Run("already right", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			e := newEnv(t)
+			e.prof.Runtime = "adjutant-acp"
+			e.request(domain.ReplacementSourceProfile)
+			e.finished(domain.ReplacementApplied, "")
+			// No env patch: the value was already right.
+			e.calls("drain", "stop", "start")
+		})
 	})
 }

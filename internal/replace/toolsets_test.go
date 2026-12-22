@@ -263,7 +263,7 @@ func (e *env) addAgent(vms cluster, id string) *fakeVMs {
 		e.t.Fatal(err)
 	}
 	f := &fakeVMs{vm: e.vms.vm, container: true, drain: "running", ready: true, rev: 4, bootRev: 5, fail: map[string]error{}, brokenBoot: e.vms.brokenBoot}
-	f.vm.ID, f.vm.Env = "vm-"+id, map[string]string{AgentNameEnv: id}
+	f.vm.ID, f.vm.Env = "vm-"+id, map[string]string{AgentNameEnv: id, FlowHoldTargetEnv: "agent:" + id}
 	vms["vm-"+id] = f
 	return f
 }

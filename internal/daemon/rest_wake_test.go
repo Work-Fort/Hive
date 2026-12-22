@@ -47,6 +47,15 @@ func (w *wakeNode) Start(_ context.Context, id string) error {
 	return nil
 }
 
+func (w *wakeNode) PatchEnv(_ context.Context, id string, set map[string]string, _ []string) error {
+	w.calls = append(w.calls, "patch-env "+id)
+	if id == w.vm.ID {
+		w.vm.Env = maps.Clone(w.vm.Env)
+		maps.Copy(w.vm.Env, set)
+	}
+	return nil
+}
+
 func (w *wakeNode) HasImage(context.Context, string, string) (bool, error) { return true, nil }
 
 func (w *wakeNode) CreateVM(_ context.Context, req nexus.CreateVMRequest) (*nexus.VM, error) {
@@ -125,7 +134,9 @@ func TestREST_WakeAgent(t *testing.T) {
 
 	n.vm.State, n.vm.ExitReason = "stopped", "stopped"
 	m = wakeBody(t, e.expect(http.StatusAccepted, http.MethodPost, path, "flow-tok", nil), "waking", okKeys...)
-	if m["recreated"] != false || !slices.Equal(n.calls, []string{"start vm1"}) {
+	// The VM lacked FLOW_HOLD_TARGET, so the wake adds it.
+	if m["recreated"] != false || !slices.Equal(n.calls, []string{"patch-env vm1", "start vm1"}) ||
+		n.vm.Env[replace.FlowHoldTargetEnv] != "agent:"+e.agentA.ID {
 		t.Errorf("answer = %v, calls = %v", m, n.calls)
 	}
 

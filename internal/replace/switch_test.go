@@ -170,7 +170,7 @@ func TestSwitch_WaitsWithoutBlockingOthers(t *testing.T) {
 			t.Fatal(err)
 		}
 		vm2 := &fakeVMs{vm: e.vms.vm, container: true, drain: "running", ready: true, rev: 4, bootRev: 5, fail: map[string]error{}}
-		vm2.vm.ID, vm2.vm.Env = "vm2", map[string]string{AgentNameEnv: "dev2"}
+		vm2.vm.ID, vm2.vm.Env = "vm2", map[string]string{AgentNameEnv: "dev2", FlowHoldTargetEnv: "agent:dev2"}
 		e.svc.VMs = cluster{"vm1": e.vms, "vm2": vm2}
 		e.vms.polls = -1
 		defer e.start()()

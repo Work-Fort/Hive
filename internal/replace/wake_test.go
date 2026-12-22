@@ -143,7 +143,7 @@ func newWakeEnv(t *testing.T) *wakeEnv {
 	e := &wakeEnv{t: t, store: store, logs: &bytes.Buffer{}}
 	e.node = &fakeNode{
 		vms: map[string]*nexus.VM{"vm1": {ID: "vm1", NodeID: "node-1", State: nexus.StateRunning, Image: acpImage,
-			Env: map[string]string{AgentNameEnv: "dev"}}},
+			Env: map[string]string{AgentNameEnv: "dev", FlowHoldTargetEnv: "agent:dev"}}},
 		images: []string{acpImage, openaiImage}, fail: map[string]error{},
 	}
 	images, err := NewImages(map[string]map[string]string{
@@ -350,7 +350,7 @@ func TestWake_RecreatesReapedVM(t *testing.T) {
 		t.Errorf("node calls = %v", e.nodes)
 	}
 	req := e.node.created[0]
-	want := map[string]string{"LOG_LEVEL": "info", "TOKEN": newSecret, AgentNameEnv: "dev"}
+	want := map[string]string{"LOG_LEVEL": "info", "TOKEN": newSecret, AgentNameEnv: "dev", FlowHoldTargetEnv: "agent:dev"}
 	if req.Image != openaiImage || req.Cores != 2 || req.MemoryGiB != 4 || req.StoppedTTLSec != 600 ||
 		!slices.Equal(req.Tags, []string{"agent"}) || !maps.Equal(req.Env, want) {
 		t.Errorf("create = %+v", req)
@@ -485,4 +485,32 @@ func TestWake_VMOnAnotherNode(t *testing.T) {
 	if len(other.calls) != 0 || len(other.created) != 0 {
 		t.Errorf("spec node calls = %v", other.calls)
 	}
+}
+
+func TestWake_FlowHoldTarget(t *testing.T) {
+	t.Run("recreate ignores the spec's value", func(t *testing.T) {
+		e := newWakeEnv(t)
+		delete(e.node.vms, "vm1")
+		e.spec(func(w *domain.AgentWakeSpec) { w.Env[FlowHoldTargetEnv] = "agent:other" })
+		e.verified(acpImage)
+		if _, err := e.wake(); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.node.created[0].Env[FlowHoldTargetEnv]; got != "agent:dev" {
+			t.Errorf("%s = %q", FlowHoldTargetEnv, got)
+		}
+	})
+	t.Run("stopped VM without it", func(t *testing.T) {
+		e := newWakeEnv(t)
+		vm := e.node.vms["vm1"]
+		vm.State, vm.ExitReason = "stopped", "stopped"
+		delete(vm.Env, FlowHoldTargetEnv)
+		if _, err := e.wake(); err != nil {
+			t.Fatal(err)
+		}
+		e.calls("image vm1 "+openaiImage, "env vm1 "+FlowHoldTargetEnv+",TOKEN", "start vm1")
+		if got := vm.Env[FlowHoldTargetEnv]; got != "agent:dev" {
+			t.Errorf("%s = %q", FlowHoldTargetEnv, got)
+		}
+	})
 }

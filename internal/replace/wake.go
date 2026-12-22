@@ -290,8 +290,9 @@ func (s *Service) wakeExisting(ctx context.Context, vms VMs, agent *domain.Agent
 		return nil, err
 	}
 	set := map[string]string{}
-	for k := range s.changedEnv(runtime, vm.Env) {
-		set[k] = s.envFor(runtime)[k]
+	want := s.wantEnv(runtime, agent.ID)
+	for k := range s.changedEnv(runtime, agent.ID, vm.Env) {
+		set[k] = want[k]
 	}
 	if (image != "" || len(set) > 0) && vm.StoppedItself() {
 		// Keep Nexus from restarting it during the update.
@@ -414,7 +415,7 @@ func (s *Service) recreate(ctx context.Context, node WakeVMs, agent *domain.Agen
 
 	env := map[string]string{}
 	maps.Copy(env, spec.Env)
-	maps.Copy(env, s.envFor(runtime))
+	maps.Copy(env, s.wantEnv(runtime, agent.ID))
 	env[AgentNameEnv] = agent.ID
 	req := nexus.CreateVMRequest{
 		Name: spec.Name(agent.ID), Tags: spec.Tags, Image: image, NetworkID: spec.NetworkID, RootSize: spec.RootSize,

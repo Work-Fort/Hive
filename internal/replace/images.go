@@ -3,6 +3,7 @@ package replace
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -94,6 +95,17 @@ func (s *Service) envFor(runtime string) map[string]string {
 		return env
 	}
 	return nil
+}
+
+// wantEnv returns the environment that Hive keeps on the VM of the agent:
+// what runtime needs, and FlowHoldTargetEnv, which nothing overrides.
+func (s *Service) wantEnv(runtime, agentID string) map[string]string {
+	env := maps.Clone(s.envFor(runtime))
+	if env == nil {
+		env = map[string]string{}
+	}
+	env[FlowHoldTargetEnv] = flowHoldTarget(agentID)
+	return env
 }
 
 // runtime returns the name under which the agent's images and environment are
