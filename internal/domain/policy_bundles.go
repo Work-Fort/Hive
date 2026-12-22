@@ -37,6 +37,19 @@ func (g BundleGuard) IsPrivileged(grants []BundleGrant) bool {
 	return g.Privileged != nil && g.Privileged(grants)
 }
 
+// IsUnscoped reports whether scope counts as unscoped for privileged
+// permissions (workfort.policy.v1): it is empty, or every value is "*"
+// ({team: "*"} matches every resource). Any other value, including "self"
+// and the pattern "team:*", is scoped.
+func IsUnscoped(scope map[string]string) bool {
+	for _, v := range scope {
+		if v != "*" {
+			return false
+		}
+	}
+	return true
+}
+
 // BundleGrant is one permission of a shared bundle, optionally narrowed by
 // scope (scope key to value pattern; empty means everything).
 type BundleGrant struct {

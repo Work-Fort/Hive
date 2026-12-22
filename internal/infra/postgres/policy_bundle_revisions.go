@@ -385,7 +385,7 @@ func applyBundlesSnapshot(ctx context.Context, tx *sql.Tx, cur, target *domain.B
 			if _, ok := tgtB[t.Bundle]; !ok {
 				return fmt.Errorf("%w: assignment %q names bundle %q, which the revision doesn't have", domain.ErrNotFound, id, t.Bundle)
 			}
-			if len(t.Scope) > 0 && privileged(tgtB, t.Bundle) {
+			if !domain.IsUnscoped(t.Scope) && privileged(tgtB, t.Bundle) {
 				return fmt.Errorf("%w: privileged bundle %q has scoped assignment %q", domain.ErrPrivilegedScoped, t.Bundle, id)
 			}
 		}

@@ -128,15 +128,12 @@ func (s *Store) UpdatePolicyBundle(ctx context.Context, b *domain.PolicyBundle, 
 			return fmt.Errorf("%w: bundle %q is or would become privileged", domain.ErrPrivilegedBundle, b.Name)
 		}
 		if privileged {
-			var id string
-			err := tx.QueryRowContext(ctx, policySQL(
-				"SELECT id FROM policy_bundle_assignments WHERE bundle = ? AND scope_json <> '{}' ORDER BY created_at, id LIMIT 1"),
-				b.Name).Scan(&id)
-			if err == nil {
-				return fmt.Errorf("%w: the bundle would become privileged but assignment %q has a scope", domain.ErrPrivilegedScoped, id)
+			id, err := firstScopedAssignment(ctx, tx, b.Name)
+			if err != nil {
+				return err
 			}
-			if !errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("find scoped bundle assignments: %w", err)
+			if id != "" {
+				return fmt.Errorf("%w: the bundle would become privileged but assignment %q has a scope", domain.ErrPrivilegedScoped, id)
 			}
 		}
 		if _, err := tx.ExecContext(ctx,
@@ -211,6 +208,36 @@ func encodeScope(scope map[string]string) (string, error) {
 	return string(raw), nil
 }
 
+// firstScopedAssignment returns the ID of the oldest assignment of bundle
+// whose scope is not unscoped under domain.IsUnscoped ({team: "*"} counts as
+// unscoped), or "" when there is none.
+func firstScopedAssignment(ctx context.Context, tx *sql.Tx, bundle string) (string, error) {
+	rows, err := tx.QueryContext(ctx, policySQL(
+		"SELECT id, scope_json FROM policy_bundle_assignments WHERE bundle = ? AND scope_json <> '{}' ORDER BY created_at, id"),
+		bundle)
+	if err != nil {
+		return "", fmt.Errorf("find scoped bundle assignments: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, scopeJSON string
+		if err := rows.Scan(&id, &scopeJSON); err != nil {
+			return "", fmt.Errorf("find scoped bundle assignments: %w", err)
+		}
+		var scope map[string]string
+		if err := json.Unmarshal([]byte(scopeJSON), &scope); err != nil {
+			return "", fmt.Errorf("decode assignment scope: %w", err)
+		}
+		if !domain.IsUnscoped(scope) {
+			return id, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", fmt.Errorf("find scoped bundle assignments: %w", err)
+	}
+	return "", nil
+}
+
 // lockPolicyBundle reads a bundle inside tx and locks its row (lock is
 // policyForUpdate or policyForShare; SQLite serializes writes instead).
 func lockPolicyBundle(ctx context.Context, tx *sql.Tx, name, lock string) (*domain.PolicyBundle, error) {
@@ -252,7 +279,7 @@ func checkAssignable(ctx context.Context, tx *sql.Tx, a *domain.BundleAssignment
 	if !guard.AllowPrivileged {
 		return fmt.Errorf("%w: bundle %q is privileged", domain.ErrPrivilegedBundle, b.Name)
 	}
-	if len(a.Scope) > 0 {
+	if !domain.IsUnscoped(a.Scope) {
 		return fmt.Errorf("%w: privileged bundle %q can't be assigned with a scope", domain.ErrPrivilegedScoped, b.Name)
 	}
 	return nil

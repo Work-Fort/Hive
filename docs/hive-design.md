@@ -1691,6 +1691,8 @@ Agents and service callers connect to `--mtls-addr` presenting client certificat
 
 When `--policy-file` is configured, Hive parses `"groups"` and `"hive"` rules from a shared or dedicated HuJSON policy file (ignoring unknown top-level keys owned by sibling services), merges OIDC token groups with policy `"groups"`, hot-reloads on parent-directory `fsnotify` events and `SIGHUP`, and enforces default-deny authorization across both REST and MCP. `hive policy check <policy-file> [tests-file]` validates policies offline.
 
+**Shared bundles and privileged scope (`workfort.policy.v1`).** Central bundle assignments and bundle grants may carry a scope; Hive's only scope key is `team`, with the values `*` (every team, global checks included), `self` (the caller's own team) and `team:<pattern>` (a team whose ID or slug matches). Privileged permissions (such as `policy:manage` and `policy:admin`) come only from unscoped assignments and grants. Following policy v1 (Proto v0.30.1), a scope whose every value is `*` (`{"team": "*"}`) matches every resource and counts as unscoped, so it keeps privileged permissions; any other value, including `self` and the pattern `team:*`, is scoped. The same rule (`domain.IsUnscoped`) decides evaluation, bundle grant validation, the store's privileged-bundle assignment checks and revision rollback validation.
+
 ### MCP Session Lifecycle
 
 One `mcp-bridge` process = one session. The bridge forwards stdio JSON-RPC to `POST /mcp` over mTLS (`--client-cert`/`--client-key`/`--ca-cert`) or Bearer credentials (`--token-file`/`--credentials-file`, `HIVE_TOKEN`/`HIVE_TOKEN_FILE`/`HIVE_CREDENTIALS_FILE`, or `.hive/identities/<name>`). The MCP library (`mcp-go`) manages session IDs via the `Mcp-Session-Id` HTTP header automatically.
