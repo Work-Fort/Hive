@@ -182,6 +182,40 @@ describe('choosing a model and the teams of an account', () => {
     expect(modelsState()).toBeUndefined();
   });
 
+  it('suggests a model for an Antigravity account without a list, until one arrives', async () => {
+    models = [];
+    await open({ '/v1/catalog/accounts': () => [{ ...account('work'), kind: 'agy-acp', harness: 'agy', provider: 'google' }] });
+    await vi.waitFor(() => expect(modelsState()).toBe('suggested'));
+    expect(chosenModel()).toBe('gemini-helium-medium');
+    expect(drawer().querySelector('[data-models-state]')!.textContent).toContain('gemini-helium-medium is suggested');
+
+    models = [model('gemini-3-flash')];
+    await vi.waitFor(() => {
+      vi.advanceTimersByTime(MODELS_POLL_MS);
+      expect(chosenModel()).toBe('gemini-3-flash');
+    });
+    expect(modelsState()).toBeUndefined();
+  });
+
+  it('saves the suggested Antigravity model', async () => {
+    models = [];
+    await open({ '/v1/catalog/accounts': () => [{ ...account('work'), kind: 'agy-acp', harness: 'agy', provider: 'google' }] });
+    await vi.waitFor(() => expect(chosenModel()).toBe('gemini-helium-medium'));
+    await vi.waitFor(() => expect(checked()).toEqual(['tm_local']));
+    click(button('Save', drawer()));
+    await vi.waitFor(() => expect(modals(el)).toHaveLength(0));
+    expect(puts()[0].body).toMatchObject({ account: 'work', model: 'gemini-helium-medium' });
+  });
+
+  it('suggests nothing when the Antigravity list could not be read', async () => {
+    await open({
+      '/v1/catalog/accounts': () => [{ ...account('work'), kind: 'agy-acp', harness: 'agy', provider: 'google' }],
+      '/v1/catalog/accounts/work/models': { $status: 500, detail: 'database is down' },
+    });
+    await vi.waitFor(() => expect(modelsState()).toBe('failed'));
+    expect(chosenModel()).not.toBe('gemini-helium-medium');
+  });
+
   it('can be finished later from the accounts list until a team uses the account', async () => {
     models = [];
     await open();

@@ -3,7 +3,7 @@ import { toast } from '@voidable/ui';
 import { on } from '../events';
 import type { DiscoveredModel, ProviderAccount } from '../api';
 import { createLoad, createReload } from '../reactive';
-import { NO_MODEL, mapLimit, modelChoices, modelFromText, modelOptionGroups, suggestModel, teamInput, validateModelID } from './model';
+import { NO_MODEL, mapLimit, modelChoices, modelFromText, modelOptionGroups, signInProgram, suggestModel, teamInput, validateModelID } from './model';
 import { ModelPicker } from './ProfileEditor';
 import { ErrorAlert, FormDrawer } from './shared';
 import { ProfilesStore, TeamRow, errorText } from './store';
@@ -18,11 +18,20 @@ export const MODELS_WAIT_MS = 60_000;
 export function UseAccountDrawer(props: { store: ProfilesStore; account: ProviderAccount; onClose: () => void }) {
   const { store, account } = props;
 
+  /** Whether the model list was read, so that an empty one is known to be empty. */
+  const [listed, setListed] = createSignal(false);
   const catalog = createReload<DiscoveredModel[]>(
     () => account.name,
-    async () => (await store.client().listModels(account.name))?.models ?? [],
+    async () => {
+      const models = (await store.client().listModels(account.name))?.models ?? [];
+      setListed(true);
+      return models;
+    },
     [],
   );
+  /** A model to suggest for an account that has no list; a list that arrives later replaces it. */
+  const fallback = () =>
+    listed() && catalog.value().length === 0 ? signInProgram(account.kind)?.fallbackModel : undefined;
   /** Looking for models until some are there or the time is up. */
   const [waiting, setWaiting] = createSignal(true);
   let deadline = Date.now() + MODELS_WAIT_MS;
@@ -61,7 +70,7 @@ export function UseAccountDrawer(props: { store: ProfilesStore; account: Provide
   /** The model the user chose; until then a suggested one. */
   const [picked, setPicked] = createSignal<string>();
   const [draft, setDraft] = createSignal<string>();
-  const chosenModel = () => picked() ?? suggestModel(catalog.value(), store.modelsInUse(account.name)) ?? NO_MODEL;
+  const chosenModel = () => picked() ?? suggestModel(catalog.value(), store.modelsInUse(account.name)) ?? fallback() ?? NO_MODEL;
   const fromText = (text: string) => modelFromText(text, groups().flatMap((g) => g.options), chosenModel());
   const model = () => {
     const text = draft();
@@ -169,21 +178,23 @@ export function UseAccountDrawer(props: { store: ProfilesStore; account: Provide
       />
       <Show when={catalog.value().length === 0}>
         <Show
-          when={!waiting() || catalog.error()}
+          when={!waiting() || catalog.error() || fallback()}
           fallback={
             <p role="status" data-models-state="loading">
               Loading this account's models. This can take up to a minute.
             </p>
           }
         >
-          <void-alert color={catalog.error() ? 'error' : 'info'} data-models-state={catalog.error() ? 'failed' : 'none'}>
+          <void-alert color={catalog.error() ? 'error' : 'info'} data-models-state={catalog.error() ? 'failed' : fallback() ? 'suggested' : 'none'}>
             <void-alert-title>{catalog.error() ? 'Models could not be loaded' : 'No models yet'}</void-alert-title>
             <void-alert-description>
               <void-stack gap="inside">
                 <div>
                   {catalog.error()
                     ? errorText(catalog.error())
-                    : 'This account has not reported its models. Try again, type a model ID, or finish later from the accounts list.'}
+                    : fallback()
+                      ? `This account has not reported its models, so ${fallback()} is suggested. You can type another model ID. Hive cannot check whether the account may use it.`
+                      : 'This account has not reported its models. Try again, type a model ID, or finish later from the accounts list.'}
                 </div>
                 <void-actions>
                   <void-button size="sm" ref={on('void-button', { 'void-click': retryModels })}>
