@@ -68,17 +68,21 @@ type RolloutPreview struct {
 // (finishing its turn), restarting, switched, updated, failed, skipped or
 // cancelled.
 type RolloutAgent struct {
-	AgentID       string    `json:"agent_id"`
-	AgentName     string    `json:"agent_name"`
-	TeamID        string    `json:"team_id,omitempty"`
-	Action        string    `json:"action"`
-	Status        string    `json:"status"`
-	Reason        string    `json:"reason,omitempty"`
-	FromAccount   string    `json:"from_account,omitempty"`
-	FromModel     string    `json:"from_model,omitempty"`
-	ToModel       string    `json:"to_model,omitempty"`
-	ReplacementID string    `json:"replacement_id,omitempty"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	AgentID       string `json:"agent_id"`
+	AgentName     string `json:"agent_name"`
+	TeamID        string `json:"team_id,omitempty"`
+	Action        string `json:"action"`
+	Status        string `json:"status"`
+	Reason        string `json:"reason,omitempty"`
+	FromAccount   string `json:"from_account,omitempty"`
+	FromModel     string `json:"from_model,omitempty"`
+	ToModel       string `json:"to_model,omitempty"`
+	ReplacementID string `json:"replacement_id,omitempty"`
+	// HoldCheck is set when the agent was skipped because of a hold: held,
+	// nexus_held or unavailable (the Flow hold lookup failed).
+	HoldCheck string    `json:"hold_check,omitempty"`
+	HoldID    string    `json:"hold_id,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // AccountRollout switches agents to another account one at a time. State is

@@ -171,5 +171,9 @@ type RolloutAgent struct {
 	PrevProfile   *ProfileSpec
 	PrevSaved     bool
 	ReplacementID string
-	UpdatedAt     time.Time
+	// HoldCheck is set when the agent was skipped because of a hold (see
+	// HoldCheck*); HoldID names the hold when known.
+	HoldCheck string
+	HoldID    string
+	UpdatedAt time.Time
 }

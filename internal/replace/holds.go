@@ -29,10 +29,10 @@ const (
 
 // Hold check outcomes in results and audit entries.
 const (
-	HoldCheckHeld        = "held"
-	HoldCheckUnavailable = "unavailable"
+	HoldCheckHeld        = domain.HoldCheckHeld
+	HoldCheckUnavailable = domain.HoldCheckUnavailable
 	// HoldCheckNexusHeld is a direct Nexus hold of the agent's VM.
-	HoldCheckNexusHeld = "nexus_held"
+	HoldCheckNexusHeld = domain.HoldCheckNexusHeld
 )
 
 // HoldBlock says why an agent may not be woken, started or changed now.
@@ -128,5 +128,23 @@ func (s *Service) deferReplacement(ctx context.Context, r *domain.AgentReplaceme
 	s.log().Info("audit", "actor", r.Actor, "action", "agent.replacement.deferred", "replacement_id", r.ID,
 		"agent_id", r.AgentID, "nexus_vm_id", r.NexusVMID, "state", string(r.State), "hold_check", b.Check, "hold_id", b.HoldID,
 		"timestamp", time.Now().UTC().Format(time.RFC3339Nano))
+	r.HoldCheck, r.HoldID = b.Check, b.HoldID
 	return s.finish(ctx, r, domain.ReplacementFailed, fmt.Sprintf("Deferred (%s): %s. %s", label, b.Detail, note))
+}
+
+// RestartHoldSkip asks Flow whether a change that fans out to many agents (a team
+// profile change) may restart agent now. It returns nil when the agent may
+// be restarted, or when Hive would not replace it anyway (no VM of its own,
+// switched off, or replacements or hold checks off), and otherwise the skip
+// to report. Each agent is checked on its own: one agent's hold or failed
+// lookup never affects another.
+func (s *Service) RestartHoldSkip(ctx context.Context, agent *domain.Agent) *domain.HoldSkip {
+	if s == nil || s.Holds == nil || agent.NexusVMID == "" || !agent.Switch.Enabled {
+		return nil
+	}
+	b, ok := asHoldBlock(s.checkHold(ctx, agent.ID, "profile change"))
+	if !ok {
+		return nil
+	}
+	return &domain.HoldSkip{AgentID: agent.ID, AgentName: agent.Name, Check: b.Check, HoldID: b.HoldID, Detail: b.Detail}
 }

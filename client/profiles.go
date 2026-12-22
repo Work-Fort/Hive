@@ -305,6 +305,20 @@ func (c *Client) ReportAppliedProfile(ctx context.Context, report AppliedProfile
 type TeamProfile struct {
 	TeamID  string       `json:"team_id"`
 	Profile *ProfileSpec `json:"profile,omitempty"`
+	// HeldAgents lists the team agents that a change with apply_immediately
+	// did not restart because of a hold.
+	HeldAgents []HeldAgent `json:"held_agents,omitempty"`
+}
+
+// HeldAgent is an agent that a change fanning out to many agents left alone
+// because of a hold. HoldCheck is held, nexus_held or unavailable (the Flow
+// hold lookup failed).
+type HeldAgent struct {
+	AgentID   string `json:"agent_id"`
+	AgentName string `json:"agent_name,omitempty"`
+	HoldCheck string `json:"hold_check"`
+	HoldID    string `json:"hold_id,omitempty"`
+	Detail    string `json:"detail,omitempty"`
 }
 
 // SetProfileRequest is the PUT body for agent and team profiles.

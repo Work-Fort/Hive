@@ -1114,7 +1114,25 @@ After the stop the VM stays stopped; a wake brings the agent back once the hold 
 other. Every deferral is an `audit` entry (`agent.replacement.deferred`, or `agent.wake` with outcome `held` /
 `hold_unavailable`) with `hold_check` and `hold_id`.
 
-Profile fan-out, rollouts and automatic switching skipping held agents follow in a later change.
+A deferred replacement records the outcome on itself (`hold_check`, `hold_id` on the replacement, migration 050), so
+callers can tell it from a failure.
+
+**Changes that fan out to many agents** skip held agents, each checked on its own, right before Hive would change it;
+a held agent or a failed lookup never affects its peers. A skipped agent is never resumed automatically: once its hold
+is released, only a fresh admission (the next rollout, profile change or auto switch) picks it up.
+
+- **Account rollouts** (`hive rollout`) and **auto switch** (an auto rollout): right before an agent's profile is
+  saved (both `switch` and `update`), Hive looks the hold up. `held` or `unavailable` leaves the agent untouched (no
+  profile change, no replacement) and marks it `skipped` with `hold_check` (`held`, `nexus_held` or `unavailable`),
+  `hold_id` when known, and a reason starting `Held: ...` or `Hold lookup unavailable: ...`. Unlike a failure, it does
+  not pause the rollout, and `resume` does not retry it. When the agent's replacement is deferred later (a hold
+  appeared during the drain, say), the rollout gives the agent its previous profile back and skips it the same way.
+  The final message counts them (`Skipped because of a hold: N held, M lookup unavailable.`). Audit:
+  `account_rollout.agent_held` with `hold_check` and `hold_id`.
+- **Team profile changes** with `apply_immediately`: before restarting each team agent whose resolved profile changed
+  (only agents with a VM that are switched on), Hive looks the hold up. A held agent, or one whose lookup failed, gets
+  its new profile revision but no restart request and no replacement; the response lists it in `held_agents`
+  (`agent_id`, `agent_name`, `hold_check`, `hold_id`, `detail`). Audit: `agent.profile_restart.held`.
 
 ### Tool Sets (migration 021)
 
@@ -1505,7 +1523,8 @@ Starting, previewing and changing a rollout need `agent:manage` on the team of e
   while another rollout is active, 422 for an unknown account, model or preset, without a default model, or without
   the confirmation the preview asks for
 - `GET /v1/account-rollouts` (`?limit=`, newest first, without agents), `GET /v1/account-rollouts/{id}` — `switched`
-  of `total` plus each agent's status and reason
+  of `total` plus each agent's status and reason; an agent skipped because of a hold also has `hold_check` and, when
+  known, `hold_id` (see Holds)
 - `POST /v1/account-rollouts/{id}/pause|resume|cancel`, `POST /v1/account-rollouts/{id}/skip/{agent}` — 409 when the
   rollout or agent is not in a state that allows it
 

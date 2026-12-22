@@ -24,6 +24,9 @@ type ProfileService struct {
 	// onRestart, if set, runs after a change with apply_immediately bumped the
 	// agent's revision.
 	onRestart RestartHook
+	// restartHold, if set, is asked before a team profile change restarts
+	// each of the team's agents.
+	restartHold RestartHoldHook
 	// preflight, if set, checks a profile before a change with
 	// apply_immediately saves it.
 	preflight PreflightHook
@@ -82,6 +85,18 @@ type RestartHook func(ctx context.Context, agentID string, prev PrevProfile) err
 // the service is used.
 func (s *ProfileService) OnRestart(hook RestartHook) {
 	s.onRestart = hook
+}
+
+// RestartHoldHook says whether a profile change that fans out to many agents
+// (a team default with apply_immediately) may restart agent now. It returns
+// nil when it may, and otherwise the skip to report: the agent is held, or
+// its hold lookup failed. It must not change anything.
+type RestartHoldHook func(ctx context.Context, agent *domain.Agent) *domain.HoldSkip
+
+// OnRestartHold sets the hook that checks holds before a team profile change
+// restarts an agent. Call it before the service is used.
+func (s *ProfileService) OnRestartHold(hook RestartHoldHook) {
+	s.restartHold = hook
 }
 
 // ownProfile returns the agent's own profile, nil without one.
@@ -458,68 +473,95 @@ func (s *ProfileService) DeleteAgentProfile(ctx context.Context, agent *domain.A
 }
 
 // SaveTeamProfile stores the team default profile and re-syncs the
-// revisions of every agent in the team whose resolved profile changed.
-func (s *ProfileService) SaveTeamProfile(ctx context.Context, teamID string, spec domain.ProfileSpec, applyImmediately bool) error {
+// revisions of every agent in the team whose resolved profile changed. With
+// applyImmediately it returns the agents it did not restart because of a hold
+// (see resyncTeam).
+func (s *ProfileService) SaveTeamProfile(ctx context.Context, teamID string, spec domain.ProfileSpec, applyImmediately bool) ([]domain.HoldSkip, error) {
 	if err := s.validateRefs(ctx, &spec); err != nil {
-		return err
+		return nil, err
 	}
 	if spec.Account == "" || spec.Model == "" {
-		return fmt.Errorf("%w: team default profile requires account and model", domain.ErrInvalidProfile)
+		return nil, fmt.Errorf("%w: team default profile requires account and model", domain.ErrInvalidProfile)
 	}
 	if spec.Routing.AutoSwitch != nil {
-		return fmt.Errorf("%w: auto_switch is a setting of agent profiles only, not of a team default", domain.ErrInvalidProfile)
+		return nil, fmt.Errorf("%w: auto_switch is a setting of agent profiles only, not of a team default", domain.ErrInvalidProfile)
 	}
 	var teamBefore *domain.ProfileSpec
 	if tp, err := s.store.GetTeamProfile(ctx, teamID); err == nil {
 		teamBefore = &tp.ProfileSpec
 	} else if !errors.Is(err, domain.ErrNotFound) {
-		return err
+		return nil, err
 	}
 	if err := s.refuseNewUnavailable(ctx, nil, teamBefore, nil, &spec); err != nil {
-		return err
+		return nil, err
 	}
 	if r, err := s.computeLayers(ctx, nil, &spec); err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return fmt.Errorf("%w: %v", domain.ErrInvalidProfile, err)
+			return nil, fmt.Errorf("%w: %v", domain.ErrInvalidProfile, err)
 		}
-		return err
+		return nil, err
 	} else if r == nil {
-		return fmt.Errorf("%w: team default profile does not resolve", domain.ErrInvalidProfile)
+		return nil, fmt.Errorf("%w: team default profile does not resolve", domain.ErrInvalidProfile)
 	} else if err := domain.ValidateOwnSettings(r.AccountKind, spec.Settings); err != nil {
-		return err
+		return nil, err
 	}
 	if err := s.store.PutTeamProfile(ctx, &domain.TeamProfile{TeamID: teamID, ProfileSpec: spec}); err != nil {
-		return err
+		return nil, err
 	}
 	return s.resyncTeam(ctx, teamID, applyImmediately)
 }
 
-// DeleteTeamProfile removes the team default profile and re-syncs revisions.
-func (s *ProfileService) DeleteTeamProfile(ctx context.Context, teamID string, applyImmediately bool) error {
+// DeleteTeamProfile removes the team default profile and re-syncs revisions;
+// it returns what SaveTeamProfile does.
+func (s *ProfileService) DeleteTeamProfile(ctx context.Context, teamID string, applyImmediately bool) ([]domain.HoldSkip, error) {
 	if err := s.store.DeleteTeamProfile(ctx, teamID); err != nil {
-		return err
+		return nil, err
 	}
 	return s.resyncTeam(ctx, teamID, applyImmediately)
 }
 
-func (s *ProfileService) resyncTeam(ctx context.Context, teamID string, restart bool) error {
+// resyncTeam re-syncs the revisions of the team's agents. With restart, an
+// agent whose resolved profile changed is restarted, unless the restartHold
+// hook finds it held or cannot tell: that agent's revision still moves (the
+// team default changed for it too), but no restart is requested and nothing
+// is queued for it, and it is returned. It is picked up by a later change or
+// its next start; Hive never restarts it by itself once the hold is released.
+// One agent's hold never affects the others.
+func (s *ProfileService) resyncTeam(ctx context.Context, teamID string, restart bool) ([]domain.HoldSkip, error) {
 	agents, err := s.store.ListAgents(ctx, teamID)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var skips []domain.HoldSkip
 	for _, a := range agents {
 		r, err := s.Compute(ctx, a)
 		if err != nil {
 			if !errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrInvalidProfile) {
-				return err
+				return skips, err
 			}
 			r = nil
 		}
-		if _, err := s.sync(ctx, a.ID, r, false, restart); err != nil {
-			return err
+		restartA := restart
+		if restart && s.restartHold != nil {
+			cur, err := s.store.GetProfileRevision(ctx, a.ID)
+			if err != nil {
+				return skips, err
+			}
+			// Asked only when the agent would be restarted, right before.
+			if cur.ResolvedHash != r.Hash() {
+				if skip := s.restartHold(ctx, a); skip != nil {
+					restartA = false
+					skips = append(skips, *skip)
+					log.Info("audit", "actor", callerName(ctx), "action", "agent.profile_restart.held", "agent_id", a.ID,
+						"team_id", teamID, "hold_check", skip.Check, "hold_id", skip.HoldID)
+				}
+			}
+		}
+		if _, err := s.sync(ctx, a.ID, r, false, restartA); err != nil {
+			return skips, err
 		}
 	}
-	return nil
+	return skips, nil
 }
 
 // ResolveCandidates returns the policy-filtered, deterministically ordered

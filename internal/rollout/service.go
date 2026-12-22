@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/log"
 
 	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/infra/flow"
 )
 
 // Store is the persistence used by the Service.
@@ -60,6 +61,12 @@ type Sleeper interface {
 	Asleep(ctx context.Context, agent *domain.Agent) bool
 }
 
+// Holds looks up an agent's open hold in Flow (see flow.HoldClient). Hive
+// never stores, creates or releases a hold.
+type Holds interface {
+	ActiveHold(ctx context.Context, agentID string) flow.HoldResult
+}
+
 // Config configures a Service.
 type Config struct {
 	Store    Store
@@ -70,6 +77,10 @@ type Config struct {
 	// Credentials, if set, checks an agent's credential before its profile is
 	// changed and it is restarted.
 	Credentials Credentials
+	// Holds, if set, is asked right before each agent's profile is changed:
+	// an agent that Flow holds, or whose hold lookup fails, is skipped and
+	// left unchanged (see holdSkip).
+	Holds Holds
 	// Sleep, if set, lets the preview say which agents are asleep.
 	Sleep Sleeper
 	// Images lists the images of each runtime, for the preview only.
@@ -347,6 +358,9 @@ func (s *Service) Step(ctx context.Context) (busy bool, err error) {
 		r.State, r.FinishedAt = domain.RolloutDone, time.Now().UTC()
 		done, total := r.Counts()
 		r.Message = fmt.Sprintf("%d of %d agents switched.", done, total)
+		if held, unavailable := holdCounts(r); held+unavailable > 0 {
+			r.Message += fmt.Sprintf(" Skipped because of a hold: %d held, %d lookup unavailable.", held, unavailable)
+		}
 		return false, s.save(ctx, r, "account_rollout.done")
 	}
 	return false, nil
@@ -383,6 +397,11 @@ func (s *Service) start(ctx context.Context, r *domain.AccountRollout, a *domain
 	}
 	if err != nil {
 		return err
+	}
+	// Right before the agent's profile changes: an agent held now is left
+	// as it is, and the rest of the rollout goes on.
+	if skip := s.holdSkip(ctx, agent); skip != nil {
+		return s.skipHeld(ctx, r, a, nil, skip)
 	}
 	if !a.PrevSaved {
 		if a.PrevProfile, err = s.ownProfile(ctx, a.AgentID); err != nil {
@@ -493,6 +512,13 @@ func (s *Service) track(ctx context.Context, r *domain.AccountRollout, a *domain
 		log.Info("account rollout: agent switched", "rollout_id", r.ID, "agent_id", a.AgentID)
 		return true, s.Store.UpdateRolloutAgent(ctx, a)
 	case domain.ReplacementFailed:
+		if rp.HoldCheck != "" {
+			// The replacement found the agent held (after the drain, say)
+			// and left its VM alone: skip it like one held at its start.
+			return true, s.skipHeld(ctx, r, a, agent, &domain.HoldSkip{
+				AgentID: a.AgentID, AgentName: a.AgentName, Check: rp.HoldCheck, HoldID: rp.HoldID, Detail: rp.Error,
+			})
+		}
 		return true, s.fail(ctx, r, a, agent, rp.Error)
 	case domain.ReplacementPending, domain.ReplacementDraining:
 		status = domain.RolloutAgentDraining
@@ -532,6 +558,59 @@ func (s *Service) preflight(ctx context.Context, agent *domain.Agent, spec *doma
 		return nil // saving the profile reports it
 	}
 	return s.Credentials.PreflightCredential(ctx, agent, prof)
+}
+
+// holdSkip asks Flow whether agent may be changed now. It returns nil when it
+// may (or without hold checks), and otherwise the skip to record: held, or
+// lookup unavailable. Only Flow's explicit "not held" lets an agent pass.
+func (s *Service) holdSkip(ctx context.Context, agent *domain.Agent) *domain.HoldSkip {
+	if s.Holds == nil {
+		return nil
+	}
+	res := s.Holds.ActiveHold(ctx, agent.ID)
+	skip := &domain.HoldSkip{AgentID: agent.ID, AgentName: agent.Name, Detail: res.Describe()}
+	switch res.State {
+	case flow.HoldClear:
+		return nil
+	case flow.HoldHeld:
+		skip.Check, skip.HoldID = domain.HoldCheckHeld, res.HoldID()
+	default:
+		skip.Check = domain.HoldCheckUnavailable
+		log.Warn("account rollout: Flow could not say whether the agent is held; skipping it", "agent_id", agent.ID, "err", res.Err)
+	}
+	return skip
+}
+
+// skipHeld marks a skipped because of a hold, without failing it or pausing
+// the rollout: its peers go on. agent is set when the agent's profile may
+// have been changed already; it gets its previous profile back. The rollout
+// never comes back to the agent: once the hold is released, a new rollout
+// (or profile change, or auto switch) picks it up.
+func (s *Service) skipHeld(ctx context.Context, r *domain.AccountRollout, a *domain.RolloutAgent, agent *domain.Agent, skip *domain.HoldSkip) error {
+	label := "Held"
+	if !skip.Held() {
+		label = "Hold lookup unavailable"
+	}
+	const later = "a later rollout picks it up once the hold is released."
+	reason := fmt.Sprintf("%s: %s. Left unchanged; %s", label, skip.Detail, later)
+	if agent != nil {
+		// skip.Detail is the replacement's own account of what it left.
+		reason = fmt.Sprintf("%s during its replacement: %s", label, skip.Detail)
+		if a.PrevSaved {
+			if err := s.Profiles.RestoreAgentProfile(ctx, agent, a.PrevProfile); err != nil {
+				log.Error("account rollout: restore the previous profile of a held agent", "rollout_id", r.ID, "agent_id", a.AgentID, "err", err)
+				reason += fmt.Sprintf(" Restoring the old profile failed: %s; fix the agent's profile by hand.", err)
+			} else {
+				reason += " Its previous profile was restored; " + later
+			}
+		}
+	}
+	a.Status, a.Reason, a.HoldCheck, a.HoldID = domain.RolloutAgentSkipped, reason, skip.Check, skip.HoldID
+	if err := s.Store.UpdateRolloutAgent(ctx, a); err != nil {
+		return err
+	}
+	audit("account_rollout.agent_held", r, "agent_id", a.AgentID, "hold_check", skip.Check, "hold_id", skip.HoldID)
+	return nil
 }
 
 // fail returns the agent to its previous profile and pauses the rollout.
@@ -594,6 +673,21 @@ func (s *Service) RolledBack(ctx context.Context, rp *domain.AgentReplacement) {
 			log.Error("account rollout: restore the previous profile before the rollback", "rollout_id", r.ID, "agent_id", a.AgentID, "err", err)
 		}
 	}
+}
+
+// holdCounts counts the agents skipped because they were held and because
+// their hold lookup failed.
+func holdCounts(r *domain.AccountRollout) (held, unavailable int) {
+	for _, a := range r.Agents {
+		switch a.HoldCheck {
+		case "":
+		case domain.HoldCheckUnavailable:
+			unavailable++
+		default:
+			held++
+		}
+	}
+	return held, unavailable
 }
 
 // audit logs a rollout event.

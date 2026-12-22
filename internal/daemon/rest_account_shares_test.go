@@ -279,7 +279,7 @@ func TestREST_WakeSpecParentShare(t *testing.T) {
 func TestRolloutAttachesAccountShares(t *testing.T) {
 	e := newAccountSharesEnv(t)
 	ctx := context.Background()
-	rollouts := NewRollouts(e.store, e.prov.Profiles(), e.svc)
+	rollouts := NewRollouts(e.store, e.prov.Profiles(), e.svc, nil)
 	e.svc.OnRollBack(rollouts.RolledBack)
 	run := func(account string) *domain.AccountRollout {
 		t.Helper()

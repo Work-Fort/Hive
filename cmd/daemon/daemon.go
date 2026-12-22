@@ -330,7 +330,7 @@ func run(version string) error {
 			svc.Holds = holds
 		}
 	}
-	rollouts := hiveDaemon.NewRollouts(store, provisioning.Profiles(), replacements)
+	rollouts := hiveDaemon.NewRollouts(store, provisioning.Profiles(), replacements, holds)
 	if replacements != nil {
 		replacements.OnRollBack(rollouts.RolledBack)
 		replacements.OnFailed(mtr.ReplacementFailed)

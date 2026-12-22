@@ -113,6 +113,8 @@ type rolloutAgentResponse struct {
 	FromModel     string    `json:"from_model,omitempty"`
 	ToModel       string    `json:"to_model,omitempty"`
 	ReplacementID string    `json:"replacement_id,omitempty"`
+	HoldCheck     string    `json:"hold_check,omitempty" enum:"held,nexus_held,unavailable" doc:"Set when the agent was skipped because of a hold: held (Flow), nexus_held (Nexus) or unavailable (the Flow hold lookup failed); unlike failed, the rollout goes on"`
+	HoldID        string    `json:"hold_id,omitempty" doc:"The hold's ID, when known"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
 
@@ -198,7 +200,7 @@ func rolloutToResponse(r *domain.AccountRollout) rolloutResponse {
 	for _, a := range r.Agents {
 		out.Agents = append(out.Agents, rolloutAgentResponse{
 			AgentID: a.AgentID, AgentName: a.AgentName, TeamID: a.TeamID, Action: string(a.Action), Status: string(a.Status), Reason: a.Reason,
-			FromAccount: a.FromAccount, FromModel: a.FromModel, ToModel: a.ToModel, ReplacementID: a.ReplacementID, UpdatedAt: a.UpdatedAt,
+			FromAccount: a.FromAccount, FromModel: a.FromModel, ToModel: a.ToModel, ReplacementID: a.ReplacementID, HoldCheck: a.HoldCheck, HoldID: a.HoldID, UpdatedAt: a.UpdatedAt,
 		})
 	}
 	return out
@@ -465,8 +467,8 @@ func registerRolloutRoutes(api huma.API, store domain.Store, svc *rollout.Servic
 
 // NewRollouts builds the account rollout service. svc may be nil (no Nexus):
 // agents then only get their profile.
-func NewRollouts(store domain.Store, profiles *ProfileService, svc *replace.Service) *rollout.Service {
-	cfg := rollout.Config{Store: store, Profiles: profiles, NewID: func() string { return NewID("ro") }}
+func NewRollouts(store domain.Store, profiles *ProfileService, svc *replace.Service, holds rollout.Holds) *rollout.Service {
+	cfg := rollout.Config{Store: store, Profiles: profiles, Holds: holds, NewID: func() string { return NewID("ro") }}
 	if svc != nil {
 		cfg.Replace = svc
 		cfg.Credentials = svc

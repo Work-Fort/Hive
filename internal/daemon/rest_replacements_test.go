@@ -18,8 +18,9 @@ import (
 
 type replaceEnv struct {
 	*dbPolicyEnv
-	nexus *stillVM
-	svc   *replace.Service
+	nexus        *stillVM
+	svc          *replace.Service
+	provisioning *ProvisioningService
 }
 
 // newReplaceEnv has agent-alpha with a VM, led by the configure-only
@@ -53,7 +54,7 @@ func newReplaceEnv(t *testing.T) *replaceEnv {
 		OIDCValidator: e.tokens, Policy: e.prov, BootstrapAdmins: []string{"root-admin"},
 		Health: health, Store: e.store, Provisioning: prov, Replacements: svc,
 	})
-	return &replaceEnv{dbPolicyEnv: e, nexus: vms, svc: svc}
+	return &replaceEnv{dbPolicyEnv: e, nexus: vms, svc: svc, provisioning: prov}
 }
 
 func TestREST_ReplaceAgent(t *testing.T) {
@@ -394,7 +395,7 @@ func TestREST_FailedReplacementRestoresProfile(t *testing.T) {
 func TestRolloutRollbackRestoresProfileOnce(t *testing.T) {
 	e, svc, prov := newBootFailEnv(t)
 	ctx := context.Background()
-	rollouts := NewRollouts(e.store, prov.Profiles(), svc)
+	rollouts := NewRollouts(e.store, prov.Profiles(), svc, nil)
 	svc.OnRollBack(rollouts.RolledBack)
 	if _, err := e.store.AddDiscoveredModels(ctx, "agy-gemini", []domain.DiscoveredModel{{ModelID: "gemini-pro"}}, 100); err != nil {
 		t.Fatal(err)

@@ -20,7 +20,12 @@ type AgentReplacement struct {
 	PrevImage      string `json:"prev_image,omitempty"`
 	TargetImage    string `json:"target_image,omitempty"`
 	Error          string `json:"error,omitempty"`
-	Actor          string `json:"actor,omitempty"`
+	// HoldCheck is set when a hold ended the replacement without changing
+	// the agent further: held, nexus_held or unavailable (the Flow hold
+	// lookup failed). HoldID names the hold when known.
+	HoldCheck string `json:"hold_check,omitempty"`
+	HoldID    string `json:"hold_id,omitempty"`
+	Actor     string `json:"actor,omitempty"`
 	// Source is profile, manual, tool_set (a new image was reported) or
 	// recovery (automatic recovery to the verified state).
 	Source         string     `json:"source"`
