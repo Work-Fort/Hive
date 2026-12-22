@@ -273,7 +273,7 @@ type AgentDetailOutput struct {
 type MyProvisioningInput struct {
 	Project  string `query:"project" doc:"Project the worker acts for; must match the caller's lead (<project>-lead)"`
 	WorkItem string `query:"work_item" doc:"Flow work item ID (audit/log only)"`
-	Model    string `query:"model" doc:"Model the runtime actually runs; selects the memory by its tier. Defaults to the profile's model, then the agent's."`
+	Model    string `query:"model" doc:"Model the runtime actually runs; selects the memory by its tier and the model-matched base prompts (and their provider when the model is of another provider family). Defaults to the profile's model, then the agent's."`
 	// ContextWindow is a string so that an invalid value is a 400, not a 422.
 	ContextWindow string `query:"context_window" doc:"Context window in tokens the harness really gets (positive integer); overrides the catalog's for the memory budget"`
 }
@@ -281,7 +281,7 @@ type MyProvisioningInput struct {
 // AgentProvisioningInput is IDPathInput with the optional model report.
 type AgentProvisioningInput struct {
 	ID            string `path:"id" doc:"Agent ID"`
-	Model         string `query:"model" doc:"Model the runtime actually runs; selects the memory by its tier. Defaults to the profile's model, then the agent's."`
+	Model         string `query:"model" doc:"Model the runtime actually runs; selects the memory by its tier and the model-matched base prompts (and their provider when the model is of another provider family). Defaults to the profile's model, then the agent's."`
 	ContextWindow string `query:"context_window" doc:"Context window in tokens the harness really gets (positive integer); overrides the catalog's for the memory budget"`
 }
 

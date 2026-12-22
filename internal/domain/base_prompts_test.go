@@ -257,3 +257,23 @@ func TestRuntimeAliases(t *testing.T) {
 		}
 	}
 }
+
+func TestBasePromptTarget_WithReportedModel(t *testing.T) {
+	base := domain.BasePromptTarget{Provider: "anthropic", Runtimes: []string{"claude-agent-acp"}, Model: "claude-opus-5-5"}
+	if got := base.WithReportedModel(" "); got.Model != base.Model || got.Provider != base.Provider {
+		t.Fatalf("empty report changed target: %+v", got)
+	}
+	if got := base.WithReportedModel("claude-opus-5-6"); got.Model != "claude-opus-5-6" || got.Provider != "anthropic" {
+		t.Fatalf("same family: %+v", got)
+	}
+	if got := base.WithReportedModel("gpt-6"); got.Model != "gpt-6" || got.Provider != "openai" {
+		t.Fatalf("other family: %+v", got)
+	}
+	compat := domain.BasePromptTarget{Provider: "openai-compatible", Model: "gpt-6"}
+	if got := compat.WithReportedModel("gpt-6-mini"); got.Provider != "openai-compatible" {
+		t.Fatalf("same family must keep the profile provider: %+v", got)
+	}
+	if got := base.WithReportedModel("mystery-1"); got.Model != "mystery-1" || got.Provider != "anthropic" {
+		t.Fatalf("unknown family: %+v", got)
+	}
+}

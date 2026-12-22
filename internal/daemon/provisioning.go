@@ -248,15 +248,17 @@ func (ps *ProvisioningService) resolve(ctx context.Context, agentID string, opt 
 	}
 	refs.Project = projectRefs
 
-	// Resolve the profile first: base prompts match the profile's effective
-	// provider, model and harness/runtime/account kind (falling back to the
-	// agent's legacy fields), since profile-managed agents carry a generic
+	// Resolve the profile first: base prompts match the reported model, else
+	// the profile's effective provider, model and harness/runtime/account kind
+	// (falling back to the agent's legacy fields), since profile-managed agents carry a generic
 	// runtime and no model of their own.
 	profile, err := ps.profiles.Resolve(ctx, agent)
 	if err != nil {
 		return nil, fmt.Errorf("resolve profile: %w", err)
 	}
-	target := domain.ProfileBasePromptTarget(profile, agent.Runtime, agent.Model)
+	// The model the runtime reports wins over the profile's (it follows
+	// auto-switches and per-item model overrides).
+	target := domain.ProfileBasePromptTarget(profile, agent.Runtime, agent.Model).WithReportedModel(opt.Model)
 	provider := target.Provider
 	allPrompts, err := ps.store.ListBasePrompts(ctx)
 	if err != nil {

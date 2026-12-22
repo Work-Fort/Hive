@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Work-Fort/Hive/internal/daemon"
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
@@ -212,5 +213,53 @@ func TestResolve_BasePrompts_LegacyAgentWithoutProfile(t *testing.T) {
 	}
 	if resp.Agent.Provider != "" {
 		t.Fatalf("provider = %q", resp.Agent.Provider)
+	}
+}
+
+// seedTimeBoxPrompt adds a model-matched prompt for 5.6 models and an
+// OpenAI-only one, like the 5.6 time box.
+func seedTimeBoxPrompt(t *testing.T, ctx context.Context, store domain.Store) {
+	t.Helper()
+	for _, b := range []*domain.BasePrompt{
+		{ID: "bp_56", Name: "time-box-5-6", ModelPattern: "claude-*-5-6*", Priority: 50, Enabled: true, Content: "t"},
+		{ID: "bp_oai", Name: "p-openai", ProviderPattern: "openai", Priority: 51, Enabled: true, Content: "x"},
+	} {
+		if err := store.CreateBasePrompt(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestResolve_BasePrompts_ReportedModel(t *testing.T) {
+	tests := []struct {
+		name, profileModel, reported string
+		want                         []string
+	}{
+		{"5.5 profile runs 5.6", "claude-opus-5-5", "claude-opus-5-6",
+			[]string{"global-bounded-execution", "p-claude-runtime", "p-anthropic", "p-opus", "time-box-5-6"}},
+		{"5.6 profile runs 5.5", "claude-opus-5-6", "claude-opus-5-5",
+			[]string{"global-bounded-execution", "p-claude-runtime", "p-anthropic", "p-opus"}},
+		{"no report keeps 5.6 profile", "claude-opus-5-6", "",
+			[]string{"global-bounded-execution", "p-claude-runtime", "p-anthropic", "p-opus", "time-box-5-6"}},
+		{"no report keeps 5.5 profile", "claude-opus-5-5", "",
+			[]string{"global-bounded-execution", "p-claude-runtime", "p-anthropic", "p-opus"}},
+		{"other family infers provider", "claude-opus-5-5", "gpt-6",
+			[]string{"global-bounded-execution", "p-claude-runtime", "p-openai"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store, ps := testSetup(t, 10)
+			ctx := context.Background()
+			seedProfileAgent(t, ctx, store, "w", domain.AccountKindClaudeACP, tc.profileModel)
+			seedMatchPrompts(t, ctx, store)
+			seedTimeBoxPrompt(t, ctx, store)
+			resp, err := ps.Resolve(ctx, "w", daemon.ProvisioningOptions{Model: tc.reported})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := basePromptNames(resp); !equalStrings(got, tc.want) {
+				t.Fatalf("base prompts = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
