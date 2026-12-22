@@ -102,7 +102,7 @@ func (b *bundleAPI) validateSnapshot(snap *domain.BundlesSnapshot) error {
 		if !ok {
 			return fmt.Errorf("assignment %q: bundle %q is not in the revision", a.ID, a.Bundle)
 		}
-		if len(a.Scope) > 0 && b.privileged(bundle) {
+		if !domain.IsUnscoped(a.Scope) && b.privileged(bundle) {
 			return fmt.Errorf("assignment %q: privileged bundle %q can't be assigned with a scope", a.ID, a.Bundle)
 		}
 	}

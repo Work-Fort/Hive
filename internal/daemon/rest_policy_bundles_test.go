@@ -305,6 +305,26 @@ func TestPolicyBundles_PrivilegedNeedsPolicyAdmin(t *testing.T) {
 	if !strings.Contains(out["detail"].(string), "privileged_scoped") {
 		t.Errorf("detail = %v", out["detail"])
 	}
+	// A scope whose every value is "*" counts as unscoped (policy v1);
+	// "self" and "team:<pattern>" are scoped.
+	for _, v := range []string{"self", "team:core", "team:*"} {
+		s.expect(http.StatusUnprocessableEntity, http.MethodPost, "/v1/policy/assignments", "alice", map[string]any{
+			"bundle": "all-policy-admin", "principals": []string{"team:core"}, "scope": map[string]string{"team": v},
+		})
+	}
+	s.expect(http.StatusCreated, http.MethodPost, "/v1/policy/assignments", "alice", map[string]any{
+		"id": "star-admins", "bundle": "all-policy-admin", "principals": []string{"team:core"}, "scope": map[string]string{"team": "*"},
+	})
+	s.expect(http.StatusNoContent, http.MethodDelete, "/v1/policy/assignments/star-admins", "alice", nil)
+	s.expect(http.StatusUnprocessableEntity, http.MethodPost, "/v1/policy/bundles", "alice", map[string]any{"name": "self-admin", "grants": []map[string]any{
+		{"permission": "hive:policy:admin", "scope": map[string]string{"team": "self"}},
+	}})
+	out = s.expect(http.StatusCreated, http.MethodPost, "/v1/policy/bundles", "alice", map[string]any{"name": "star-admin", "grants": []map[string]any{
+		{"permission": "hive:policy:admin", "scope": map[string]string{"team": "*"}},
+	}})
+	if out["privileged"] != true {
+		t.Errorf("star-admin privileged = %v", out["privileged"])
+	}
 	s.expect(http.StatusCreated, http.MethodPost, "/v1/policy/assignments", "alice", map[string]any{
 		"id": "admins", "bundle": "all-policy-admin", "principals": []string{"team:core"},
 	})

@@ -120,7 +120,10 @@ func TestMatchBundlesWildcardsAndPrivileged(t *testing.T) {
 		domain.BundleAssignment{ID: "w1", Bundle: "admins-wild", Target: "wild"},
 		domain.BundleAssignment{ID: "w2", Bundle: "hive-wild", Target: "wild"},
 		domain.BundleAssignment{ID: "p1", Bundle: "admin", Target: "boss"},
-		domain.BundleAssignment{ID: "p2", Bundle: "manage", Target: "scoped-boss", Scope: map[string]string{"team": "*"}},
+		domain.BundleAssignment{ID: "p2", Bundle: "manage", Target: "star-boss", Scope: map[string]string{"team": "*"}},
+		domain.BundleAssignment{ID: "p3", Bundle: "manage", Target: "self-boss", Scope: map[string]string{"team": "self"}},
+		domain.BundleAssignment{ID: "p4", Bundle: "manage", Target: "x-boss", Scope: map[string]string{"team": "team:x"}},
+		domain.BundleAssignment{ID: "p5", Bundle: "manage", Target: "pattern-boss", Scope: map[string]string{"team": "team:*"}},
 		domain.BundleAssignment{ID: "c1", Bundle: "admin", Target: "combine-only"},
 	)
 	wild := BundleCaller{Names: []string{"wild"}}
@@ -138,8 +141,37 @@ func TestMatchBundlesWildcardsAndPrivileged(t *testing.T) {
 	if src := MatchBundles(snap, BundleCaller{Names: []string{"boss"}}, "policy:admin", nil); src == nil || src.Bundle != "admin" {
 		t.Fatalf("*:policy:admin should grant policy:admin, got %+v", src)
 	}
-	if MatchBundles(snap, BundleCaller{Names: []string{"scoped-boss"}}, "policy:manage", nil) != nil {
-		t.Fatal("privileged grants must come only from unscoped assignments")
+	// A scope whose every value is "*" counts as unscoped (policy v1).
+	if src := MatchBundles(snap, BundleCaller{Names: []string{"star-boss"}}, "policy:manage", nil); src == nil || src.Assignment != "hive:p2" {
+		t.Fatalf("assignment scope {team: \"*\"} should keep privileged policy:manage, got %+v", src)
+	}
+	self := &TeamRef{ID: "team_x", Slug: "x"}
+	for _, name := range []string{"self-boss", "x-boss", "pattern-boss"} {
+		if src := MatchBundles(snap, BundleCaller{Names: []string{name}, Team: self}, "policy:manage", self); src != nil {
+			t.Fatalf("%s: privileged grants must not come from a scoped assignment (got %+v)", name, src)
+		}
+	}
+}
+
+func TestMatchBundlesPrivilegedGrantScope(t *testing.T) {
+	snap := snapWith(
+		[]domain.PolicyBundle{
+			bundle("star", grant("hive:policy:manage", map[string]string{"team": "*"})),
+			bundle("self", grant("hive:policy:manage", map[string]string{"team": "self"})),
+			bundle("x", grant("hive:policy:manage", map[string]string{"team": "team:x"})),
+		},
+		domain.BundleAssignment{ID: "a1", Bundle: "star", Target: "star"},
+		domain.BundleAssignment{ID: "a2", Bundle: "self", Target: "self"},
+		domain.BundleAssignment{ID: "a3", Bundle: "x", Target: "x"},
+	)
+	team := &TeamRef{ID: "team_x", Slug: "x"}
+	if src := MatchBundles(snap, BundleCaller{Names: []string{"star"}}, "policy:manage", nil); src == nil || src.Bundle != "star" {
+		t.Fatalf("grant scope {team: \"*\"} should keep privileged policy:manage, got %+v", src)
+	}
+	for _, name := range []string{"self", "x"} {
+		if src := MatchBundles(snap, BundleCaller{Names: []string{name}, Team: team}, "policy:manage", team); src != nil {
+			t.Fatalf("%s: privileged grants must not come from a scoped grant (got %+v)", name, src)
+		}
 	}
 }
 

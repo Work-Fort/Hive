@@ -191,3 +191,50 @@ func TestBundleGuard_ConcurrentPrivilegeAndScope(t *testing.T) {
 		}
 	}
 }
+
+// A scope whose every value is "*" counts as unscoped (policy v1), so the
+// store accepts it on a privileged bundle in both orders; "self" and
+// "team:*" stay scoped.
+func TestBundleGuard_StarScopeCountsAsUnscoped(t *testing.T) {
+	s := openPolicyTestStore(t)
+	ctx := context.Background()
+	admin := guardTestRules(true)
+	star := map[string]string{"team": "*"}
+
+	for _, name := range []string{"ops", "later"} {
+		if _, err := s.CreatePolicyBundle(ctx, &domain.PolicyBundle{Name: name, Grants: ordinaryGrants()}, domain.BundleGuard{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.UpdatePolicyBundle(ctx, &domain.PolicyBundle{Name: "ops", Grants: privilegedGrants()}, admin); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"self", "team:*", "team:core"} {
+		if _, err := s.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: "ba_x", Bundle: "ops", Target: "team:core",
+			Scope: map[string]string{"team": v}}, admin); !errors.Is(err, domain.ErrPrivilegedScoped) {
+			t.Errorf("scope team=%q on a privileged bundle err = %v, want ErrPrivilegedScoped", v, err)
+		}
+	}
+	if _, err := s.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: "ba_star", Bundle: "ops", Target: "team:core", Scope: star}, admin); err != nil {
+		t.Fatalf("scope team=* on a privileged bundle: %v", err)
+	}
+
+	// The other order: a team=* assignment doesn't stop the bundle becoming
+	// privileged, a self one does.
+	if _, err := s.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: "ba_later", Bundle: "later", Target: "team:core", Scope: star}, admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: "ba_self", Bundle: "later", Target: "team:core",
+		Scope: map[string]string{"team": "self"}}, admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdatePolicyBundle(ctx, &domain.PolicyBundle{Name: "later", Grants: privilegedGrants()}, admin); !errors.Is(err, domain.ErrPrivilegedScoped) {
+		t.Fatalf("privileged update with a self assignment err = %v, want ErrPrivilegedScoped", err)
+	}
+	if _, err := s.DeleteBundleAssignment(ctx, "ba_self", admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdatePolicyBundle(ctx, &domain.PolicyBundle{Name: "later", Grants: privilegedGrants()}, admin); err != nil {
+		t.Fatalf("privileged update with only a team=* assignment: %v", err)
+	}
+}

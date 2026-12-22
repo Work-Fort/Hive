@@ -210,7 +210,7 @@ func (b *bundleAPI) normalizeBundle(name string, body *policyv1.Bundle) (*domain
 		if err != nil {
 			return nil, err
 		}
-		if len(scope) > 0 && b.rules.IsPrivileged(perm) {
+		if !domain.IsUnscoped(scope) && b.rules.IsPrivileged(perm) {
 			return nil, invalidBundle("privileged_scoped", path+".scope", "privileged permission %q must be unscoped", perm)
 		}
 		key := perm + "\x00" + fmt.Sprint(scope)

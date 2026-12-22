@@ -90,7 +90,8 @@ type BundleSource struct {
 //     action ("*:policy:admin") may.
 //   - The assignment scope and the grant scope both apply. Hive's only scope
 //     key is "team"; a grant with any other key doesn't apply to Hive.
-//   - Privileged capabilities come only from unscoped assignments and grants.
+//   - Privileged capabilities come only from unscoped assignments and grants;
+//     a scope whose every value is "*" counts as unscoped (domain.IsUnscoped).
 func MatchBundles(snap *BundleSnapshot, caller BundleCaller, capability string, target *TeamRef) *BundleSource {
 	if snap == nil {
 		return nil
@@ -104,7 +105,7 @@ func MatchBundles(snap *BundleSnapshot, caller BundleCaller, capability string, 
 		if !callerMatchesTarget(caller, a.Target) {
 			continue
 		}
-		if privileged && len(a.Scope) > 0 {
+		if privileged && !domain.IsUnscoped(a.Scope) {
 			continue
 		}
 		if !scopeAllows(a.Scope, caller.Team, target) {
@@ -115,7 +116,7 @@ func MatchBundles(snap *BundleSnapshot, caller BundleCaller, capability string, 
 			continue
 		}
 		for _, g := range bundle.Grants {
-			if privileged && len(g.Scope) > 0 {
+			if privileged && !domain.IsUnscoped(g.Scope) {
 				continue
 			}
 			if !hiveGrantMatches(g.Permission, capability, privileged) {
