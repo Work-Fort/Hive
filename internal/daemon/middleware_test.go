@@ -104,3 +104,20 @@ func TestPublicPathSkip_ProtectedPaths(t *testing.T) {
 		}
 	}
 }
+
+// Hive's own page (/ui/ without a Scope shell) sends cookies only, so the API
+// refuses it: a browser cannot sign in there (docs/hive-design.md, Model issues).
+func TestAuthMiddleware_CookieOnlyRefused(t *testing.T) {
+	jwtV := &stubJWTValidator{}
+	h := buildAuthHandler(jwtV)
+	req := httptest.NewRequest(http.MethodGet, "/v1/agents", nil)
+	req.AddCookie(&http.Cookie{Name: "session", Value: "jwt-valid"})
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("cookie-only status = %d, want 401", rr.Code)
+	}
+	if jwtV.calls.Load() != 0 {
+		t.Errorf("validator calls = %d, want 0", jwtV.calls.Load())
+	}
+}

@@ -744,7 +744,7 @@ func newProfileCmd() *cobra.Command {
 				if is.Reason == "hidden" {
 					why = "hidden by an admin"
 				}
-				fmt.Fprintf(w, "%s/%s no longer offered (%s) since %s\n", is.Account, is.Model, why, is.Since.Format(time.RFC3339))
+				fmt.Fprintf(w, "%s %s/%s no longer offered (%s) since %s\n", is.ID, is.Account, is.Model, why, is.Since.Format(time.RFC3339))
 				for _, t := range is.Teams {
 					fmt.Fprintf(w, "  team %s (%s): default model, inherited by %d agents\n", t.Name, t.ID, t.InheritingAgents)
 				}
