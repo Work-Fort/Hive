@@ -112,6 +112,24 @@ func ProfileBasePromptTarget(profile *ResolvedProfile, agentRuntime, agentModel 
 	}
 }
 
+// WithReportedModel returns the target matched against the model the runtime
+// reports it actually runs. An empty report leaves the target unchanged. When
+// the reported model belongs to another provider family than the target's
+// model (both inferred with InferProvider), the provider is inferred from the
+// reported model, so provider-matched prompts follow the model; a reported
+// model of the same or an unknown family keeps the target's provider.
+func (t BasePromptTarget) WithReportedModel(model string) BasePromptTarget {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return t
+	}
+	if p := InferProvider(model); p != "" && p != InferProvider(t.Model) {
+		t.Provider = p
+	}
+	t.Model = model
+	return t
+}
+
 // MatchPromptPattern matches value against a `|`-separated list of
 // case-insensitive globs. An empty pattern matches everything. Malformed
 // globs never match.

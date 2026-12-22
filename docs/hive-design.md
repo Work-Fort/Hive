@@ -466,7 +466,12 @@ role documents and memory into a hierarchical response.
 2. For each role, walk the inheritance chain to root (recursive CTE)
 3. Collect documents per role, grouped hierarchically
 4. Add the base prompts that match the agent: system-level ones first, then those
-   of every team the agent is a member of, each group by `(priority, name)`
+   of every team the agent is a member of, each group by `(priority, name)`.
+   The model they match is the one the caller reports (`?model=`), else the
+   profile's, else the agent's. When the reported model is of another provider
+   family than the profile's model, the provider is inferred from the reported
+   model, so provider-matched prompts follow it; the runtime candidates stay
+   the profile's harness, runtime and account kind, then the agent's runtime
 5. Add the memory levels, broadest first: the organization memory (`org_memory`),
    the memory of the agent's primary team (`team_memory`), the memory of the
    agent's project (`project_memory`) and the agent's own memory documents
