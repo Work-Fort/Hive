@@ -27,7 +27,32 @@ type Identity struct {
 	Name       string   `json:"name,omitempty"`
 	Groups     []string `json:"groups,omitempty"`
 	Scopes     []string `json:"scopes,omitempty"`
-	AuthMethod string   `json:"auth_method"` // "oidc", "mtls", or "api_key"
+	AuthMethod string   `json:"auth_method"` // AuthMethodOIDC, AuthMethodOIDCAgent, "mtls", or "api_key"
+}
+
+// OIDC auth methods. A token from the trusted issuer is a human
+// (AuthMethodOIDC) unless it carries the configured agent claim
+// (OIDCConfig.AgentClaim), which makes it an agent (AuthMethodOIDCAgent).
+// Only agent identities may resolve to an agent record or match an agent's
+// policy grants by name.
+const (
+	AuthMethodOIDC      = "oidc"
+	AuthMethodOIDCAgent = "oidc_agent"
+)
+
+// IsHuman reports whether the caller is a person (an OIDC token without the
+// agent claim). Humans never act as an agent, even one named like them.
+func (id Identity) IsHuman() bool {
+	return id.AuthMethod == AuthMethodOIDC
+}
+
+// AgentID returns the agent ID the caller may act as: its canonical name for
+// agent callers (mTLS, API key, OIDC with the agent claim) and "" for humans.
+func (id Identity) AgentID() string {
+	if id.IsHuman() {
+		return ""
+	}
+	return id.CanonicalName()
 }
 
 // CanonicalName returns the preferred canonical identifier for the caller

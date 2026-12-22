@@ -199,3 +199,25 @@ func authorizeNewAgentID(ctx context.Context, authz *AuthzService, id string) er
 	}
 	return nil
 }
+
+// agentExistsFor returns an auth.MiddlewareOptions.AgentExists hook over
+// store, or nil without one.
+func agentExistsFor(store domain.Store) func(ctx context.Context, name string) (bool, error) {
+	if store == nil {
+		return nil
+	}
+	return func(ctx context.Context, name string) (bool, error) {
+		if name == "" {
+			return false, nil
+		}
+		_, err := store.GetAgent(ctx, name)
+		switch {
+		case err == nil:
+			return true, nil
+		case errors.Is(err, domain.ErrNotFound):
+			return false, nil
+		default:
+			return false, err
+		}
+	}
+}

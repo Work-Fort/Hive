@@ -4,8 +4,11 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
+
+	"github.com/charmbracelet/log"
 )
 
 // MiddlewareOptions configures authentication dispatch for an HTTP listener.
@@ -22,6 +25,42 @@ type MiddlewareOptions struct {
 	// bearer JWT authenticated (after the reserved-name check), before the
 	// request is served. It must not block for long; errors are its own.
 	OnOIDCAuthenticated func(ctx context.Context, id Identity)
+	// AgentExists, when set, reports whether name is a registered agent ID.
+	// Human OIDC identities (Identity.IsHuman) never carry an agent's name:
+	// a username that names an agent is dropped, so the caller is known by
+	// its sub alone, and a sub that names an agent is refused. Policy rules
+	// and agent lookups go by name, so the human would otherwise act as, and
+	// get the grants of, that agent.
+	AgentExists func(ctx context.Context, name string) (bool, error)
+}
+
+// errAgentName refuses a human whose sub names an agent.
+var errAgentName = errors.New("identity name belongs to an agent")
+
+// keepHumanOffAgentNames applies MiddlewareOptions.AgentExists to a human
+// identity. It returns the identity to serve, or an error status and message.
+func (o MiddlewareOptions) keepHumanOffAgentNames(ctx context.Context, id Identity) (Identity, int, error) {
+	if o.AgentExists == nil || !id.IsHuman() {
+		return id, 0, nil
+	}
+	isAgent, err := o.AgentExists(ctx, id.Subject)
+	if err != nil {
+		return id, http.StatusServiceUnavailable, errors.New("identity check unavailable")
+	}
+	if isAgent {
+		return id, http.StatusUnauthorized, errAgentName
+	}
+	if id.Username == "" || id.Username == id.Subject {
+		return id, 0, nil
+	}
+	if isAgent, err = o.AgentExists(ctx, id.Username); err != nil {
+		return id, http.StatusServiceUnavailable, errors.New("identity check unavailable")
+	}
+	if isAgent {
+		log.Warn("oidc username names an agent; serving the human by sub only", "subject", id.Subject, "username", id.Username)
+		id.Username = ""
+	}
+	return id, 0, nil
 }
 
 func (o MiddlewareOptions) impersonatesReserved(id Identity) bool {
@@ -94,6 +133,11 @@ func NewMiddleware(opts MiddlewareOptions) func(http.Handler) http.Handler {
 			}
 			if opts.impersonatesReserved(id) {
 				writeAuthError(w, http.StatusUnauthorized, "identity name is reserved")
+				return
+			}
+			id, status, err := opts.keepHumanOffAgentNames(r.Context(), id)
+			if err != nil {
+				writeAuthError(w, status, err.Error())
 				return
 			}
 			if opts.OnOIDCAuthenticated != nil {

@@ -54,6 +54,7 @@ func NewCmd(version string) *cobra.Command {
 	flags.String("oidc-client-id", "", "Primary OIDC audience / client ID")
 	flags.String("oidc-audiences", "", "Comma-separated extra allowed OIDC audiences")
 	flags.String("oidc-groups-claim", "groups", "OIDC JWT claim name for groups")
+	flags.String("oidc-agent-claim", "type=agent", "OIDC JWT claim=value that marks an agent token; tokens without it are people and never act as an agent (empty: every OIDC token is a person)")
 	flags.String("oidc-ca-cert", "", "Path to PEM CA bundle for OIDC discovery/JWKS requests")
 	flags.String("jwks-cache-file", "", "Path to disk-cached OIDC discovery & JWKS file")
 
@@ -88,7 +89,7 @@ func NewCmd(version string) *cobra.Command {
 
 	bindKeys := append([]string{
 		"bind", "port", "db", "sweeper-interval",
-		"oidc-issuer", "oidc-jwks-url", "oidc-client-id", "oidc-audiences", "oidc-groups-claim", "oidc-ca-cert", "jwks-cache-file",
+		"oidc-issuer", "oidc-jwks-url", "oidc-client-id", "oidc-audiences", "oidc-groups-claim", "oidc-agent-claim", "oidc-ca-cert", "jwks-cache-file",
 		"policy-file", "bootstrap-admin", "policy-poll-interval", "privileged-permissions",
 		"local-mode", "seed-file", "default-keeper", "default-login-keeper", "public-url",
 		"mtls-addr", "mtls-cert", "mtls-key", "mtls-client-ca", "mtls-san-suffix",
@@ -110,6 +111,7 @@ func run(version string) error {
 	oidcClientID := strings.TrimSpace(viper.GetString("oidc-client-id"))
 	oidcAudiences := splitList(viper.GetString("oidc-audiences"))
 	oidcGroupsClaim := viper.GetString("oidc-groups-claim")
+	oidcAgentClaim := viper.GetString("oidc-agent-claim")
 	oidcCACert := strings.TrimSpace(viper.GetString("oidc-ca-cert"))
 	jwksCacheFile := strings.TrimSpace(viper.GetString("jwks-cache-file"))
 	policyFile := strings.TrimSpace(viper.GetString("policy-file"))
@@ -227,6 +229,7 @@ func run(version string) error {
 			ClientID:    oidcClientID,
 			Audiences:   oidcAudiences,
 			GroupsClaim: oidcGroupsClaim,
+			AgentClaim:  oidcAgentClaim,
 			CACertPath:  oidcCACert,
 			CacheFile:   jwksCacheFile,
 		})

@@ -39,10 +39,15 @@ type OIDCConfig struct {
 	Issuer string
 	// JWKSURL is where to fetch the signing keys. When set, the issuer is
 	// never contacted and tokens must carry exactly Issuer as iss.
-	JWKSURL         string
-	ClientID        string
-	Audiences       []string
-	GroupsClaim     string
+	JWKSURL     string
+	ClientID    string
+	Audiences   []string
+	GroupsClaim string
+	// AgentClaim marks agent tokens as "claim=value" (for example
+	// "type=agent", as in Sharkfin). A token whose claim equals value (or,
+	// for a list claim, contains it) is an agent (AuthMethodOIDCAgent); every
+	// other token is a human (AuthMethodOIDC). Empty: every token is a human.
+	AgentClaim      string
 	CACertPath      string
 	CacheFile       string
 	RefreshInterval time.Duration
@@ -96,6 +101,9 @@ func NewOIDCProvider(ctx context.Context, cfg OIDCConfig) (*OIDCProvider, error)
 	}
 	if cfg.GroupsClaim == "" {
 		cfg.GroupsClaim = "groups"
+	}
+	if _, _, err := ParseAgentClaim(cfg.AgentClaim); err != nil {
+		return nil, err
 	}
 	if cfg.RefreshInterval <= 0 {
 		cfg.RefreshInterval = defaultOIDCRefreshInterval
@@ -446,13 +454,44 @@ func (p *OIDCProvider) Validate(ctx context.Context, rawJWT string) (Identity, e
 	username := firstNonEmpty(preferredUsername, tok.Subject, claimUsername, email)
 	groups := extractStringSlice(claims[p.cfg.GroupsClaim])
 
+	method := AuthMethodOIDC
+	if claimName, claimValue, _ := ParseAgentClaim(p.cfg.AgentClaim); claimName != "" && claimHasValue(claims[claimName], claimValue) {
+		method = AuthMethodOIDCAgent
+	}
+
 	return Identity{
 		Subject:    tok.Subject,
 		Username:   username,
 		Name:       firstNonEmpty(name, username),
 		Groups:     groups,
-		AuthMethod: "oidc",
+		AuthMethod: method,
 	}, nil
+}
+
+// ParseAgentClaim splits an OIDCConfig.AgentClaim ("claim=value") into its
+// claim name and value. Empty input yields empty name and value (no agent
+// tokens).
+func ParseAgentClaim(spec string) (name, value string, err error) {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return "", "", nil
+	}
+	name, value, ok := strings.Cut(spec, "=")
+	name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+	if !ok || name == "" || value == "" {
+		return "", "", fmt.Errorf("oidc agent claim %q must be claim=value (for example type=agent)", spec)
+	}
+	return name, value, nil
+}
+
+// claimHasValue reports whether a claim is want, or a list containing it.
+func claimHasValue(raw any, want string) bool {
+	for _, v := range extractStringSlice(raw) {
+		if v == want {
+			return true
+		}
+	}
+	return false
 }
 
 func firstNonEmpty(vals ...string) string {

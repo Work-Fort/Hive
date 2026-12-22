@@ -54,7 +54,7 @@ type PolicyEvaluateInput struct {
 		Subject    string   `json:"subject,omitempty" doc:"Caller subject"`
 		Username   string   `json:"username" doc:"Caller username / principal"`
 		Groups     []string `json:"groups,omitempty" doc:"Token (OIDC) groups"`
-		AuthMethod string   `json:"auth_method,omitempty" doc:"Caller auth method: oidc, mtls, or api_key. Typed principals (user:<name>, agent:<name>) match only when it is set; bare principals match every method."`
+		AuthMethod string   `json:"auth_method,omitempty" doc:"Caller auth method: oidc (a person), oidc_agent (an OIDC token with the agent claim), mtls, or api_key. Typed principals (user:<name>, agent:<name>) match only when it is set; bare principals match every method."`
 		Capability string   `json:"capability" doc:"Capability to check" minLength:"1"`
 		Team       string   `json:"team,omitempty" doc:"Target team name (empty = global)"`
 		CallerTeam string   `json:"caller_team,omitempty" doc:"Caller's own team name"`
@@ -459,9 +459,9 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			return nil, huma.Error400BadRequest("unknown capability: " + b.Capability)
 		}
 		switch b.AuthMethod {
-		case "", "oidc", "mtls", "api_key":
+		case "", "oidc", "mtls", "api_key", "oidc_agent":
 		default:
-			return nil, huma.Error400BadRequest("unknown auth_method: " + b.AuthMethod + " (want oidc, mtls, or api_key)")
+			return nil, huma.Error400BadRequest("unknown auth_method: " + b.AuthMethod + " (want oidc, oidc_agent, mtls, or api_key)")
 		}
 		subject := b.Subject
 		if subject == "" {

@@ -1401,10 +1401,10 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		if !ok || id.CanonicalName() == "" {
 			return nil, huma.Error401Unauthorized("no authenticated identity")
 		}
-		if id.AuthMethod == "oidc" {
+		if id.AgentID() == "" {
 			return nil, huma.Error403Forbidden("only agents report the profile they run")
 		}
-		agent, err := store.GetAgent(ctx, id.CanonicalName())
+		agent, err := store.GetAgent(ctx, id.AgentID())
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}

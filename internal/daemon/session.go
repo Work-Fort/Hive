@@ -42,11 +42,13 @@ func contextWithAgent(ctx context.Context, agent *domain.Agent) context.Context 
 
 // httpContextFunc returns a function for mcp-go's WithHTTPContextFunc that
 // extracts the canonical agent identity from the auth context and stores it.
+// Human OIDC callers get no agent identity, so a username that equals an
+// agent ID never resolves to that agent.
 func httpContextFunc() func(ctx context.Context, r *http.Request) context.Context {
 	return func(ctx context.Context, r *http.Request) context.Context {
 		id, ok := hiveauth.IdentityFromContext(ctx)
-		if ok {
-			ctx = contextWithAgentID(ctx, id.CanonicalName())
+		if ok && id.AgentID() != "" {
+			ctx = contextWithAgentID(ctx, id.AgentID())
 		}
 		return ctx
 	}
