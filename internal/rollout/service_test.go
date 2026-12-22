@@ -11,6 +11,7 @@ import (
 	"github.com/Work-Fort/Hive/internal/daemon"
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/sqlite"
+	"github.com/Work-Fort/Hive/internal/infra/sqlite/sqlitetest"
 	"github.com/Work-Fort/Hive/internal/rollout"
 )
 
@@ -47,7 +48,7 @@ type env struct {
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	ctx := context.Background()
-	store, err := sqlite.Open("")
+	store, err := sqlite.Open(sqlitetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}

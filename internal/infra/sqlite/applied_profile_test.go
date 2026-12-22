@@ -7,8 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
@@ -76,12 +74,9 @@ func TestAppliedProfile(t *testing.T) {
 }
 
 func TestAppliedProfile_MigrationDownUp(t *testing.T) {
+	t.Parallel()
 	s := openPolicyTestStore(t)
 	ctx := context.Background()
-	goose.SetBaseFS(embedMigrations)
-	if err := goose.SetDialect(gooseDialect); err != nil {
-		t.Fatal(err)
-	}
 	if err := s.CreateTeam(ctx, &domain.Team{ID: "tm", Name: "t"}); err != nil {
 		t.Fatal(err)
 	}
@@ -94,13 +89,13 @@ func TestAppliedProfile_MigrationDownUp(t *testing.T) {
 	if err := s.RecordAppliedProfile(ctx, &domain.AppliedProfile{AgentID: "a1", Revision: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if err := goose.DownTo(s.db, "migrations", 28); err != nil {
+	if err := migrateDownTo(s, 28); err != nil {
 		t.Fatalf("migrate down to 28: %v", err)
 	}
 	if _, err := s.db.Exec("SELECT applied_profile_revision FROM agent_profile_revisions"); err == nil {
 		t.Error("applied_profile_revision still exists after down migration")
 	}
-	if err := goose.Up(s.db, "migrations"); err != nil {
+	if err := migrateUp(s); err != nil {
 		t.Fatalf("migrate up: %v", err)
 	}
 	if a, err := s.GetAppliedProfile(ctx, "a1"); err != nil || a != nil {

@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
@@ -69,19 +67,16 @@ func TestOIDCPrincipals_UpsertAndList(t *testing.T) {
 }
 
 func TestOIDCPrincipalsMigration(t *testing.T) {
+	t.Parallel()
 	s := openPolicyTestStore(t)
 	ctx := context.Background()
-	goose.SetBaseFS(embedMigrations)
-	if err := goose.SetDialect(gooseDialect); err != nil {
-		t.Fatal(err)
-	}
-	if err := goose.DownTo(s.db, "migrations", 27); err != nil {
+	if err := migrateDownTo(s, 27); err != nil {
 		t.Fatalf("down to 27: %v", err)
 	}
 	if _, err := s.ListOIDCPrincipals(ctx); err == nil {
 		t.Fatal("oidc_principals still present after down migration")
 	}
-	if err := goose.Up(s.db, "migrations"); err != nil {
+	if err := migrateUp(s); err != nil {
 		t.Fatalf("up: %v", err)
 	}
 	if err := s.UpsertOIDCPrincipal(ctx, &domain.OIDCPrincipal{Subject: "sub-x", Username: "x"}); err != nil {
@@ -94,17 +89,14 @@ func TestOIDCPrincipalsMigration(t *testing.T) {
 }
 
 func TestOIDCPrincipalDisplayNameMigration(t *testing.T) {
+	t.Parallel()
 	s := openPolicyTestStore(t)
 	ctx := context.Background()
-	goose.SetBaseFS(embedMigrations)
-	if err := goose.SetDialect(gooseDialect); err != nil {
-		t.Fatal(err)
-	}
 	t0 := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 	if err := s.UpsertOIDCPrincipal(ctx, &domain.OIDCPrincipal{Subject: "sub-d", Username: "dee", DisplayName: "Dee D", LastSeenAt: t0}); err != nil {
 		t.Fatal(err)
 	}
-	if err := goose.DownTo(s.db, "migrations", 31); err != nil {
+	if err := migrateDownTo(s, 31); err != nil {
 		t.Fatalf("down to 31: %v", err)
 	}
 	if _, err := s.ListOIDCPrincipals(ctx); err == nil {
@@ -114,7 +106,7 @@ func TestOIDCPrincipalDisplayNameMigration(t *testing.T) {
 	if err := s.db.QueryRowContext(ctx, "SELECT username FROM oidc_principals WHERE subject = 'sub-d'").Scan(&username); err != nil || username != "dee" {
 		t.Fatalf("row after down = %q, %v", username, err)
 	}
-	if err := goose.Up(s.db, "migrations"); err != nil {
+	if err := migrateUp(s); err != nil {
 		t.Fatalf("up: %v", err)
 	}
 	got, err := s.ListOIDCPrincipals(ctx)

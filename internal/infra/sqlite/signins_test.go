@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
@@ -147,6 +145,7 @@ func TestAccountSignInStore(t *testing.T) {
 }
 
 func TestAccountSignIn_MigrationDownUp(t *testing.T) {
+	t.Parallel()
 	s := openPolicyTestStore(t)
 	ctx := context.Background()
 	if err := s.CreateProviderAccount(ctx, &domain.ProviderAccount{Name: "gpt", Kind: domain.AccountKindOpenAIChatGPT,
@@ -154,11 +153,7 @@ func TestAccountSignIn_MigrationDownUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	openSignIn(t, s, "gpt", "r1", time.Now().UTC())
-	goose.SetBaseFS(embedMigrations)
-	if err := goose.SetDialect(gooseDialect); err != nil {
-		t.Fatal(err)
-	}
-	if err := goose.DownTo(s.db, "migrations", 26); err != nil {
+	if err := migrateDownTo(s, 26); err != nil {
 		t.Fatalf("migrate down to 26: %v", err)
 	}
 	if _, err := s.db.Exec("SELECT keeper FROM provider_accounts"); err == nil {
@@ -167,7 +162,7 @@ func TestAccountSignIn_MigrationDownUp(t *testing.T) {
 	if _, err := s.db.Exec("SELECT account FROM account_sign_ins"); err == nil {
 		t.Fatal("account_sign_ins survived the down migration")
 	}
-	if err := goose.Up(s.db, "migrations"); err != nil {
+	if err := migrateUp(s); err != nil {
 		t.Fatalf("migrate up: %v", err)
 	}
 	if a, err := s.GetProviderAccount(ctx, "gpt"); err != nil || a.Keeper != "" {

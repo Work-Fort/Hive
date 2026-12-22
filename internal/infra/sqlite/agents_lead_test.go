@@ -7,8 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
@@ -200,20 +198,17 @@ func TestAgentLead_ClaimReturnsLead(t *testing.T) {
 }
 
 func TestAgentLead_MigrationDownUp(t *testing.T) {
+	t.Parallel()
 	s := openPolicyTestStore(t)
 	seedLeadFixture(t, s)
-	goose.SetBaseFS(embedMigrations)
-	if err := goose.SetDialect(gooseDialect); err != nil {
-		t.Fatal(err)
-	}
-	if err := goose.DownTo(s.db, "migrations", 9); err != nil {
+	if err := migrateDownTo(s, 9); err != nil {
 		t.Fatalf("migrate down to 9: %v", err)
 	}
 	var n int
 	if err := s.db.QueryRow("SELECT COUNT(lead_id) FROM agents").Scan(&n); err == nil {
 		t.Error("agents.lead_id still exists after down migration")
 	}
-	if err := goose.Up(s.db, "migrations"); err != nil {
+	if err := migrateUp(s); err != nil {
 		t.Fatalf("migrate up: %v", err)
 	}
 	a, err := s.GetAgent(context.Background(), "dev")

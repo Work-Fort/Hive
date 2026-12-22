@@ -9,10 +9,11 @@ import (
 	"github.com/Work-Fort/Hive/internal/daemon"
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/sqlite"
+	"github.com/Work-Fort/Hive/internal/infra/sqlite/sqlitetest"
 )
 
 func TestSweeperStart_StopsOnContextCancel(t *testing.T) {
-	store, _ := sqlite.Open("")
+	store, _ := sqlite.Open(sqlitetest.Path(t))
 	t.Cleanup(func() { store.Close() })
 
 	sw := daemon.NewSweeperService(store)
@@ -33,7 +34,7 @@ func TestSweeperStart_StopsOnContextCancel(t *testing.T) {
 }
 
 func TestSweeperReleasesOneExpiredAgent(t *testing.T) {
-	store, err := sqlite.Open("")
+	store, err := sqlite.Open(sqlitetest.Path(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

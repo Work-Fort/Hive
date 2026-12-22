@@ -35,7 +35,7 @@ type dbPolicyEnv struct {
 
 func newDBPolicyEnv(t *testing.T, bootstrap []string) *dbPolicyEnv {
 	t.Helper()
-	store, err := openTestStore("")
+	store, err := openTestStore(t)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
 	}
@@ -391,7 +391,7 @@ func TestDBPolicy_RemoveMemberTrimsPrincipal(t *testing.T) {
 }
 
 func TestDBPolicy_ScopedKeyIntersectsBootstrap(t *testing.T) {
-	store, err := openTestStore("")
+	store, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +428,7 @@ func TestDBPolicy_ScopedKeyIntersectsBootstrap(t *testing.T) {
 }
 
 func TestFilePolicy_MutationsConflict(t *testing.T) {
-	store, err := openTestStore("")
+	store, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,8 +8,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
@@ -59,6 +57,7 @@ func TestScaffoldLoadAndPresetTier(t *testing.T) {
 }
 
 func TestTieredMemoryMigrationDownUp(t *testing.T) {
+	t.Parallel()
 	s := openPolicyTestStore(t)
 	ctx := context.Background()
 	mustDo(t, s.CreateTeam(ctx, &domain.Team{ID: "t1", Name: "one"}))
@@ -67,8 +66,7 @@ func TestTieredMemoryMigrationDownUp(t *testing.T) {
 		s.CreateDocument(ctx, &domain.Document{ID: "ref", Kind: domain.DocumentKindTeamMemory, TeamID: "t1", Title: "Ref", Content: "giraffe", Load: domain.DocumentLoadReference}, ann),
 		s.CreateModelPreset(ctx, &domain.ModelPreset{Name: "p", ProviderPattern: "*", ModelPattern: "*", Priority: 1, Tier: domain.ModelTierBasic}))
 
-	goose.SetBaseFS(embedMigrations)
-	mustDo(t, goose.SetDialect(gooseDialect), goose.DownTo(s.db, "migrations", 45))
+	mustDo(t, migrateDownTo(s, 45))
 	if _, err := s.db.Exec("SELECT tier FROM model_presets"); err == nil {
 		t.Error("tier still exists after the down migration")
 	}
@@ -80,7 +78,7 @@ func TestTieredMemoryMigrationDownUp(t *testing.T) {
 	if err := s.CreateDocument(ctx, &domain.Document{ID: "x", Kind: domain.DocumentKindTeamMemory, TeamID: "t1", Title: "X", Load: domain.DocumentLoadScaffold}, ann); err == nil {
 		t.Error("scaffold accepted after the down migration")
 	}
-	mustDo(t, goose.Up(s.db, "migrations"))
+	mustDo(t, migrateUp(s))
 	d, err = s.GetDocument(ctx, "ref")
 	mustDo(t, err)
 	if d.Load != domain.DocumentLoadReference || d.Content != "giraffe" {

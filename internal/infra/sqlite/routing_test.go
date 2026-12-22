@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
@@ -100,13 +98,10 @@ func TestRoutingCatalogStore(t *testing.T) {
 }
 
 func TestRoutingCatalog_MigrationDownUp(t *testing.T) {
+	t.Parallel()
 	s := openPolicyTestStore(t)
 	ctx := context.Background()
-	goose.SetBaseFS(embedMigrations)
-	if err := goose.SetDialect(gooseDialect); err != nil {
-		t.Fatal(err)
-	}
-	if err := goose.DownTo(s.db, "migrations", 25); err != nil {
+	if err := migrateDownTo(s, 25); err != nil {
 		t.Fatalf("migrate down to 25: %v", err)
 	}
 	if _, err := s.db.Exec("SELECT tier FROM provider_accounts"); err == nil {
@@ -124,7 +119,7 @@ func TestRoutingCatalog_MigrationDownUp(t *testing.T) {
 		"claude-work", "claude-opus-5-5", now, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := goose.Up(s.db, "migrations"); err != nil {
+	if err := migrateUp(s); err != nil {
 		t.Fatalf("migrate up: %v", err)
 	}
 	a, err := s.GetProviderAccount(ctx, "claude-work")

@@ -9,12 +9,13 @@ import (
 
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/sqlite"
+	"github.com/Work-Fort/Hive/internal/infra/sqlite/sqlitetest"
 	"github.com/Work-Fort/Hive/internal/transfer"
 )
 
 func TestImportRoundTrip(t *testing.T) {
 	// Export from a seeded store
-	srcStore, err := sqlite.Open(":memory:")
+	srcStore, err := sqlite.Open(sqlitetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +29,7 @@ func TestImportRoundTrip(t *testing.T) {
 	}
 
 	// Import into a fresh store
-	dstStore, err := sqlite.Open(":memory:")
+	dstStore, err := sqlite.Open(sqlitetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +59,7 @@ func TestImportRoundTrip(t *testing.T) {
 }
 
 func TestImportConflictFails(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := sqlite.Open(sqlitetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +80,7 @@ func TestImportConflictFails(t *testing.T) {
 }
 
 func TestImportUpsert(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := sqlite.Open(sqlitetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +104,7 @@ func TestImportUpsert(t *testing.T) {
 }
 
 func TestImportDryRun(t *testing.T) {
-	srcStore, err := sqlite.Open(":memory:")
+	srcStore, err := sqlite.Open(sqlitetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +117,7 @@ func TestImportDryRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dstStore, err := sqlite.Open(":memory:")
+	dstStore, err := sqlite.Open(sqlitetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +142,7 @@ func TestImportDryRun(t *testing.T) {
 }
 
 func TestImportValidationFailure(t *testing.T) {
-	srcStore, err := sqlite.Open(":memory:")
+	srcStore, err := sqlite.Open(sqlitetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +178,7 @@ func TestImportValidationFailure(t *testing.T) {
 	}
 
 	// Import into a fresh store — should fail with validation error
-	dstStore, err := sqlite.Open(":memory:")
+	dstStore, err := sqlite.Open(sqlitetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +196,7 @@ func TestImportValidationFailure(t *testing.T) {
 
 func TestImportKeepsTeamSlugAndHandle(t *testing.T) {
 	ctx := context.Background()
-	src, err := sqlite.Open(":memory:")
+	src, err := sqlite.Open(sqlitetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +209,7 @@ func TestImportKeepsTeamSlugAndHandle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dst, err := sqlite.Open(":memory:")
+	dst, err := sqlite.Open(sqlitetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +225,7 @@ func TestImportKeepsTeamSlugAndHandle(t *testing.T) {
 	}
 
 	// A slug cannot be changed by an import.
-	other, err := sqlite.Open(":memory:")
+	other, err := sqlite.Open(sqlitetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}

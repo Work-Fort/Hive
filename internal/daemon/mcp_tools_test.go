@@ -25,7 +25,7 @@ type testEnv struct {
 
 func setupTestEnv(t *testing.T) *testEnv {
 	t.Helper()
-	store, err := openTestStore("")
+	store, err := openTestStore(t)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestGetProvisioning(t *testing.T) {
 }
 
 func TestGetProvisioning_ClaimedAgent_SurfacesCurrentAssignment(t *testing.T) {
-	store, err := openTestStore("")
+	store, err := openTestStore(t)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
 	}
@@ -491,7 +491,7 @@ func TestUpdateTaskInvalidStatus(t *testing.T) {
 }
 
 func TestToolFilterHidesUnpermittedTools(t *testing.T) {
-	store, err := openTestStore("")
+	store, err := openTestStore(t)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
 	}
@@ -560,7 +560,7 @@ func TestToolFilterHidesUnpermittedTools(t *testing.T) {
 }
 
 func TestToolFilterNoPermissions(t *testing.T) {
-	store, err := openTestStore("")
+	store, err := openTestStore(t)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
 	}
@@ -606,7 +606,7 @@ func TestToolFilterNoPermissions(t *testing.T) {
 }
 
 func TestToolFilterMissingAgentID(t *testing.T) {
-	store, err := openTestStore("")
+	store, err := openTestStore(t)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
 	}

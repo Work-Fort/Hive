@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
@@ -222,14 +220,14 @@ func TestDirectoryConcurrentWriters(t *testing.T) {
 }
 
 func TestTeamDirectoryMigration(t *testing.T) {
+	t.Parallel()
 	s := openPolicyTestStore(t)
 	ctx := context.Background()
 	mustDo(t, s.CreateTeam(ctx, &domain.Team{ID: "gone", Name: "gone"}), s.DeleteTeam(ctx, "gone", domain.ActorNamed("test")))
 	first, err := s.GetTeamDirectory(ctx)
 	mustDo(t, err)
 
-	goose.SetBaseFS(embedMigrations)
-	mustDo(t, goose.SetDialect(gooseDialect), goose.DownTo(s.db, "migrations", 14))
+	mustDo(t, migrateDownTo(s, 14))
 	var n int
 	mustDo(t, s.db.QueryRow("SELECT COUNT(*) FROM teams").Scan(&n))
 	if n != 0 {
@@ -246,7 +244,7 @@ func TestTeamDirectoryMigration(t *testing.T) {
 			team[0], team[1], fmt.Sprintf("2026-01-01T00:00:%02dZ", i), "2026-01-01T00:00:00Z")
 		mustDo(t, err)
 	}
-	mustDo(t, goose.Up(s.db, "migrations"))
+	mustDo(t, migrateUp(s))
 	teams, err := s.ListTeams(ctx)
 	mustDo(t, err)
 	if len(teams) != len(want) {
@@ -268,6 +266,7 @@ func TestTeamDirectoryMigration(t *testing.T) {
 }
 
 func TestTeamMemberAgentIDMigration(t *testing.T) {
+	t.Parallel()
 	s := openPolicyTestStore(t)
 	ctx := context.Background()
 	// "b" and "c" are both IDs and other agents' names: a -> b -> c -> a.
@@ -276,8 +275,7 @@ func TestTeamMemberAgentIDMigration(t *testing.T) {
 		s.CreateAgent(ctx, &domain.Agent{ID: "a", Name: "b", TeamID: "t1"}),
 		s.CreateAgent(ctx, &domain.Agent{ID: "b", Name: "c", TeamID: "t1"}),
 		s.CreateAgent(ctx, &domain.Agent{ID: "c", Name: "a", TeamID: "t1"}))
-	goose.SetBaseFS(embedMigrations)
-	mustDo(t, goose.SetDialect(gooseDialect), goose.DownTo(s.db, "migrations", 17))
+	mustDo(t, migrateDownTo(s, 17))
 	insert := func(team, kind, principal, username string, hold bool, day int) {
 		t.Helper()
 		_, err := s.db.Exec(policySQL("INSERT INTO team_members (team_id, kind, principal, username, can_hold_handle, created_at) VALUES (?, ?, ?, ?, ?, ?)"),
@@ -324,7 +322,7 @@ func TestTeamMemberAgentIDMigration(t *testing.T) {
 	}
 
 	rev := revision()
-	mustDo(t, goose.UpTo(s.db, "migrations", 18))
+	mustDo(t, migrateUpTo(s, 18))
 	check("up", rev,
 		"t1/agent/infrastructure-ops/infrastructure-ops/true/1",
 		"t2/agent/a/a/true/3",
@@ -333,12 +331,12 @@ func TestTeamMemberAgentIDMigration(t *testing.T) {
 		"t2/user/b/bob/true/6")
 
 	rev = revision()
-	mustDo(t, goose.DownTo(s.db, "migrations", 17))
+	mustDo(t, migrateDownTo(s, 17))
 	check("down", rev,
 		"t1/agent/Infrastructure Ops (boxite)/Infrastructure Ops (boxite)/true/1",
 		"t2/agent/Infrastructure Ops (boxite)/Infrastructure Ops (boxite)/false/2",
 		"t2/agent/b/b/true/3",
 		"t2/agent/c/c/false/4",
 		"t2/user/b/bob/true/6")
-	mustDo(t, goose.Up(s.db, "migrations"))
+	mustDo(t, migrateUp(s))
 }

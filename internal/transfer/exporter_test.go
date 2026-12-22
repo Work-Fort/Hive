@@ -8,6 +8,7 @@ import (
 
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/sqlite"
+	"github.com/Work-Fort/Hive/internal/infra/sqlite/sqlitetest"
 	"github.com/Work-Fort/Hive/internal/transfer"
 )
 
@@ -45,7 +46,7 @@ func seedTestData(t *testing.T, s domain.Store) {
 }
 
 func TestExport(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := sqlite.Open(sqlitetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}

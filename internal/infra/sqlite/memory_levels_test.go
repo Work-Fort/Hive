@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
@@ -169,6 +167,7 @@ func TestOrgAndProjectMemoryStore(t *testing.T) {
 }
 
 func TestMemoryLevelsMigration(t *testing.T) {
+	t.Parallel()
 	s := openPolicyTestStore(t)
 	ctx := context.Background()
 	mustDo(t, s.CreateTeam(ctx, &domain.Team{ID: "t1", Name: "one"}),
@@ -183,8 +182,7 @@ func TestMemoryLevelsMigration(t *testing.T) {
 	before, err := s.GetDocument(ctx, "team")
 	mustDo(t, err)
 
-	goose.SetBaseFS(embedMigrations)
-	mustDo(t, goose.SetDialect(gooseDialect), goose.DownTo(s.db, "migrations", 23), goose.Up(s.db, "migrations"))
+	mustDo(t, migrateDownTo(s, 23), migrateUp(s))
 
 	after, err := s.GetDocument(ctx, "team")
 	mustDo(t, err)

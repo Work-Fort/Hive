@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
@@ -292,6 +290,7 @@ func TestDocumentRevisions_Concurrent(t *testing.T) {
 }
 
 func TestDocumentRevisionsMigration(t *testing.T) {
+	t.Parallel()
 	s := openPolicyTestStore(t)
 	ctx := context.Background()
 	seedRevisionOwners(t, s)
@@ -305,14 +304,13 @@ func TestDocumentRevisionsMigration(t *testing.T) {
 		d.UpdatedAt = time.Date(2026, 1, 2, 3, 4, 5, 6000, time.UTC)
 		mustDo(t, s.CreateDocument(ctx, d, domain.ActorNamed("ann")))
 	}
-	goose.SetBaseFS(embedMigrations)
-	mustDo(t, goose.SetDialect(gooseDialect), goose.DownTo(s.db, "migrations", 37))
+	mustDo(t, migrateDownTo(s, 37))
 	const many = 20000
 	_, err := s.db.Exec(fmt.Sprintf(`
 		WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < %d)
 		INSERT INTO documents (id, kind, title, content) SELECT 'bulk-' || i, 'org_memory', 'T', 'some content' FROM n`, many))
 	mustDo(t, err)
-	mustDo(t, goose.Up(s.db, "migrations"))
+	mustDo(t, migrateUp(s))
 
 	var n int
 	mustDo(t, s.db.QueryRow("SELECT COUNT(*) FROM document_revisions WHERE number = 1 AND action = 'baseline'").Scan(&n))

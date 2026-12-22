@@ -15,7 +15,7 @@ import (
 // scaffold memory of 100 estimated tokens each, and presets for three tiers.
 func tieredFixture(t *testing.T) (*ProvisioningService, *domain.Agent) {
 	t.Helper()
-	store, err := openTestStore("")
+	store, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
