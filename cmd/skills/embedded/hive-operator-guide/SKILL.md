@@ -596,6 +596,14 @@ hive policy rule list|update|delete ...
 
 `*` is only allowed alone or at the end of a rule principal. Group members must be exact names. A rule whose prefix covers a protected principal needs `policy:admin`.
 
+Shared bundles (`hive policy bundles`) and Hive's central assignments (`hive policy assignments`) also grant Hive capabilities, in addition to the rules (the two only add):
+
+- A bundle grant applies to Hive when its service part is `hive` or `*`. `hive:<capability>` and the two-part name are the same capability (`hive:team:memory:write` = `team:memory:write`); rules and API key scopes accept both.
+- An assignment targets `team:<slug>` (the team's effective members), `role:<name>` (agents holding that role) or an agent name.
+- Hive's scope key is `team` (`*`, `self` or `team:<id or slug>`, `*` globs allowed). The assignment scope and the grant scope both apply; a grant with another scope key gives nothing in Hive. Privileged capabilities come only from unscoped assignments.
+- A wildcard resource (`*:*:read`, `hive:*:manage`) never covers a privileged capability; `*:policy:admin` does. API key scopes still narrow bundle grants.
+- `hive policy eval` names an allowing assignment as `hive:<assignment id>` with its bundle.
+
 Principals are bare (`alice`, `local-worker-*`), typed, or `group:<name>`. A bare principal matches every auth method, as before. `user:<name>` matches only OIDC callers (humans) and `agent:<name>` only mTLS and API key callers (agents), by subject or username; both allow a trailing `*` in rules (`user:*`, `agent:ops-*`) and can be group members without `*` (`user:alice`). `POST /v1/policy/evaluate` and `hive policy eval` take an optional `auth_method` / `--auth-method` (`oidc`, `mtls`, `api_key`); without it typed principals do not match.
 
 ### Two-tier admin boundary

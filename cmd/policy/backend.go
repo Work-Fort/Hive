@@ -13,6 +13,7 @@ import (
 	"github.com/Work-Fort/Hive/client"
 	"github.com/Work-Fort/Hive/internal/cliclient"
 	"github.com/Work-Fort/Hive/internal/config"
+	hivedaemon "github.com/Work-Fort/Hive/internal/daemon"
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra"
 	internalpolicy "github.com/Work-Fort/Hive/internal/policy"
@@ -157,7 +158,7 @@ func (b dbBackend) Policy(ctx context.Context) (*client.Policy, error) {
 }
 
 func (b dbBackend) Evaluate(ctx context.Context, in client.PolicyEvaluateInput) (*client.PolicyDecision, error) {
-	if _, ok := internalpolicy.KnownCapabilities[in.Capability]; !ok {
+	if !internalpolicy.IsKnownCapability(in.Capability) {
 		return nil, fmt.Errorf("unknown capability %q", in.Capability)
 	}
 	snap, err := b.s.GetPolicySnapshot(ctx)
@@ -168,12 +169,26 @@ func (b dbBackend) Evaluate(ctx context.Context, in client.PolicyEvaluateInput) 
 	if subject == "" {
 		subject = in.Username
 	}
-	idx := internalpolicy.FromSnapshot(snap).MatchRuleWithAuthMethod(subject, in.Username, in.Groups, in.AuthMethod, in.Capability, in.Team, in.CallerTeam)
+	pol := internalpolicy.FromSnapshot(snap)
+	idx := pol.MatchRuleWithAuthMethod(subject, in.Username, in.Groups, in.AuthMethod, in.Capability, in.Team, in.CallerTeam)
 	if idx < 0 {
-		return &client.PolicyDecision{Allowed: false, Reason: "no matching rule (default deny; bootstrap admins are not visible offline)"}, nil
+		authz := hivedaemon.NewAuthzServiceWithPolicy(b.s, staticPolicy{pol})
+		src, err := authz.EvaluateBundles(ctx, subject, in.Username, in.AuthMethod, in.Capability, in.Team, in.CallerTeam)
+		if err != nil {
+			return nil, err
+		}
+		if src != nil {
+			return &client.PolicyDecision{Allowed: true, Reason: fmt.Sprintf("allowed by %s (bundle %s, grant %s)", src.Assignment, src.Bundle, src.Grant.Permission)}, nil
+		}
+		return &client.PolicyDecision{Allowed: false, Reason: "no matching rule or bundle assignment (default deny; bootstrap admins are not visible offline)"}, nil
 	}
 	return &client.PolicyDecision{Allowed: true, Reason: "allowed by rule " + snap.Rules[idx].ID}, nil
 }
+
+// staticPolicy serves one policy to the offline evaluation.
+type staticPolicy struct{ p *internalpolicy.Policy }
+
+func (s staticPolicy) Current() *internalpolicy.Policy { return s.p }
 
 func (b dbBackend) Import(ctx context.Context, in client.PolicyImportInput) (*client.PolicyImportResult, error) {
 	doc, err := internalpolicy.Parse([]byte(in.Document))

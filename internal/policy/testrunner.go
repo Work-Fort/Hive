@@ -66,7 +66,7 @@ func RunTests(pol *Policy, testData []byte) ([]TestResult, error) {
 
 	results := make([]TestResult, 0, len(suite.Tests))
 	for i, tc := range suite.Tests {
-		if _, ok := KnownCapabilities[tc.Capability]; !ok {
+		if !IsKnownCapability(tc.Capability) {
 			return nil, fmt.Errorf("test %d (%q): invalid capability %q", i, tc.Name, tc.Capability)
 		}
 		if tc.Expect != "allow" && tc.Expect != "deny" {

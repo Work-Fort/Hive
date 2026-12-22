@@ -320,7 +320,7 @@ func normalizeScopes(raw []string) ([]string, error) {
 		if s == "" {
 			continue
 		}
-		if _, ok := policy.KnownCapabilities[s]; !ok {
+		if !policy.IsKnownCapability(s) {
 			return nil, fmt.Errorf("unknown capability scope %q", s)
 		}
 		if _, dup := seen[s]; !dup {

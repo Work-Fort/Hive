@@ -37,6 +37,9 @@ type AuthzService struct {
 	localWorkers    *domain.LocalMode
 	// reservedHumans are names only humans may use (e.g. the local user).
 	reservedHumans []string
+	// bundles caches the shared bundles and Hive's central assignments,
+	// which add to the policy's rules.
+	bundles *bundleCache
 }
 
 // AuthzOptions configures NewAuthzServiceWithOptions.
@@ -72,6 +75,7 @@ func NewAuthzServiceWithOptions(store domain.Store, opts AuthzOptions) *AuthzSer
 		bootstrapAdmins: BootstrapAdminSet(opts.BootstrapAdmins),
 		localWorkers:    opts.LocalWorkers,
 		reservedHumans:  opts.ReservedHumans,
+		bundles:         newBundleCache(store),
 	}
 }
 
@@ -152,7 +156,7 @@ func (a *AuthzService) IsBootstrapAdmin(subject, username string) bool {
 
 // bootstrapAllows reports whether a bootstrap admin may exercise capability.
 func (a *AuthzService) bootstrapAllows(subject, username, capability string) bool {
-	if _, known := policy.KnownCapabilities[capability]; !known {
+	if !policy.IsKnownCapability(capability) {
 		return false
 	}
 	return a.IsBootstrapAdmin(subject, username)
@@ -174,7 +178,7 @@ func hasScopeOrUnscoped(scopes []string, capability string) bool {
 	if len(scopes) == 0 {
 		return true
 	}
-	return slices.Contains(scopes, capability)
+	return slices.ContainsFunc(scopes, func(s string) bool { return policy.SameCapability(s, capability) })
 }
 
 func callerScopes(ctx context.Context) []string {
@@ -217,7 +221,25 @@ func (a *AuthzService) checkPermission(ctx context.Context, agentID, permName, s
 				return err
 			}
 		}
-		if !pol.CanWithAuthMethod(subj, user, groups, method, permName, targetTeamName, callerTeamName) {
+		if pol.CanWithAuthMethod(subj, user, groups, method, permName, targetTeamName, callerTeamName) {
+			return nil
+		}
+		if !a.bundlesActive(ctx) {
+			return fmt.Errorf("%w: principal %s lacks %s", domain.ErrPermissionDenied, user, permName)
+		}
+		who, err := a.whoFromContext(ctx, agentID)
+		if err != nil {
+			return err
+		}
+		targetTeamID := scopeTeamID
+		if targetTeamID == "" && who.agent != nil {
+			targetTeamID = who.agent.TeamID
+		}
+		src, err := a.newBundleMatcher(ctx, who).matchTeamID(ctx, permName, targetTeamID)
+		if err != nil {
+			return err
+		}
+		if src == nil {
 			return fmt.Errorf("%w: principal %s lacks %s", domain.ErrPermissionDenied, user, permName)
 		}
 		return nil
@@ -331,6 +353,30 @@ func (a *AuthzService) authorizeRESTAny(ctx context.Context, targetTeamID string
 			return nil
 		}
 	}
+	if !a.bundlesActive(ctx) {
+		return fmt.Errorf("%w: principal %s lacks %v", domain.ErrPermissionDenied, user, capabilities)
+	}
+	who, err := a.whoFromContext(ctx, "")
+	if err != nil {
+		return err
+	}
+	target, err := a.teamRef(ctx, targetTeamID)
+	if err != nil {
+		return err
+	}
+	m := a.newBundleMatcher(ctx, who)
+	for _, capName := range capabilities {
+		if !hasScopeOrUnscoped(id.Scopes, capName) {
+			continue
+		}
+		src, err := m.match(ctx, capName, target)
+		if err != nil {
+			return err
+		}
+		if src != nil {
+			return nil
+		}
+	}
 	return fmt.Errorf("%w: principal %s lacks %v", domain.ErrPermissionDenied, user, capabilities)
 }
 
@@ -365,7 +411,25 @@ func (a *AuthzService) authorizeRESTReadRole(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !pol.CanWithAuthMethod(subj, user, groups, method, "role:read", callerTeamName, callerTeamName) {
+	if pol.CanWithAuthMethod(subj, user, groups, method, "role:read", callerTeamName, callerTeamName) {
+		return nil
+	}
+	if !a.bundlesActive(ctx) {
+		return fmt.Errorf("%w: principal %s lacks role:read", domain.ErrPermissionDenied, user)
+	}
+	who, err := a.whoFromContext(ctx, "")
+	if err != nil {
+		return err
+	}
+	ownTeamID := ""
+	if who.agent != nil {
+		ownTeamID = who.agent.TeamID
+	}
+	src, err := a.newBundleMatcher(ctx, who).matchTeamID(ctx, "role:read", ownTeamID)
+	if err != nil {
+		return err
+	}
+	if src == nil {
 		return fmt.Errorf("%w: principal %s lacks role:read", domain.ErrPermissionDenied, user)
 	}
 	return nil

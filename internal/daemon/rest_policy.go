@@ -64,6 +64,13 @@ type PolicyEvaluateInput struct {
 type policyEvaluateResponse struct {
 	Allowed bool   `json:"allowed"`
 	Reason  string `json:"reason"`
+	// Source names what allowed the request: a rule ID, or
+	// "hive:<assignment id>" for a central bundle assignment.
+	Source string `json:"source,omitempty" doc:"What allowed the request: a rule ID, or hive:<assignment id> for a central bundle assignment"`
+	// Bundle is the bundle of a central assignment that allowed the request.
+	Bundle string `json:"bundle,omitempty" doc:"Bundle of the central assignment that allowed the request"`
+	// Permission is the bundle grant that matched, as written.
+	Permission string `json:"permission,omitempty" doc:"Bundle grant permission that matched, as written"`
 }
 
 type PolicyEvaluateOutput struct {
@@ -448,7 +455,7 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			return nil, err
 		}
 		b := in.Body
-		if _, ok := policy.KnownCapabilities[b.Capability]; !ok {
+		if !policy.IsKnownCapability(b.Capability) {
 			return nil, huma.Error400BadRequest("unknown capability: " + b.Capability)
 		}
 		switch b.AuthMethod {
@@ -472,13 +479,26 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		}
 		idx := pol.MatchRuleWithAuthMethod(subject, b.Username, b.Groups, b.AuthMethod, b.Capability, b.Team, b.CallerTeam)
 		if idx < 0 {
-			return &PolicyEvaluateOutput{Body: policyEvaluateResponse{Allowed: false, Reason: "no matching rule (default deny)"}}, nil
+			src, err := p.authz.EvaluateBundles(ctx, subject, b.Username, b.AuthMethod, b.Capability, b.Team, b.CallerTeam)
+			if err != nil {
+				return nil, mapDomainErr(err)
+			}
+			if src == nil {
+				return &PolicyEvaluateOutput{Body: policyEvaluateResponse{Allowed: false, Reason: "no matching rule or bundle assignment (default deny)"}}, nil
+			}
+			return &PolicyEvaluateOutput{Body: policyEvaluateResponse{
+				Allowed:    true,
+				Reason:     fmt.Sprintf("allowed by %s (bundle %s, grant %s)", src.Assignment, src.Bundle, src.Grant.Permission),
+				Source:     src.Assignment,
+				Bundle:     src.Bundle,
+				Permission: src.Grant.Permission,
+			}}, nil
 		}
-		reason := fmt.Sprintf("allowed by rule #%d", idx)
+		reason, source := fmt.Sprintf("allowed by rule #%d", idx), fmt.Sprintf("rules[%d]", idx)
 		if snap := p.dbProvider().Snapshot(); snap != nil && idx < len(snap.Rules) {
-			reason = "allowed by rule " + snap.Rules[idx].ID
+			reason, source = "allowed by rule "+snap.Rules[idx].ID, snap.Rules[idx].ID
 		}
-		return &PolicyEvaluateOutput{Body: policyEvaluateResponse{Allowed: true, Reason: reason}}, nil
+		return &PolicyEvaluateOutput{Body: policyEvaluateResponse{Allowed: true, Reason: reason, Source: source}}, nil
 	})
 
 	// --- groups ---
