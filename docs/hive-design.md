@@ -816,6 +816,36 @@ Enforced in two places:
   `failed` allow another try, closing the drawer calls the bridge's `cancel()`, and `connected` leads on to the
   model and teams. When the keeper reports `failed` with a reason and no request, only the reason is shown and nothing
   starts by itself.
+  **Claude and Antigravity** (`claude-acp`, `agy-acp`; one constant, `SIGN_IN_PROGRAMS` in `web/src/profiles/model.ts`, lists
+  the offered kinds, so Copilot is added with one line once the keeper supports it) sign in from the account page with
+  their provider's own program, run by the keeper. Adding one: when `GET /v1/catalog/sign-in-settings` returns a
+  `default_login_keeper`, the form offers "Sign in here" (creates the account with `keeper: <default_login_keeper>` and no
+  `credential_ref`, then opens the drawer and starts) and "Use an existing sign-in" (today's form, no keeper). Without one,
+  or on a server that does not send it, the form is today's form with a short hint; Hive never fills this keeper in, so the
+  page sends it. An existing account shows "Sign in" / "Sign in again" only when it has a `keeper` (a connected one only in its menu); the page never sets
+  or changes the keeper of an existing account, and saving another field omits it. The drawer's button calls
+  `POST .../sign-in/start` (nothing starts by itself except right after "Sign in here"), polls `GET .../sign-in` every
+  3 seconds and shows "Preparing the sign-in" until `request.url` arrives. The link is shown only when it is `https:`
+  (checked in the page), as a normal link (`target="_blank"`, `rel="noopener noreferrer"`) plus "Copy link", and is never
+  opened automatically or logged; `user_code` is shown with "Copy code". With `needs_input`, one field takes the code (or,
+  for Antigravity, the whole address of the page the user ends on); "Send" trims it, encrypts
+  `{"version":1,"kind":"login-answer","request_id","account_id","host_id","answer"}` with
+  `window.__WORKFORT_SEAL__.seal({publicKey, content})` (WorkFort app v0.63.0) and posts `{request_id, sealed}` to
+  `POST .../sign-in/sealed`. Without that helper there is no field, nothing is sent unencrypted, and a start is refused
+  before it begins so nobody signs in at the provider for nothing. The answer is cleared after sending, on a new request and
+  on closing. Waiting: after 1 minute without a link or report the drawer says the service is not answering and offers
+  "Try again" while it keeps polling (a late link is shown); a start stops being waited for after 5 minutes; a request
+  past `expires_at` hides the link and the field; Hive then leaves the start or request out of its answer, so the drawer
+  remembers what ran out and says so until a new start or report; a different request while typing drops the old link and the answer.
+  409 on start or sealed reads the state again and explains; 403 names the missing permission. After `failed` the reason
+  is shown, with "Your current sign-in still works." when `connected` is true, and "Try again" starts anew. After
+  `connected` the drawer offers "Choose a model".
+  After the code is sent the drawer says "Checking the code. This can take up to 2 minutes." (a wrong code can take that
+  long), hides the link and offers no second answer; after 3 minutes without a report it offers "Try again"; the 1 minute limit is only for waiting for the link, and a link stays open until
+  `expires_at` (up to 15 minutes). The answer must be one line: line breaks are refused before sealing. The keeper's
+  `reason` is shown as sent with a capital first letter, never compared, mapped or used to decide anything (an empty one
+  gets the page's own text); only `state`, `connected` and `request` decide. A failure without a start by the user (a
+  renewal) shows in the list and the drawer with "Sign in again".
   Adding any account ends with "Choose a model" and "Use it for": a drawer that looks for the account's models for up to a
   minute, preselects one, and saves it as the default profile of the chosen teams (`PUT /v1/teams/{id}/profile`, one
   request per team; only those that failed stay selected for another try). Only the local workers' team is preselected, and

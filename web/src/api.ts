@@ -250,6 +250,12 @@ export interface SignInRequest {
   expires_at: string;
   client_id?: string;
   subject?: string;
+  /** The page where the user signs in (program kinds). Never logged. */
+  url?: string;
+  /** A code to enter on that page, if the provider has one. */
+  user_code?: string;
+  /** Whether the user must send back a code from the provider's page. */
+  needs_input?: boolean;
   created_at: string;
 }
 
@@ -259,6 +265,8 @@ export interface AccountSignIn {
   connected: boolean;
   reason: string;
   updated_at: string | null;
+  /** When the user's click asked the keeper's program to start; null when none is pending. */
+  start_requested_at?: string | null;
   /** null when no request is open, such as when the keeper is not running. */
   request: SignInRequest | null;
 }
@@ -267,6 +275,8 @@ export interface AccountSignIn {
 export interface SignInSettings {
   /** Keeps new accounts that name no keeper; empty when none is configured. */
   default_keeper: string;
+  /** Keeps accounts that sign in with their provider's own program; empty or missing when none is set. */
+  default_login_keeper?: string;
   /** The team that local workers join; empty or missing outside local mode. */
   local_worker_team_id?: string;
 }
@@ -956,6 +966,16 @@ export class HiveClient {
 
   getSignIn(account: string): Promise<AccountSignIn> {
     return this.get<AccountSignIn>(`${accountPath(account)}/sign-in`);
+  }
+
+  /** Asks the keeper to run the provider's program; the link comes later. */
+  startSignIn(account: string): Promise<unknown> {
+    return this.request<unknown>('POST', `${accountPath(account)}/sign-in/start`);
+  }
+
+  /** Posts the encrypted answer. The content is a secret: never put it in a URL or a message. */
+  sendSealed(account: string, requestID: string, sealed: string): Promise<unknown> {
+    return this.request<unknown>('POST', `${accountPath(account)}/sign-in/sealed`, { request_id: requestID, sealed });
   }
 
   getSignInSettings(): Promise<SignInSettings> {
