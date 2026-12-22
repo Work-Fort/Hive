@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -134,6 +135,7 @@ func newProjectsCmd() *cobra.Command {
 		},
 	}
 
+	var suggestTeam string
 	suggestCmd := &cobra.Command{
 		Use:   "suggest",
 		Short: "Preview projects suggested by <project>-<role> agent names; changes nothing",
@@ -141,18 +143,32 @@ func newProjectsCmd() *cobra.Command {
 			"(<project>-<role>, ignoring a legacy agent- prefix) and prints the commands that\n" +
 			"would assign them. Hive never assigns projects by itself: check each group (agents\n" +
 			"that work across projects, such as workfort-lead or infrastructure-*, should stay\n" +
-			"without one) and run only the commands you confirm.",
+			"without one) and run only the commands you confirm.\n\n" +
+			"Without --team it reads the agents of every team, which needs agent:read or\n" +
+			"agent:manage across all teams. With --team <team-id> it reads only that team's\n" +
+			"agents and projects, so agent:read or agent:manage on that team is enough.",
+		Example: "  hive project suggest\n" +
+			"  hive project suggest --team tm_abc123",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := newClient(cmd, &opts)
 			if err != nil {
 				return err
 			}
-			agents, err := c.ListAgents(cmd.Context(), "")
+			teamID := ""
+			if suggestTeam != "" {
+				if teamID, err = resolveTeam(cmd.Context(), c, suggestTeam); err != nil {
+					return err
+				}
+			}
+			agents, err := c.ListAgents(cmd.Context(), teamID)
 			if err != nil {
+				if teamID == "" && errors.Is(err, client.ErrForbidden) {
+					return fmt.Errorf("%w (listing the agents of all teams needs agent:read across all teams; retry with --team <team-id> to preview one team)", err)
+				}
 				return err
 			}
-			projects, err := c.ListProjects(cmd.Context(), "")
+			projects, err := c.ListProjects(cmd.Context(), teamID)
 			if err != nil {
 				return err
 			}
@@ -160,10 +176,11 @@ func newProjectsCmd() *cobra.Command {
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), suggestions)
 			}
-			printProjectSuggestions(cmd.OutOrStdout(), suggestions)
+			printProjectSuggestions(cmd.OutOrStdout(), suggestions, teamID)
 			return nil
 		},
 	}
+	suggestCmd.Flags().StringVar(&suggestTeam, "team", "", "Only this team's agents and projects (team ID, or \"me\" for your own team)")
 
 	cmd.AddCommand(createCmd, listCmd, getCmd, deleteCmd, suggestCmd)
 	return cmd
@@ -218,7 +235,9 @@ func suggestProjects(agents []client.Agent, projects []client.Project) []project
 	return out
 }
 
-func printProjectSuggestions(w io.Writer, suggestions []projectSuggestion) {
+// printProjectSuggestions prints the suggestions as commands. teamID, when set,
+// is the team the suggestions were limited to and goes into hive project create.
+func printProjectSuggestions(w io.Writer, suggestions []projectSuggestion, teamID string) {
 	if len(suggestions) == 0 {
 		fmt.Fprintln(w, "Every agent with a <project>-<role> name has a project.")
 		return
@@ -232,7 +251,9 @@ func printProjectSuggestions(w io.Writer, suggestions []projectSuggestion) {
 		fmt.Fprintf(w, "\n# %s: %s (teams: %s)\n", s.Project, strings.Join(names, ", "), strings.Join(s.TeamIDs, ", "))
 		if !s.Exists {
 			team := "<team-id>"
-			if len(s.TeamIDs) == 1 {
+			if teamID != "" {
+				team = teamID
+			} else if len(s.TeamIDs) == 1 {
 				team = s.TeamIDs[0]
 			}
 			fmt.Fprintf(w, "hive project create %s --team %s\n", s.Project, team)

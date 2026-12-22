@@ -107,6 +107,7 @@ hive memory create --org --title "House Rules" --content-file ./rules.md
 hive project create sharkfin --team <team-id>
 hive agents update sharkfin-lead --project sharkfin
 hive project suggest          # preview <project>-<role> names; changes nothing
+hive project suggest --team <team-id>  # only that team (agent:read on it is enough)
 hive memory list --project sharkfin
 ```
 
