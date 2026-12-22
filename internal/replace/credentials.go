@@ -117,6 +117,59 @@ func (s *Service) PreflightCredential(ctx context.Context, agent *domain.Agent, 
 	return err
 }
 
+// PreflightCredentials is PreflightCredential for several profiles of one
+// agent: it reads the agent's VM and its drain status once, not once per
+// profile, and returns one result per profile, in order. Each Nexus read and
+// each share check gets its own checkTimeout, as in PreflightCredential.
+func (s *Service) PreflightCredentials(ctx context.Context, agent *domain.Agent, profs []*domain.ResolvedProfile) []error {
+	errs := make([]error, len(profs))
+	if s == nil || agent.NexusVMID == "" || !agent.Switch.Enabled {
+		return errs
+	}
+	need := false
+	for _, prof := range profs {
+		if prof != nil && prof.CredentialRef != "" {
+			need = true
+		}
+	}
+	if !need {
+		return errs
+	}
+	vmID, st := s.runningVMStatus(ctx, agent)
+	if st == nil {
+		return errs
+	}
+	for i, prof := range profs {
+		if prof == nil || prof.CredentialRef == "" {
+			continue
+		}
+		cctx, cancel := context.WithTimeout(ctx, checkTimeout)
+		_, errs[i] = s.shareToAttach(cctx, vmID, st, prof)
+		cancel()
+	}
+	return errs
+}
+
+// runningVMStatus returns the ID and drain status of the agent's running VM,
+// or a nil status when the VM is not running, is draining, belongs to another
+// agent, or cannot be read.
+func (s *Service) runningVMStatus(ctx context.Context, agent *domain.Agent) (string, *nexus.DrainStatus) {
+	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+	vm, err := s.VMs.GetVM(ctx, agent.NexusVMID)
+	if err != nil || vm.State != nexus.StateRunning || vm.Draining {
+		return "", nil
+	}
+	if CheckVMAgent(vm, agent.ID) != nil {
+		return "", nil
+	}
+	st, err := s.VMs.DrainStatus(ctx, vm.ID)
+	if err != nil {
+		return "", nil
+	}
+	return vm.ID, st
+}
+
 // StagingWarning says what a profile saved without a restart waits for, when
 // its credential is not mounted in the agent's running VM; "" otherwise.
 func (s *Service) StagingWarning(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) string {
