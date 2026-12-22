@@ -61,10 +61,12 @@ type DirectoryTeam struct {
 }
 
 // TeamDirectory lists all live teams ordered by slug. ETag is opaque: compare
-// it for equality only.
+// it for equality only. TeamCount is the number of entries in Teams; the
+// server always sends it, also when 0.
 type TeamDirectory struct {
-	ETag  string          `json:"etag"`
-	Teams []DirectoryTeam `json:"teams"`
+	ETag      string          `json:"etag"`
+	TeamCount int             `json:"team_count"`
+	Teams     []DirectoryTeam `json:"teams"`
 }
 
 // Role is a capability definition with optional single-parent inheritance.

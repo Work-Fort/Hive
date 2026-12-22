@@ -4,7 +4,9 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -217,5 +219,73 @@ func TestREST_TeamAuditLog(t *testing.T) {
 	want := "team.create= team.update= agent.create=n team.member.upsert=n team.member.remove=n agent.reassign=n agent.rename=n agent.delete=n team.delete="
 	if strings.Join(got, " ") != want {
 		t.Errorf("audit log = %v\nwant %v", got, want)
+	}
+}
+
+// team_count is always sent (also 0), matches len(teams), and empty lists stay [].
+func TestREST_TeamDirectoryTeamCount(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	e.grant("rita", "*", "team:read")
+
+	read := func() (teamDirectoryResponse, string) {
+		t.Helper()
+		rr := e.directory("reader-tok", "")
+		if rr.Code != http.StatusOK {
+			t.Fatalf("directory = %d %s", rr.Code, rr.Body)
+		}
+		var dir teamDirectoryResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &dir); err != nil {
+			t.Fatal(err)
+		}
+		if dir.TeamCount != len(dir.Teams) {
+			t.Fatalf("team_count %d, %d teams: %s", dir.TeamCount, len(dir.Teams), rr.Body)
+		}
+		return dir, rr.Body.String()
+	}
+
+	// Several teams, one of them without members.
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/teams", "root-tok", map[string]any{"name": "Empty", "slug": "empty"})
+	dir, raw := read()
+	if dir.TeamCount != 2 || !strings.Contains(raw, `"team_count":2`) {
+		t.Fatalf("two teams: %s", raw)
+	}
+	if dir.Teams[0].Slug != "empty" || !strings.Contains(raw, `"members":[]`) {
+		t.Fatalf("team without members should list members []: %s", raw)
+	}
+
+	// No teams: team_count 0 is present and teams is [].
+	for _, id := range []string{e.agentA.ID, e.opsName} {
+		if err := e.store.DeleteAgent(context.Background(), id, domain.SystemActor); err != nil {
+			t.Fatalf("delete agent %s: %v", id, err)
+		}
+	}
+	for _, team := range dir.Teams {
+		e.expect(http.StatusNoContent, http.MethodDelete, "/v1/teams/"+team.ID, "root-tok", nil)
+	}
+	_, raw = read()
+	if !strings.Contains(raw, `"team_count":0`) || !strings.Contains(raw, `"teams":[]`) {
+		t.Fatalf("no teams: %s", raw)
+	}
+}
+
+// The ETag is computed from the teams only: team_count does not change it.
+func TestDirectoryETagIgnoresTeamCount(t *testing.T) {
+	dir := &domain.TeamDirectory{Epoch: "e", Revision: 3, Teams: []domain.DirectoryTeam{
+		{Team: domain.Team{ID: "a", Slug: "a"}}, {Team: domain.Team{ID: "b", Slug: "b", SharkfinHandle: "bee"}},
+	}}
+	resp, err := directoryToResponse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.TeamCount != 2 {
+		t.Fatalf("team_count = %d", resp.TeamCount)
+	}
+	content, err := json.Marshal(resp.Teams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(content)
+	if want := fmt.Sprintf("e-3-%x", sum[:8]); resp.ETag != want {
+		t.Fatalf("etag %q, want %q", resp.ETag, want)
 	}
 }
