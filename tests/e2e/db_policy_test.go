@@ -188,9 +188,10 @@ func TestDBPolicy_ZeroDowntimeCutover(t *testing.T) {
 	if _, err := ops.CreateAPIKey(ctx(), client.CreateAPIKeyInput{Name: "k", Principal: "e2e-admin"}); !errors.Is(err, client.ErrForbidden) {
 		t.Errorf("ops key for super-admin: got %v, want ErrForbidden", err)
 	}
-	// agent-alpha-claude signed in with an OIDC token above (the matrix), so
-	// Hive knows that name as a human: delegated admins cannot mint it a key.
-	if _, err := ops.CreateAPIKey(ctx(), client.CreateAPIKeyInput{Name: "k", Principal: "agent-alpha-claude", Scopes: []string{"task:read"}}); !errors.Is(err, client.ErrForbidden) {
+	// bob signed in with an OIDC token above, so Hive knows that name as a
+	// human: delegated admins cannot mint it a key. (The agents' OIDC tokens
+	// carry the agent claim and are not recorded as humans.)
+	if _, err := ops.CreateAPIKey(ctx(), client.CreateAPIKeyInput{Name: "k", Principal: "bob", Scopes: []string{"task:read"}}); !errors.Is(err, client.ErrForbidden) {
 		t.Errorf("ops key for an OIDC-observed name: got %v, want ErrForbidden", err)
 	}
 	if _, err := admin.CreateAgent(ctx(), "agent-alpha-reviewer", "agent-alpha-reviewer", alpha.ID, "", ""); err != nil {
