@@ -416,3 +416,76 @@ func TestHolds_WakeWithFlowClient(t *testing.T) {
 		})
 	}
 }
+
+// A wake of a running agent changes nothing, so it never asks Flow: it stays
+// already_running even when Flow holds the agent or cannot be reached.
+func TestHolds_WakeRunningIgnoresFlow(t *testing.T) {
+	for name, answer := range map[string]flow.HoldResult{"held": holdHeld(3), "unavailable": holdDown} {
+		t.Run(name, func(t *testing.T) {
+			e := newWakeEnv(t)
+			h := &fakeHolds{answer: answer}
+			e.svc.Holds = h
+			res, err := e.wake()
+			if err != nil || res.Status != WakeAlreadyRunning {
+				t.Fatalf("wake = %+v, %v", res, err)
+			}
+			e.calls()
+		})
+	}
+}
+
+// A reaped VM is not recreated while Flow holds the agent or cannot say.
+func TestHolds_WakeRecreate(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answer flow.HoldResult
+		status string
+	}{
+		"held":        {holdHeld(3), WakeHeld},
+		"unavailable": {holdDown, WakeHoldUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newWakeEnv(t)
+			delete(e.node.vms, "vm1")
+			e.spec()
+			e.verified(openaiImage)
+			e.svc.Holds = &fakeHolds{answer: tc.answer}
+			_, err := e.wake()
+			e.refused(err, tc.status)
+			if len(e.node.created) != 0 {
+				t.Errorf("created = %+v", e.node.created)
+			}
+			e.calls()
+		})
+	}
+}
+
+// Flow's local runtime is asked to start the agent only when Flow clears it.
+func TestHolds_WakeFlowRuntime(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answer flow.HoldResult
+		status string
+	}{
+		"held":        {holdHeld(3), WakeHeld},
+		"unavailable": {holdDown, WakeHoldUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeFlow{code: http.StatusOK, body: `{"status":"started"}`}
+			e := flowEnv(t, f)
+			e.svc.Holds = &fakeHolds{answer: tc.answer}
+			_, err := e.wake()
+			e.refused(err, tc.status)
+			if len(f.paths) != 0 {
+				t.Errorf("Flow runtime called: %v", f.paths)
+			}
+		})
+	}
+	t.Run("clear", func(t *testing.T) {
+		f := &fakeFlow{code: http.StatusOK, body: `{"status":"started"}`}
+		e := flowEnv(t, f)
+		e.svc.Holds = &fakeHolds{answer: holdClear}
+		res, err := e.wake()
+		if err != nil || res.Status != WakeWaking {
+			t.Fatalf("wake = %+v, %v", res, err)
+		}
+	})
+}

@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -93,15 +94,20 @@ type VMHold struct {
 // Held reports whether Nexus holds the VM.
 func (vm *VM) Held() bool { return vm.Hold != nil && vm.Hold.Held }
 
-// IsHoldRefusal reports whether Nexus refused a call because the VM is held.
+// IsHoldRefusal reports whether Nexus refused a call because the VM is held:
+// a 4xx whose detail has "held" or "hold" as a whole word.
+//
+// TODO: switch to a structured check once Nexus gives start-refused-while-held
+// its own check code.
 func IsHoldRefusal(err error) bool {
 	var ae *APIError
 	if !errors.As(err, &ae) || ae.Status < 400 || ae.Status > 499 {
 		return false
 	}
-	d := strings.ToLower(ae.Detail)
-	return strings.Contains(d, "held") || strings.Contains(d, "hold")
+	return holdWord.MatchString(ae.Detail)
 }
+
+var holdWord = regexp.MustCompile(`(?i)\b(held|hold)\b`)
 
 // Health is how Nexus' restart supervision sees a VM.
 type Health struct {

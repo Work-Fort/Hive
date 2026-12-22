@@ -1091,8 +1091,10 @@ overridden, even when Flow says `clear`; it counts as `held` (`hold_check: nexus
 
 Where Hive checks, always right before it acts:
 
-- **Wake**: under the wake lock, before the agent runtime starts anything; again right before the VM starts when the
-  wake changed its image or environment first. `held` answers **409 `held`**, `unavailable` **503 `hold_unavailable`**,
+- **Wake**: under the wake lock, only on paths that start or create something: before a stopped VM is changed or
+  started (after the direct Nexus hold check), before a reaped VM is recreated, and before Flow's local runtime is
+  asked to start the agent; again right before the VM starts when the wake changed its image or environment first. A
+  wake of a running agent changes nothing and stays **200 `already_running`** whatever Flow says (on Nexus). `held` answers **409 `held`**, `unavailable` **503 `hold_unavailable`**,
   each with `hold_check` (`held`, `nexus_held` or `unavailable`) and, when known, `hold_id`.
 - **Replacement start** (and recovery start), before the drain.
 - **After the drain**, right before the stop, and again before the stop when Hive resumes a replacement after a

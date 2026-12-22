@@ -310,3 +310,26 @@ func TestPatchShares(t *testing.T) {
 		}
 	}
 }
+
+func TestIsHoldRefusal(t *testing.T) {
+	for detail, want := range map[string]bool{
+		"vm is held":                 true,
+		"VM held by hld_1":           true,
+		"start refused: hold active": true,
+		"on hold":                    true,
+		"threshold exceeded":         false,
+		"placeholder image":          false,
+		"holder mismatch":            false,
+		"":                           false,
+	} {
+		if got := IsHoldRefusal(&APIError{Status: http.StatusConflict, Detail: detail}); got != want {
+			t.Errorf("IsHoldRefusal(409 %q) = %v, want %v", detail, got, want)
+		}
+	}
+	if IsHoldRefusal(&APIError{Status: http.StatusInternalServerError, Detail: "vm is held"}) {
+		t.Error("a 500 is not a hold refusal")
+	}
+	if IsHoldRefusal(errors.New("vm is held")) {
+		t.Error("a non-API error is not a hold refusal")
+	}
+}

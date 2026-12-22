@@ -192,9 +192,6 @@ func (s *Service) Wake(ctx context.Context, agentID, actor string, req WakeReque
 	if !agent.Switch.Step.Settled() {
 		return nil, wakeErr(WakeLocked, "the agent is being switched on (step %s)", agent.Switch.Step)
 	}
-	if err := s.checkHold(ctx, agent.ID, "wake"); err != nil {
-		return nil, holdWakeErr(err)
-	}
 	spec, err := s.Store.GetAgentWakeSpec(ctx, agent.ID)
 	if errors.Is(err, domain.ErrNotFound) {
 		spec, err = nil, nil
@@ -202,7 +199,17 @@ func (s *Service) Wake(ctx context.Context, agentID, actor string, req WakeReque
 	if err != nil {
 		return nil, err
 	}
-	res, image, err = s.agentRuntime().Start(ctx, agent, spec)
+	rt := s.agentRuntime()
+	if _, ok := rt.(nexusRuntime); !ok {
+		// Another runtime does not tell Hive beforehand whether it will
+		// start anything, so check the hold before asking it to. Nexus
+		// checks it only on the paths that start or recreate a VM, so that
+		// waking a running agent stays already_running.
+		if err := s.checkHold(ctx, agent.ID, "wake"); err != nil {
+			return nil, holdWakeErr(err)
+		}
+	}
+	res, image, err = rt.Start(ctx, agent, spec)
 	return res, err
 }
 
@@ -302,6 +309,10 @@ func (s *Service) wakeExisting(ctx context.Context, vms VMs, agent *domain.Agent
 	}
 	// Never override a direct Nexus hold, whatever Flow says.
 	if err := nexusHeld(vm); err != nil {
+		return nil, err
+	}
+	// Something will change or start: ask Flow first.
+	if err := s.checkHold(ctx, agent.ID, "wake"); err != nil {
 		return nil, err
 	}
 	prof, err := s.Resolve(ctx, agent)
@@ -427,6 +438,10 @@ func (s *Service) wakeImage(ctx context.Context, agent *domain.Agent, runtime, n
 func (s *Service) recreate(ctx context.Context, node WakeVMs, agent *domain.Agent, spec *domain.AgentWakeSpec) (*WakeResult, string, error) {
 	if err := s.CheckWakeShares(spec); err != nil {
 		return nil, "", &WakeError{Status: WakeNotWakeable, Err: err}
+	}
+	// Ask Flow before a VM is created.
+	if err := s.checkHold(ctx, agent.ID, "wake recreate"); err != nil {
+		return nil, "", holdWakeErr(err)
 	}
 	prof, err := s.Resolve(ctx, agent)
 	if err != nil {
