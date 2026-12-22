@@ -73,6 +73,15 @@ export const signInProgram = (kind: string) => SIGN_IN_PROGRAMS.find((p) => p.ki
 export const startsSignIn = (account: { kind: string; keeper?: string }): boolean =>
   !!signInProgram(account.kind) && !!account.keeper;
 
+/** API key kinds whose key can be entered on this page: a keeper stores it. */
+export const KEY_KINDS = ['anthropic-api', 'google-api', 'openai-compatible'];
+
+/** Whether accounts of the kind can take a key entered on this page. */
+export const takesKey = (kind: string): boolean => KEY_KINDS.includes(kind);
+
+/** An API key account whose key a keeper stores: its key is entered on this page. */
+export const keptKey = (account: { kind: string; keeper?: string }): boolean => takesKey(account.kind) && !!account.keeper;
+
 export const knownKind = (kind: string): AccountKind | undefined =>
   ACCOUNT_KINDS.find((k) => k.kind === kind);
 
