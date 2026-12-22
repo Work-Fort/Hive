@@ -25,7 +25,7 @@ type bundleTestServer struct {
 
 func newBundleTestServer(t *testing.T) *bundleTestServer {
 	t.Helper()
-	store, err := openTestStore("")
+	store, err := openTestStore(t)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
 	}
