@@ -127,29 +127,59 @@ func (s *Store) CreatePolicyBundle(ctx context.Context, b *domain.PolicyBundle) 
 	return rev, err
 }
 
-func (s *Store) UpdatePolicyBundle(ctx context.Context, b *domain.PolicyBundle) (int64, error) {
+func (s *Store) UpdatePolicyBundle(ctx context.Context, b *domain.PolicyBundle, guard domain.BundleGuard) (int64, error) {
 	grants, err := encodeBundleGrants(b.Grants)
 	if err != nil {
 		return 0, err
 	}
 	now := time.Now().UTC()
-	return s.withBundlesTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx,
-			policySQL("UPDATE policy_bundles SET label = ?, description = ?, grants_json = ?, updated_at = ? WHERE name = ?"),
-			b.Label, b.Description, grants, policyTS(now), b.Name)
+	var createdAt time.Time
+	rev, err := s.withBundlesTx(ctx, func(tx *sql.Tx) error {
+		// Locking the bundle row orders this update against assignment
+		// writes of the bundle, which lock it too.
+		cur, err := lockPolicyBundle(ctx, tx, b.Name, policyForUpdate)
 		if err != nil {
+			return err
+		}
+		privileged := guard.IsPrivileged(b.Grants)
+		if !guard.AllowPrivileged && (privileged || guard.IsPrivileged(cur.Grants)) {
+			return fmt.Errorf("%w: bundle %q is or would become privileged", domain.ErrPrivilegedBundle, b.Name)
+		}
+		if privileged {
+			var id string
+			err := tx.QueryRowContext(ctx, policySQL(
+				"SELECT id FROM policy_bundle_assignments WHERE bundle = ? AND scope_json <> '{}' ORDER BY created_at, id LIMIT 1"),
+				b.Name).Scan(&id)
+			if err == nil {
+				return fmt.Errorf("%w: the bundle would become privileged but assignment %q has a scope", domain.ErrPrivilegedScoped, id)
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("find scoped bundle assignments: %w", err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx,
+			policySQL("UPDATE policy_bundles SET label = ?, description = ?, grants_json = ?, updated_at = ? WHERE name = ?"),
+			b.Label, b.Description, grants, policyTS(now), b.Name); err != nil {
 			return fmt.Errorf("update policy bundle: %w", err)
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return fmt.Errorf("%w: policy bundle %q", domain.ErrNotFound, b.Name)
-		}
-		b.UpdatedAt = now
+		createdAt = cur.CreatedAt
 		return nil
 	})
+	if err == nil {
+		b.CreatedAt, b.UpdatedAt = createdAt, now
+	}
+	return rev, err
 }
 
-func (s *Store) DeletePolicyBundle(ctx context.Context, name string) (int64, error) {
+func (s *Store) DeletePolicyBundle(ctx context.Context, name string, guard domain.BundleGuard) (int64, error) {
 	return s.withBundlesTx(ctx, func(tx *sql.Tx) error {
+		cur, err := lockPolicyBundle(ctx, tx, name, policyForUpdate)
+		if err != nil {
+			return err
+		}
+		if !guard.AllowPrivileged && guard.IsPrivileged(cur.Grants) {
+			return fmt.Errorf("%w: bundle %q is privileged", domain.ErrPrivilegedBundle, name)
+		}
 		var n int
 		if err := tx.QueryRowContext(ctx,
 			policySQL("SELECT COUNT(*) FROM policy_bundle_assignments WHERE bundle = ?"), name).Scan(&n); err != nil {
@@ -199,14 +229,68 @@ func encodeScope(scope map[string]string) (string, error) {
 	return string(raw), nil
 }
 
-func bundleExists(ctx context.Context, tx *sql.Tx, name string) error {
-	var one int
-	err := tx.QueryRowContext(ctx, policySQL("SELECT 1 FROM policy_bundles WHERE name = ?"), name).Scan(&one)
+// lockPolicyBundle reads a bundle inside tx and locks its row (lock is
+// policyForUpdate or policyForShare; SQLite serializes writes instead).
+func lockPolicyBundle(ctx context.Context, tx *sql.Tx, name, lock string) (*domain.PolicyBundle, error) {
+	b, err := scanPolicyBundle(tx.QueryRowContext(ctx,
+		policySQL("SELECT "+policyBundleCols+" FROM policy_bundles WHERE name = ?"+lock), name))
 	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("%w: policy bundle %q", domain.ErrNotFound, name)
+		return nil, fmt.Errorf("%w: policy bundle %q", domain.ErrNotFound, name)
 	}
 	if err != nil {
-		return fmt.Errorf("lookup policy bundle: %w", err)
+		return nil, fmt.Errorf("lookup policy bundle: %w", err)
+	}
+	return b, nil
+}
+
+// lockBundleAssignment reads an assignment inside tx and locks its row.
+func lockBundleAssignment(ctx context.Context, tx *sql.Tx, id string) (*domain.BundleAssignment, error) {
+	a, err := scanBundleAssignment(tx.QueryRowContext(ctx,
+		policySQL("SELECT "+bundleAssignmentCols+" FROM policy_bundle_assignments WHERE id = ?"+policyForUpdate), id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("%w: bundle assignment %q", domain.ErrNotFound, id)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get bundle assignment: %w", err)
+	}
+	return a, nil
+}
+
+// checkAssignable re-reads the bundle of a in tx, holding a share lock on
+// it until the transaction ends, and enforces the guard: AllowPrivileged
+// to assign a privileged bundle and no assignment scope.
+func checkAssignable(ctx context.Context, tx *sql.Tx, a *domain.BundleAssignment, guard domain.BundleGuard) error {
+	b, err := lockPolicyBundle(ctx, tx, a.Bundle, policyForShare)
+	if err != nil {
+		return err
+	}
+	if !guard.IsPrivileged(b.Grants) {
+		return nil
+	}
+	if !guard.AllowPrivileged {
+		return fmt.Errorf("%w: bundle %q is privileged", domain.ErrPrivilegedBundle, b.Name)
+	}
+	if len(a.Scope) > 0 {
+		return fmt.Errorf("%w: privileged bundle %q can't be assigned with a scope", domain.ErrPrivilegedScoped, b.Name)
+	}
+	return nil
+}
+
+// checkUnassignable enforces the guard on removing an assignment of
+// bundle (deleting it or moving it to another bundle).
+func checkUnassignable(ctx context.Context, tx *sql.Tx, bundle string, guard domain.BundleGuard) error {
+	if guard.AllowPrivileged {
+		return nil
+	}
+	b, err := lockPolicyBundle(ctx, tx, bundle, policyForShare)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if guard.IsPrivileged(b.Grants) {
+		return fmt.Errorf("%w: bundle %q is privileged", domain.ErrPrivilegedBundle, b.Name)
 	}
 	return nil
 }
@@ -240,14 +324,14 @@ func (s *Store) GetBundleAssignment(ctx context.Context, id string) (*domain.Bun
 	return a, nil
 }
 
-func (s *Store) CreateBundleAssignment(ctx context.Context, a *domain.BundleAssignment) (int64, error) {
+func (s *Store) CreateBundleAssignment(ctx context.Context, a *domain.BundleAssignment, guard domain.BundleGuard) (int64, error) {
 	scope, err := encodeScope(a.Scope)
 	if err != nil {
 		return 0, err
 	}
 	now := time.Now().UTC()
 	rev, err := s.withBundlesTx(ctx, func(tx *sql.Tx) error {
-		if err := bundleExists(ctx, tx, a.Bundle); err != nil {
+		if err := checkAssignable(ctx, tx, a, guard); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx,
@@ -267,32 +351,50 @@ func (s *Store) CreateBundleAssignment(ctx context.Context, a *domain.BundleAssi
 	return rev, err
 }
 
-func (s *Store) UpdateBundleAssignment(ctx context.Context, a *domain.BundleAssignment) (int64, error) {
+func (s *Store) UpdateBundleAssignment(ctx context.Context, a *domain.BundleAssignment, guard domain.BundleGuard) (int64, error) {
 	scope, err := encodeScope(a.Scope)
 	if err != nil {
 		return 0, err
 	}
 	now := time.Now().UTC()
-	return s.withBundlesTx(ctx, func(tx *sql.Tx) error {
-		if err := bundleExists(ctx, tx, a.Bundle); err != nil {
+	var createdAt time.Time
+	rev, err := s.withBundlesTx(ctx, func(tx *sql.Tx) error {
+		cur, err := lockBundleAssignment(ctx, tx, a.ID)
+		if err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx,
+		if cur.Bundle != a.Bundle {
+			// Moving away from a privileged bundle changes who holds it.
+			if err := checkUnassignable(ctx, tx, cur.Bundle, guard); err != nil {
+				return err
+			}
+		}
+		if err := checkAssignable(ctx, tx, a, guard); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
 			policySQL("UPDATE policy_bundle_assignments SET bundle = ?, target = ?, scope_json = ?, description = ?, updated_at = ? WHERE id = ?"),
-			a.Bundle, a.Target, scope, a.Description, policyTS(now), a.ID)
-		if err != nil {
+			a.Bundle, a.Target, scope, a.Description, policyTS(now), a.ID); err != nil {
 			return fmt.Errorf("update bundle assignment: %w", err)
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return fmt.Errorf("%w: bundle assignment %q", domain.ErrNotFound, a.ID)
-		}
-		a.UpdatedAt = now
+		createdAt = cur.CreatedAt
 		return nil
 	})
+	if err == nil {
+		a.CreatedAt, a.UpdatedAt = createdAt, now
+	}
+	return rev, err
 }
 
-func (s *Store) DeleteBundleAssignment(ctx context.Context, id string) (int64, error) {
+func (s *Store) DeleteBundleAssignment(ctx context.Context, id string, guard domain.BundleGuard) (int64, error) {
 	return s.withBundlesTx(ctx, func(tx *sql.Tx) error {
+		cur, err := lockBundleAssignment(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if err := checkUnassignable(ctx, tx, cur.Bundle, guard); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, policySQL("DELETE FROM policy_bundle_assignments WHERE id = ?"), id)
 		if err != nil {
 			return fmt.Errorf("delete bundle assignment: %w", err)

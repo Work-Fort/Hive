@@ -3,8 +3,37 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"time"
 )
+
+var (
+	// ErrPrivilegedBundle is returned when a bundle write touches a
+	// privileged bundle without BundleGuard.AllowPrivileged.
+	ErrPrivilegedBundle = errors.New("privileged bundle")
+
+	// ErrPrivilegedScoped is returned when a write would leave a privileged
+	// bundle with a scoped assignment.
+	ErrPrivilegedScoped = errors.New("privileged bundle with a scoped assignment")
+)
+
+// BundleGuard carries the privileged-bundle rules a store write checks in
+// the same transaction as the write, so concurrent writes can't get past
+// them. The store doesn't know which permissions are privileged; the
+// caller passes that decision in.
+type BundleGuard struct {
+	// Privileged reports whether grants make a bundle privileged. Nil means
+	// no bundle is privileged.
+	Privileged func(grants []BundleGrant) bool
+	// AllowPrivileged lets the write create, change or remove privileged
+	// bundles and their assignments (the caller holds policy:admin).
+	AllowPrivileged bool
+}
+
+// IsPrivileged reports whether grants are privileged under g.
+func (g BundleGuard) IsPrivileged(grants []BundleGrant) bool {
+	return g.Privileged != nil && g.Privileged(grants)
+}
 
 // BundleGrant is one permission of a shared bundle, optionally narrowed by
 // scope (scope key to value pattern; empty means everything).
@@ -39,23 +68,29 @@ type BundleAssignment struct {
 
 // BundleStore persists shared bundles and their central assignments. Every
 // mutating method runs in a single transaction and increments the bundles
-// revision.
+// revision. Methods taking a BundleGuard enforce it in that transaction:
+// ErrPrivilegedBundle when a privileged bundle (before or after the write)
+// is touched without AllowPrivileged, ErrPrivilegedScoped when a privileged
+// bundle would end up with a scoped assignment.
 type BundleStore interface {
 	GetBundlesRevision(ctx context.Context) (int64, error)
 
 	ListPolicyBundles(ctx context.Context) ([]PolicyBundle, error)
 	GetPolicyBundle(ctx context.Context, name string) (*PolicyBundle, error)
 	CreatePolicyBundle(ctx context.Context, b *PolicyBundle) (int64, error)
-	// UpdatePolicyBundle replaces label, description and grants of b.Name.
-	UpdatePolicyBundle(ctx context.Context, b *PolicyBundle) (int64, error)
+	// UpdatePolicyBundle replaces label, description and grants of b.Name
+	// and sets b.CreatedAt and b.UpdatedAt.
+	UpdatePolicyBundle(ctx context.Context, b *PolicyBundle, guard BundleGuard) (int64, error)
 	// DeletePolicyBundle returns ErrHasDependencies while assignments of
 	// the bundle exist.
-	DeletePolicyBundle(ctx context.Context, name string) (int64, error)
+	DeletePolicyBundle(ctx context.Context, name string, guard BundleGuard) (int64, error)
 
 	ListBundleAssignments(ctx context.Context) ([]BundleAssignment, error)
 	GetBundleAssignment(ctx context.Context, id string) (*BundleAssignment, error)
 	// CreateBundleAssignment returns ErrNotFound when a.Bundle does not exist.
-	CreateBundleAssignment(ctx context.Context, a *BundleAssignment) (int64, error)
-	UpdateBundleAssignment(ctx context.Context, a *BundleAssignment) (int64, error)
-	DeleteBundleAssignment(ctx context.Context, id string) (int64, error)
+	CreateBundleAssignment(ctx context.Context, a *BundleAssignment, guard BundleGuard) (int64, error)
+	// UpdateBundleAssignment also checks the guard against the bundle the
+	// assignment had before.
+	UpdateBundleAssignment(ctx context.Context, a *BundleAssignment, guard BundleGuard) (int64, error)
+	DeleteBundleAssignment(ctx context.Context, id string, guard BundleGuard) (int64, error)
 }

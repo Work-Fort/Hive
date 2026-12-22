@@ -108,7 +108,7 @@ func (e *bundleAuthzEnv) assign(id, bundle, target string, scope map[string]stri
 	e.t.Helper()
 	if _, err := e.store.CreateBundleAssignment(context.Background(), &domain.BundleAssignment{
 		ID: id, Bundle: bundle, Target: target, Scope: scope,
-	}); err != nil {
+	}, domain.BundleGuard{}); err != nil {
 		e.t.Fatalf("create assignment %s: %v", id, err)
 	}
 	e.authz.InvalidateBundles()
