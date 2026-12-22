@@ -80,6 +80,11 @@ func (e *env) deferred(label, part string) *domain.AgentReplacement {
 	if !strings.Contains(e.logs.String(), "action=agent.replacement.deferred") {
 		e.t.Error("no deferred audit entry")
 	}
+	// Recorded on the replacement (also through the store), so a rollout can
+	// tell a deferral from a failure.
+	if want := map[string]string{"held": HoldCheckHeld, "hold lookup unavailable": HoldCheckUnavailable}[label]; want != "" && r.HoldCheck != want && r.HoldCheck != HoldCheckNexusHeld {
+		e.t.Errorf("hold_check = %q, want %q", r.HoldCheck, want)
+	}
 	for _, secret := range []string{oldSecret, newSecret, "unrelated-secret", "added-value"} {
 		if strings.Contains(e.logs.String(), secret) || strings.Contains(r.Error, secret) {
 			e.t.Errorf("%q leaked into the log or error", secret)
@@ -105,8 +110,11 @@ func TestHolds_ReplacementAdmission(t *testing.T) {
 				e := newEnv(t)
 				h := e.withHolds(tc.answer)
 				e.request(domain.ReplacementSourceManual)
-				e.deferred(tc.label, tc.part)
+				r := e.deferred(tc.label, tc.part)
 				e.calls() // not even a drain
+				if wantID := map[string]string{"held": "hld_1"}[name]; r.HoldID != wantID {
+					t.Errorf("hold_id = %q, want %q", r.HoldID, wantID)
+				}
 				e.config(acpImage, oldSecret, false)
 				if h.lookups() != 1 || h.agents[0] != "dev" {
 					t.Errorf("lookups = %v", h.agents)
@@ -488,4 +496,47 @@ func TestHolds_WakeFlowRuntime(t *testing.T) {
 			t.Fatalf("wake = %+v, %v", res, err)
 		}
 	})
+}
+
+// RestartHoldSkip is asked by team profile changes before they restart an
+// agent: only agents Hive would replace are looked up.
+func TestHolds_RestartHoldSkip(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	agent := &domain.Agent{ID: "dev", Name: "dev", NexusVMID: "vm-1", Switch: domain.AgentSwitch{Enabled: true}}
+	var nilSvc *Service
+	if nilSvc.RestartHoldSkip(ctx, agent) != nil {
+		t.Error("nil service")
+	}
+	s := &Service{}
+	if s.RestartHoldSkip(ctx, agent) != nil {
+		t.Error("without Flow")
+	}
+	h := &fakeHolds{answer: holdHeld(2)}
+	s.Holds = h
+	skip := s.RestartHoldSkip(ctx, agent)
+	if skip == nil || skip.Check != HoldCheckHeld || skip.HoldID != "hld_1" || skip.AgentName != "dev" || !strings.Contains(skip.Detail, "generation 2") {
+		t.Fatalf("held: %+v", skip)
+	}
+	h.set(holdDown)
+	if skip := s.RestartHoldSkip(ctx, agent); skip == nil || skip.Check != HoldCheckUnavailable || skip.Held() || skip.Label() != "lookup unavailable" {
+		t.Errorf("unavailable: %+v", skip)
+	}
+	h.set(holdClear)
+	if skip := s.RestartHoldSkip(ctx, agent); skip != nil {
+		t.Errorf("clear: %+v", skip)
+	}
+	n := h.lookups()
+	h.set(holdHeld(2))
+	for _, a := range []*domain.Agent{
+		{ID: "novm", Switch: domain.AgentSwitch{Enabled: true}},
+		{ID: "off", NexusVMID: "vm-2"},
+	} {
+		if skip := s.RestartHoldSkip(ctx, a); skip != nil {
+			t.Errorf("%s: %+v", a.ID, skip)
+		}
+	}
+	if h.lookups() != n {
+		t.Error("looked up agents Hive would not replace")
+	}
 }

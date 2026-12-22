@@ -26,6 +26,8 @@ type replacementResponse struct {
 	PrevImage      string     `json:"prev_image,omitempty"`
 	TargetImage    string     `json:"target_image,omitempty" doc:"Absent when the image does not change"`
 	Error          string     `json:"error,omitempty" doc:"Why it failed or is being rolled back"`
+	HoldCheck      string     `json:"hold_check,omitempty" enum:"held,nexus_held,unavailable" doc:"Set when a hold ended it without changing the agent further: held (Flow), nexus_held (Nexus) or unavailable (the Flow hold lookup failed)"`
+	HoldID         string     `json:"hold_id,omitempty" doc:"The hold's ID, when known"`
 	Actor          string     `json:"actor,omitempty" doc:"Who requested it"`
 	Source         string     `json:"source" doc:"profile (apply_immediately), manual, tool_set (a new image was reported) or recovery (automatic recovery to the verified state)"`
 	DrainStartedAt *time.Time `json:"drain_started_at,omitempty"`
@@ -105,7 +107,7 @@ func timePtr(t time.Time) *time.Time {
 func replacementToResponse(r *domain.AgentReplacement) replacementResponse {
 	return replacementResponse{
 		ID: r.ID, AgentID: r.AgentID, NexusVMID: r.NexusVMID, TargetRevision: r.TargetRevision, State: string(r.State),
-		PrevImage: r.PrevImage, TargetImage: r.TargetImage, Error: r.Error, Actor: r.Actor, Source: r.Source,
+		PrevImage: r.PrevImage, TargetImage: r.TargetImage, Error: r.Error, HoldCheck: r.HoldCheck, HoldID: r.HoldID, Actor: r.Actor, Source: r.Source,
 		DrainStartedAt: timePtr(r.DrainStartedAt), DrainedAt: timePtr(r.DrainedAt), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}
 }

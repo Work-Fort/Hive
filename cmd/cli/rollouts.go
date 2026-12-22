@@ -241,6 +241,11 @@ func rolloutStatus(a client.RolloutAgent) string {
 	if label == "" {
 		label = a.Status
 	}
+	if a.HoldCheck == "unavailable" {
+		label += " (hold lookup unavailable)"
+	} else if a.HoldCheck != "" {
+		label += " (held)"
+	}
 	if a.Reason != "" && (a.Status == "failed" || a.Status == "skipped" || a.Status == "updated" || a.Status == "cancelled") {
 		label += ": " + a.Reason
 	}

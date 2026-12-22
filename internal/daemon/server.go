@@ -126,7 +126,11 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	registerToolSetRoutes(api, cfg.Store, cfg.Replacements, authz)
 	rollouts := cfg.Rollouts
 	if rollouts == nil {
-		rollouts = NewRollouts(cfg.Store, profiles, cfg.Replacements)
+		var holds rollout.Holds
+		if cfg.Replacements != nil && cfg.Replacements.Holds != nil {
+			holds = cfg.Replacements.Holds
+		}
+		rollouts = NewRollouts(cfg.Store, profiles, cfg.Replacements, holds)
 	}
 	registerRolloutRoutes(api, cfg.Store, rollouts, authz)
 	registerCommandRoutes(api, cfg.Store, profiles, authz)

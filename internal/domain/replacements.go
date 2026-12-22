@@ -87,7 +87,11 @@ type AgentReplacement struct {
 	// a rollback. It is nil until the VM was stopped.
 	PrevShares []string `json:"-"`
 	// Error is safe to show: it never holds environment values.
-	Error          string
+	Error string
+	// HoldCheck is set when a hold ended the replacement without changing
+	// the agent further (see HoldCheck*); HoldID names the hold when known.
+	HoldCheck      string
+	HoldID         string
 	Actor          string
 	Source         string
 	DrainStartedAt time.Time

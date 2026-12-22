@@ -286,6 +286,27 @@ type teamProfileResponse struct {
 	// offered on its account (a complete report left it out, or it is hidden).
 	ModelUnavailable bool     `json:"model_unavailable,omitempty" doc:"The default profile's model is no longer offered on its account: choose another"`
 	Warnings         []string `json:"warnings,omitempty" doc:"Advisory warnings of the save"`
+	// HeldAgents lists the agents that a change with apply_immediately did
+	// not restart because of a hold.
+	HeldAgents []heldAgentResponse `json:"held_agents,omitempty" doc:"With apply_immediately: team agents that were not restarted because Flow or Nexus holds them, or because the Flow hold lookup failed. Their profile revision moved, but nothing was queued for them; a later change or their next start picks the profile up"`
+}
+
+// heldAgentResponse is an agent that a change fanning out to many agents left
+// alone because of a hold.
+type heldAgentResponse struct {
+	AgentID   string `json:"agent_id"`
+	AgentName string `json:"agent_name,omitempty"`
+	HoldCheck string `json:"hold_check" enum:"held,nexus_held,unavailable" doc:"held (Flow), nexus_held (Nexus) or unavailable (the Flow hold lookup failed, so Hive could not tell)"`
+	HoldID    string `json:"hold_id,omitempty" doc:"The hold's ID, when known"`
+	Detail    string `json:"detail,omitempty"`
+}
+
+func heldAgentsToResponse(skips []domain.HoldSkip) []heldAgentResponse {
+	var out []heldAgentResponse
+	for _, sk := range skips {
+		out = append(out, heldAgentResponse{AgentID: sk.AgentID, AgentName: sk.AgentName, HoldCheck: sk.Check, HoldID: sk.HoldID, Detail: sk.Detail})
+	}
+	return out
 }
 
 type TeamProfileOutput struct {
@@ -1463,13 +1484,15 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		if _, err := store.GetTeam(ctx, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := profiles.SaveTeamProfile(ctx, input.ID, specFromInput(input.Body, callerName(ctx)), input.Body.ApplyImmediately); err != nil {
+		held, err := profiles.SaveTeamProfile(ctx, input.ID, specFromInput(input.Body, callerName(ctx)), input.Body.ApplyImmediately)
+		if err != nil {
 			return nil, mapDomainErr(err)
 		}
 		out, err := teamProfileView(ctx, input.ID)
 		if err != nil {
 			return nil, err
 		}
+		out.Body.HeldAgents = heldAgentsToResponse(held)
 		if out.Body.ModelUnavailable {
 			out.Body.Warnings = append(out.Body.Warnings, profiles.SpecUnavailableWarnings(ctx, &domain.ProfileSpec{Account: out.Body.Profile.Account, Model: out.Body.Profile.Model})...)
 		}
@@ -1486,10 +1509,16 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		if err := authz.AuthorizeREST(ctx, "agent:manage", input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := profiles.DeleteTeamProfile(ctx, input.ID, input.ApplyImmediately); err != nil {
+		held, err := profiles.DeleteTeamProfile(ctx, input.ID, input.ApplyImmediately)
+		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return teamProfileView(ctx, input.ID)
+		out, err := teamProfileView(ctx, input.ID)
+		if err != nil {
+			return nil, err
+		}
+		out.Body.HeldAgents = heldAgentsToResponse(held)
+		return out, nil
 	})
 
 	huma.Register(api, huma.Operation{

@@ -143,6 +143,8 @@ func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaem
 		Timing:           replace.DefaultTiming(),
 	})
 	profiles.OnRestart(hiveDaemon.ReplaceOnRestart(store, svc))
+	// svc.Holds is set later, before anything runs.
+	profiles.OnRestartHold(svc.RestartHoldSkip)
 	profiles.OnPreflight(func(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) error {
 		return svc.PreflightCredential(ctx, agent, prof)
 	})
