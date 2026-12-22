@@ -165,6 +165,7 @@ func NewServer(cfg ServerConfig) *http.Server {
 			APIKeyValidator:     cfg.APIKeyValidator,
 			ReservedSubject:     cfg.LocalHumanSub,
 			OnOIDCAuthenticated: oidcObserverFor(cfg.Store),
+			AgentExists:         agentExistsFor(cfg.Store),
 		})
 		handler = publicPathSkip(mw(mux), mux)
 	}
@@ -191,6 +192,7 @@ func NewServers(cfg ServerConfig) (*http.Server, *http.Server, error) {
 			APIKeyValidator:     cfg.APIKeyValidator,
 			ReservedSubject:     cfg.LocalHumanSub,
 			OnOIDCAuthenticated: oidcObserverFor(cfg.Store),
+			AgentExists:         agentExistsFor(cfg.Store),
 		})
 		mainHandler = publicPathSkip(mw(mux), mux)
 	}

@@ -101,8 +101,8 @@ func TestDBPolicy_ZeroDowntimeCutover(t *testing.T) {
 		base := fmt.Sprintf("http://127.0.0.1:%d", h.port)
 		tokens := map[string]string{
 			"admin":  h.SignJWT("sub-admin", "e2e-admin", "Admin", []string{"admin"}),
-			"ops":    h.SignJWT("agent-infrastructure-antigravity", "agent-infrastructure-antigravity", "Ops", nil),
-			"worker": h.SignJWT("agent-alpha-claude", "agent-alpha-claude", "Worker", nil),
+			"ops":    h.SignAgentJWT("agent-infrastructure-antigravity", "agent-infrastructure-antigravity", "Ops"),
+			"worker": h.SignAgentJWT("agent-alpha-claude", "agent-alpha-claude", "Worker"),
 			"human":  h.SignJWT("sub-bob", "bob", "Bob", []string{"human"}),
 		}
 		paths := []string{"/v1/teams", "/v1/teams/" + alpha.ID + "/tasks", "/v1/teams/" + beta.ID + "/tasks", "/v1/api-keys", "/v1/agents", "/v1/roles"}
@@ -172,7 +172,7 @@ func TestDBPolicy_ZeroDowntimeCutover(t *testing.T) {
 
 	// Delegated operations admin: onboarding allowed, super-admin tier refused.
 	ops := client.New(fmt.Sprintf("http://127.0.0.1:%d", h2.port),
-		h2.SignJWT("agent-infrastructure-antigravity", "agent-infrastructure-antigravity", "Ops", nil))
+		h2.SignAgentJWT("agent-infrastructure-antigravity", "agent-infrastructure-antigravity", "Ops"))
 	if _, err := ops.CreatePolicyGroup(ctx(), client.CreatePolicyGroupInput{Name: "reviewers", Members: []string{"agent-alpha-claude"}}); err != nil {
 		t.Errorf("ops CreatePolicyGroup: %v", err)
 	}

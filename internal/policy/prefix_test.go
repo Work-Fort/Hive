@@ -102,3 +102,24 @@ func TestParity_CoversPrefixPrincipals(t *testing.T) {
 		t.Errorf("import: %v", rep.Mismatches)
 	}
 }
+
+// OIDC tokens with the agent claim are agents: "agent:" principals match
+// them and "user:" principals do not.
+func TestTypedPrincipal_OIDCAgent(t *testing.T) {
+	p, err := Parse([]byte(`{"hive": [
+		{"team": "*", "principals": ["agent:hive-lead"], "capabilities": ["task:read"]},
+		{"team": "*", "principals": ["user:hive-lead"], "capabilities": ["task:write"]}
+	]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.CanWithAuthMethod("sub", "hive-lead", nil, "oidc_agent", "task:read", "", "") {
+		t.Error("agent: principal did not match an oidc_agent caller")
+	}
+	if p.CanWithAuthMethod("sub", "hive-lead", nil, "oidc_agent", "task:write", "", "") {
+		t.Error("user: principal matched an oidc_agent caller")
+	}
+	if p.CanWithAuthMethod("sub", "hive-lead", nil, "oidc", "task:read", "", "") {
+		t.Error("agent: principal matched an oidc (person) caller")
+	}
+}

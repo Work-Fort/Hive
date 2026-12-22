@@ -90,7 +90,10 @@ func registerHandoffRoutes(api huma.API, store domain.Store, authz *AuthzService
 		if !ok || id.CanonicalName() == "" {
 			return "", huma.Error401Unauthorized("no authenticated identity")
 		}
-		return id.CanonicalName(), nil
+		if id.AgentID() == "" {
+			return "", huma.Error404NotFound("the caller is a person, not an agent")
+		}
+		return id.AgentID(), nil
 	}
 
 	put := func(ctx context.Context, agentID, content string) (*HandoffOutput, error) {

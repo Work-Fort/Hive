@@ -65,7 +65,7 @@ func registerLoadedDocumentsRoutes(api huma.API, store domain.Store, authz *Auth
 		if err := authz.AuthorizeREST(ctx, "memory:read", agent.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if id, ok := auth.IdentityFromContext(ctx); ok && id.CanonicalName() != agent.ID {
+		if id, ok := auth.IdentityFromContext(ctx); ok && id.AgentID() != agent.ID {
 			if err := authz.AuthorizeREST(ctx, "agent:manage", agent.TeamID); err != nil {
 				return nil, mapDomainErr(err)
 			}

@@ -62,7 +62,7 @@ type Harness struct {
 	DBDSN      string         // daemon database path/DSN
 	Client     *client.Client // pre-configured admin Bearer client
 	stubStop   func()         // stops the OIDC stub server
-	signJWT    func(sub, preferredUsername, name string, groups []string) string
+	signJWT    func(sub, preferredUsername, name string, groups []string, extra ...map[string]any) string
 	logFile    *os.File // stdout+stderr capture; closed in Close after wait
 
 	caCert    *x509.Certificate
@@ -70,9 +70,15 @@ type Harness struct {
 	sanSuffix string
 }
 
-// SignJWT creates a signed OIDC JWT with the given identity claims.
+// SignJWT creates a signed OIDC JWT with the given identity claims: a person.
 func (h *Harness) SignJWT(sub, preferredUsername, name string, groups []string) string {
 	return h.signJWT(sub, preferredUsername, name, groups)
+}
+
+// SignAgentJWT creates a signed OIDC JWT that carries the agent claim, so
+// Hive treats it as the agent named by preferredUsername.
+func (h *Harness) SignAgentJWT(sub, preferredUsername, name string) string {
+	return h.signJWT(sub, preferredUsername, name, nil, agentClaims)
 }
 
 // MintAgentCert issues a client certificate signed by the harness CA for

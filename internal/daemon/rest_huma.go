@@ -672,14 +672,17 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		Method:      http.MethodGet,
 		Path:        "/v1/agents/me",
 		Summary:     "Get the agent record for the caller",
-		Description: "Resolves the caller's authenticated identity (OIDC preferred_username/sub or mTLS agent certificate name) and returns the matching agent record (including Model and Runtime). Used by adjutant runtimes to fetch their own configuration at startup.",
+		Description: "Resolves the caller's authenticated identity (agent certificate name, API key principal, or the preferred_username/sub of an OIDC token with the agent claim; OIDC people get 404) and returns the matching agent record (including Model and Runtime). Used by adjutant runtimes to fetch their own configuration at startup.",
 		Tags:        []string{"Agents"},
 	}, func(ctx context.Context, _ *struct{}) (*AgentOutput, error) {
 		id, ok := hiveauth.IdentityFromContext(ctx)
 		if !ok || id.CanonicalName() == "" {
 			return nil, huma.Error401Unauthorized("no authenticated identity")
 		}
-		agent, err := store.GetAgent(ctx, id.CanonicalName())
+		if id.AgentID() == "" {
+			return nil, huma.Error404NotFound("the caller is a person, not an agent")
+		}
+		agent, err := store.GetAgent(ctx, id.AgentID())
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -702,7 +705,10 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if !ok || id.CanonicalName() == "" {
 			return nil, huma.Error401Unauthorized("no authenticated identity")
 		}
-		agent, err := store.GetAgent(ctx, id.CanonicalName())
+		if id.AgentID() == "" {
+			return nil, huma.Error404NotFound("the caller is a person, not an agent")
+		}
+		agent, err := store.GetAgent(ctx, id.AgentID())
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -754,7 +760,7 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		// Only what the agent itself fetches counts as loaded, not a look at it
 		// by someone else, such as on the agent's page in the web UI.
 		provision := provisioning.Serve
-		if id, ok := hiveauth.IdentityFromContext(ctx); ok && id.CanonicalName() != agent.ID {
+		if id, ok := hiveauth.IdentityFromContext(ctx); ok && id.AgentID() != agent.ID {
 			if err := authz.AuthorizeREST(ctx, "agent:manage", agent.TeamID); err != nil {
 				return nil, mapDomainErr(err)
 			}

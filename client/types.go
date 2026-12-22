@@ -454,7 +454,7 @@ type PolicyEvaluateInput struct {
 	Subject  string   `json:"subject,omitempty"`
 	Username string   `json:"username"`
 	Groups   []string `json:"groups,omitempty"`
-	// AuthMethod ("oidc", "mtls", "api_key") lets typed principals
+	// AuthMethod ("oidc", "oidc_agent", "mtls", "api_key") lets typed principals
 	// ("user:x", "agent:x") match; empty matches bare principals only.
 	AuthMethod string `json:"auth_method,omitempty"`
 	Capability string `json:"capability"`

@@ -92,6 +92,7 @@ func InitViper() {
 	viper.SetDefault("oidc-client-id", "")
 	viper.SetDefault("oidc-audiences", "")
 	viper.SetDefault("oidc-groups-claim", "groups")
+	viper.SetDefault("oidc-agent-claim", "type=agent")
 	viper.SetDefault("oidc-ca-cert", "")
 	viper.SetDefault("jwks-cache-file", filepath.Join(GlobalPaths.StateDir, "oidc-cache.json"))
 

@@ -279,7 +279,7 @@ func kindForAuthMethod(authMethod string) principalKind {
 	switch authMethod {
 	case "oidc":
 		return kindUser
-	case "mtls", "api_key":
+	case "mtls", "api_key", "oidc_agent":
 		return kindAgent
 	default:
 		return kindNone

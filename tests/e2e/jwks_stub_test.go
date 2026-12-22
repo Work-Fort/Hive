@@ -20,14 +20,19 @@ import (
 //   - GET /jwks
 //
 // Returns the issuer base URL, a stop function, and signJWT for minting RS256
-// tokens with sub, preferred_username, name, and groups claims.
-func startOIDCStub() (issuerURL string, stop func(), signJWT func(sub, preferredUsername, name string, groups []string) string) {
+// tokens with sub, preferred_username, name, and groups claims, plus any
+// extra claims (agentClaims marks an agent token).
+func startOIDCStub() (issuerURL string, stop func(), signJWT func(sub, preferredUsername, name string, groups []string, extra ...map[string]any) string) {
 	return startOIDCStubFor("", "hive")
 }
 
+// agentClaims is the claim Hive's default --oidc-agent-claim (type=agent)
+// reads as an agent token; OIDC tokens without it are people.
+var agentClaims = map[string]any{"type": "agent"}
+
 // startOIDCStubFor is startOIDCStub with tokens that name iss (when set) and
 // aud instead of the stub itself.
-func startOIDCStubFor(iss, aud string) (stubURL string, stop func(), signJWT func(sub, preferredUsername, name string, groups []string) string) {
+func startOIDCStubFor(iss, aud string) (stubURL string, stop func(), signJWT func(sub, preferredUsername, name string, groups []string, extra ...map[string]any) string) {
 	rawKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		panic(fmt.Sprintf("oidc_stub: generate RSA key: %v", err))
@@ -81,7 +86,7 @@ func startOIDCStubFor(iss, aud string) (stubURL string, stop func(), signJWT fun
 	if iss == "" {
 		iss = issuer
 	}
-	signFn := func(sub, preferredUsername, name string, groups []string) string {
+	signFn := func(sub, preferredUsername, name string, groups []string, extra ...map[string]any) string {
 		now := time.Now()
 		b := jwt.NewBuilder().
 			Subject(sub).
@@ -93,6 +98,11 @@ func startOIDCStubFor(iss, aud string) (stubURL string, stop func(), signJWT fun
 			Claim("name", name)
 		if len(groups) > 0 {
 			b = b.Claim("groups", groups)
+		}
+		for _, claims := range extra {
+			for k, v := range claims {
+				b = b.Claim(k, v)
+			}
 		}
 		tok, err := b.Build()
 		if err != nil {

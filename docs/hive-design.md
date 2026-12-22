@@ -56,7 +56,7 @@ Config hierarchy: CLI flags > env vars (`HIVE_*`) > workspace walk-up (`.hive/co
 
 ### ID Strategy
 
-Team, role, document, and task IDs are randomly generated text IDs (`tm_`, `rl_`, `doc_`, `tk_` prefix + random component) generated at the application layer. Agent IDs (`agents.id`) are canonical agent/service names (e.g., `agent-<project>-<runtime>[-<role>]`) matching the agent certificate SAN label or OIDC username.
+Team, role, document, and task IDs are randomly generated text IDs (`tm_`, `rl_`, `doc_`, `tk_` prefix + random component) generated at the application layer. Agent IDs (`agents.id`) are canonical agent/service names (e.g., `agent-<project>-<runtime>[-<role>]`) matching the agent certificate SAN label, API key principal, or the username of an OIDC token with the agent claim (see [Main Listener](#main-listener-oidc-bearer-jwt)).
 
 ### Teams
 
@@ -1589,7 +1589,7 @@ Tools exposed to agents via the MCP bridge. The tool list is dynamically
 filtered per-session based on the agent's resolved permissions — agents only
 see tools they have access to.
 
-Agent identity comes from the verified OIDC JWT (`preferred_username`, then `sub`) or mTLS client certificate SAN label/CN, resolved to an agent record by `agents.id`.
+Agent identity comes from the mTLS client certificate SAN label/CN, the `hvk_` API key principal, or an OIDC JWT that carries the agent claim (`preferred_username`, then `sub`), resolved to an agent record by `agents.id`. An OIDC token without the agent claim is a person: its MCP session has no agent and every agent tool fails.
 
 | Tool | Description | Permission |
 |---|---|---|
@@ -1624,6 +1624,14 @@ on self-service provisioning and task management.
 ### Main Listener (OIDC Bearer JWT)
 
 Human operators and OIDC clients present `Authorization: Bearer <jwt>` validated via `coreos/go-oidc/v3` against `--oidc-issuer`, with disk-cached discovery and JWKS (`--jwks-cache-file`) so Hive stays operational during IdP outages. Claims prefer `preferred_username`, then `sub`, and read coarse groups from `--oidc-groups-claim` (default `"groups"`).
+
+**People and agents.** An OIDC token is a person (`auth_method` `oidc`) unless it carries the agent claim set by `--oidc-agent-claim` as `claim=value` (default `type=agent`, as in Sharkfin; a list claim must contain the value; empty turns OIDC agents off). A token with the claim is an agent (`auth_method` `oidc_agent`): it resolves to the agent record named by its username, `agent:` policy principals match it and `user:` principals do not, like mTLS and API key callers. A person never acts as an agent, even one named like them:
+
+- A person whose `preferred_username` (or fallback username) equals an agent ID loses that username for the request: Hive knows them by their `sub` alone, so bare policy principals, bootstrap admins and every name-based lookup see the `sub`, never the agent's name. Hive logs a warning; the fix is to rename the account in the identity provider.
+- A person whose `sub` equals an agent ID is refused (401).
+- `GET /v1/agents/me`, `/v1/agents/me/provisioning` and `/v1/agents/me/handoff` answer 404 to people, and `PUT /v1/agents/me/applied-profile` 403.
+
+Agent IDs are checked against the agent table on every person's request; if that lookup fails the request gets 503.
 
 With `--oidc-jwks-url`, Hive fetches the keys from that URL and never contacts the issuer. `--local-mode` sets up a new database from Pylon's seed file. See [local-mode.md](local-mode.md).
 
