@@ -272,6 +272,10 @@ type AgentProfile struct {
 	// reach the running agent (unmounted credential_ref, or a runtime or ACP
 	// harness change Hive could not replace by itself).
 	Warnings []string `json:"warnings,omitempty"`
+	// AutoSwitchOffList is set when auto switch is on but the effective
+	// account is not in auto_switch.accounts: a switch would move the agent
+	// back to a listed account.
+	AutoSwitchOffList bool `json:"auto_switch_off_list,omitempty"`
 	// ReplacementQueued (save answers only) is set when the change needs a new
 	// image and Hive queued a graceful replacement by itself.
 	ReplacementQueued bool `json:"replacement_queued,omitempty"`

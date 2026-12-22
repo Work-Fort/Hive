@@ -17,12 +17,15 @@ type AutoSwitchTarget struct {
 
 // AutoSwitchAgent is an agent with auto switch on.
 type AutoSwitchAgent struct {
-	ID        string             `json:"id"`
-	Name      string             `json:"name"`
-	Account   string             `json:"account"`
-	Model     string             `json:"model"`
-	Switching bool               `json:"switching"`
-	Accounts  []AutoSwitchTarget `json:"accounts"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Account   string `json:"account"`
+	Model     string `json:"model"`
+	Switching bool   `json:"switching"`
+	// OffList is set when Account is not in the agent's own list (moved
+	// outside it by hand): an auto switch should leave the agent there.
+	OffList  bool               `json:"off_list"`
+	Accounts []AutoSwitchTarget `json:"accounts"`
 }
 
 // AutoSwitchRequest starts a rollout of the given agents to Account.

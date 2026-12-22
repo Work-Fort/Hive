@@ -197,6 +197,36 @@ describe('auto switch in the agent inspector', () => {
     expect(last.textContent).toContain('its old profile was given back');
   });
 
+  it('warns when the agent is on an account outside the list, and turns it off', async () => {
+    await open({ autoSwitch: { enabled: true, accounts: [{ account: 'two' }] } });
+    const notice = () => section()!.querySelector('void-alert[data-auto-switch-off-list]');
+    await vi.waitFor(() => expect(notice()).not.toBeNull());
+    expect(notice()!.textContent).toContain('one is not in the list');
+    click('Turn off');
+    expect(toggle().checked).toBe(false);
+    expect(notice()).toBeNull();
+    click('Save changes');
+    await vi.waitFor(() => expect(puts.length).toBe(1));
+    expect(puts[0].body.auto_switch).toEqual({ enabled: false, accounts: [{ account: 'two' }] });
+  });
+
+  it('adds the current account to the list from the warning', async () => {
+    await open({ autoSwitch: { enabled: true, accounts: [{ account: 'two' }] } });
+    await vi.waitFor(() => expect(button('Add one')).toBeDefined());
+    click('Add one');
+    expect(listed()).toEqual(['two', 'one']);
+    expect(section()!.querySelector('void-alert[data-auto-switch-off-list]')).toBeNull();
+  });
+
+  it('warns about the account chosen in the editor before saving', async () => {
+    await open({ autoSwitch: { enabled: true, accounts: [{ account: 'one' }] } });
+    expect(section()!.querySelector('void-alert[data-auto-switch-off-list]')).toBeNull();
+    const field = [...el.querySelectorAll('void-drawer void-field')].find((x) => x.getAttribute('label') === 'Provider account')!;
+    field.querySelector('void-select')!.dispatchEvent(new CustomEvent('void-change', { detail: { value: 'three' } }));
+    flush();
+    await vi.waitFor(() => expect(section()!.querySelector('void-alert[data-auto-switch-off-list]')?.textContent).toContain('three is not in the list'));
+  });
+
   it('is read only without agent:manage', async () => {
     await open({ manage: false, autoSwitch: { enabled: true, accounts: [{ account: 'two', model: 'm2' }] } });
     expect(toggle().checked).toBe(true);

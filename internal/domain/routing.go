@@ -158,6 +158,13 @@ func (a *AutoSwitch) Lists(account, model string) bool {
 // On reports whether the setting is on.
 func (a *AutoSwitch) On() bool { return a != nil && a.Enabled }
 
+// OffList reports whether the setting is on and account (the agent's current
+// one) is not in the list, whatever the model: the agent was moved outside
+// its own list by hand, and an auto switch would move it back.
+func (a *AutoSwitch) OffList(account string) bool {
+	return a.On() && account != "" && !a.Lists(account, "")
+}
+
 // Validate checks the shape: slugs, no duplicate account, a valid model.
 func (a *AutoSwitch) Validate() error {
 	if a == nil {

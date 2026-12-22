@@ -148,4 +148,12 @@ func TestAutoSwitchAgentsList(t *testing.T) {
 	if ts := list[0].Targets; len(ts) != 2 || !ts[0].Usable || ts[1].Usable || ts[1].Reason == "" {
 		t.Errorf("targets = %+v", ts)
 	}
+	// claude-work is not in a1's list: moved outside it by hand.
+	if !list[0].OffList {
+		t.Errorf("a1 on claude-work with list agy, agy2: off_list = false")
+	}
+	e.autoSwitch("a1", true, "agy", "claude-work")
+	if list, err = e.svc.AutoSwitchAgents(e.ctx); err != nil || len(list) != 1 || list[0].OffList {
+		t.Errorf("listed account: list = %+v, %v", list, err)
+	}
 }

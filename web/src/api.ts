@@ -421,6 +421,8 @@ export interface AutoSwitchAgent {
   model: string;
   /** An account rollout is running for it. */
   switching: boolean;
+  /** Its account is not in its own list (moved outside it by hand): an auto switch leaves it where it is. */
+  off_list?: boolean;
   accounts: AutoSwitchTarget[];
 }
 
@@ -459,6 +461,8 @@ export interface AgentProfile {
   effective?: EffectiveProfile;
   /** Advisory notes on a change saved without apply_immediately that does not reach the running agent. */
   warnings?: string[];
+  /** Auto switch is on, but the effective account is not in its list: a switch would move the agent back. */
+  auto_switch_off_list?: boolean;
   /** Save answers only: the change needs a new image and Hive queued a graceful replacement by itself. */
   replacement_queued?: boolean;
   /** Save answers only: why a change that needs a new image waits instead (no VM, switched off, ...). */

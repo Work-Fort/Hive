@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/Work-Fort/Hive/client"
@@ -254,12 +255,13 @@ type profileSpecResponse struct {
 }
 
 type agentProfileResponse struct {
-	AgentID     string                    `json:"agent_id"`
-	TeamID      string                    `json:"team_id"`
-	Profile     *profileSpecResponse      `json:"profile,omitempty" doc:"The agent's own profile; absent when it only inherits"`
-	TeamDefault *profileSpecResponse      `json:"team_default,omitempty" doc:"The team default profile, if any"`
-	Effective   *effectiveProfileResponse `json:"effective,omitempty" doc:"Resolved effective profile; absent when none resolves"`
-	Warnings    []string                  `json:"warnings,omitempty" doc:"Advisory notes on a change saved without apply_immediately that the running agent cannot pick up at its next turn (runtime or ACP harness change Hive could not replace by itself, unmounted credential_ref)"`
+	AgentID           string                    `json:"agent_id"`
+	TeamID            string                    `json:"team_id"`
+	Profile           *profileSpecResponse      `json:"profile,omitempty" doc:"The agent's own profile; absent when it only inherits"`
+	TeamDefault       *profileSpecResponse      `json:"team_default,omitempty" doc:"The team default profile, if any"`
+	Effective         *effectiveProfileResponse `json:"effective,omitempty" doc:"Resolved effective profile; absent when none resolves"`
+	Warnings          []string                  `json:"warnings,omitempty" doc:"Advisory notes on a change saved without apply_immediately that the running agent cannot pick up at its next turn (runtime or ACP harness change Hive could not replace by itself, unmounted credential_ref)"`
+	AutoSwitchOffList bool                      `json:"auto_switch_off_list,omitempty" doc:"Auto switch is on, but the effective account is not in auto_switch.accounts: a switch would move the agent back to a listed account. Turn auto switch off or add the account"`
 	// ReplacementQueued and PendingReason answer saves only.
 	ReplacementQueued bool   `json:"replacement_queued,omitempty" doc:"Save answers only: the change needs a new image (runtime or ACP harness change) and Hive queued a graceful replacement by itself. An awake agent restarts on the new image after its current turn; a sleeping one is switched without waking and starts on it at its next wake (not verified until it reports). Follow it in GET /v1/agents/{id}/replacements"`
 	PendingReason     string `json:"pending_reason,omitempty" doc:"Save answers only: the change needs a new image, but Hive did not queue a replacement; why it waits (no VM of its own, switched off, no Nexus, or the queueing failed)"`
@@ -1196,6 +1198,28 @@ func withImageChange(ctx context.Context, profiles *ProfileService, agent *domai
 	}
 }
 
+// withOffListWarning warns, on a save, when the agent's auto switch is on and
+// its effective account is not in auto_switch.accounts: Flow would move it
+// back to a listed account (#workfort#2246). It names both ways out.
+func withOffListWarning(ctx context.Context, store domain.Store, agent *domain.Agent, out *AgentProfileOutput) {
+	if !out.Body.AutoSwitchOffList || out.Body.Effective == nil {
+		return
+	}
+	ap, err := store.GetAgentProfile(ctx, agent.ID)
+	if err != nil {
+		return
+	}
+	listed := make([]string, 0, len(ap.Routing.AutoSwitch.Accounts))
+	for _, e := range ap.Routing.AutoSwitch.Accounts {
+		listed = append(listed, e.Account)
+	}
+	acct := out.Body.Effective.Account
+	out.Body.Warnings = append(out.Body.Warnings, fmt.Sprintf(
+		"account %s is not in the auto switch list of %s (%s): an auto switch would move it back to a listed account; "+
+			"turn auto switch off (hive profile set %s --auto-switch off) or add the account (hive profile set %s --auto-switch-account %s ...)",
+		acct, agent.Name, strings.Join(listed, ", "), agent.Name, agent.Name, acct))
+}
+
 func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileService, authz *AuthzService) {
 	tags := []string{"Profiles"}
 
@@ -1203,8 +1227,10 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 	// recorded one is missing or stale (single-agent reads only).
 	agentProfileView := func(ctx context.Context, agent *domain.Agent, effective *domain.ResolvedProfile, resolved, observe bool) (*AgentProfileOutput, error) {
 		resp := agentProfileResponse{AgentID: agent.ID, TeamID: agent.TeamID}
+		var own *domain.AutoSwitch
 		if ap, err := store.GetAgentProfile(ctx, agent.ID); err == nil {
 			resp.Profile = specToResponse(&ap.ProfileSpec)
+			own = ap.Routing.AutoSwitch
 		} else if !errors.Is(err, domain.ErrNotFound) {
 			return nil, mapDomainErr(err)
 		}
@@ -1223,6 +1249,7 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 			effective = r
 		}
 		resp.Effective = effectiveToResponse(effective, isProfileAdmin(ctx, authz, agent.TeamID))
+		resp.AutoSwitchOffList = effective != nil && own.OffList(effective.Account)
 		if resp.Effective != nil {
 			resp.Effective.ModelUnavailable, _ = profiles.ModelUnavailable(ctx, resp.Effective.Account, resp.Effective.Model)
 		}
@@ -1313,8 +1340,10 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 				continue
 			}
 			resp := agentProfileResponse{AgentID: agent.ID, TeamID: agent.TeamID}
+			var own *domain.AutoSwitch
 			if ap, err := store.GetAgentProfile(ctx, agent.ID); err == nil {
 				resp.Profile = specToResponse(&ap.ProfileSpec)
+				own = ap.Routing.AutoSwitch
 			} else if !errors.Is(err, domain.ErrNotFound) {
 				return nil, mapDomainErr(err)
 			}
@@ -1326,6 +1355,7 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 				return nil, mapDomainErr(err)
 			}
 			resp.Effective = effectiveToResponse(effective, reveal(agent.TeamID))
+			resp.AutoSwitchOffList = effective != nil && own.OffList(effective.Account)
 			if resp.Effective != nil {
 				resp.Effective.ModelUnavailable, _ = profiles.ModelUnavailable(ctx, resp.Effective.Account, resp.Effective.Model)
 			}
@@ -1382,6 +1412,7 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		}
 		if err == nil {
 			out.Body.Warnings = append(out.Body.Warnings, profiles.UnavailableWarnings(ctx, r)...)
+			withOffListWarning(ctx, store, agent, out)
 		}
 		return out, err
 	})

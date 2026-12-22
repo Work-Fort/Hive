@@ -40,6 +40,7 @@ type autoSwitchAgentResponse struct {
 	Account   string                     `json:"account" doc:"Current account (effective profile)"`
 	Model     string                     `json:"model" doc:"Current model (effective profile)"`
 	Switching bool                       `json:"switching" doc:"An unfinished account rollout includes this agent"`
+	OffList   bool                       `json:"off_list" doc:"The current account is not in the agent's own auto switch list (it was moved outside the list by hand): treat it as staying where it is and do not switch it"`
 	Accounts  []autoSwitchTargetResponse `json:"accounts" doc:"The agent's auto switch list, best first"`
 }
 
@@ -311,7 +312,7 @@ func registerRolloutRoutes(api huma.API, store domain.Store, svc *rollout.Servic
 		Path:        "/v1/auto-switch/agents",
 		Summary:     "List the agents that may be switched by themselves",
 		Description: "Every agent with auto_switch.enabled in its profile: its list of accounts, its current account and model, whether an account rollout is running " +
-			"for it, and for each listed account whether a switch can work now (usable, reason; an unmounted credential_ref that Hive cannot attach shows as not usable). " +
+			"for it, off_list when its current account is not in its own list (moved outside the list by hand: an auto switch should leave it where it is), and for each listed account whether a switch can work now (usable, reason; an unmounted credential_ref that Hive cannot attach shows as not usable). " +
 			"Needs agent:auto-switch (or agent:manage); only agents of teams the caller holds it for are listed.",
 		Tags: []string{"Auto switch"},
 	}, func(ctx context.Context, _ *struct{}) (*AutoSwitchAgentsOutput, error) {
@@ -330,7 +331,7 @@ func registerRolloutRoutes(api huma.API, store domain.Store, svc *rollout.Servic
 			}
 			r := autoSwitchAgentResponse{
 				ID: a.Agent.ID, Name: a.Agent.Name,
-				Account: a.Account, Model: a.Model, Switching: a.RolloutActive, Accounts: []autoSwitchTargetResponse{},
+				Account: a.Account, Model: a.Model, Switching: a.RolloutActive, OffList: a.OffList, Accounts: []autoSwitchTargetResponse{},
 			}
 			for _, t := range a.Targets {
 				r.Accounts = append(r.Accounts, autoSwitchTargetResponse{Account: t.Account, Model: t.Model, Usable: t.Usable, Reason: t.Reason})

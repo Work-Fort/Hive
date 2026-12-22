@@ -24,6 +24,8 @@ export function AutoSwitchSection(props: {
   onChange?: (form: AutoSwitchForm) => void;
   error?: string;
   refresh?: number;
+  /** The account the agent is on, or will be on after a save; default: its effective account. */
+  account?: string;
 }) {
   const { store } = props;
   const editable = () => !!props.onChange;
@@ -83,6 +85,9 @@ export function AutoSwitchSection(props: {
   const known = (name: string) => store.state.accounts.some((a) => a.name === name);
   const addable = () => store.state.accounts.filter((a) => !props.form.accounts.some((e) => e.account === a.name));
   const full = () => props.form.accounts.length >= MAX_AUTO_SWITCH_ACCOUNTS;
+  const current = () => props.account ?? props.row.profile?.effective?.account ?? '';
+  // On, but the agent is on an account outside its own list: a switch would move it back.
+  const offList = () => props.form.enabled && !!current() && !props.form.accounts.some((e) => e.account === current());
 
   return (
     <void-section aria-label="Automatic account switching" data-auto-switch={props.form.enabled ? 'on' : 'off'}>
@@ -107,6 +112,32 @@ export function AutoSwitchSection(props: {
           <p data-void-type="caption" data-auto-switch-inherits="">
             This agent follows the team default. Saving gives it a profile of its own with the same account and model.
           </p>
+        </Show>
+        <Show when={offList()}>
+          <void-alert color="warning" data-auto-switch-off-list="">
+            <void-alert-title>{current()} is not in the list</void-alert-title>
+            <void-alert-description>
+              When an account resets, Flow would move this agent back to a listed account.{' '}
+              {editable() ? `Turn automatic switching off, or add ${current()} to the list.` : 'Someone with agent:manage can turn it off or add the account.'}
+            </void-alert-description>
+            <Show when={editable()}>
+              <void-actions>
+                <void-button size="sm" ref={on('void-button', { 'void-click': () => change((f) => ({ ...f, enabled: false })) })}>
+                  Turn off
+                </void-button>
+                <void-button
+                  size="sm"
+                  variant="outline"
+                  disabled={full()}
+                  ref={on('void-button', {
+                    'void-click': () => change((f) => ({ ...f, accounts: [...f.accounts, { account: current(), model: '' }] })),
+                  })}
+                >
+                  Add {current()}
+                </void-button>
+              </void-actions>
+            </Show>
+          </void-alert>
         </Show>
         <Show when={status.value()?.switching}>
           <p data-void-type="caption">An account rollout is switching this agent now.</p>
