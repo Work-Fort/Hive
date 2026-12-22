@@ -175,3 +175,25 @@ func TestSignIn_APIKeyCredentialCollisions(t *testing.T) {
 		t.Errorf("source after clearing = %q", acct.CredentialSource())
 	}
 }
+
+func TestSignIn_APIKeyClearedCredentialRef(t *testing.T) {
+	e := newSignInEnv(t)
+	const baseURL = "https://x.example.test/v1"
+	// With a keeper, a cleared credential_ref becomes the account name.
+	e.account(http.MethodPost, "", http.StatusCreated, map[string]any{"name": "kept", "kind": "openai-compatible", "base_url": baseURL, "keeper": "keeper-a", "credential_ref": "kept-folder"})
+	if a := e.account(http.MethodPatch, "/kept", http.StatusOK, map[string]any{"credential_ref": ""}); a.CredentialRef != "kept" {
+		t.Errorf("cleared ref = %q, want kept", a.CredentialRef)
+	}
+	// The resulting name is still checked: 409 when another account uses it.
+	e.account(http.MethodPost, "", http.StatusCreated, map[string]any{"name": "taken", "kind": "openai-compatible", "base_url": baseURL, "keeper": "keeper-a", "credential_ref": "taken-folder"})
+	e.account(http.MethodPost, "", http.StatusCreated, map[string]any{"name": "plain", "kind": "anthropic-api", "credential_ref": "taken"})
+	e.account(http.MethodPatch, "/taken", http.StatusConflict, map[string]any{"credential_ref": ""})
+	if acct, _ := e.store.GetProviderAccount(context.Background(), "taken"); acct.CredentialRef != "taken-folder" {
+		t.Errorf("refused change saved ref %q", acct.CredentialRef)
+	}
+	// Without a keeper, credential_ref may stay empty.
+	e.account(http.MethodPost, "", http.StatusCreated, map[string]any{"name": "loose", "kind": "openai-compatible", "base_url": baseURL, "credential_ref": "loose-key"})
+	if a := e.account(http.MethodPatch, "/loose", http.StatusOK, map[string]any{"credential_ref": ""}); a.CredentialRef != "" {
+		t.Errorf("keeperless cleared ref = %q, want empty", a.CredentialRef)
+	}
+}
