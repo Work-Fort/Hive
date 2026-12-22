@@ -114,8 +114,9 @@ type directoryTeam struct {
 }
 
 type teamDirectoryResponse struct {
-	ETag  string          `json:"etag" doc:"Opaque version; compare for equality only"`
-	Teams []directoryTeam `json:"teams" doc:"Live teams ordered by slug"`
+	ETag      string          `json:"etag" doc:"Opaque version; compare for equality only"`
+	TeamCount int             `json:"team_count" doc:"Number of entries in teams; always sent, also when 0, so an empty list can be told from a missing one. Not part of the ETag"`
+	Teams     []directoryTeam `json:"teams" doc:"Live teams ordered by slug; [] when there are none"`
 }
 
 type TeamDirectoryInput struct {
@@ -152,7 +153,7 @@ func toMemberResponse(m domain.TeamMember) teamMemberResponse {
 // hash>": a database restored from a backup keeps its epoch and can reach an
 // already used revision again with other content, which the hash tells apart.
 func directoryToResponse(dir *domain.TeamDirectory) (*teamDirectoryResponse, error) {
-	resp := &teamDirectoryResponse{Teams: make([]directoryTeam, len(dir.Teams))}
+	resp := &teamDirectoryResponse{TeamCount: len(dir.Teams), Teams: make([]directoryTeam, len(dir.Teams))}
 	for i, t := range dir.Teams {
 		dt := directoryTeam{ID: t.ID, Slug: t.Slug, DisplayName: t.DisplayName, Members: make([]directoryMember, len(t.Members))}
 		if t.SharkfinHandle != "" {
@@ -164,6 +165,7 @@ func directoryToResponse(dir *domain.TeamDirectory) (*teamDirectoryResponse, err
 		}
 		resp.Teams[i] = dt
 	}
+	// Only the teams feed the hash, so team_count leaves the ETag unchanged.
 	content, err := json.Marshal(resp.Teams)
 	if err != nil {
 		return nil, err

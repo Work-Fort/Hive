@@ -1200,6 +1200,13 @@ Treat the value (`<epoch>-<revision>-<content hash>`) as opaque and compare it f
 equality only: after a database restore the revision can go backwards. The hash
 separates directories that share an epoch and revision after a restore.
 
+The answer is `{etag, team_count, teams}`. `team_count` is the number of entries
+in `teams` and is always sent, also when it is 0, so readers can tell an empty
+directory from a broken or missing `teams` field. `teams` and every `members`
+are `[]` when empty, never `null` or left out; `sharkfin_handle` is `null` when
+the team has none. The ETag is computed from the teams only, so `team_count`
+does not change it.
+
 Every team and membership change, including agent create, reassign, rename and
 delete, writes an `audit` log entry with `actor`, `action`, `team_id`, `principal`
 (the agent ID for agents) and `timestamp`.
