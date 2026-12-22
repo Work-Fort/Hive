@@ -408,7 +408,13 @@ export function AgentsView(props: {
             <void-button
               size="sm"
               disabled={targets().length === 0 || rolloutActive()}
-              title={rolloutActive() ? 'Another rollout is active. Wait for it, or cancel it first.' : ''}
+              title={
+                rolloutActive()
+                  ? store.state.rollout?.scope === 'auto'
+                    ? 'An automatic rollout is active. Wait for it to finish.'
+                    : 'Another rollout is active. Wait for it, or cancel it first.'
+                  : ''
+              }
               ref={on('void-button', { 'void-click': () => setRollingOut(targets()) })}
             >
               Move / Rollout

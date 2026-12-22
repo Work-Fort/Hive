@@ -8,6 +8,8 @@ import { createReload } from '../reactive';
 import { MemoryList } from '../memory/MemoryList';
 import { DocumentBody, Markdown, SourceCode, plural } from '../ui';
 import { AgentSwitchCell } from './AgentSwitch';
+import { AutoSwitchSection } from './AutoSwitch';
+import { autoSwitchToForm } from './autoswitchform';
 import { InlineEditor, ProfileEditor } from './ProfileEditor';
 import { AgentRow, REPLACEMENT_VIEW, agentState, driftView, isReplacing, isSwitching, profileDrift, profileState, roleOf } from './model';
 import { ErrorAlert } from './shared';
@@ -318,8 +320,8 @@ export function AgentInspector(props: {
                     </void-rows>
                   }
                 >
-                  {/* Keyed by revision: a save starts the form again from the saved profile. */}
-                  <Show when={revision() + 1} keyed>
+                  {/* Keyed by revision and auto switch setting: a save starts the form again from the saved profile. */}
+                  <Show when={`${revision()}:${JSON.stringify(props.row.profile?.profile?.auto_switch ?? null)}`} keyed>
                     {(_rev) => (
                       <ProfileEditor
                         inline
@@ -330,6 +332,14 @@ export function AgentInspector(props: {
                       />
                     )}
                   </Show>
+                </Show>
+                <Show when={!canEdit() && props.row.profile}>
+                  <AutoSwitchSection
+                    store={store}
+                    row={props.row}
+                    form={autoSwitchToForm(props.row.profile?.profile?.auto_switch)}
+                    refresh={props.refresh}
+                  />
                 </Show>
 
                 <void-rows aria-label="Assignment">

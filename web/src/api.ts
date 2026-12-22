@@ -361,17 +361,67 @@ export interface ProfileSpec {
   model?: string;
   /** Routes to any account with this model instead of the selected one. */
   canonical_model?: string;
+  strategy?: string;
+  avoid_cold_start?: boolean;
+  allowed_accounts?: string[];
+  denied_accounts?: string[];
+  allow_overflow?: boolean;
+  /** Agent profiles only: lets Flow move the agent to a listed account by itself. */
+  auto_switch?: AutoSwitch;
   settings: Settings;
   updated_by?: string;
   updated_at?: string;
 }
 
-export interface ProfileInput {
+/** Routing fields a profile save carries over unchanged. */
+export interface RoutingFields {
+  canonical_model?: string;
+  strategy?: string;
+  avoid_cold_start?: boolean;
+  allowed_accounts?: string[];
+  denied_accounts?: string[];
+  allow_overflow?: boolean;
+}
+
+export interface ProfileInput extends RoutingFields {
   account?: string;
   preset?: string;
   model?: string;
   settings: Settings;
+  /** Omitted: the stored setting stays. Saving it alone never restarts the agent. */
+  auto_switch?: AutoSwitch;
   apply_immediately: boolean;
+}
+
+/** One account of an auto switch list; without a model the agent keeps its own. */
+export interface AutoSwitchAccount {
+  account: string;
+  model?: string;
+}
+
+/** The per-agent auto switch setting. Accounts are best first. */
+export interface AutoSwitch {
+  enabled: boolean;
+  accounts?: AutoSwitchAccount[];
+}
+
+/** A listed account of an agent and whether a switch to it can work now. */
+export interface AutoSwitchTarget {
+  account: string;
+  model: string;
+  usable: boolean;
+  reason?: string;
+}
+
+/** An agent with auto switch on, from GET /v1/auto-switch/agents. */
+export interface AutoSwitchAgent {
+  id: string;
+  name: string;
+  account: string;
+  model: string;
+  /** An account rollout is running for it. */
+  switching: boolean;
+  accounts: AutoSwitchTarget[];
 }
 
 export interface EffectiveProfile {
@@ -545,7 +595,8 @@ export interface Rollout {
   account: string;
   model?: string;
   preset?: string;
-  scope: 'all' | 'team' | 'agents';
+  /** auto: started by the auto switch call; it never pauses. */
+  scope: 'all' | 'team' | 'agents' | 'auto';
   team_id?: string;
   actor?: string;
   /** Why it paused, failed or ended. */
@@ -1104,6 +1155,11 @@ export class HiveClient {
       if (err instanceof APIError && err.status === 404) return undefined;
       throw err;
     }
+  }
+
+  /** The agents with auto switch on that the caller may switch (agent:auto-switch or agent:manage). */
+  async listAutoSwitchAgents(): Promise<AutoSwitchAgent[]> {
+    return (await this.get<{ agents?: AutoSwitchAgent[] }>('/v1/auto-switch/agents'))?.agents ?? [];
   }
 
   pauseRollout(id: string): Promise<Rollout> {
