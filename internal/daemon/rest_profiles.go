@@ -813,7 +813,7 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		Path:        "/v1/catalog/accounts/{account}",
 		Summary:     "Update a provider account (admin)",
 		Description: "Partial update; omitted fields are unchanged. The name is immutable. Changing the kind or the keeper deletes the account's sign-in. " +
-			"Changing the kind to openai-chatgpt fills an empty credential_ref and keeper as on creation. A new credential_ref of an account with a sign-in (openai-chatgpt, or an API key kind with a keeper, also when the keeper is set later) is refused (409) like on creation.",
+			"Changing the kind to openai-chatgpt fills an empty credential_ref and keeper as on creation. An empty credential_ref of an account with a sign-in becomes the account name when the keeper is set later or, for a kind where credential_ref is optional (openai-compatible), when it is cleared; kinds that require it refuse a cleared value (422). A new credential_ref of an account with a sign-in (openai-chatgpt, or an API key kind with a keeper, also when the keeper is set later) is refused (409) like on creation.",
 		Tags: tags,
 	}, func(ctx context.Context, input *UpdateProviderAccountInput) (*ProviderAccountOutput, error) {
 		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
@@ -840,8 +840,13 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		}
 		if a.Kind != old.Kind {
 			domain.ApplySignInDefaults(a, defaultKeeper)
-		} else if a.Keeper != old.Keeper && a.CredentialRef == "" && a.HasSignIn() {
-			a.CredentialRef = a.Name // A keeper set later names a folder in the auth share.
+		} else if a.CredentialRef == "" && a.HasSignIn() &&
+			(a.Keeper != old.Keeper || !domain.KnownAccountKinds[a.Kind].CredentialRequired) {
+			// The keeper keeps the sign-in in a folder of this name in the auth
+			// share: a keeper set later, or a cleared credential_ref of a kind
+			// that does not require one (openai-compatible), takes the account
+			// name. Kinds that require it still refuse a cleared value (422).
+			a.CredentialRef = a.Name
 		}
 		if err := domain.ValidateProviderAccount(a); err != nil {
 			return nil, mapDomainErr(err)
