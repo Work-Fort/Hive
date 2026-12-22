@@ -12,6 +12,12 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
+// testPragmas turns off fsync for test databases. They are thrown away after
+// each test, so durability buys nothing, and the fsync waits were about half
+// the package's run time (the migration down/up tests commit one transaction
+// per migration). Every other pragma matches Open.
+const testPragmas = "&_pragma=synchronous(off)"
+
 // The package's own tests can't import sqlitetest (it imports this package),
 // so they keep this copy of its template logic: migrate once, then give each
 // test a private file copy.
@@ -29,7 +35,7 @@ func buildTemplate() {
 	}
 	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, "hive.db")
-	s, err := Open(path)
+	s, err := open(path, testPragmas)
 	if err != nil {
 		templateErr = err
 		return
@@ -53,7 +59,7 @@ func openTestCopy(t testing.TB) *Store {
 	if err := os.WriteFile(path, templateData, 0o600); err != nil {
 		t.Fatalf("copy sqlite template: %v", err)
 	}
-	s, err := Open(path)
+	s, err := open(path, testPragmas)
 	if err != nil {
 		t.Fatalf("open sqlite test store: %v", err)
 	}

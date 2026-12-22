@@ -24,13 +24,22 @@ type Store struct {
 	db *sql.DB
 }
 
+// pragmas is the connection setup every store uses.
+const pragmas = "?_pragma=journal_mode(wal)&_pragma=foreign_keys(on)&_pragma=secure_delete(1)"
+
 // Open creates a new SQLite store, running migrations.
 func Open(dsn string) (*Store, error) {
+	return open(dsn, "")
+}
+
+// open is Open with extra connection pragmas appended (each starting with
+// "&"). Only tests pass any.
+func open(dsn, extraPragmas string) (*Store, error) {
 	if dsn == "" {
 		dsn = ":memory:"
 	}
 
-	db, err := sql.Open("sqlite", dsn+"?_pragma=journal_mode(wal)&_pragma=foreign_keys(on)&_pragma=secure_delete(1)")
+	db, err := sql.Open("sqlite", dsn+pragmas+extraPragmas)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}

@@ -6,4 +6,10 @@ set -euo pipefail
 BUILD_DIR=build
 mkdir -p "$BUILD_DIR"
 
-go test -v -race -coverprofile="$BUILD_DIR/coverage.out" ./...
+# -race also turns on checkptr, which checks every unsafe.Pointer conversion.
+# modernc.org/sqlite is SQLite transpiled to Go and does that constantly:
+# checkptr was about half the CPU of internal/infra/sqlite, which pushed it
+# toward the 10m package timeout. Switch checkptr off for modernc.org only;
+# race detection stays on for every package, and checkptr for our own code.
+go test -v -race -gcflags='modernc.org/...=-d=checkptr=0' \
+	-coverprofile="$BUILD_DIR/coverage.out" ./...
