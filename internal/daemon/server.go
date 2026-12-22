@@ -36,6 +36,9 @@ type ServerConfig struct {
 	// BundleRules marks shared bundles privileged; nil uses Hive's
 	// privileged capabilities and policy.DefaultPrivilegedPermissions.
 	BundleRules *policy.BundleRules
+	// BundlesMaxAge is the max_age of GET /v1/policy/shared/bundles; zero
+	// means DefaultBundlesMaxAge.
+	BundlesMaxAge time.Duration
 	// LocalHumanSub is the token sub of the seeded local user. No other
 	// identity may use that name.
 	LocalHumanSub string
@@ -110,7 +113,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	registerPermissionEntityRoutes(api, cfg.Store, authz)
 	registerAPIKeyRoutes(api, cfg.Store, authz)
 	registerPolicyRoutes(api, cfg.Store, authz)
-	registerPolicyBundleRoutes(api, cfg.Store, authz, cfg.bundleRules())
+	registerPolicyBundleRoutes(api, cfg.Store, authz, cfg.bundleRules(), cfg.BundlesMaxAge)
 	registerCatalogRoutes(api, cfg.Store, authz, cfg.DefaultKeeper)
 	registerSignInRoutes(api, cfg.Store, authz, cfg.DefaultKeeper, cfg.DefaultLoginKeeper)
 	profiles := NewProfileService(cfg.Store)

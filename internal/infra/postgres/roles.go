@@ -281,3 +281,21 @@ func (s *Store) SetRoleLock(ctx context.Context, id, mode string) error {
 	}
 	return nil
 }
+
+func (s *Store) ListRoleHolders(ctx context.Context) (map[string][]string, error) {
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT r.name, a.name FROM agent_roles ar JOIN roles r ON r.id = ar.role_id JOIN agents a ON a.id = ar.agent_id ORDER BY r.name, a.name")
+	if err != nil {
+		return nil, fmt.Errorf("list role holders: %w", err)
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var role, agent string
+		if err := rows.Scan(&role, &agent); err != nil {
+			return nil, fmt.Errorf("scan role holder: %w", err)
+		}
+		out[role] = append(out[role], agent)
+	}
+	return out, rows.Err()
+}

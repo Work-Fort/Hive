@@ -60,6 +60,7 @@ func NewCmd(version string) *cobra.Command {
 	flags.String("policy-file", "", "DEPRECATED: path to HuJSON policy file (transitional; the DB-backed policy is used when unset)")
 	flags.String("bootstrap-admin", "", "Comma-separated immutable super-admin principals (env HIVE_BOOTSTRAP_ADMIN)")
 	flags.String("privileged-permissions", strings.Join(policy.DefaultPrivilegedPermissions, ","), "Comma-separated privileged permissions of other services (<service>:<resource>:<action>, \"*\" matches any part) that make a shared bundle privileged")
+	flags.Duration("bundles-max-age", hiveDaemon.DefaultBundlesMaxAge, "How long services may use their cached copy of the shared bundles (max_age of GET /v1/policy/shared/bundles)")
 	flags.Duration("policy-poll-interval", policy.DefaultDBPollInterval, "How often to check the DB policy revision for out-of-band changes")
 
 	// Local WorkFort mode flags
@@ -342,6 +343,7 @@ func run(version string) error {
 		Policy:             policyProvider,
 		BootstrapAdmins:    bootstrapAdmins,
 		BundleRules:        bundleRules,
+		BundlesMaxAge:      viper.GetDuration("bundles-max-age"),
 		LocalHumanSub:      localHumanSub,
 		LocalWorkers:       localWorkers,
 		Health:             health,
