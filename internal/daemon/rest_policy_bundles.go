@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -278,8 +279,9 @@ func (b *bundleAPI) authorizeWrite(ctx context.Context) (bool, error) {
 	return b.authz.HasCapability(ctx, "policy:admin"), nil
 }
 
-func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzService, rules *policy.BundleRules) {
+func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzService, rules *policy.BundleRules, maxAge time.Duration) {
 	b := &bundleAPI{store: store, authz: authz, rules: rules}
+	registerSharedBundleRoutes(api, authz, b, maxAge)
 	tags := []string{"Policy bundles"}
 
 	huma.Register(api, huma.Operation{

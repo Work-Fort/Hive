@@ -59,6 +59,9 @@ type RoleStore interface {
 	LookupRoleByName(ctx context.Context, name string) (*Role, error)
 	// MarkRoleBuiltin flags a role as built-in at the given bundle version.
 	MarkRoleBuiltin(ctx context.Context, id string, version int) error
+	// ListRoleHolders maps each role name to the names of the agents that
+	// hold it directly, sorted. Roles without holders are absent.
+	ListRoleHolders(ctx context.Context) (map[string][]string, error)
 }
 
 // AgentStore persists agent metadata and role assignments.
