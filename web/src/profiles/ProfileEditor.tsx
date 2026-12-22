@@ -15,6 +15,7 @@ import {
   hasModel,
   isACP,
   isEmpty,
+  isPersistent,
   mapLimit,
   matchPreset,
   mergeSettings,
@@ -171,23 +172,40 @@ export function ProfileEditor(props: {
   });
 
   // Staged without Apply immediately, a different runtime or ACP harness does
-  // not reach the running agent at its next turn: its VM has to be replaced.
-  const stagingWarning = createMemo((): string => {
-    if (apply() || target.type !== 'agent') return '';
+  // not reach the running agent at its next turn: it needs a new image. Hive
+  // replaces a persistent agent by itself; say so before saving.
+  const stagingWarning = createMemo((): { title: string; message: string } | undefined => {
+    if (apply() || target.type !== 'agent') return undefined;
     const e = target.row.profile?.effective;
     const a = account();
-    if (!e || !a?.runtime) return '';
+    if (!e || !a?.runtime) return undefined;
     const next = { runtime: a.runtime, harness: a.harness ?? '' };
     const fromEffective = needsReplacement({ ...e, applied_runtime: e.runtime, applied_harness: e.harness }, next);
-    if (!fromEffective && !needsReplacement(e, next)) return '';
+    if (!fromEffective && !needsReplacement(e, next)) return undefined;
+    const name = target.row.agent.Name;
     const runs = e.applied_runtime || e.runtime;
     const harness = e.applied_runtime ? e.applied_harness : e.harness;
-    const rev = e.applied_profile_revision ?? e.profile_revision;
-    return (
-      `${target.row.agent.Name} runs ${runs}${harness ? ` with ${harness}` : ''}; ${a.name} needs ${a.runtime}` +
-      `${a.harness ? ` with ${a.harness}` : ''}. The running VM stays on rev ${rev} until it is replaced: ` +
-      'check Apply immediately, or use Replace after saving.'
-    );
+    const what = `This changes the runtime from ${runs}${harness ? ` with ${harness}` : ''} to ${a.runtime}${a.harness ? ` with ${a.harness}` : ''}`;
+    const agent = target.row.agent;
+    if (!isPersistent(target.row)) {
+      return { title: 'Applies at the next start', message: `${what}. ${name} has no VM of its own: its next worker starts on the new image.` };
+    }
+    if (agent.Switch?.enabled === false) {
+      return { title: 'Applies when switched on', message: `${what}. ${name} is switched off: it starts on the new image when it is switched on.` };
+    }
+    if (target.row.replacements?.available === false) {
+      const rev = e.applied_profile_revision ?? e.profile_revision;
+      return {
+        title: 'Needs a replacement',
+        message: `${what}. Hive cannot replace ${name} here: the running VM stays on rev ${rev} until it is replaced.`,
+      };
+    }
+    return {
+      title: 'Restarts on the new image',
+      message:
+        `${what}; ${name} restarts on the new image after its current turn. ` +
+        'A sleeping agent is switched without waking and starts on it at its next wake.',
+    };
   });
 
   const result = createMemo(() => formToInput({ ...form, model: model() }, { team, account: account(), applyImmediately: apply() }));
@@ -204,10 +222,16 @@ export function ProfileEditor(props: {
       } else if (target.type === 'agent') {
         const saved = await store.client().putAgentProfile(target.row.agent.ID, result().input);
         store.applyAgentProfile(saved);
-        if (saved.warnings?.length) {
+        if (saved.replacement_queued) {
+          toast({
+            color: 'success',
+            title: `${target.row.agent.Name} restarts on the new image`,
+            description: 'After its current turn; a sleeping agent switches at its next wake.',
+          });
+        } else if (saved.warnings?.length) {
           toast({
             color: 'warning',
-            title: `${target.row.agent.Name} saved, but it needs a replacement`,
+            title: saved.pending_reason ? `${target.row.agent.Name} saved; the change is pending` : `${target.row.agent.Name} saved, but it needs a replacement`,
             description: saved.warnings.join(' '),
           });
         } else {
@@ -393,7 +417,7 @@ export function ProfileEditor(props: {
               <void-stack gap="stack">{settingsFields()}</void-stack>
             </void-collapsible-content>
           </void-collapsible>
-          <StagingWarning message={stagingWarning()} />
+          <StagingWarning notice={stagingWarning()} />
           <ApplyImmediately checked={apply()} onChange={setApply} />
         </void-stack>
         <button type="submit" hidden />
@@ -412,7 +436,7 @@ export function ProfileEditor(props: {
       footer={<ApplyImmediately checked={apply()} onChange={setApply} />}
     >
       <ErrorAlert title={bulk ? 'Some agents were not switched' : 'Not saved'} message={failure()} />
-      <StagingWarning message={stagingWarning()} />
+      <StagingWarning notice={stagingWarning()} />
       {accountField()}
       {modelField()}
       {presetField()}
@@ -433,13 +457,15 @@ export function ProfileEditor(props: {
 }
 
 /** Non-blocking: the change can still be staged. */
-function StagingWarning(props: { message: string }) {
+function StagingWarning(props: { notice?: { title: string; message: string } }) {
   return (
-    <Show when={props.message}>
-      <void-alert color="warning" data-staging-warning="">
-        <void-alert-title>Needs a replacement</void-alert-title>
-        <void-alert-description>{props.message}</void-alert-description>
-      </void-alert>
+    <Show when={props.notice}>
+      {(n) => (
+        <void-alert color="warning" data-staging-warning="">
+          <void-alert-title>{n().title}</void-alert-title>
+          <void-alert-description>{n().message}</void-alert-description>
+        </void-alert>
+      )}
     </Show>
   );
 }

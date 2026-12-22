@@ -217,9 +217,11 @@ func TestREST_SwitchToUnmountedAccount(t *testing.T) {
 	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/w1/wake-spec", "root-tok",
 		map[string]any{"cores": 1, "memory_gib": 1, "shares": []string{"models", "workfort-auth/claude"}})
 
-	// Saving alone changes no shares, and says what applying does.
-	out := string(e.expect(http.StatusOK, http.MethodPut, own, "root-tok", map[string]any{"account": "chatgpt", "model": "m"}))
-	if !strings.Contains(out, "restarts the agent") || strings.Contains(out, "operator") {
+	// A same-runtime save changes no shares, and says what applying does.
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/catalog/accounts", "root-tok",
+		map[string]any{"name": "claude-2", "kind": "claude-acp", "credential_ref": "claude-2"})
+	out := string(e.expect(http.StatusOK, http.MethodPut, own, "root-tok", map[string]any{"account": "claude-2", "model": "m"}))
+	if !strings.Contains(out, "restarts the agent") || strings.Contains(out, "operator") || strings.Contains(out, "replacement_queued") {
 		t.Errorf("staged: %s", out)
 	}
 	e.svc.RunPending(context.Background())

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flush } from 'solid-js';
 import { mount, unmount } from '../index';
-import { needsReplacement, profileDrift } from './model';
+import { driftView, needsReplacement, profileDrift } from './model';
 import type { AgentRow } from './model';
 
 const eff = (extra: Record<string, unknown> = {}) => ({
@@ -36,6 +36,25 @@ describe('profileDrift', () => {
     expect(profileDrift(row(eff({ applied_profile_revision: 1, applied_runtime: 'adjutant-acp', applied_harness: 'agy' })))?.kind).toBe('replace');
   });
 
+  it('shows a failed replacement of the saved profile as pending with its reason', () => {
+    const r = (state: string, target_revision: number, error?: string): AgentRow =>
+      ({
+        ...row(eff({ applied_profile_revision: 1, applied_runtime: 'adjutant-acp', applied_harness: 'agy' })),
+        replacements: { available: true, replacements: [{ state, target_revision, error }] },
+      }) as unknown as AgentRow;
+    const failed = profileDrift(r('failed', 2, 'image x is not on node "n1"'))!;
+    expect(failed).toEqual({ kind: 'failed', applied: 1, target: 2, reason: 'image x is not on node "n1"' });
+    expect(driftView(failed).badge).toBe('Pending rev 2');
+    expect(driftView(failed).caption).toContain('image x is not on node');
+    expect(driftView(failed).caption).toContain('retry');
+    // An older replacement failed: this revision still needs one.
+    expect(profileDrift(r('failed', 1))?.kind).toBe('replace');
+    // Switched while asleep: applied, but not verified until it wakes.
+    const asleep = profileDrift(r('applied', 2))!;
+    expect(asleep.kind).toBe('asleep');
+    expect(driftView(asleep).caption).toContain('next wake');
+  });
+
   it('compares the ACP harness only when reported', () => {
     const acp = { runtime: 'adjutant-acp', harness: 'copilot' };
     expect(needsReplacement({ ...acp, applied_runtime: 'adjutant-acp', applied_harness: 'agy' })).toBe(true);
@@ -48,9 +67,9 @@ describe('drift in the fleet, the inspector and the editor', () => {
   let el: HTMLElement;
   let profileReads: number;
 
-  async function open(profiles: Record<string, unknown>, single: Record<string, unknown> = {}) {
+  async function open(profiles: Record<string, unknown>, single: Record<string, unknown> = {}, vm = true) {
     profileReads = 0;
-    const agents = Object.keys(profiles).map((id) => ({ ID: id, Name: id.toUpperCase(), TeamID: 't1', NexusVMID: `vm-${id}` }));
+    const agents = Object.keys(profiles).map((id) => ({ ID: id, Name: id.toUpperCase(), TeamID: 't1', NexusVMID: vm ? `vm-${id}` : '' }));
     const responses: Record<string, unknown> = {
       '/v1/health': { status: 'healthy', checks: [] },
       '/v1/teams': [{ ID: 't1', Name: 'Team' }],
@@ -134,7 +153,7 @@ describe('drift in the fleet, the inspector and the editor', () => {
     expect(profileReads).toBe(0);
   });
 
-  it('warns, without blocking, when a staged change needs a replacement', async () => {
+  it('says before saving that a runtime change restarts the agent on the new image', async () => {
     await open({ a1: eff({ applied_profile_revision: 2, applied_runtime: 'adjutant-native', applied_harness: 'openai-loop' }) });
     inspect('a1');
     const warning = () => drawer()?.querySelector('void-alert[data-staging-warning]');
@@ -146,10 +165,24 @@ describe('drift in the fleet, the inspector and the editor', () => {
     flush();
     await vi.waitFor(() => expect(warning()).toBeTruthy());
     expect(warning()!.textContent).toContain('adjutant-acp with agy');
-    expect(warning()!.textContent).toContain('Apply immediately');
+    expect(warning()!.textContent).toContain('This changes the runtime');
+    expect(warning()!.textContent).toContain('restarts on the new image after its current turn');
     const apply = [...drawer()!.querySelectorAll('void-checkbox')].find((c) => c.textContent?.includes('Apply immediately'))!;
     apply.dispatchEvent(new CustomEvent('void-change', { detail: { checked: true } }));
     flush();
     expect(warning()).toBeFalsy();
+  });
+
+  it('says a change without a VM of its own applies at the next start', async () => {
+    await open({ a1: eff({ applied_profile_revision: 2, applied_runtime: 'adjutant-native', applied_harness: 'openai-loop' }) }, {}, false);
+    inspect('a1');
+    const warning = () => drawer()?.querySelector('void-alert[data-staging-warning]');
+    const accountField = () =>
+      [...drawer()!.querySelectorAll('void-field')].find((x) => ['Account', 'Provider account'].includes(x.getAttribute('label') ?? ''));
+    await vi.waitFor(() => expect(accountField()).toBeTruthy());
+    accountField()!.querySelector('void-select')!.dispatchEvent(new CustomEvent('void-change', { detail: { value: 'acp' } }));
+    flush();
+    await vi.waitFor(() => expect(warning()).toBeTruthy());
+    expect(warning()!.textContent).toContain('next worker starts on the new image');
   });
 });

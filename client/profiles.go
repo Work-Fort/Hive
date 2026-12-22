@@ -268,9 +268,16 @@ type AgentProfile struct {
 	Profile     *ProfileSpec      `json:"profile,omitempty"`
 	TeamDefault *ProfileSpec      `json:"team_default,omitempty"`
 	Effective   *EffectiveProfile `json:"effective,omitempty"`
-	// Warnings explain why a change saved without apply_immediately needs a
-	// replacement (runtime or ACP harness change, unmounted credential_ref).
+	// Warnings explain why a change saved without apply_immediately does not
+	// reach the running agent (unmounted credential_ref, or a runtime or ACP
+	// harness change Hive could not replace by itself).
 	Warnings []string `json:"warnings,omitempty"`
+	// ReplacementQueued (save answers only) is set when the change needs a new
+	// image and Hive queued a graceful replacement by itself.
+	ReplacementQueued bool `json:"replacement_queued,omitempty"`
+	// PendingReason (save answers only) says why a change that needs a new
+	// image waits instead.
+	PendingReason string `json:"pending_reason,omitempty"`
 }
 
 // AppliedProfileReport is what a runner reports it booted or reloaded with.

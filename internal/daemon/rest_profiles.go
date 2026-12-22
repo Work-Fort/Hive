@@ -259,7 +259,10 @@ type agentProfileResponse struct {
 	Profile     *profileSpecResponse      `json:"profile,omitempty" doc:"The agent's own profile; absent when it only inherits"`
 	TeamDefault *profileSpecResponse      `json:"team_default,omitempty" doc:"The team default profile, if any"`
 	Effective   *effectiveProfileResponse `json:"effective,omitempty" doc:"Resolved effective profile; absent when none resolves"`
-	Warnings    []string                  `json:"warnings,omitempty" doc:"Advisory notes on a change saved without apply_immediately that the running agent cannot pick up at its next turn (runtime or ACP harness change, unmounted credential_ref): it needs Apply immediately or Replace"`
+	Warnings    []string                  `json:"warnings,omitempty" doc:"Advisory notes on a change saved without apply_immediately that the running agent cannot pick up at its next turn (runtime or ACP harness change Hive could not replace by itself, unmounted credential_ref)"`
+	// ReplacementQueued and PendingReason answer saves only.
+	ReplacementQueued bool   `json:"replacement_queued,omitempty" doc:"Save answers only: the change needs a new image (runtime or ACP harness change) and Hive queued a graceful replacement by itself. An awake agent restarts on the new image after its current turn; a sleeping one is switched without waking and starts on it at its next wake (not verified until it reports). Follow it in GET /v1/agents/{id}/replacements"`
+	PendingReason     string `json:"pending_reason,omitempty" doc:"Save answers only: the change needs a new image, but Hive did not queue a replacement; why it waits (no VM of its own, switched off, no Nexus, or the queueing failed)"`
 }
 
 type AgentProfileOutput struct {
@@ -319,7 +322,7 @@ type profileSpecInput struct {
 	Model    string         `json:"model,omitempty" doc:"Model ID; free text allowed"`
 	Settings map[string]any `json:"settings,omitempty" doc:"Setting overrides; null clears an inherited key. A value that the resolved account's kind does not support is refused"`
 	RoutingFields
-	ApplyImmediately bool `json:"apply_immediately,omitempty" doc:"Request a runtime restart (bumps restart_requested_revision) and, when the agent has a nexus_vm_id and Nexus is configured, queue its replacement. Refused (422) when the agent's running VM reports that the resolved credential_ref is not mounted, unless Hive can attach the login folder during the restart (--nexus-auth-share). Without it the change is staged: running agents pick up compatible same-runtime model, settings and mounted-credential changes at their next turn, while a runtime change, a different ACP harness or an unmounted credential_ref needs apply_immediately or a replacement (agent saves then return warnings)"`
+	ApplyImmediately bool `json:"apply_immediately,omitempty" doc:"Request a runtime restart (bumps restart_requested_revision) and, when the agent has a nexus_vm_id and Nexus is configured, queue its replacement. Refused (422) when the agent's running VM reports that the resolved credential_ref is not mounted, unless Hive can attach the login folder during the restart (--nexus-auth-share). Without it the change is staged: running agents pick up compatible same-runtime model, settings and mounted-credential changes at their next turn. A runtime change or a different ACP harness needs a new image: for an agent with a VM of its own Hive then queues a graceful replacement by itself (replacement_queued; a sleeping agent is switched while asleep), otherwise the change waits (pending_reason). An unmounted credential_ref still returns warnings"`
 }
 
 type PutAgentProfileInput struct {
@@ -1151,18 +1154,26 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 	})
 }
 
-// stagedBefore returns the agent's resolved profile before a change that is
-// saved without apply_immediately (nil otherwise or when none resolves), to
-// warn about changes the running agent cannot pick up at its next turn.
-func stagedBefore(ctx context.Context, profiles *ProfileService, agent *domain.Agent, applyImmediately bool) *domain.ResolvedProfile {
-	if applyImmediately {
-		return nil
+// withImageChange fills in what a save without apply_immediately did about a
+// change that needs a new image. A queued replacement needs no warning: the
+// replacement checks the image and credential itself, and a failed one shows
+// in the agent's replacements. Otherwise the credential warning stays, and a
+// change that waits says why.
+func withImageChange(ctx context.Context, profiles *ProfileService, agent *domain.Agent, out *AgentProfileOutput, r *domain.ResolvedProfile, change *ImageChange) {
+	if change == nil {
+		return
 	}
-	r, err := profiles.Compute(ctx, agent)
-	if err != nil {
-		return nil
+	if change.Queued {
+		out.Body.ReplacementQueued = true
+		return
 	}
-	return r
+	out.Body.Warnings = profiles.CredentialWarnings(ctx, agent, r)
+	if len(change.Reasons) > 0 {
+		out.Body.PendingReason = change.Pending
+		for _, reason := range change.Reasons {
+			out.Body.Warnings = append(out.Body.Warnings, reason+"; "+change.Pending)
+		}
+	}
 }
 
 func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileService, authz *AuthzService) {
@@ -1325,7 +1336,8 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		Description: "Replaces the agent's own profile. Allowed for agent:manage, or agent:configure when the agent's lead_id is the caller (the profile of a `<project>-dev` agent is the project's default worker profile). " +
 			"Only existing accounts and presets can be selected. Every save bumps profile_revision; apply_immediately also sets restart_requested_revision and queues a replacement. " +
 			"Without apply_immediately the change is staged: running agents pick up compatible same-runtime model, settings and mounted-credential changes at their next turn. " +
-			"A runtime change, a different ACP harness or a credential_ref the running VM does not mount is still saved but needs apply_immediately or a replacement; warnings then say so.",
+			"A runtime change or a different ACP harness needs a new image: Hive then queues a graceful replacement by itself for an agent with a VM of its own (replacement_queued: an awake agent restarts after its current turn, a sleeping one is switched without waking), or says why the change waits (pending_reason). " +
+			"A failed replacement leaves the saved profile pending; saving again retries. A credential_ref the running VM does not mount still returns warnings.",
 		Tags: tags,
 	}, func(ctx context.Context, input *PutAgentProfileInput) (*AgentProfileOutput, error) {
 		agent, err := store.GetAgent(ctx, input.ID)
@@ -1340,14 +1352,13 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		if err := authorizeConfigureAgent(ctx, store, authz, agent); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		before := stagedBefore(ctx, profiles, agent, input.Body.ApplyImmediately)
-		r, err := profiles.SaveAgentProfile(ctx, agent, specFromInput(input.Body, callerName(ctx)), input.Body.ApplyImmediately)
+		r, change, err := profiles.SaveAgentProfileStaged(ctx, agent, specFromInput(input.Body, callerName(ctx)), input.Body.ApplyImmediately)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
 		out, err := agentProfileView(ctx, agent, r, true, false)
-		if err == nil && !input.Body.ApplyImmediately {
-			out.Body.Warnings = profiles.StagingWarnings(ctx, agent, before, r)
+		if err == nil {
+			withImageChange(ctx, profiles, agent, out, r, change)
 		}
 		if err == nil {
 			out.Body.Warnings = append(out.Body.Warnings, profiles.UnavailableWarnings(ctx, r)...)
@@ -1361,7 +1372,7 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		Path:        "/v1/agents/{id}/profile",
 		Summary:     "Remove an agent's own worker profile",
 		Description: "The team default (if any) then applies. Bumps profile_revision; apply_immediately also requests a restart. " +
-			"Without apply_immediately the change is staged for the agent's next turn, as for PUT, and warnings say when it needs a replacement.",
+			"Without apply_immediately the change is staged for the agent's next turn, as for PUT; a change that needs a new image is replaced by Hive by itself, as for PUT.",
 		Tags: tags,
 	}, func(ctx context.Context, input *DeleteProfileInput) (*AgentProfileOutput, error) {
 		agent, err := store.GetAgent(ctx, input.ID)
@@ -1376,14 +1387,13 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		if err := authorizeConfigureAgent(ctx, store, authz, agent); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		before := stagedBefore(ctx, profiles, agent, input.ApplyImmediately)
-		r, err := profiles.DeleteAgentProfile(ctx, agent, input.ApplyImmediately)
+		r, change, err := profiles.DeleteAgentProfileStaged(ctx, agent, input.ApplyImmediately)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
 		out, err := agentProfileView(ctx, agent, r, true, false)
-		if err == nil && !input.ApplyImmediately {
-			out.Body.Warnings = profiles.StagingWarnings(ctx, agent, before, r)
+		if err == nil {
+			withImageChange(ctx, profiles, agent, out, r, change)
 		}
 		return out, err
 	})
