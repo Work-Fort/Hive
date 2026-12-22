@@ -28,7 +28,8 @@ stored in the database) and validate HuJSON policy files.
 
 Runtime subcommands talk to the daemon over REST (subject to the two-tier
 admin boundary) or, with --db <dsn>, operate directly on the database for
-offline/bootstrap work.`,
+offline/bootstrap work. The bundles and assignments subcommands always need
+the daemon (no --db).`,
 	}
 	cmd.PersistentFlags().StringVar(&dbFlag, "db", "", "Database DSN for direct (offline) DB access")
 	cliclient.RegisterPersistentFlags(cmd, &opts)
@@ -41,6 +42,8 @@ offline/bootstrap work.`,
 		newDiffCmd(&opts, &dbFlag),
 		newGroupCmd(&opts, &dbFlag),
 		newRuleCmd(&opts, &dbFlag),
+		newBundlesCmd(&opts),
+		newAssignmentsCmd(&opts),
 	)
 	return cmd
 }

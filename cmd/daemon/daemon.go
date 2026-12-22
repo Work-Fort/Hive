@@ -59,6 +59,7 @@ func NewCmd(version string) *cobra.Command {
 	// Policy flags
 	flags.String("policy-file", "", "DEPRECATED: path to HuJSON policy file (transitional; the DB-backed policy is used when unset)")
 	flags.String("bootstrap-admin", "", "Comma-separated immutable super-admin principals (env HIVE_BOOTSTRAP_ADMIN)")
+	flags.String("privileged-permissions", strings.Join(policy.DefaultPrivilegedPermissions, ","), "Comma-separated privileged permissions of other services (<service>:<resource>:<action>, \"*\" matches any part) that make a shared bundle privileged")
 	flags.Duration("policy-poll-interval", policy.DefaultDBPollInterval, "How often to check the DB policy revision for out-of-band changes")
 
 	// Local WorkFort mode flags
@@ -85,7 +86,7 @@ func NewCmd(version string) *cobra.Command {
 	bindKeys := append([]string{
 		"bind", "port", "db", "sweeper-interval",
 		"oidc-issuer", "oidc-jwks-url", "oidc-client-id", "oidc-audiences", "oidc-groups-claim", "oidc-ca-cert", "jwks-cache-file",
-		"policy-file", "bootstrap-admin", "policy-poll-interval",
+		"policy-file", "bootstrap-admin", "policy-poll-interval", "privileged-permissions",
 		"local-mode", "seed-file", "default-keeper", "default-login-keeper", "public-url",
 		"mtls-addr", "mtls-cert", "mtls-key", "mtls-client-ca", "mtls-san-suffix",
 	}, append(nexusKeys, wakeKeys...)...)
@@ -322,6 +323,15 @@ func run(version string) error {
 		replacements.OnFailed(mtr.ReplacementFailed)
 	}
 
+	privileged := splitList(viper.GetString("privileged-permissions"))
+	if privileged == nil {
+		privileged = []string{} // an explicit empty list keeps only Hive's own
+	}
+	bundleRules, err := policy.NewBundleRules(privileged)
+	if err != nil {
+		return fmt.Errorf("--privileged-permissions: %w", err)
+	}
+
 	mainSrv, mtlsSrv, err := hiveDaemon.NewServers(hiveDaemon.ServerConfig{
 		Bind:               bind,
 		Port:               port,
@@ -331,6 +341,7 @@ func run(version string) error {
 		MTLSConfig:         mtlsCfg,
 		Policy:             policyProvider,
 		BootstrapAdmins:    bootstrapAdmins,
+		BundleRules:        bundleRules,
 		LocalHumanSub:      localHumanSub,
 		LocalWorkers:       localWorkers,
 		Health:             health,

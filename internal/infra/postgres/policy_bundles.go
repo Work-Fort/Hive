@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: Apache-2.0
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/Work-Fort/Hive/internal/domain"
+)
+
+// This file is shared verbatim between the sqlite and postgres stores; only
+// the dialect hooks in policy_dialect.go differ.
+
+func (s *Store) withBundlesTx(ctx context.Context, fn func(tx *sql.Tx) error) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin bundles tx: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if err := fn(tx); err != nil {
+		return 0, err
+	}
+	var rev int64
+	if err := tx.QueryRowContext(ctx,
+		policySQL("UPDATE policy_bundles_meta SET revision = revision + 1, updated_at = ? WHERE id = 1 RETURNING revision"),
+		policyTS(time.Now().UTC())).Scan(&rev); err != nil {
+		return 0, fmt.Errorf("bump bundles revision: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit bundles tx: %w", err)
+	}
+	return rev, nil
+}
+
+func (s *Store) GetBundlesRevision(ctx context.Context) (int64, error) {
+	var rev int64
+	if err := s.db.QueryRowContext(ctx, "SELECT revision FROM policy_bundles_meta WHERE id = 1").Scan(&rev); err != nil {
+		return 0, fmt.Errorf("get bundles revision: %w", err)
+	}
+	return rev, nil
+}
+
+// --- bundles ---
+
+const policyBundleCols = "name, label, description, grants_json, created_at, updated_at"
+
+func scanPolicyBundle(row interface{ Scan(dest ...any) error }) (*domain.PolicyBundle, error) {
+	var b domain.PolicyBundle
+	var grantsJSON string
+	if err := row.Scan(&b.Name, &b.Label, &b.Description, &grantsJSON, tsScan{&b.CreatedAt}, tsScan{&b.UpdatedAt}); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(grantsJSON), &b.Grants); err != nil {
+		return nil, fmt.Errorf("decode bundle grants: %w", err)
+	}
+	if b.Grants == nil {
+		b.Grants = []domain.BundleGrant{}
+	}
+	return &b, nil
+}
+
+func encodeBundleGrants(grants []domain.BundleGrant) (string, error) {
+	if grants == nil {
+		grants = []domain.BundleGrant{}
+	}
+	raw, err := json.Marshal(grants)
+	if err != nil {
+		return "", fmt.Errorf("encode bundle grants: %w", err)
+	}
+	return string(raw), nil
+}
+
+func (s *Store) ListPolicyBundles(ctx context.Context) ([]domain.PolicyBundle, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT "+policyBundleCols+" FROM policy_bundles ORDER BY name")
+	if err != nil {
+		return nil, fmt.Errorf("list policy bundles: %w", err)
+	}
+	defer rows.Close()
+	out := []domain.PolicyBundle{}
+	for rows.Next() {
+		b, err := scanPolicyBundle(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan policy bundle: %w", err)
+		}
+		out = append(out, *b)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetPolicyBundle(ctx context.Context, name string) (*domain.PolicyBundle, error) {
+	b, err := scanPolicyBundle(s.db.QueryRowContext(ctx,
+		policySQL("SELECT "+policyBundleCols+" FROM policy_bundles WHERE name = ?"), name))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("%w: policy bundle %q", domain.ErrNotFound, name)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get policy bundle: %w", err)
+	}
+	return b, nil
+}
+
+func (s *Store) CreatePolicyBundle(ctx context.Context, b *domain.PolicyBundle) (int64, error) {
+	grants, err := encodeBundleGrants(b.Grants)
+	if err != nil {
+		return 0, err
+	}
+	now := time.Now().UTC()
+	rev, err := s.withBundlesTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx,
+			policySQL("INSERT INTO policy_bundles ("+policyBundleCols+") VALUES (?, ?, ?, ?, ?, ?)"),
+			b.Name, b.Label, b.Description, grants, policyTS(now), policyTS(now))
+		if isUniqueViolation(err) {
+			return fmt.Errorf("%w: policy bundle %q", domain.ErrAlreadyExists, b.Name)
+		}
+		if err != nil {
+			return fmt.Errorf("create policy bundle: %w", err)
+		}
+		return nil
+	})
+	if err == nil {
+		b.CreatedAt, b.UpdatedAt = now, now
+	}
+	return rev, err
+}
+
+func (s *Store) UpdatePolicyBundle(ctx context.Context, b *domain.PolicyBundle) (int64, error) {
+	grants, err := encodeBundleGrants(b.Grants)
+	if err != nil {
+		return 0, err
+	}
+	now := time.Now().UTC()
+	return s.withBundlesTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			policySQL("UPDATE policy_bundles SET label = ?, description = ?, grants_json = ?, updated_at = ? WHERE name = ?"),
+			b.Label, b.Description, grants, policyTS(now), b.Name)
+		if err != nil {
+			return fmt.Errorf("update policy bundle: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("%w: policy bundle %q", domain.ErrNotFound, b.Name)
+		}
+		b.UpdatedAt = now
+		return nil
+	})
+}
+
+func (s *Store) DeletePolicyBundle(ctx context.Context, name string) (int64, error) {
+	return s.withBundlesTx(ctx, func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx,
+			policySQL("SELECT COUNT(*) FROM policy_bundle_assignments WHERE bundle = ?"), name).Scan(&n); err != nil {
+			return fmt.Errorf("count bundle assignments: %w", err)
+		}
+		if n > 0 {
+			return fmt.Errorf("%w: policy bundle %q has %d assignment(s)", domain.ErrHasDependencies, name, n)
+		}
+		res, err := tx.ExecContext(ctx, policySQL("DELETE FROM policy_bundles WHERE name = ?"), name)
+		if err != nil {
+			return fmt.Errorf("delete policy bundle: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("%w: policy bundle %q", domain.ErrNotFound, name)
+		}
+		return nil
+	})
+}
+
+// --- central assignments ---
+
+const bundleAssignmentCols = "id, bundle, target, scope_json, description, created_at, updated_at"
+
+func scanBundleAssignment(row interface{ Scan(dest ...any) error }) (*domain.BundleAssignment, error) {
+	var a domain.BundleAssignment
+	var scopeJSON string
+	if err := row.Scan(&a.ID, &a.Bundle, &a.Target, &scopeJSON, &a.Description, tsScan{&a.CreatedAt}, tsScan{&a.UpdatedAt}); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(scopeJSON), &a.Scope); err != nil {
+		return nil, fmt.Errorf("decode assignment scope: %w", err)
+	}
+	if a.Scope == nil {
+		a.Scope = map[string]string{}
+	}
+	return &a, nil
+}
+
+func encodeScope(scope map[string]string) (string, error) {
+	if scope == nil {
+		scope = map[string]string{}
+	}
+	raw, err := json.Marshal(scope)
+	if err != nil {
+		return "", fmt.Errorf("encode assignment scope: %w", err)
+	}
+	return string(raw), nil
+}
+
+func bundleExists(ctx context.Context, tx *sql.Tx, name string) error {
+	var one int
+	err := tx.QueryRowContext(ctx, policySQL("SELECT 1 FROM policy_bundles WHERE name = ?"), name).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: policy bundle %q", domain.ErrNotFound, name)
+	}
+	if err != nil {
+		return fmt.Errorf("lookup policy bundle: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) ListBundleAssignments(ctx context.Context) ([]domain.BundleAssignment, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT "+bundleAssignmentCols+" FROM policy_bundle_assignments ORDER BY created_at, id")
+	if err != nil {
+		return nil, fmt.Errorf("list bundle assignments: %w", err)
+	}
+	defer rows.Close()
+	out := []domain.BundleAssignment{}
+	for rows.Next() {
+		a, err := scanBundleAssignment(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan bundle assignment: %w", err)
+		}
+		out = append(out, *a)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetBundleAssignment(ctx context.Context, id string) (*domain.BundleAssignment, error) {
+	a, err := scanBundleAssignment(s.db.QueryRowContext(ctx,
+		policySQL("SELECT "+bundleAssignmentCols+" FROM policy_bundle_assignments WHERE id = ?"), id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("%w: bundle assignment %q", domain.ErrNotFound, id)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get bundle assignment: %w", err)
+	}
+	return a, nil
+}
+
+func (s *Store) CreateBundleAssignment(ctx context.Context, a *domain.BundleAssignment) (int64, error) {
+	scope, err := encodeScope(a.Scope)
+	if err != nil {
+		return 0, err
+	}
+	now := time.Now().UTC()
+	rev, err := s.withBundlesTx(ctx, func(tx *sql.Tx) error {
+		if err := bundleExists(ctx, tx, a.Bundle); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx,
+			policySQL("INSERT INTO policy_bundle_assignments ("+bundleAssignmentCols+") VALUES (?, ?, ?, ?, ?, ?, ?)"),
+			a.ID, a.Bundle, a.Target, scope, a.Description, policyTS(now), policyTS(now))
+		if isUniqueViolation(err) {
+			return fmt.Errorf("%w: bundle assignment %q", domain.ErrAlreadyExists, a.ID)
+		}
+		if err != nil {
+			return fmt.Errorf("create bundle assignment: %w", err)
+		}
+		return nil
+	})
+	if err == nil {
+		a.CreatedAt, a.UpdatedAt = now, now
+	}
+	return rev, err
+}
+
+func (s *Store) UpdateBundleAssignment(ctx context.Context, a *domain.BundleAssignment) (int64, error) {
+	scope, err := encodeScope(a.Scope)
+	if err != nil {
+		return 0, err
+	}
+	now := time.Now().UTC()
+	return s.withBundlesTx(ctx, func(tx *sql.Tx) error {
+		if err := bundleExists(ctx, tx, a.Bundle); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx,
+			policySQL("UPDATE policy_bundle_assignments SET bundle = ?, target = ?, scope_json = ?, description = ?, updated_at = ? WHERE id = ?"),
+			a.Bundle, a.Target, scope, a.Description, policyTS(now), a.ID)
+		if err != nil {
+			return fmt.Errorf("update bundle assignment: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("%w: bundle assignment %q", domain.ErrNotFound, a.ID)
+		}
+		a.UpdatedAt = now
+		return nil
+	})
+}
+
+func (s *Store) DeleteBundleAssignment(ctx context.Context, id string) (int64, error) {
+	return s.withBundlesTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, policySQL("DELETE FROM policy_bundle_assignments WHERE id = ?"), id)
+		if err != nil {
+			return fmt.Errorf("delete bundle assignment: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("%w: bundle assignment %q", domain.ErrNotFound, id)
+		}
+		return nil
+	})
+}
