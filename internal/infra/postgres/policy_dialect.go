@@ -41,3 +41,9 @@ func parseTimeString(raw string) (time.Time, error) {
 func policySnapshotTxOptions() *sql.TxOptions {
 	return &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
 }
+
+// Row locks order concurrent bundle transactions under READ COMMITTED.
+const (
+	policyForUpdate = " FOR UPDATE"
+	policyForShare  = " FOR SHARE"
+)

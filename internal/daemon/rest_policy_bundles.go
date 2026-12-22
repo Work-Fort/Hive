@@ -3,6 +3,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -98,13 +99,36 @@ func invalidBundle(code, path, format string, args ...any) error {
 	})
 }
 
-func (b *bundleAPI) privileged(bundle *domain.PolicyBundle) bool {
-	for _, g := range bundle.Grants {
+func (b *bundleAPI) privilegedGrants(grants []domain.BundleGrant) bool {
+	for _, g := range grants {
 		if b.rules.IsPrivileged(g.Permission) {
 			return true
 		}
 	}
 	return false
+}
+
+func (b *bundleAPI) privileged(bundle *domain.PolicyBundle) bool {
+	return b.privilegedGrants(bundle.Grants)
+}
+
+// guard returns the privileged rules the store checks in the write's
+// transaction.
+func (b *bundleAPI) guard(admin bool) domain.BundleGuard {
+	return domain.BundleGuard{Privileged: b.privilegedGrants, AllowPrivileged: admin}
+}
+
+// mapBundleErr maps a store error of a bundle write; path locates the
+// field a privileged_scoped error points at.
+func mapBundleErr(err error, path string) error {
+	switch {
+	case errors.Is(err, domain.ErrPrivilegedBundle):
+		return forbiddenAdmin(strings.TrimPrefix(err.Error(), domain.ErrPrivilegedBundle.Error()+": "))
+	case errors.Is(err, domain.ErrPrivilegedScoped):
+		return invalidBundle("privileged_scoped", path, "%s",
+			strings.TrimPrefix(err.Error(), domain.ErrPrivilegedScoped.Error()+": "))
+	}
+	return mapDomainErr(err)
 }
 
 func (b *bundleAPI) toProto(bundle *domain.PolicyBundle) *policyv1.Bundle {
@@ -254,25 +278,6 @@ func (b *bundleAPI) authorizeWrite(ctx context.Context) (bool, error) {
 	return b.authz.HasCapability(ctx, "policy:admin"), nil
 }
 
-// checkAssignable loads the bundle of a and enforces the privileged rules:
-// policy:admin to assign it, and no assignment scope.
-func (b *bundleAPI) checkAssignable(ctx context.Context, a *domain.BundleAssignment, admin bool) error {
-	bundle, err := b.store.GetPolicyBundle(ctx, a.Bundle)
-	if err != nil {
-		return mapDomainErr(err)
-	}
-	if !b.privileged(bundle) {
-		return nil
-	}
-	if !admin {
-		return forbiddenAdmin(fmt.Sprintf("bundle %q is privileged", bundle.Name))
-	}
-	if len(a.Scope) > 0 {
-		return invalidBundle("privileged_scoped", "scope", "privileged bundle %q can't be assigned with a scope", bundle.Name)
-	}
-	return nil
-}
-
 func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzService, rules *policy.BundleRules) {
 	b := &bundleAPI{store: store, authz: authz, rules: rules}
 	tags := []string{"Policy bundles"}
@@ -362,31 +367,12 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		cur, err := store.GetPolicyBundle(ctx, in.Name)
+		// The store checks the privileged rules in the update's transaction.
+		rev, err := store.UpdatePolicyBundle(ctx, bundle, b.guard(admin))
 		if err != nil {
-			return nil, mapDomainErr(err)
-		}
-		if !admin && (b.privileged(cur) || b.privileged(bundle)) {
-			return nil, forbiddenAdmin("the bundle is or would become privileged")
-		}
-		if b.privileged(bundle) && !b.privileged(cur) {
-			list, err := store.ListBundleAssignments(ctx)
-			if err != nil {
-				return nil, mapDomainErr(err)
-			}
-			for _, a := range list {
-				if a.Bundle == in.Name && len(a.Scope) > 0 {
-					return nil, invalidBundle("privileged_scoped", "grants",
-						"the bundle would become privileged but assignment %q has a scope", a.ID)
-				}
-			}
-		}
-		rev, err := store.UpdatePolicyBundle(ctx, bundle)
-		if err != nil {
-			return nil, mapDomainErr(err)
+			return nil, mapBundleErr(err, "grants")
 		}
 		b.authz.InvalidateBundles()
-		bundle.CreatedAt = cur.CreatedAt
 		return &BundleOutput{Revision: rev, Body: b.toProto(bundle)}, nil
 	})
 
@@ -399,16 +385,9 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		cur, err := store.GetPolicyBundle(ctx, in.Name)
+		rev, err := store.DeletePolicyBundle(ctx, in.Name, b.guard(admin))
 		if err != nil {
-			return nil, mapDomainErr(err)
-		}
-		if !admin && b.privileged(cur) {
-			return nil, forbiddenAdmin(fmt.Sprintf("bundle %q is privileged", in.Name))
-		}
-		rev, err := store.DeletePolicyBundle(ctx, in.Name)
-		if err != nil {
-			return nil, mapDomainErr(err)
+			return nil, mapBundleErr(err, "")
 		}
 		b.authz.InvalidateBundles()
 		return &BundleDeleteOutput{Revision: rev}, nil
@@ -476,12 +455,9 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		if err := b.checkAssignable(ctx, a, admin); err != nil {
-			return nil, err
-		}
-		rev, err := store.CreateBundleAssignment(ctx, a)
+		rev, err := store.CreateBundleAssignment(ctx, a, b.guard(admin))
 		if err != nil {
-			return nil, mapDomainErr(err)
+			return nil, mapBundleErr(err, "scope")
 		}
 		b.authz.InvalidateBundles()
 		return &BundleAssignmentOutput{Revision: rev, Body: assignmentToProto(a)}, nil
@@ -502,22 +478,9 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		cur, err := store.GetBundleAssignment(ctx, in.ID)
+		rev, err := store.UpdateBundleAssignment(ctx, a, b.guard(admin))
 		if err != nil {
-			return nil, mapDomainErr(err)
-		}
-		if cur.Bundle != a.Bundle && !admin {
-			// Moving away from a privileged bundle changes who holds it.
-			if bundle, err := store.GetPolicyBundle(ctx, cur.Bundle); err == nil && b.privileged(bundle) {
-				return nil, forbiddenAdmin(fmt.Sprintf("bundle %q is privileged", bundle.Name))
-			}
-		}
-		if err := b.checkAssignable(ctx, a, admin); err != nil {
-			return nil, err
-		}
-		rev, err := store.UpdateBundleAssignment(ctx, a)
-		if err != nil {
-			return nil, mapDomainErr(err)
+			return nil, mapBundleErr(err, "scope")
 		}
 		b.authz.InvalidateBundles()
 		return &BundleAssignmentOutput{Revision: rev, Body: assignmentToProto(a)}, nil
@@ -532,18 +495,9 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		cur, err := store.GetBundleAssignment(ctx, in.ID)
+		rev, err := store.DeleteBundleAssignment(ctx, in.ID, b.guard(admin))
 		if err != nil {
-			return nil, mapDomainErr(err)
-		}
-		if !admin {
-			if bundle, err := store.GetPolicyBundle(ctx, cur.Bundle); err == nil && b.privileged(bundle) {
-				return nil, forbiddenAdmin(fmt.Sprintf("bundle %q is privileged", bundle.Name))
-			}
-		}
-		rev, err := store.DeleteBundleAssignment(ctx, in.ID)
-		if err != nil {
-			return nil, mapDomainErr(err)
+			return nil, mapBundleErr(err, "")
 		}
 		b.authz.InvalidateBundles()
 		return &BundleDeleteOutput{Revision: rev}, nil

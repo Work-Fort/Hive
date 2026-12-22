@@ -55,22 +55,22 @@ func TestBundleStore_CRUDAndRevision(t *testing.T) {
 	}
 	got.Grants = got.Grants[:1]
 	got.Description = "reads"
-	rev, err = s.UpdatePolicyBundle(ctx, got)
+	rev, err = s.UpdatePolicyBundle(ctx, got, domain.BundleGuard{})
 	bump("update bundle", rev, err)
 	if got, _ = s.GetPolicyBundle(ctx, "reader"); len(got.Grants) != 1 || got.Description != "reads" {
 		t.Errorf("after update = %+v", got)
 	}
-	if _, err := s.UpdatePolicyBundle(ctx, &domain.PolicyBundle{Name: "missing"}); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := s.UpdatePolicyBundle(ctx, &domain.PolicyBundle{Name: "missing"}, domain.BundleGuard{}); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("update missing bundle err = %v", err)
 	}
 
 	a := &domain.BundleAssignment{ID: "ba_1", Bundle: "reader", Target: "team:core", Scope: map[string]string{"repo": "hive"}, Description: "core reads"}
-	rev, err = s.CreateBundleAssignment(ctx, a)
+	rev, err = s.CreateBundleAssignment(ctx, a, domain.BundleGuard{})
 	bump("create assignment", rev, err)
-	if _, err := s.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: "ba_1", Bundle: "reader", Target: "x"}); !errors.Is(err, domain.ErrAlreadyExists) {
+	if _, err := s.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: "ba_1", Bundle: "reader", Target: "x"}, domain.BundleGuard{}); !errors.Is(err, domain.ErrAlreadyExists) {
 		t.Errorf("duplicate assignment err = %v", err)
 	}
-	if _, err := s.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: "ba_2", Bundle: "missing", Target: "x"}); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := s.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: "ba_2", Bundle: "missing", Target: "x"}, domain.BundleGuard{}); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("assignment of missing bundle err = %v", err)
 	}
 	ga, err := s.GetBundleAssignment(ctx, "ba_1")
@@ -79,26 +79,26 @@ func TestBundleStore_CRUDAndRevision(t *testing.T) {
 	}
 	ga.Target = "role:lead"
 	ga.Scope = nil
-	rev, err = s.UpdateBundleAssignment(ctx, ga)
+	rev, err = s.UpdateBundleAssignment(ctx, ga, domain.BundleGuard{})
 	bump("update assignment", rev, err)
 	if list, err := s.ListBundleAssignments(ctx); err != nil || len(list) != 1 || list[0].Target != "role:lead" || len(list[0].Scope) != 0 {
 		t.Errorf("list assignments = %+v, %v", list, err)
 	}
-	if _, err := s.UpdateBundleAssignment(ctx, &domain.BundleAssignment{ID: "nope", Bundle: "reader", Target: "x"}); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := s.UpdateBundleAssignment(ctx, &domain.BundleAssignment{ID: "nope", Bundle: "reader", Target: "x"}, domain.BundleGuard{}); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("update missing assignment err = %v", err)
 	}
 
-	if _, err := s.DeletePolicyBundle(ctx, "reader"); !errors.Is(err, domain.ErrHasDependencies) {
+	if _, err := s.DeletePolicyBundle(ctx, "reader", domain.BundleGuard{}); !errors.Is(err, domain.ErrHasDependencies) {
 		t.Errorf("delete assigned bundle err = %v", err)
 	}
-	rev, err = s.DeleteBundleAssignment(ctx, "ba_1")
+	rev, err = s.DeleteBundleAssignment(ctx, "ba_1", domain.BundleGuard{})
 	bump("delete assignment", rev, err)
-	if _, err := s.DeleteBundleAssignment(ctx, "ba_1"); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := s.DeleteBundleAssignment(ctx, "ba_1", domain.BundleGuard{}); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("delete missing assignment err = %v", err)
 	}
-	rev, err = s.DeletePolicyBundle(ctx, "reader")
+	rev, err = s.DeletePolicyBundle(ctx, "reader", domain.BundleGuard{})
 	bump("delete bundle", rev, err)
-	if _, err := s.DeletePolicyBundle(ctx, "reader"); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := s.DeletePolicyBundle(ctx, "reader", domain.BundleGuard{}); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("delete missing bundle err = %v", err)
 	}
 
