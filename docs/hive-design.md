@@ -1923,4 +1923,16 @@ caller may read), `status` `no longer offered` or `hidden`, `tone` `warning`, an
 who may read no team gets no entry instead of a 403. A fixed issue no longer
 resolves, so old messages show plain text. The issues are worked out at most once
 per request, and not when it holds no `mi_` ID. CLI: `hive profile
-issues [--json]`.
+issues [--json]` (the text form starts each issue with its `mi_` ID).
+
+Links into Hive's pages: in Scope's native app the bare `mi_` ID is the link
+(Scope resolves it through `POST /v1/refs` and opens `/hive/model-issues/<id>`
+in the app); an `http(s)` link opens the system browser, and no URL scheme opens
+the app on every platform, so `--public-url` stays a plain `http(s)` base. It
+must point at a hosted Scope web shell (for example `https://<scope>/hive`):
+Hive's own page under `/ui/` is no place for people. Its files are served
+without sign-in, but the API takes only `Authorization: Bearer` (OIDC JWT or
+`hvk_` API key) or mTLS, and the page has no way to get a token: it sends
+cookies only and Hive keeps no browser session, so every call from it answers
+401. Hence `/ui/` serves files only (deeper paths answer 404) and the page keeps
+writing `/hive/...` routes.
