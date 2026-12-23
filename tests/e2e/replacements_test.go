@@ -4,6 +4,7 @@ package e2e_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -33,12 +34,13 @@ type stubNexus struct {
 	bootErr  string   // reported by images other than the first
 	calls    []string // changes and commands, without repeated status reads
 	env      map[string]string
+	authRefs []string // credential refs Adjutant reports as mounted; nil leaves auth_refs out
 }
 
 const stubOldImage, stubNewImage = "localhost/old:1", "localhost/new:1"
 
 func newStubNexus(t *testing.T) *stubNexus {
-	s := &stubNexus{state: "running", image: stubOldImage, env: map[string]string{"ADJUTANT_AGENT_NAME": "dev"}}
+	s := &stubNexus{state: "running", image: stubOldImage, env: map[string]string{"ADJUTANT_AGENT_NAME": "dev"}, authRefs: []string{"work"}}
 	reply := func(w http.ResponseWriter, v any) { _ = json.NewEncoder(w).Encode(v) }
 	mux := http.NewServeMux()
 	handle := func(pattern string, fn func(w http.ResponseWriter, r *http.Request)) {
@@ -88,6 +90,10 @@ func newStubNexus(t *testing.T) *stubNexus {
 			s.drained = false
 		case "adjutant drain --status --json":
 			st := map[string]any{"state": "running", "ready": true, "profile_revision": s.revision}
+			// Like the generated adjutant.v1.DrainStatus, an empty list is left out.
+			if len(s.authRefs) > 0 {
+				st["auth_refs"] = s.authRefs
+			}
 			if s.drained {
 				st["state"] = "drained"
 				if s.busy {
@@ -320,4 +326,39 @@ func TestAgentReplacement(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A profile change with apply_immediately is refused with 422 when Adjutant
+// reports that the profile's credential is not mounted. Adjutant leaves the
+// empty auth_refs out, which means that nothing is mounted.
+func TestAgentReplacementCredentialNotMounted(t *testing.T) {
+	nexus := newStubNexus(t)
+	nexus.authRefs = nil
+	h := newHarnessWithOpts(t, harnessOptions{ExtraArgs: []string{
+		"--nexus-url", nexus.URL, "--runtime-images", `{"adjutant-acp":{"base":"` + stubNewImage + `"},"old":{"base":"` + stubOldImage + `"}}`,
+	}})
+	ctx := context.Background()
+	team, err := h.Client.CreateTeam(ctx, "platform")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Client.CreateAgentWithInput(ctx, client.CreateAgentInput{ID: "dev", Name: "dev", TeamID: team.ID, NexusVMID: "vm1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Client.CreateProviderAccount(ctx, client.CreateProviderAccountRequest{Name: "work", Kind: "claude-acp", CredentialRef: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.Client.SetAgentProfile(ctx, "dev", client.SetProfileRequest{Account: "work", Model: "m1", ApplyImmediately: true})
+	var apiErr *client.APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(apiErr.Message, `credential_ref "work" is not mounted`) {
+		t.Fatalf("set profile: err = %v, want 422 credential not mounted", err)
+	}
+	if list, err := h.Client.ListAgentReplacements(ctx, "dev"); err != nil || len(list.Replacements) != 0 {
+		t.Errorf("replacements = %+v, %v", list, err)
+	}
+	nexus.set(func() {
+		if nexus.image != stubOldImage || nexus.state != "running" || slices.Contains(nexus.calls, "stop") {
+			t.Errorf("VM %s on %s, calls %q", nexus.state, nexus.image, nexus.calls)
+		}
+	})
 }
