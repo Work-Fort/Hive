@@ -3,6 +3,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -170,5 +171,62 @@ func TestPrintProvisioningMarkdown_MemoryLevels(t *testing.T) {
 			t.Errorf("%q at %d, after %d:\n%s", h, at, last, out)
 		}
 		last = at
+	}
+}
+
+func TestProjectUpdateCommand(t *testing.T) {
+	var method, path string
+	var body map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/agents/me":
+			_, _ = io.WriteString(w, `{"ID":"self","TeamID":"tm_own"}`)
+		case "/v1/projects/tangled":
+			method, path = r.Method, r.URL.Path
+			body = nil
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			name, team := body["name"], body["team_id"]
+			if name == "" {
+				name = "tangled"
+			}
+			if team == "" {
+				team = "tm_old"
+			}
+			_, _ = io.WriteString(w, `{"ID":"prj_1","Name":"`+name+`","TeamID":"`+team+`"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	run := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		cmd := newProjectsCmd()
+		cmd.SetArgs(append(append([]string{"update"}, args...), "--url", srv.URL))
+		cmd.SetOut(&out)
+		cmd.SetErr(io.Discard)
+		err := cmd.Execute()
+		return out.String(), err
+	}
+
+	if _, err := run("tangled"); err == nil || !strings.Contains(err.Error(), "--name or --team") {
+		t.Errorf("update without flags error = %v; want a hint", err)
+	}
+
+	out, err := run("tangled", "--team", "tm_moose")
+	if err != nil {
+		t.Fatalf("update --team: %v", err)
+	}
+	if method != http.MethodPatch || path != "/v1/projects/tangled" || len(body) != 1 || body["team_id"] != "tm_moose" {
+		t.Errorf("update --team sent %s %s %v", method, path, body)
+	}
+	if out != "prj_1\ttangled\tteam=tm_moose\n" {
+		t.Errorf("update --team output %q", out)
+	}
+
+	if _, err := run("tangled", "--team", "me", "--name", "tangled3"); err != nil {
+		t.Fatalf("update --team me --name: %v", err)
+	}
+	if len(body) != 2 || body["team_id"] != "tm_own" || body["name"] != "tangled3" {
+		t.Errorf("update --team me --name sent %v", body)
 	}
 }

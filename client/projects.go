@@ -41,6 +41,22 @@ func (c *Client) GetProject(ctx context.Context, ref string) (*Project, error) {
 	return &out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(ref), nil, &out)
 }
 
+// UpdateProject renames the project ref (ID or name) and/or moves it to team
+// teamID. An empty name or teamID keeps the current value. Moving needs
+// agent:manage on both teams; a rename is refused while agents belong to the
+// project.
+func (c *Client) UpdateProject(ctx context.Context, ref, name, teamID string) (*Project, error) {
+	body := map[string]string{}
+	if name != "" {
+		body["name"] = name
+	}
+	if teamID != "" {
+		body["team_id"] = teamID
+	}
+	var out Project
+	return &out, c.do(ctx, http.MethodPatch, "/v1/projects/"+url.PathEscape(ref), body, &out)
+}
+
 // DeleteProject deletes a project (ID or name) and its memory. It fails while
 // agents belong to the project.
 func (c *Client) DeleteProject(ctx context.Context, ref string) error {
