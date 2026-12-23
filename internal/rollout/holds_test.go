@@ -106,7 +106,7 @@ func TestRolloutSkipsHeldAndUnavailable(t *testing.T) {
 	}
 	for e.step() {
 	}
-	if got := e.status(r); got != "a1=skipped a2=skipped a3=updated a4=updated ops=draining" {
+	if got := e.status(r); got != "a1=skipped a2=skipped a3=pending a4=updated ops=draining" {
 		t.Fatalf("status: %s (%s)", got, e.get(r.ID).Message)
 	}
 	a1, a2 := e.agent(r, "a1"), e.agent(r, "a2")
@@ -131,7 +131,7 @@ func TestRolloutSkipsHeldAndUnavailable(t *testing.T) {
 	for e.step() {
 	}
 	got := e.get(r.ID)
-	if got.State != domain.RolloutDone || !strings.Contains(got.Message, "3 of 5 agents switched") ||
+	if got.State != domain.RolloutDone || !strings.Contains(got.Message, "2 of 5 agents switched. 1 pending their next turn") ||
 		!strings.Contains(got.Message, "1 held, 1 lookup unavailable") {
 		t.Errorf("done: %s %q", got.State, got.Message)
 	}

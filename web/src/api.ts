@@ -581,6 +581,7 @@ export type RolloutAgentStatus =
   | 'restarting'
   | 'switched'
   | 'updated'
+  | 'pending'
   | 'failed'
   | 'skipped'
   | 'cancelled';
@@ -596,6 +597,10 @@ export interface RolloutAgent {
   from_model?: string;
   to_model?: string;
   replacement_id?: string;
+  /** Profile revision a pending agent must report applied. */
+  to_revision?: number;
+  /** When the agent began waiting for its next turn. */
+  pending_since?: string;
   updated_at: string;
 }
 

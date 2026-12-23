@@ -80,9 +80,13 @@ type RolloutAgent struct {
 	ReplacementID string `json:"replacement_id,omitempty"`
 	// HoldCheck is set when the agent was skipped because of a hold: held,
 	// nexus_held or unavailable (the Flow hold lookup failed).
-	HoldCheck string    `json:"hold_check,omitempty"`
-	HoldID    string    `json:"hold_id,omitempty"`
-	UpdatedAt time.Time `json:"updated_at"`
+	HoldCheck string `json:"hold_check,omitempty"`
+	HoldID    string `json:"hold_id,omitempty"`
+	// ToRevision is the profile revision a pending agent must report
+	// applied; PendingSince is when it began waiting for its next turn.
+	ToRevision   int64      `json:"to_revision,omitempty"`
+	PendingSince *time.Time `json:"pending_since,omitempty"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
 // AccountRollout switches agents to another account one at a time. State is

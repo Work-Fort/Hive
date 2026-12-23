@@ -2,7 +2,7 @@ import { For, Show, createSignal } from 'solid-js';
 import { toast } from '@voidable/ui';
 import { on } from '../events';
 import type { Rollout, RolloutAgent } from '../api';
-import { ROLLOUT_STATE_VIEW, ROLLOUT_STATUS_VIEW, isActive, rolloutSummary } from './rollout';
+import { ROLLOUT_STATE_VIEW, ROLLOUT_STATUS_VIEW, isActive, pendingFor, rolloutSummary } from './rollout';
 import { ConfirmDialog } from './shared';
 import { ProfilesStore, errorText } from './store';
 
@@ -146,6 +146,9 @@ export function RolloutProgress(props: { store: ProfilesStore }) {
                           <void-state color={ROLLOUT_STATUS_VIEW[a.status]?.color ?? 'default'}>
                             {ROLLOUT_STATUS_VIEW[a.status]?.label ?? a.status}
                           </void-state>
+                          <Show when={a.status === 'pending' && pendingFor(a.pending_since)}>
+                            <div data-void-type="caption">Pending for {pendingFor(a.pending_since)}</div>
+                          </Show>
                           <Show when={a.reason}>
                             <div data-void-type="caption">{a.reason}</div>
                           </Show>

@@ -517,4 +517,7 @@ type RolloutStore interface {
 	// UpdateRolloutAgent saves the agent's status, reason, previous profile
 	// and replacement.
 	UpdateRolloutAgent(ctx context.Context, a *RolloutAgent) error
+	// ListPendingRolloutAgents returns the agent's entries with status
+	// pending in every rollout, finished rollouts included, oldest first.
+	ListPendingRolloutAgents(ctx context.Context, agentID string) ([]*RolloutAgent, error)
 }

@@ -1398,10 +1398,11 @@ account_rollouts (id, state, account, model, preset, scope, team_id, actor, mess
                   created_at, updated_at, finished_at)
 account_rollout_agents (rollout_id REFERENCES account_rollouts ON DELETE CASCADE, agent_id, position, agent_name,
                         team_id, action, status, reason, from_account, from_model, to_model, prev_profile JSON,
-                        prev_saved, replacement_id, updated_at)
+                        prev_saved, replacement_id, updated_at, hold_check, hold_id, to_revision, pending_since)
 ```
 
-`agent_id` has no foreign key: a deleted agent stays in the rollout's history (a waiting one is `skipped`).
+Migration 056 adds the `pending` status and `to_revision` (the profile revision a pending agent must report) and
+`pending_since` (when it began waiting). `agent_id` has no foreign key: a deleted agent stays in the rollout's history (a waiting one is `skipped`).
 
 A rollout switches many agents to another provider account, **one at a time**, for example from a Claude account
 to Antigravity when the tokens run out. Hive runs it with its own identity through the existing replacements
@@ -1417,22 +1418,34 @@ to Antigravity when the tokens run out. Hive runs it with its own identity throu
   dropped. Helper and infrastructure agents (ID, name or team containing `infrastructure` or `helper`) are switched
   last.
 - **Actions**: `switch` saves the profile with a restart request and queues a `profile` replacement. `update` only
-  saves the profile: agents without a `nexus_vm_id` (Flow worker identities such as `*-dev`; restart requested, not
-  verified), switched-off agents (no restart; applies when switched on) and every agent when Hive has no Nexus. `skip`:
+  saves the profile: switched-on agents without a `nexus_vm_id` (Flow worker identities such as `*-dev`; restart
+  requested, then `pending` until their applied-profile report verifies it, see below), switched-off agents (no
+  restart; applies when switched on; not verified) and every agent when Hive has no Nexus (not verified). `skip`:
   the caller itself (an agent cannot switch itself), agents already on the account and model, and agents whose
   profile would not resolve.
 - **Danger**: with more than one account in the catalog, a plan that leaves no switched-on agent on another account
   sets `danger` and `requires_confirmation`. Starting it then needs `confirm_all_agents` (`--i-understand-all-agents`),
   else 422. `fallback_candidates` lists the helper agents to keep (add them to `exclude`).
 - **Run**: a worker records the agent's own profile (`prev_profile`), saves the new one, queues the replacement and
-  follows it. Agent status: `waiting`, `draining` (finishing its turn), `restarting`, `switched`, `updated`, `failed`,
-  `skipped`, `cancelled`. When a replacement starts rolling back, the agent gets its previous profile back before its
+  follows it. Agent status: `waiting`, `draining` (finishing its turn), `restarting`, `switched`, `updated`, `pending`,
+  `failed`, `skipped`, `cancelled`. When a replacement starts rolling back, the agent gets its previous profile back before its
   VM starts again (`replace.Service.OnRollBack`, run again when a restarted Hive resumes the rollback); the rollout marks it `failed` and pauses. **Resume** tries failed
   agents again, **skip** leaves a waiting or failed agent unchanged, **cancel** stops after the agent that is switching
   (state `cancelling`): switched agents stay switched, the rest are marked `cancelled` and left unchanged. A rollout
   whose account is deleted ends `failed`. If restoring the previous profile fails, the agent is still marked `failed`
   with both errors and a request to fix its profile by hand, so the rollout can pause or be cancelled. Every step is
   persisted, so a restarted Hive continues; a replacement queued just before a restart is picked up, not queued again.
+- **Pending** (switched-on agents without a VM of their own, Hive with Nexus): the runtime (Adjutant v0.60.0 and
+  later) applies a new `profile_revision` in place at its next turn boundary and reports it with `PUT
+  /v1/agents/me/applied-profile`. After saving the profile the rollout records `to_revision` and `pending_since`, marks
+  the agent `pending` ("waiting for its next turn") and goes on with the next agent at once; a rollout with only
+  pending agents left ends `done` (its message counts them). Each report is checked against every pending entry of
+  the agent, finished rollouts included: one that reaches `to_revision` makes it `switched` (verified); one sent after
+  `pending_since` that still names an older revision makes it `failed` (the runtime reports at the turn where it could
+  not apply the revision in place, for example an old image or a runtime change); a report from before the switch is
+  ignored. There is no timeout: an idle agent stays `pending`, and the API, CLI and UI show how long. Unlike VM
+  agents, a failed pending agent keeps its new profile (the old account may be the one that ran out) and does not
+  pause the rollout. A pending agent does not block a new rollout or count as `switching` for auto switch.
 - **CLI**: `hive rollout create` follows the rollout until it ends or pauses (exit 0 only when done; `--async` returns
   at once); `hive rollout status --follow` does the same. With `--json` the progress is JSON Lines: one rollout object
   per line at each change, the last line being the final state; hints go to stderr.
@@ -1734,7 +1747,7 @@ Starting, previewing and changing a rollout need `agent:manage` on the team of e
   the confirmation the preview asks for
 - `GET /v1/account-rollouts` (`?limit=`, newest first, without agents), `GET /v1/account-rollouts/{id}` — `switched`
   of `total` plus each agent's status and reason; an agent skipped because of a hold also has `hold_check` and, when
-  known, `hold_id` (see Holds)
+  known, `hold_id` (see Holds); a pending agent has `to_revision` and `pending_since`
 - `POST /v1/account-rollouts/{id}/pause|resume|cancel`, `POST /v1/account-rollouts/{id}/skip/{agent}` — 409 when the
   rollout or agent is not in a state that allows it
 
@@ -1751,7 +1764,9 @@ and only cover agents whose profile has `auto_switch.enabled`.
   the account is unknown, or the credential preflight (`replace.Service.PreflightCredential`) refuses: the
   credential_ref is not mounted in the agent's running VM and Hive cannot attach it; `reason` is present only then
 - `POST /v1/auto-switch {account, model?, agents: [id|name]}` — starts ONE account rollout with exactly those agents
-  (no confirmation flag): drain, replace the VM, verify, give the old profile back on failure. 201 `{id}`; the
+  (no confirmation flag): drain, replace the VM, verify, give the old profile back on failure. Agents without a VM of
+  their own get the profile and wait as `pending` until their applied-profile report verifies it (see Account
+  Rollouts); they keep the new profile on failure. 201 `{id}`; the
   rollout's actor is the caller. 409 while another rollout is active (checked first); 422 when an agent has not got
   the setting on, or does not list the account (with that exact model, if `model` is given; without `model` the model
   the agents list for the account is used when they agree), or no agent needs a switch. It never asks for the
@@ -1759,7 +1774,8 @@ and only cover agents whose profile has `auto_switch.enabled`.
 - **Auto rollouts** (`account_rollouts.auto`, migration 045) show `scope: "auto"`. They never pause: a failed agent
   gets its old profile back, has status `failed` with a `reason`, and the rollout goes on with the next agent and
   ends `done`. Normal rollouts pause as before. `agent:auto-switch` allows `GET /v1/account-rollouts/{id}` for them
-  (state and `agents[].status`: `switched` or `updated` moved; `failed`, `skipped`, `cancelled` did not) and nothing
+  (state and `agents[].status`: `switched` or `updated` moved; `pending` has the new profile and waits for its next
+  turn; `failed`, `skipped`, `cancelled` did not, except a `failed` agent that was `pending`, which keeps the new profile) and nothing
   else: not the list, pause, resume, skip or cancel
 
 ### Tool Sets

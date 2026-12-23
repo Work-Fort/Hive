@@ -20,6 +20,7 @@ export const ROLLOUT_STATUS_VIEW: Record<RolloutAgentStatus, { label: string; co
   restarting: { label: 'Restarting', color: 'info' },
   switched: { label: 'Switched', color: 'success' },
   updated: { label: 'Profile updated (applies at next start)', color: 'success' },
+  pending: { label: 'Waiting for its next turn', color: 'info' },
   failed: { label: 'Failed', color: 'error' },
   skipped: { label: 'Skipped', color: 'default' },
   cancelled: { label: 'Cancelled', color: 'default' },
@@ -69,6 +70,21 @@ export function rolloutRequest(f: RolloutForm, opts: { dryRun: boolean; confirmA
   };
 }
 
+/** How long a pending agent has waited, as "5m" or "2h 10m"; '' when unknown. */
+export function pendingFor(since: string | undefined, now: number = Date.now()): string {
+  if (!since) return '';
+  const start = Date.parse(since);
+  if (Number.isNaN(start)) return '';
+  const mins = Math.max(0, Math.floor((now - start) / 60000));
+  if (mins < 1) return 'less than a minute';
+  const d = Math.floor(mins / 1440);
+  const h = Math.floor((mins % 1440) / 60);
+  const m = mins % 60;
+  if (d > 0) return h > 0 ? `${d}d ${h}h` : `${d}d`;
+  if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
+  return `${m}m`;
+}
+
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
 /** One line on how many agents the rollout reached and how. */
@@ -76,6 +92,7 @@ export function rolloutSummary(r: Rollout): string {
   const count = (s: RolloutAgentStatus) => (r.agents ?? []).filter((a) => a.status === s).length;
   const parts = [`${r.switched} of ${plural(r.total, 'agent')} switched`];
   for (const [status, noun] of [
+    ['pending', 'pending their next turn'],
     ['failed', 'failed'],
     ['skipped', 'skipped'],
     ['cancelled', 'left unchanged'],
