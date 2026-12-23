@@ -283,7 +283,7 @@ func (r nexusRuntime) Stop(ctx context.Context, agent *domain.Agent) error {
 	if agent.NexusVMID == "" {
 		return nil
 	}
-	err := r.s.VMs.Stop(ctx, agent.NexusVMID, stopGraceSec)
+	err := r.s.mut().Stop(ctx, agent.NexusVMID, stopGraceSec)
 	if errors.Is(err, nexus.ErrVMNotFound) {
 		return nil
 	}

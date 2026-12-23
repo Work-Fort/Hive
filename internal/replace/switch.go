@@ -338,7 +338,7 @@ func (s *Service) switchDrain(ctx context.Context, w *switchWork) (time.Duration
 	if st.State == stateRunning {
 		// The first request, or the drain ended: a drained agent goes back to
 		// work by itself after 15 minutes.
-		if err := s.VMs.Drain(ctx, w.vm.ID); err != nil {
+		if err := s.mut().Drain(ctx, w.vm.ID); err != nil {
 			return s.noAnswer(ctx, w, err)
 		}
 		w.failures = 0
@@ -365,7 +365,7 @@ func (s *Service) switchStop(ctx context.Context, w *switchWork) (time.Duration,
 		grace = nowGraceSec
 	}
 	stop := func() (time.Duration, error) {
-		if err := s.VMs.Stop(ctx, w.vm.ID, grace); err != nil {
+		if err := s.mut().Stop(ctx, w.vm.ID, grace); err != nil {
 			return s.retryOrGiveUp(ctx, w, "the VM could not be stopped", err)
 		}
 		w.held, w.hurried = true, w.Switch.Now
@@ -417,7 +417,7 @@ func (s *Service) switchResume(ctx context.Context, w *switchWork) (time.Duratio
 		// Hive had not begun, or lost the lock: the drain is not its own.
 		return 0, s.settle(ctx, w, domain.SwitchOn, "")
 	case w.running():
-		err := s.VMs.CancelDrain(ctx, w.vm.ID)
+		err := s.mut().CancelDrain(ctx, w.vm.ID)
 		if err == nil {
 			return 0, s.settle(ctx, w, domain.SwitchOn, "")
 		}
@@ -447,7 +447,7 @@ func (s *Service) switchUpdate(ctx context.Context, w *switchWork) (time.Duratio
 		return s.Timing.Retry, nil
 	case w.vm.StoppedItself() && !w.held:
 		// Keep Nexus from restarting it during the update.
-		if err := s.VMs.Stop(ctx, w.vm.ID, stopGraceSec); err != nil {
+		if err := s.mut().Stop(ctx, w.vm.ID, stopGraceSec); err != nil {
 			return s.retryOrGiveUp(ctx, w, "the stopped VM could not be held", err)
 		}
 		w.held = true
@@ -469,12 +469,12 @@ func (s *Service) switchUpdate(ctx context.Context, w *switchWork) (time.Duratio
 		if !ok {
 			return 0, s.giveUp(ctx, w, fmt.Sprintf("image %s is not on node %q", image, w.vm.NodeID))
 		}
-		if err := s.VMs.SetImage(ctx, w.vm.ID, image); err != nil {
+		if err := s.mut().SetImage(ctx, w.vm.ID, image); err != nil {
 			var ae *nexus.APIError
 			if w.failures >= maxAttempts-1 && errors.As(err, &ae) {
 				// Nexus deletes the old container first, so without this the VM
 				// could not even start on its old image.
-				if err := s.VMs.SetImage(ctx, w.vm.ID, w.vm.Image); err != nil {
+				if err := s.mut().SetImage(ctx, w.vm.ID, w.vm.Image); err != nil {
 					s.log().Warn("switch: restore image", "agent_id", w.ID, "err", s.scrubSwitch(w, err.Error()))
 				}
 			}
@@ -488,7 +488,7 @@ func (s *Service) switchUpdate(ctx context.Context, w *switchWork) (time.Duratio
 		set[k] = want[k]
 	}
 	if len(set) > 0 {
-		if err := s.VMs.PatchEnv(ctx, w.vm.ID, set, nil); err != nil {
+		if err := s.mut().PatchEnv(ctx, w.vm.ID, set, nil); err != nil {
 			return s.retryOrGiveUp(ctx, w, "its environment could not be changed", err)
 		}
 	}
@@ -500,7 +500,7 @@ func (s *Service) switchStart(ctx context.Context, w *switchWork) (time.Duration
 		return s.Timing.Retry, nil
 	}
 	if !w.running() {
-		if err := s.VMs.Start(ctx, w.vm.ID); err != nil {
+		if err := s.mut().Start(ctx, w.vm.ID); err != nil {
 			return s.retryOrGiveUp(ctx, w, "the VM could not be started", err)
 		}
 	}
@@ -579,7 +579,7 @@ func (s *Service) giveUp(ctx context.Context, w *switchWork, reason string) erro
 	if w.vm != nil && w.vm.State != nexus.StateRunning {
 		step = domain.SwitchFailed
 	} else if w.vm != nil && w.step != domain.SwitchQueued && CheckVMAgent(w.vm, w.ID) == nil {
-		if err := s.VMs.CancelDrain(ctx, w.vm.ID); err != nil {
+		if err := s.mut().CancelDrain(ctx, w.vm.ID); err != nil {
 			s.log().Error("ALERT switch: cancel drain failed, the agent may stay idle", "agent_id", w.ID, "nexus_vm_id", w.NexusVMID)
 			msg += ". Cancelling the drain failed too, so it may stay idle for a while"
 		}

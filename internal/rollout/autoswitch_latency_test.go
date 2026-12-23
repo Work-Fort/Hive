@@ -179,3 +179,43 @@ func TestAutoSwitchAgentsPerAgentResults(t *testing.T) {
 		}
 	}
 }
+
+// The live shape of #infrastructure#5922 (v0.96.1): no auth share, so every
+// agent's drain status (an exec, 1.5 s here) decides; GetVM takes 150 ms.
+// The first list waits for the exec; the next ones use the cached mounted refs
+// and take about one VM read (wi_7fa21231: warm < 0.4 s).
+func TestAutoSwitchAgentsWarmCache(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing test")
+	}
+	e := newEnv(t)
+	nx := &slowNexus{latency: 150 * time.Millisecond, execLatency: 1500 * time.Millisecond}
+	autoSwitchFleet(e, 30, nx)
+	list := func() time.Duration {
+		start := time.Now()
+		got, err := e.svc.AutoSwitchAgents(e.ctx)
+		took := time.Since(start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range got {
+			if len(a.Targets) != 2 || !a.Targets[0].Usable || !a.Targets[1].Usable {
+				t.Fatalf("%s: %+v", a.Agent.ID, a.Targets)
+			}
+		}
+		return took
+	}
+	cold := list()
+	coldExecs := nx.execs.Load()
+	warm := list()
+	t.Logf("30 agents, 150ms Nexus, 1.5s exec: cold %s, warm %s, execs %d then %d", cold, warm, coldExecs, nx.execs.Load()-coldExecs)
+	if cold < 1500*time.Millisecond {
+		t.Errorf("cold %s, want the exec", cold)
+	}
+	if got := nx.execs.Load(); got != coldExecs {
+		t.Errorf("warm list ran %d execs, want none", got-coldExecs)
+	}
+	if warm >= 400*time.Millisecond && !raceOn {
+		t.Errorf("warm %s, want < 0.4s", warm)
+	}
+}

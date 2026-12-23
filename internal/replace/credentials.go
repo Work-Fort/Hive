@@ -123,6 +123,7 @@ func (s *Service) PreflightCredential(ctx context.Context, agent *domain.Agent, 
 // round trips, one after another:
 //
 //   - The VM and its drain status are read once, not once per profile.
+//
 //   - A profile whose login folder Hive can attach (an auth share, see
 //     Config.AuthShare) passes when Hive may change the VM's shares, whether or
 //     not the folder is mounted. When the VM itself says the folder's share is
@@ -130,6 +131,11 @@ func (s *Service) PreflightCredential(ctx context.Context, agent *domain.Agent, 
 //     the drain status (an exec in the VM, the slowest call) is only read when
 //     a share check fails or another profile needs it. The share check asks to
 //     detach the share, so it never runs while the share is attached.
+//
+//   - The drain status is only used for what it says is mounted, so it comes
+//     from a per-VM cache (see mountedCache) while the VM did not restart or
+//     change. Only the auto switch list calls this; PreflightCredential, used
+//     before a real profile change or rollout, always reads it fresh.
 //
 // Each Nexus call gets its own checkTimeout, as in PreflightCredential.
 func (s *Service) PreflightCredentials(ctx context.Context, agent *domain.Agent, profs []*domain.ResolvedProfile) []error {
@@ -166,9 +172,10 @@ func (s *Service) PreflightCredentials(ctx context.Context, agent *domain.Agent,
 	}
 	var st *nexus.DrainStatus
 	var statusTook, sharesTook time.Duration
+	cache := cacheMiss
 	readStatus := func() {
 		t := time.Now()
-		st = s.drainStatus(ctx, vm.ID)
+		st, cache = s.cachedDrainStatus(ctx, vm)
 		statusTook = time.Since(t)
 	}
 	var wg sync.WaitGroup
@@ -222,7 +229,7 @@ func (s *Service) PreflightCredentials(ctx context.Context, agent *domain.Agent,
 		wg.Wait()
 	}
 	s.log().Debug("credential preflight", "agent", agent.ID, "profiles", len(profs), "share_checks", countSet(shares),
-		"get_vm", vmTook, "share_check", sharesTook, "drain_status", statusTook, "total", time.Since(start))
+		"get_vm", vmTook, "share_check", sharesTook, "drain_status", statusTook, "cache", cache, "total", time.Since(start))
 	return errs
 }
 
@@ -274,6 +281,24 @@ func (s *Service) runningVM(ctx context.Context, agent *domain.Agent) *nexus.VM 
 		return nil
 	}
 	return vm
+}
+
+// cachedDrainStatus is drainStatus from s.mounted for running VM vm, with
+// whether it was a cache hit, miss or stale. A stale entry is served while a
+// refresh runs in the background.
+func (s *Service) cachedDrainStatus(ctx context.Context, vm *nexus.VM) (*nexus.DrainStatus, string) {
+	fp := vmFingerprint(vm)
+	id := vm.ID
+	st, res := s.mounted.get(vm, fp, func() *nexus.DrainStatus {
+		return s.drainStatus(context.WithoutCancel(ctx), id)
+	})
+	if res != cacheMiss {
+		return st, res
+	}
+	epoch := s.mounted.begin()
+	st = s.drainStatus(ctx, id)
+	s.mounted.put(id, fp, st, epoch)
+	return st, cacheMiss
 }
 
 // drainStatus reads the drain status of VM vmID, nil when it cannot be read.
