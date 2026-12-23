@@ -327,6 +327,7 @@ func run(version string) error {
 	if err != nil {
 		return err
 	}
+	provisioning.SetWake(wake)
 	holds, err := newHolds()
 	if err != nil {
 		return err

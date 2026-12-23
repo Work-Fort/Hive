@@ -186,10 +186,10 @@ func (s *Service) Wake(ctx context.Context, agentID, actor string, req WakeReque
 	if err != nil {
 		return nil, err
 	}
-	if !agent.Switch.Enabled {
-		return nil, wakeErr(WakeDisabled, "the agent is switched off; switch it on to bring it back")
-	}
-	if !agent.Switch.Step.Settled() {
+	if switchBlocker(agent) != "" {
+		if !agent.Switch.Enabled {
+			return nil, wakeErr(WakeDisabled, "the agent is switched off; switch it on to bring it back")
+		}
 		return nil, wakeErr(WakeLocked, "the agent is being switched on (step %s)", agent.Switch.Step)
 	}
 	spec, err := s.Store.GetAgentWakeSpec(ctx, agent.ID)
@@ -231,10 +231,10 @@ func (r nexusRuntime) Start(ctx context.Context, agent *domain.Agent, spec *doma
 	s := r.s
 	var node WakeVMs
 	if spec != nil {
-		if spec.NodeURL == "" {
+		switch r.specBlocker(s, spec) {
+		case WakeBlockerNoNodeURL:
 			return nil, "", &WakeError{Status: WakeNotWakeable, Err: errors.New("the wake spec has no node_url")}
-		}
-		if s.Node == nil {
+		case WakeBlockerBackendUnconfigured:
 			return nil, "", &WakeError{Status: WakeNexusUnavailable, Err: errors.New("Hive cannot reach Nexus nodes directly")}
 		}
 		if node, err = s.Node(spec.NodeURL); err != nil {

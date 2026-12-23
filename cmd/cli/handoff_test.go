@@ -60,3 +60,16 @@ func TestPrintProvisioningMarkdown_AllotSlugs(t *testing.T) {
 		t.Fatalf("allot line missing:\n%s", buf.String())
 	}
 }
+
+func TestPrintProvisioningMarkdown_Wakeable(t *testing.T) {
+	var buf bytes.Buffer
+	printProvisioningMarkdown(&buf, &client.ProvisioningResponse{Wakeable: true})
+	if !strings.Contains(buf.String(), "- Wakeable: yes\n") {
+		t.Fatalf("wakeable line missing:\n%s", buf.String())
+	}
+	buf.Reset()
+	printProvisioningMarkdown(&buf, &client.ProvisioningResponse{WakeBlocker: "no_wake_spec"})
+	if !strings.Contains(buf.String(), "- Wakeable: no (no_wake_spec)\n") {
+		t.Fatalf("blocker line missing:\n%s", buf.String())
+	}
+}
