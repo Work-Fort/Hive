@@ -70,6 +70,22 @@ hive teams directory --json                      # every team with its effective
 hive teams directory --if-none-match <etag>      # "Not modified" when unchanged
 ```
 
+#### Outside testers
+
+One team per tester, with one user member whose principal is the tester's
+subject `tester:<sub>` exactly as Sharkfin sees it. It gives the tester no Hive
+rights (Hive trusts only the main issuer). Slugs and names are never reused, so
+a returning tester with the same name needs a new name such as `tester-ana-2`.
+
+```bash
+# Onboard
+hive teams create tester-ana --slug tester-ana --json
+hive teams members add <team-id> --kind user --principal tester:<sub> --username t-ana
+# Remove
+hive teams members remove <team-id> --kind user --principal tester:<sub>
+hive teams delete <team-id>
+```
+
 Reading needs `team:read` (implied by `team:manage`); changes need `team:manage`.
 Creating an agent or moving it to another team changes membership, so it needs
 `team:manage` as well as `agent:manage`. Renaming an agent needs both too. Before
