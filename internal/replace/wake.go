@@ -243,15 +243,17 @@ func (r nexusRuntime) Start(ctx context.Context, agent *domain.Agent, spec *doma
 	}
 
 	if agent.NexusVMID != "" {
-		vms := s.VMs
+		// Changes go through mut so the list's cached drain status of the
+		// VM is dropped, whichever node the wake talks to.
+		vms := s.mut()
 		if node != nil {
-			vms = node
+			vms = forgettingVMs{node, &s.mounted}
 		}
 		vm, err := vms.GetVM(ctx, agent.NexusVMID)
 		if errors.Is(err, nexus.ErrVMNotFound) && node != nil {
 			// The VM may live on another node than the spec's; never create
 			// a second one then.
-			vms = s.VMs
+			vms = s.mut()
 			vm, err = vms.GetVM(ctx, agent.NexusVMID)
 		}
 		switch {
