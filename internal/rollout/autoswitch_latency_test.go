@@ -22,7 +22,13 @@ import (
 type slowNexus struct {
 	replace.VMs // unused calls panic
 	latency     time.Duration
+	// execLatency is the latency of DrainStatus, an exec in the VM; latency
+	// when zero.
+	execLatency time.Duration
+	// shares are the shares GetVM reports, nil for none reported.
+	shares      []string
 	calls       atomic.Int64
+	execs       atomic.Int64
 	mu          sync.Mutex
 	mounted     map[string][]string
 	broken      map[string]bool // GetVM fails
@@ -31,13 +37,17 @@ type slowNexus struct {
 }
 
 func (n *slowNexus) wait(ctx context.Context) error {
+	return n.waitFor(ctx, n.latency)
+}
+
+func (n *slowNexus) waitFor(ctx context.Context, latency time.Duration) error {
 	n.calls.Add(1)
 	cur := n.inFlight.Add(1)
 	defer n.inFlight.Add(-1)
 	for m := n.maxInFlight.Load(); cur > m && !n.maxInFlight.CompareAndSwap(m, cur); m = n.maxInFlight.Load() {
 	}
 	select {
-	case <-time.After(n.latency):
+	case <-time.After(latency):
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -52,11 +62,16 @@ func (n *slowNexus) GetVM(ctx context.Context, id string) (*nexus.VM, error) {
 	if n.broken[agent] {
 		return nil, errors.New("nexus: 502")
 	}
-	return &nexus.VM{ID: id, State: nexus.StateRunning, Env: map[string]string{replace.AgentNameEnv: agent}}, nil
+	return &nexus.VM{ID: id, State: nexus.StateRunning, Env: map[string]string{replace.AgentNameEnv: agent}, Shares: n.shares}, nil
 }
 
 func (n *slowNexus) DrainStatus(ctx context.Context, id string) (*nexus.DrainStatus, error) {
-	if err := n.wait(ctx); err != nil {
+	n.execs.Add(1)
+	latency := n.execLatency
+	if latency == 0 {
+		latency = n.latency
+	}
+	if err := n.waitFor(ctx, latency); err != nil {
 		return nil, err
 	}
 	n.mu.Lock()
