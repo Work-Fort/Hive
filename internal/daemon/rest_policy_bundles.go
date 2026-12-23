@@ -40,15 +40,16 @@ var (
 type BundleListOutput struct {
 	ETag string `header:"ETag" doc:"Bundles revision as an entity tag; send it back in If-Match to save without overwriting a newer change"`
 	Body struct {
-		Revision int64              `json:"revision" doc:"Bundles revision; increases on every bundle or assignment change"`
-		Bundles  []*policyv1.Bundle `json:"bundles"`
+		Revision  int64         `json:"revision" doc:"Bundles revision; increases on every bundle or assignment change"`
+		CanCreate bool          `json:"can_create,omitempty" doc:"Whether the caller may create bundles, worked out with the check the writes use; absent means false"`
+		Bundles   []*bundleView `json:"bundles"`
 	}
 }
 
 type BundleOutput struct {
 	Revision int64  `header:"X-Bundles-Revision" doc:"Bundles revision after this call"`
 	ETag     string `header:"ETag" doc:"The same revision as an entity tag, for If-Match"`
-	Body     *policyv1.Bundle
+	Body     *bundleView
 }
 
 type BundleNameInput struct {
@@ -57,13 +58,13 @@ type BundleNameInput struct {
 
 type CreateBundleInput struct {
 	IfMatch string `header:"If-Match" doc:"Bundles revision (the ETag of a list or get) the change is based on; 409 with the current revision in ETag when it is no longer current. Omit to save unconditionally."`
-	Body    *policyv1.Bundle
+	Body    *bundleWriteBody
 }
 
 type UpdateBundleInput struct {
 	Name    string `path:"name" doc:"Bundle name"`
 	IfMatch string `header:"If-Match" doc:"Bundles revision (the ETag of a list or get) the change is based on; 409 with the current revision in ETag when it is no longer current. Omit to save unconditionally."`
-	Body    *policyv1.Bundle
+	Body    *bundleWriteBody
 }
 
 type DeleteBundleInput struct {
@@ -341,7 +342,7 @@ func (b *bundleAPI) authorizeRead(ctx context.Context) error {
 // authorizeWrite authorizes a mutating call and reports whether the caller
 // holds policy:admin, which privileged bundles need.
 func (b *bundleAPI) authorizeWrite(ctx context.Context) (bool, error) {
-	if err := b.authz.AuthorizeRESTAny(ctx, "", "policy:manage", "policy:admin"); err != nil {
+	if err := b.authz.AuthorizeRESTAny(ctx, "", bundleWriteCaps...); err != nil {
 		return false, mapDomainErr(err)
 	}
 	return b.authz.HasCapability(ctx, "policy:admin"), nil
@@ -368,11 +369,16 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
+		rights, err := b.rights(ctx)
+		if err != nil {
+			return nil, err
+		}
 		out := &BundleListOutput{ETag: bundlesETag(rev)}
 		out.Body.Revision = rev
-		out.Body.Bundles = make([]*policyv1.Bundle, len(list))
+		out.Body.CanCreate = rights.canCreate()
+		out.Body.Bundles = make([]*bundleView, len(list))
 		for i := range list {
-			out.Body.Bundles[i] = b.toProto(&list[i])
+			out.Body.Bundles[i] = b.view(&list[i], rights)
 		}
 		return out, nil
 	})
@@ -395,7 +401,11 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return &BundleOutput{Revision: rev, ETag: bundlesETag(rev), Body: b.toProto(bundle)}, nil
+		rights, err := b.rights(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return &BundleOutput{Revision: rev, ETag: bundlesETag(rev), Body: b.view(bundle, rights)}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -415,7 +425,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if in.Body != nil {
 			name = strings.TrimSpace(in.Body.Name)
 		}
-		bundle, err := b.normalizeBundle(name, in.Body)
+		bundle, err := b.normalizeBundle(name, in.Body.proto())
 		if err != nil {
 			return nil, err
 		}
@@ -427,7 +437,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 			return nil, mapBundleErr(err, "grants")
 		}
 		b.authz.InvalidateBundles()
-		return &BundleOutput{Revision: rev, ETag: bundlesETag(rev), Body: b.toProto(bundle)}, nil
+		return &BundleOutput{Revision: rev, ETag: bundlesETag(rev), Body: b.view(bundle, bundleRights{write: true, admin: admin})}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -445,7 +455,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if in.Body != nil && in.Body.Name != "" && in.Body.Name != in.Name {
 			return nil, invalidBundle("invalid_name", "name", "body name %q does not match %q (bundles can't be renamed)", in.Body.Name, in.Name)
 		}
-		bundle, err := b.normalizeBundle(in.Name, in.Body)
+		bundle, err := b.normalizeBundle(in.Name, in.Body.proto())
 		if err != nil {
 			return nil, err
 		}
@@ -455,7 +465,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 			return nil, mapBundleErr(err, "grants")
 		}
 		b.authz.InvalidateBundles()
-		return &BundleOutput{Revision: rev, ETag: bundlesETag(rev), Body: b.toProto(bundle)}, nil
+		return &BundleOutput{Revision: rev, ETag: bundlesETag(rev), Body: b.view(bundle, bundleRights{write: true, admin: admin})}, nil
 	})
 
 	huma.Register(api, huma.Operation{
