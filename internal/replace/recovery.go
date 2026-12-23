@@ -390,7 +390,7 @@ func (s *Service) recoverUpdate(ctx context.Context, r *domain.AgentReplacement)
 			if !ok {
 				return fmt.Errorf("%w: %s, node %q", errImageGone, r.TargetImage, r.NodeID)
 			}
-			if err := s.VMs.SetImage(ctx, r.NexusVMID, r.TargetImage); err != nil {
+			if err := s.mut().SetImage(ctx, r.NexusVMID, r.TargetImage); err != nil {
 				return err
 			}
 			s.recordManagedImage(ctx, r.AgentID, r.TargetImage)
@@ -401,7 +401,7 @@ func (s *Service) recoverUpdate(ctx context.Context, r *domain.AgentReplacement)
 			set[k] = want[k]
 		}
 		if len(set) > 0 {
-			return s.VMs.PatchEnv(ctx, r.NexusVMID, set, nil)
+			return s.mut().PatchEnv(ctx, r.NexusVMID, set, nil)
 		}
 		return nil
 	})

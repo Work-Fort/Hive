@@ -191,7 +191,10 @@ func TestREST_AutoSwitchCalls(t *testing.T) {
 	if h := find(l, "hive-lead"); !h.Accounts[0].Usable {
 		t.Errorf("hive-lead = %+v", h)
 	}
+	// Mounting it changes the VM (its shares), so the list reads the
+	// status again instead of its cached mounted refs.
 	vms.st.AuthRefs = []string{"work"}
+	vms.vm.Shares = []string{"auth/work"}
 	l = decodeJSON[autoSwitchListResp](t, e.expect(http.StatusOK, http.MethodGet, list, flow, nil))
 	if a := find(l, e.agentA.ID); !a.Accounts[0].Usable || a.Accounts[0].Reason != "" {
 		t.Errorf("mounted credential: %+v", a)

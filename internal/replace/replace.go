@@ -182,6 +182,8 @@ type Service struct {
 	onFailed  func()
 	mu        sync.Mutex
 	switching map[string]chan struct{} // wakes the worker of each agent
+	// mounted caches what the auto switch list read as mounted per VM.
+	mounted mountedCache
 }
 
 // New creates a Service.
@@ -563,7 +565,7 @@ func (s *Service) drain(ctx context.Context, r *domain.AgentReplacement) error {
 		// Requesting a drain again is harmless: Hive may have stopped before
 		// its first request was sent.
 		if !requested && !expired {
-			if lastErr = s.VMs.Drain(ctx, r.NexusVMID); lastErr == nil {
+			if lastErr = s.mut().Drain(ctx, r.NexusVMID); lastErr == nil {
 				requested = true
 			}
 		}
@@ -631,7 +633,7 @@ func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
 		case vm.StoppedItself() && !held && attempts < maxAttempts:
 			// Keep Nexus from restarting it during the update.
 			attempts++
-			if err := s.VMs.Stop(ctx, r.NexusVMID, stopGraceSec); err != nil {
+			if err := s.mut().Stop(ctx, r.NexusVMID, stopGraceSec); err != nil {
 				lastErr = err
 				s.log().Warn("replacement: hold stopped VM", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
 				break
@@ -673,7 +675,7 @@ func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
 				if b, ok := asHoldBlock(s.checkHold(ctx, r.AgentID, "stop")); ok {
 					return s.deferReplacement(ctx, r, b, true, "The agent was not stopped.")
 				}
-				err = s.VMs.Stop(ctx, r.NexusVMID, stopGraceSec)
+				err = s.mut().Stop(ctx, r.NexusVMID, stopGraceSec)
 			}
 			// An accepted stop counts too: getting here again means that the VM
 			// did not stop.
@@ -740,7 +742,7 @@ func (s *Service) updateVM(ctx context.Context, r *domain.AgentReplacement) (cha
 			if !ok {
 				return fmt.Errorf("%w: %s, node %q", errImageGone, r.TargetImage, r.NodeID)
 			}
-			err = s.VMs.SetImage(ctx, r.NexusVMID, r.TargetImage)
+			err = s.mut().SetImage(ctx, r.NexusVMID, r.TargetImage)
 			var ae *nexus.APIError
 			changed = changed || err == nil || errors.As(err, &ae)
 			if err != nil {
@@ -749,7 +751,7 @@ func (s *Service) updateVM(ctx context.Context, r *domain.AgentReplacement) (cha
 			s.recordManagedImage(ctx, r.AgentID, r.TargetImage)
 		}
 		if len(set) > 0 {
-			return s.VMs.PatchEnv(ctx, r.NexusVMID, set, nil)
+			return s.mut().PatchEnv(ctx, r.NexusVMID, set, nil)
 		}
 		return nil
 	})
@@ -776,7 +778,7 @@ func (s *Service) ensureStarted(ctx context.Context, r *domain.AgentReplacement)
 	if err := nexusHeld(vm); err != nil {
 		return err
 	}
-	return nexusRefusal(s.VMs.Start(ctx, r.NexusVMID), "start the VM")
+	return nexusRefusal(s.mut().Start(ctx, r.NexusVMID), "start the VM")
 }
 
 // attempt runs a change to the stopped VM up to maxAttempts times. Every try
@@ -911,7 +913,7 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 		switch {
 		case vm.StoppedItself() && !held && failures < maxRollbackErrors:
 			// Keep Nexus from restarting it while it is restored.
-			if err = s.VMs.Stop(ctx, r.NexusVMID, stopGraceSec); err == nil {
+			if err = s.mut().Stop(ctx, r.NexusVMID, stopGraceSec); err == nil {
 				held = true
 				continue
 			}
@@ -932,7 +934,7 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 			giveUp := err != nil && failures >= maxRollbackErrors
 			if err == nil || giveUp {
 				// Even a half-restored agent is better off running.
-				if startErr := s.VMs.Start(ctx, r.NexusVMID); startErr != nil {
+				if startErr := s.mut().Start(ctx, r.NexusVMID); startErr != nil {
 					if b, ok := asHoldBlock(nexusRefusal(startErr, "start the VM")); ok {
 						return s.deferReplacement(ctx, r, b, false, "The VM stays stopped; it was restored, but not started.")
 					}
@@ -975,7 +977,7 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 			if !idle {
 				return s.finish(ctx, r, domain.ReplacementFailed, r.Error+" The agent is at work, so it was left on the new image and environment.")
 			}
-			if err = s.VMs.Stop(ctx, r.NexusVMID, stopGraceSec); err == nil {
+			if err = s.mut().Stop(ctx, r.NexusVMID, stopGraceSec); err == nil {
 				// Getting here again means that the VM did not stop.
 				if stops++; stops > maxRollbackErrors {
 					err = errKeepsRunning
@@ -1073,7 +1075,7 @@ func (s *Service) restore(ctx context.Context, r *domain.AgentReplacement) error
 // Nexus deletes the old container before it creates the new one, so after a
 // failed change it reports the previous image without having a container.
 func (s *Service) restoreImage(ctx context.Context, r *domain.AgentReplacement) error {
-	if err := s.VMs.SetImage(ctx, r.NexusVMID, r.PrevImage); err != nil {
+	if err := s.mut().SetImage(ctx, r.NexusVMID, r.PrevImage); err != nil {
 		return err
 	}
 	s.recordManagedImage(ctx, r.AgentID, r.PrevImage)
@@ -1089,7 +1091,7 @@ func (s *Service) restoreImage(ctx context.Context, r *domain.AgentReplacement) 
 			set[k] = *v
 		}
 	}
-	return s.VMs.PatchEnv(ctx, r.NexusVMID, set, unset)
+	return s.mut().PatchEnv(ctx, r.NexusVMID, set, unset)
 }
 
 func envMatches(env map[string]string, want map[string]*string) bool {
@@ -1132,13 +1134,13 @@ func (s *Service) quiesce(ctx context.Context, r *domain.AgentReplacement) (bool
 			return true, ctx.Err()
 		}
 		if time.Now().After(deadline) {
-			if err := s.VMs.CancelDrain(ctx, r.NexusVMID); err != nil {
+			if err := s.mut().CancelDrain(ctx, r.NexusVMID); err != nil {
 				s.log().Error("ALERT replacement: cancel drain failed", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
 			}
 			return false, ctx.Err()
 		}
 		if st.State == stateRunning {
-			if err := s.VMs.Drain(ctx, r.NexusVMID); err != nil {
+			if err := s.mut().Drain(ctx, r.NexusVMID); err != nil {
 				s.log().Warn("replacement: drain before rollback", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
 			}
 		}
@@ -1185,7 +1187,7 @@ func (s *Service) abort(ctx context.Context, r *domain.AgentReplacement, reason 
 	}
 	var err error
 	for n := 1; n <= maxAttempts; n++ {
-		if err = s.VMs.CancelDrain(ctx, r.NexusVMID); err == nil {
+		if err = s.mut().CancelDrain(ctx, r.NexusVMID); err == nil {
 			return s.finish(ctx, r, domain.ReplacementFailed, reason+" The drain was cancelled.")
 		}
 		if n < maxAttempts {

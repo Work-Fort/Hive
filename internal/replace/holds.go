@@ -114,7 +114,7 @@ func (s *Service) deferReplacement(ctx context.Context, r *domain.AgentReplaceme
 		note += " Recovery was not finished; recover the agent again once the hold is released."
 	}
 	if cancelDrain && !b.Held() {
-		if err := s.VMs.CancelDrain(ctx, r.NexusVMID); err != nil {
+		if err := s.mut().CancelDrain(ctx, r.NexusVMID); err != nil {
 			s.log().Error("ALERT replacement: cancel drain failed, the agent may stay idle", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
 			note += " Cancelling the drain failed, so the agent may stay idle."
 		} else {

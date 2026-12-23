@@ -518,3 +518,35 @@ func TestWake_FlowHoldTarget(t *testing.T) {
 		}
 	})
 }
+
+// Waking an existing stopped VM changes its image and environment and starts
+// it, so the list's cached drain status of the VM is dropped, whether the
+// wake goes through the cluster or the wake spec's node.
+func TestWake_ExistingVMForgetsMountedCache(t *testing.T) {
+	for name, withSpec := range map[string]bool{"cluster": false, "node": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newWakeEnv(t)
+			if withSpec {
+				e.spec()
+			}
+			vm := e.node.vms["vm1"]
+			vm.State, vm.ExitReason = "stopped", "crashed"
+			// Store an entry with the fingerprint the VM has after the wake,
+			// so only forgetting it, not a fingerprint change, removes it.
+			after := *vm
+			after.Image, after.Env = openaiImage, map[string]string{AgentNameEnv: "dev", FlowHoldTargetEnv: "agent:dev", "TOKEN": newSecret}
+			c := &e.svc.mounted
+			c.put("vm1", vmFingerprint(&after), &nexus.DrainStatus{}, c.begin())
+			res, err := e.wake()
+			if err != nil || res.Status != WakeWaking || res.Recreated {
+				t.Fatalf("wake = %+v, %v", res, err)
+			}
+			e.calls("stop vm1", "image vm1 "+openaiImage, "env vm1 TOKEN", "start vm1")
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if _, ok := c.entries["vm1"]; ok {
+				t.Error("the cached drain status of vm1 survived the wake")
+			}
+		})
+	}
+}

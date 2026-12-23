@@ -54,7 +54,7 @@ func (s *Service) setAccountShares(ctx context.Context, r *domain.AgentReplaceme
 	if len(add)+len(remove) == 0 {
 		return nil
 	}
-	return s.VMs.PatchShares(ctx, r.NexusVMID, add, remove)
+	return s.mut().PatchShares(ctx, r.NexusVMID, add, remove)
 }
 
 // without returns the entries of list that are not in drop.
