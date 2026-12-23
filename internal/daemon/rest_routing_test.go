@@ -108,7 +108,7 @@ func TestResolveCandidates_REST(t *testing.T) {
 		t.Fatalf("pinned = %s", raw)
 	}
 	c := res.Candidates[0]
-	if c.Tier != "subscription" || c.CredentialSource != "auth_share" ||
+	if c.Tier != "subscription" || c.CredentialSource != "auth_share" || c.CredentialShare != "claude-work" ||
 		c.Allot != (candidateAllotResponse{Provider: "claude", Account: "work", Group: ""}) ||
 		c.Profile.Account != "claude-work" || c.Profile.AccountKind != "claude-acp" || c.Profile.Runtime != "adjutant-acp" ||
 		c.Profile.Harness != "claude-agent-acp" || c.Profile.Provider != "anthropic" || c.Profile.CredentialRef != "claude-work" ||
@@ -134,7 +134,7 @@ func TestResolveCandidates_REST(t *testing.T) {
 	}
 	agy := res.Candidates[0]
 	if agy.Allot != (candidateAllotResponse{Provider: "agy", Account: "agy", Group: "3p"}) || agy.Profile.Model != "agy-opus-native" ||
-		agy.Profile.Harness != "agy" || agy.CredentialSource != "auth_share" || agy.Profile.Settings["context_window"] != float64(1000000) ||
+		agy.Profile.Harness != "agy" || agy.CredentialSource != "auth_share" || agy.CredentialShare != "" || agy.Profile.Settings["context_window"] != float64(1000000) ||
 		agy.Profile.Settings["temperature"] != 0.5 ||
 		agy.Profile.AllotProvider != "agy" || agy.Profile.AllotAccount != "agy" {
 		t.Errorf("agy candidate = %+v", agy)
@@ -157,9 +157,26 @@ func TestResolveCandidates_REST(t *testing.T) {
 		candidateIDs(res) != "claude-work:claude-opus-5-5,agy:agy-opus-native,anthropic-key:claude-opus-5-5" {
 		t.Fatalf("policy = %s", raw)
 	}
-	if o := res.Candidates[2]; o.Tier != "overflow" || o.CredentialSource != "secret" || o.Profile.Runtime != "adjutant-native" ||
+	if o := res.Candidates[2]; o.Tier != "overflow" || o.CredentialSource != "secret" || o.CredentialShare != "" || o.Profile.Runtime != "adjutant-native" ||
 		o.Allot.Provider != "anthropic-api" {
 		t.Errorf("overflow candidate = %+v", o)
+	}
+	if !strings.Contains(string(raw), `"credential_share":""`) {
+		t.Errorf("credential_share must always be present: %s", raw)
+	}
+	// With --nexus-auth-share, an auth_share login is the folder below it.
+	shared := NewProfileService(e.store)
+	shared.SetAuthShare("workfort-auth")
+	rc, err := shared.ResolveCandidates(ctx, flowDev, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shares []string
+	for _, c := range rc.Candidates {
+		shares = append(shares, c.ID+"="+c.CredentialShare)
+	}
+	if got := strings.Join(shares, ","); got != "claude-work:claude-opus-5-5=workfort-auth/claude-work,agy:agy-opus-native=,anthropic-key:claude-opus-5-5=" {
+		t.Errorf("credential shares with auth share = %s", got)
 	}
 	// The pinned profile (provisioning contract) is unchanged by routing.
 	full := decodeJSON[agentProfileResponse](t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/"+flowDev.ID+"/profile", root, nil))

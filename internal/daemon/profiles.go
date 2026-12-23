@@ -36,6 +36,16 @@ type ProfileService struct {
 	// observe, if set, asks a single agent's running VM which profile
 	// revision it runs (fallback for older Adjutant releases).
 	observe ObserveAppliedHook
+	// authShare is the Nexus share whose folders are the accounts' logins
+	// (--nexus-auth-share), "" when none.
+	authShare string
+}
+
+// SetAuthShare sets the parent share of the accounts' login folders, used to
+// name each routing candidate's credential_share. Call it before the service
+// is used.
+func (s *ProfileService) SetAuthShare(share string) {
+	s.authShare = share
 }
 
 // ObserveAppliedHook asks the agent's running VM which profile revision it
@@ -672,7 +682,7 @@ func (s *ProfileService) ResolveCandidates(ctx context.Context, agent *domain.Ag
 				log.Warn("profile: skipping routing candidate", "agent_id", agent.ID, "account", acct.Name, "model", m.ModelID, "err", err)
 				continue
 			}
-			out.Candidates = append(out.Candidates, domain.NewRoutingCandidate(acct, r, m.AllotGroup))
+			out.Candidates = append(out.Candidates, domain.NewRoutingCandidate(acct, r, m.AllotGroup, s.authShare))
 		}
 	}
 	domain.SortCandidates(out.Candidates, policy.AllowedAccounts)
@@ -710,7 +720,7 @@ func (s *ProfileService) pinnedCandidate(ctx context.Context, agent *domain.Agen
 			break
 		}
 	}
-	out.Candidates = append(out.Candidates, domain.NewRoutingCandidate(acct, r, group))
+	out.Candidates = append(out.Candidates, domain.NewRoutingCandidate(acct, r, group, s.authShare))
 	return out, nil
 }
 

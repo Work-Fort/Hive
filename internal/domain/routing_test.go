@@ -114,7 +114,7 @@ func TestRoutingPolicyFilterAndSort(t *testing.T) {
 		for _, name := range []string{"sub-b", "sub-a", "off", "api", "blocked"} {
 			a := accts[name]
 			if p.AccountRoutable(a) {
-				out = append(out, NewRoutingCandidate(a, &ResolvedProfile{Account: a.Name, Model: "m"}, ""))
+				out = append(out, NewRoutingCandidate(a, &ResolvedProfile{Account: a.Name, Model: "m"}, "", ""))
 			}
 		}
 		SortCandidates(out, p.AllowedAccounts)
@@ -136,7 +136,7 @@ func TestRoutingPolicyFilterAndSort(t *testing.T) {
 	if got := ids(filter(RoutingPolicy{AllowOverflow: &yes, AllowedAccounts: []string{"api", "sub-b", "off", "sub-a"}})); got != "sub-b:m,sub-a:m,api:m" {
 		t.Errorf("allowed = %s", got)
 	}
-	c := NewRoutingCandidate(accts["api"], &ResolvedProfile{Account: "api", Model: "m"}, "3p")
+	c := NewRoutingCandidate(accts["api"], &ResolvedProfile{Account: "api", Model: "m"}, "3p", "")
 	if c.Tier != AccountTierOverflow || c.CredentialSource != CredentialSourceSecret || c.Allot != (AllotRef{"anthropic-api", "api", "3p"}) {
 		t.Errorf("candidate = %+v", c)
 	}
@@ -231,5 +231,26 @@ func TestAutoSwitchOffList(t *testing.T) {
 		if got := c.as.OffList(c.account); got != c.want {
 			t.Errorf("OffList(%q) on %+v = %v, want %v", c.account, c.as, got, c.want)
 		}
+	}
+}
+
+func TestCandidateShare(t *testing.T) {
+	for _, tc := range []struct{ source, ref, parent, want string }{
+		{CredentialSourceAuthShare, "claude-work", "workfort-auth", "workfort-auth/claude-work"},
+		{CredentialSourceAuthShare, "claude-work", "", "claude-work"},
+		{CredentialSourceAuthShare, "", "workfort-auth", ""},
+		{CredentialSourceAuthShare, "a/b", "workfort-auth", ""},
+		{CredentialSourceAuthShare, "..", "", ""},
+		{CredentialSourceSecret, "anthropic-key", "workfort-auth", ""},
+		{"", "claude-work", "workfort-auth", ""},
+	} {
+		if got := CandidateShare(tc.source, tc.ref, tc.parent); got != tc.want {
+			t.Errorf("CandidateShare(%q, %q, %q) = %q, want %q", tc.source, tc.ref, tc.parent, got, tc.want)
+		}
+	}
+	c := NewRoutingCandidate(&ProviderAccount{Name: "claude-work", Kind: AccountKindClaudeACP},
+		&ResolvedProfile{Account: "claude-work", Model: "m", CredentialRef: "claude-work"}, "", "workfort-auth")
+	if c.CredentialShare != "workfort-auth/claude-work" {
+		t.Errorf("candidate share = %q", c.CredentialShare)
 	}
 }

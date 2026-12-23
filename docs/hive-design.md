@@ -859,7 +859,11 @@ Enforced in two places:
     accounts that are routable, not denied, allowed (when an allowlist is set) and not overflow unless
     `allow_overflow`. Order: subscription before overflow, then `allowed_accounts` order, then account name.
     Each candidate has `id` (`<account>:<native model id>`), `tier`, `credential_source` (`auth_share`,
-    `secret` or empty), `allot` (`provider`, `account`, `group`) and `profile` (the provisioning profile shape
+    `secret` or empty), `credential_share` (the Nexus share the runtime mounts for the account's credential, so
+    dispatchers never derive it from names: for an `auth_share` account `<nexus-auth-share>/<credential_ref>`, for
+    example `workfort-auth/claude-work`, or the share named `credential_ref` itself, for example `claude-work`, when
+    Hive has no `--nexus-auth-share`; empty for `secret`, unknown sources and accounts without a `credential_ref`;
+    always present), `allot` (`provider`, `account`, `group`) and `profile` (the provisioning profile shape
     without revisions, settings merged as for the pinned profile; an explicit preset applies only to the
     pinned account and model). Without a canonical model the pinned profile is the only candidate (none
     when no profile resolves), also when its account is not routable.
