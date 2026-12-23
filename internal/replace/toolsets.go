@@ -16,8 +16,8 @@ var (
 	ErrImageNotOnNode = errors.New("the image is not on the node")
 	// ErrNexus is returned when Nexus could not be asked about a report.
 	ErrNexus = errors.New("the image could not be checked")
-	// ErrImageListed is returned for a report of an image in --runtime-images.
-	ErrImageListed = errors.New("the image is listed in --runtime-images, so it cannot belong to a tool set")
+	// ErrImageListed is returned for a report of an image among the runtime images.
+	ErrImageListed = errors.New("the image is listed in the runtime images, so it cannot belong to a tool set")
 
 	// errReports tells a failed database read from a refusal.
 	errReports = errors.New("the reported images could not be read")
@@ -45,7 +45,7 @@ func (s *Service) ReportImage(ctx context.Context, i *domain.ToolSetImage, repor
 	if err := i.Normalize(); err != nil {
 		return nil, nil, err
 	}
-	if len(s.Images.find(func(image string) bool { return image == i.Image })) > 0 {
+	if len(s.images(ctx).find(func(image string) bool { return image == i.Image })) > 0 {
 		return nil, nil, fmt.Errorf("%w: %s", ErrImageListed, i.Image)
 	}
 	if _, err := s.Store.GetToolSet(ctx, i.ToolSet); err != nil {
@@ -107,7 +107,7 @@ func (s *Service) queueImage(ctx context.Context, agent *domain.Agent, i *domain
 	if err != nil {
 		return nil, fmt.Errorf("its profile does not resolve: %w", err)
 	}
-	runtime := s.runtime(agent, prof)
+	runtime := s.runtime(ctx, agent, prof)
 	if !domain.RuntimesEquivalent(runtime, i.Runtime) {
 		return nil, fmt.Errorf("its runtime is %q", runtime)
 	}
@@ -195,7 +195,7 @@ func (s *Service) target(ctx context.Context, agent *domain.Agent, runtime strin
 		return "", false, fmt.Errorf("image %s belongs to tool set %q, but the agent has no tool set any more; an operator must set a generic image on VM %s first",
 			vm.Image, reports[0].ToolSet, vm.ID)
 	}
-	image, err = s.Images.target(runtime, vm.Image)
+	image, err = s.images(ctx).target(runtime, vm.Image)
 	if err != nil && len(reports) > 0 {
 		err = fmt.Errorf("image %s was built for runtime %q of tool set %q, and no image of tool set %q is reported for runtime %q on node %q",
 			vm.Image, reports[0].Runtime, reports[0].ToolSet, agent.ToolSet, runtime, vm.NodeID)
@@ -234,7 +234,7 @@ func (s *Service) followUp(ctx context.Context, w *switchWork) error {
 		s.log().Warn("switch: the tool set's image was not checked", "agent_id", w.ID, "err", err)
 		return nil
 	}
-	image, err := s.currentImage(ctx, w.ToolSet, s.runtime(w.Agent, prof), w.vm.NodeID)
+	image, err := s.currentImage(ctx, w.ToolSet, s.runtime(ctx, w.Agent, prof), w.vm.NodeID)
 	if err != nil || image == "" || image == w.vm.Image {
 		return err
 	}

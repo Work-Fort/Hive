@@ -2,6 +2,7 @@
 package replace
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -50,7 +51,7 @@ func NewImages(m map[string]map[string]string) (Images, error) {
 }
 
 // adjutantRuntimes maps the names an agent record may use for its runtime, which
-// are those Adjutant accepts, to the names in --runtime-images and --runtime-env.
+// are those Adjutant accepts, to the names in the runtime images and --runtime-env.
 var adjutantRuntimes = map[string]string{
 	"acp":              "adjutant-acp",
 	"claude":           "adjutant-acp",
@@ -78,8 +79,8 @@ func lookupFold[M ~map[string]V, V any](m M, key string) (V, bool) {
 }
 
 // configured reports whether runtime has images or environment variables.
-func (s *Service) configured(runtime string) bool {
-	_, img := lookupFold(s.Images, runtime)
+func (s *Service) configured(images Images, runtime string) bool {
+	_, img := lookupFold(images, runtime)
 	_, env := lookupFold(s.Env, runtime)
 	return img || env
 }
@@ -112,10 +113,11 @@ func (s *Service) wantEnv(runtime, agentID string) map[string]string {
 // configured. prof is the agent's profile, or nil without one. When neither
 // is configured for the name but for its alias (see domain.PairedRuntime),
 // it returns the alias.
-func (s *Service) runtime(agent *domain.Agent, prof *domain.ResolvedProfile) string {
-	name := s.ownRuntime(agent, prof)
-	if !s.configured(name) {
-		if alias, ok := domain.PairedRuntime(name); ok && s.configured(alias) {
+func (s *Service) runtime(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) string {
+	images := s.images(ctx)
+	name := s.ownRuntime(images, agent, prof)
+	if !s.configured(images, name) {
+		if alias, ok := domain.PairedRuntime(name); ok && s.configured(images, alias) {
 			return alias
 		}
 	}
@@ -123,7 +125,7 @@ func (s *Service) runtime(agent *domain.Agent, prof *domain.ResolvedProfile) str
 }
 
 // ownRuntime is runtime without the alias fallback.
-func (s *Service) ownRuntime(agent *domain.Agent, prof *domain.ResolvedProfile) string {
+func (s *Service) ownRuntime(images Images, agent *domain.Agent, prof *domain.ResolvedProfile) string {
 	if prof != nil {
 		return prof.Runtime
 	}
@@ -132,7 +134,7 @@ func (s *Service) ownRuntime(agent *domain.Agent, prof *domain.ResolvedProfile) 
 	if !ok || s.Env[agent.Runtime] != nil {
 		return agent.Runtime
 	}
-	if s.Images[own] != nil || s.Env[own] != nil {
+	if images[own] != nil || s.Env[own] != nil {
 		return own
 	}
 	return name
@@ -148,18 +150,18 @@ func (m Images) target(runtime, current string) (string, error) {
 	runtime = m.pairedName(strings.ToLower(runtime))
 	variants := m.variantsOf(current)
 	if len(variants) == 0 {
-		return "", fmt.Errorf("image %s is not listed in --runtime-images, so its runtime is unknown; add it there", current)
+		return "", fmt.Errorf("image %s is not listed in the runtime images, so its runtime is unknown; add it with hive runtime-images set", current)
 	}
 	if len(variants[runtime]) > 0 {
 		return "", nil
 	}
 	names := variantNames(variants)
 	if len(names) > 1 {
-		return "", fmt.Errorf("image %s could be any of the variants %s in --runtime-images; add its exact tag there", current, strings.Join(names, ", "))
+		return "", fmt.Errorf("image %s could be any of the variants %s in the runtime images; add its exact tag with hive runtime-images set", current, strings.Join(names, ", "))
 	}
 	image := m[runtime][names[0]]
 	if image == "" {
-		return "", fmt.Errorf("no image is configured for variant %q of runtime %q; add it to --runtime-images", names[0], runtime)
+		return "", fmt.Errorf("no image is configured for variant %q of runtime %q; add it with hive runtime-images set", names[0], runtime)
 	}
 	return image, nil
 }

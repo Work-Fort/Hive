@@ -319,7 +319,7 @@ func (s *Service) recoverPreflight(ctx context.Context, r *domain.AgentReplaceme
 	}
 	r.NexusVMID = agent.NexusVMID
 	r.TargetRevision = targetRevision(prof)
-	r.TargetRuntime = s.runtime(agent, prof)
+	r.TargetRuntime = s.runtime(ctx, agent, prof)
 	if agent.NexusVMID == "" {
 		return true, s.finish(ctx, r, domain.ReplacementFailed, "Recovery not started: "+ErrNoVM.Error())
 	}
@@ -376,7 +376,7 @@ func (s *Service) recoverUpdate(ctx context.Context, r *domain.AgentReplacement)
 		if err != nil {
 			return err
 		}
-		r.TargetRevision, r.TargetRuntime = targetRevision(prof), s.runtime(agent, prof)
+		r.TargetRevision, r.TargetRuntime = targetRevision(prof), s.runtime(ctx, agent, prof)
 		vm, err := s.VMs.GetVM(ctx, r.NexusVMID)
 		if err != nil {
 			return err

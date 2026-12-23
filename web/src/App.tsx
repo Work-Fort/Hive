@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, onSettled, untrack } from 'solid-js';
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onSettled, untrack } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { on } from './events';
 import { APIError, Agent, Document, HealthReport, HiveClient, ModelIssue, Role, Team } from './api';
@@ -7,6 +7,7 @@ import { issueSummary, modelIssueFromRoute } from './profiles/issues';
 import { AccountsView } from './profiles/AccountsView';
 import { AgentsView } from './profiles/AgentsView';
 import { PresetsView } from './profiles/PresetsView';
+import { RuntimeImagesView } from './profiles/RuntimeImagesView';
 import { ErrorAlert, ListProblem, listProblem } from './profiles/shared';
 import { ROLLOUT_POLL_MS } from './profiles/rollout';
 import { createProfilesStore } from './profiles/store';
@@ -19,7 +20,7 @@ import { HIVE_CSS, plural } from './ui';
 /** The five domains of the sidebar. */
 export type HiveSection = 'agents' | 'teams' | 'roles' | 'memory' | 'accounts' | 'model-issues';
 
-export type AccountsTab = 'accounts' | 'presets';
+export type AccountsTab = 'accounts' | 'presets' | 'images';
 
 export interface DeepLinkDetail {
   rawRoute?: string;
@@ -51,7 +52,7 @@ export function sectionFromRoute(route?: string): HiveSection {
   if (memoryScopeFromRoute(route)) return 'memory';
   const s = segmentsOf(route);
   if (modelIssueFromRoute(route)) return 'model-issues';
-  if (s.includes('accounts') || s.includes('presets')) return 'accounts';
+  if (s.includes('accounts') || s.includes('presets') || s.includes('images')) return 'accounts';
   if (s.includes('base-prompts') || s.includes('prompts') || s.includes('roles') || s.includes('docs')) return 'roles';
   if (s.includes('memory')) return 'memory';
   if (s.includes('teams') || s.includes('team-defaults')) return 'teams';
@@ -69,6 +70,7 @@ export function rolesViewFromRoute(route?: string): RolesView | undefined {
 export function accountsTabFromRoute(route?: string): AccountsTab | undefined {
   const s = segmentsOf(route);
   if (s.includes('presets')) return 'presets';
+  if (s.includes('images')) return 'images';
   if (s.includes('accounts')) return 'accounts';
   return undefined;
 }
@@ -132,7 +134,7 @@ export function routeForState(section: HiveSection, rolesView: RolesView, accoun
     case 'roles':
       return rolesView === 'prompts' ? 'base-prompts' : 'roles';
     case 'accounts':
-      return accountsTab === 'presets' ? 'presets' : 'accounts';
+      return accountsTab;
     default:
       return section;
   }
@@ -245,7 +247,7 @@ export function App(props: HiveAppProps) {
   // The agent to open in the inspector; a new object for every deep link.
   const [agentRequest, setAgentRequest] = createSignal<{ id: string }>();
 
-  // Accounts and presets are admin views; a deep link to them falls back to the agents.
+  // Accounts, presets and runtime images are admin views; a deep link to them falls back to the agents.
   const shown = (): HiveSection => (section() === 'accounts' && store.state.loaded && !store.state.catalogAdmin ? 'agents' : section());
 
   // Only the newest deep link may apply its document: older answers are stale.
@@ -732,7 +734,7 @@ export function App(props: HiveAppProps) {
               <void-page-head>
                 <span data-void-type="label">Providers</span>
                 <h1>Accounts & Models</h1>
-                <p>Provider accounts agents run on, and the presets that tune their models.</p>
+                <p>Provider accounts agents run on, the presets that tune their models, and the images of their runtimes.</p>
               </void-page-head>
               <void-toolbar>
                 <void-segmented-control
@@ -748,17 +750,26 @@ export function App(props: HiveAppProps) {
                 >
                   <void-segmented-control-item value="accounts">Provider accounts</void-segmented-control-item>
                   <void-segmented-control-item value="presets">Model presets</void-segmented-control-item>
+                  <void-segmented-control-item value="images">Runtime images</void-segmented-control-item>
                 </void-segmented-control>
               </void-toolbar>
-              <Show when={accountsTab() === 'accounts'} fallback={<PresetsView store={store} />}>
-                <AccountsView
-                  store={store}
-                  onShowAgents={(account) => {
-                    setAccountFilter(account);
-                    showAgents();
-                  }}
-                />
-              </Show>
+              <Switch>
+                <Match when={accountsTab() === 'accounts'}>
+                  <AccountsView
+                    store={store}
+                    onShowAgents={(account) => {
+                      setAccountFilter(account);
+                      showAgents();
+                    }}
+                  />
+                </Match>
+                <Match when={accountsTab() === 'presets'}>
+                  <PresetsView store={store} />
+                </Match>
+                <Match when={accountsTab() === 'images'}>
+                  <RuntimeImagesView client={client()} refresh={refreshCount()} />
+                </Match>
+              </Switch>
             </Show>
           </Page>
         </main>

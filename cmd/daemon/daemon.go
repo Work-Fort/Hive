@@ -315,7 +315,11 @@ func run(version string) error {
 
 	apiKeyValidator := hiveauth.NewAPIKeyValidator(store)
 
-	replacements, err := newReplacements(rootCtx, store, provisioning.Profiles())
+	runtimeImages := replace.NewRuntimeImageCatalog(store)
+	if err := importRuntimeImages(rootCtx, runtimeImages); err != nil {
+		return err
+	}
+	replacements, err := newReplacements(rootCtx, store, provisioning.Profiles(), runtimeImages)
 	if err != nil {
 		return err
 	}
@@ -366,6 +370,7 @@ func run(version string) error {
 		Provisioning:       provisioning,
 		UIAssets:           web.Assets(),
 		Replacements:       replacements,
+		RuntimeImages:      runtimeImages,
 		Wake:               wake,
 		Rollouts:           rollouts,
 		Metrics:            mtr,

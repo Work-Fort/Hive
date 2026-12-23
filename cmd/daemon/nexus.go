@@ -29,7 +29,7 @@ func addNexusFlags(flags *pflag.FlagSet) {
 	flags.String("nexus-ca-cert", "", "Path to CA bundle PEM for verifying Nexus")
 	flags.String("nexus-token-file", "", "Path to a file with Hive's Bearer token for Nexus")
 	flags.String("nexus-auth-share", "", "Nexus share whose folders are the accounts' shared logins, e.g. workfort-auth; lets Hive attach <share>/<credential_ref> when an agent switches account (empty: never change a VM's shares)")
-	flags.String("runtime-images", "", `JSON object of runtime to variant to image, e.g. {"adjutant-acp":{"sharkfin":"localhost/adjutant-acp-sharkfin:v1"}}. List every image agents run on`)
+	flags.String("runtime-images", "", `Deprecated: imported into the database once, while it lists no runtime images, then ignored; use hive runtime-images set|delete. JSON object of runtime to variant to image, e.g. {"adjutant-acp":{"sharkfin":"localhost/adjutant-acp-sharkfin:v1"}}`)
 	flags.String("runtime-env", "", `JSON object of runtime to the VM environment variables it needs, e.g. {"adjutant-acp":{"KEY":"value"}}`)
 }
 
@@ -56,6 +56,29 @@ func runtimeImages() (replace.Images, error) {
 		return nil, fmt.Errorf("runtime-images: %w", err)
 	}
 	return images, nil
+}
+
+// importRuntimeImages imports the deprecated --runtime-images flag into the
+// database once: while the database lists no runtime images. Afterwards the
+// flag is ignored.
+func importRuntimeImages(ctx context.Context, catalog *replace.RuntimeImageCatalog) error {
+	images, err := runtimeImages()
+	if err != nil {
+		return err
+	}
+	if len(images) == 0 {
+		return nil
+	}
+	imported, err := catalog.Import(ctx, images)
+	if err != nil {
+		return fmt.Errorf("import --runtime-images: %w", err)
+	}
+	if imported {
+		log.Warn("imported --runtime-images into the database; the flag is now ignored and can be removed (change runtime images with hive runtime-images set|delete)", "runtimes", len(images))
+		return nil
+	}
+	log.Warn("--runtime-images is ignored: the database already lists the runtime images (change them with hive runtime-images set|delete); remove the flag")
+	return nil
 }
 
 // runtimeEnv reads runtime-env. It is always a JSON string, because the config
@@ -94,7 +117,7 @@ func nexusAuthShare() (string, error) {
 // newReplacements builds the replacement service, or returns nil without a
 // nexus-url. Profile changes with apply_immediately then only raise
 // restart_requested_revision.
-func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaemon.ProfileService) (*replace.Service, error) {
+func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaemon.ProfileService, catalog *replace.RuntimeImageCatalog) (*replace.Service, error) {
 	url := strings.TrimSpace(viper.GetString("nexus-url"))
 	if url == "" {
 		if open, err := store.ListOpenReplacements(ctx); err == nil && len(open) > 0 {
@@ -115,10 +138,6 @@ func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaem
 	if err != nil {
 		return nil, fmt.Errorf("init nexus client: %w", err)
 	}
-	images, err := runtimeImages()
-	if err != nil {
-		return nil, err
-	}
 	env, err := runtimeEnv()
 	if err != nil {
 		return nil, err
@@ -129,7 +148,7 @@ func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaem
 	}
 	svc := replace.New(replace.Config{
 		Store: store, VMs: client, Resolve: profiles.Resolve, RestoreProfile: profiles.RestoreAgentProfile,
-		Images: images, Env: env,
+		Catalog: catalog, Env: env,
 		Node: func(nodeURL string) (replace.WakeVMs, error) {
 			node, err := client.ForNode(nodeURL)
 			if err != nil {

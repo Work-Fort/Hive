@@ -11,6 +11,7 @@ import (
 
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/metrics"
+	"github.com/Work-Fort/Hive/internal/replace"
 )
 
 // MCPDeps holds the dependencies injected into MCP tool handlers.
@@ -19,6 +20,8 @@ type MCPDeps struct {
 	Provisioning *ProvisioningService
 	Authz        *AuthzService
 	Metrics      *metrics.Metrics // nil: not recorded
+	// RuntimeImages backs the runtime image tools; nil hides them.
+	RuntimeImages *replace.RuntimeImageCatalog
 }
 
 // permissionMap defines which permissions each tool requires (AND logic).
@@ -41,6 +44,9 @@ var permissionMap = map[string][]string{
 	"create_task":             {"task:write"},
 	"update_task":             {"task:write"},
 	"delete_task":             {"task:write"},
+	"list_runtime_images":     {"agent:manage"},
+	"set_runtime_image":       {"agent:manage"},
+	"delete_runtime_image":    {"agent:manage"},
 }
 
 // NewMCPHandler creates the mcp-go StreamableHTTPServer and returns it as
@@ -109,6 +115,8 @@ func hasAllPermissions(ctx context.Context, authz *AuthzService, agentID, teamID
 
 // registerTools registers the MCP tools on the server.
 func registerTools(s *server.MCPServer, deps MCPDeps) {
+	registerRuntimeImageTools(s, deps)
+
 	// --- Provisioning ---
 	s.AddTool(
 		mcp.NewTool("get_provisioning",

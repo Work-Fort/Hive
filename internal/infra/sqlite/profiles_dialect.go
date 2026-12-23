@@ -70,3 +70,6 @@ func (s *Store) afterPurge(ctx context.Context) {
 	// truncation to a later checkpoint.
 	_, _ = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
 }
+
+// runtimeImagesLock is empty: SQLite serializes writers itself.
+const runtimeImagesLock = ""

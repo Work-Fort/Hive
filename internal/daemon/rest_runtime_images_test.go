@@ -28,8 +28,10 @@ func TestREST_RuntimeImages(t *testing.T) {
 	resolve := func(q url.Values) string { return "/v1/runtime-images/resolve?" + q.Encode() }
 	dev := resolve(url.Values{"runtime": {"acp"}, "tool_set": {"dev"}})
 
-	// profile:resolve is required; reading or managing agents is not enough.
-	for _, tok := range []string{"flow-tok", "agent-tok", "lead-tok", "carol-tok", "reader-tok"} {
+	// profile:resolve, agent:read or agent:manage on every team is required;
+	// managing the agents of one team is not enough.
+	e.expect(http.StatusOK, http.MethodGet, "/v1/runtime-images", "reader-tok", nil)
+	for _, tok := range []string{"flow-tok", "agent-tok", "lead-tok", "carol-tok"} {
 		e.expect(http.StatusForbidden, http.MethodGet, "/v1/runtime-images", tok, nil)
 		e.expect(http.StatusForbidden, http.MethodGet, dev, tok, nil)
 	}

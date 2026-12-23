@@ -121,6 +121,8 @@ describe('shallow route sync with the host router', () => {
     await vi.waitFor(() => expect(segmentValue('Accounts or presets')).toBe('accounts'));
     segment(domain(el, 'accounts'), 'Accounts or presets', 'presets');
     expect(push).toHaveBeenLastCalledWith(null, '', '/forts/kaz/hive/presets');
+    segment(domain(el, 'accounts'), 'Accounts or presets', 'images');
+    expect(push).toHaveBeenLastCalledWith(null, '', '/forts/kaz/hive/images');
     segment(domain(el, 'accounts'), 'Accounts or presets', 'accounts');
     expect(push).toHaveBeenLastCalledWith(null, '', '/forts/kaz/hive/accounts');
   });

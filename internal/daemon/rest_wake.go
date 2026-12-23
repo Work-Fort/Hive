@@ -235,7 +235,7 @@ func registerWakeRoutes(api huma.API, store domain.Store, svc *replace.Service, 
 		Method:      http.MethodPut,
 		Path:        "/v1/agents/{id}/wake-spec",
 		Summary:     "Set how Hive recreates an agent's VM",
-		Description: "POST /v1/agents/{id}/wake recreates a reaped VM from this spec on node_url, with the agent's tool set, verified or --runtime-images image. " +
+		Description: "POST /v1/agents/{id}/wake recreates a reaped VM from this spec on node_url, with the agent's tool set, verified or runtime image. " +
 			"node_url is required only by the nexus wake backend; in local mode Flow's runtime ignores it, so a spec without it is accepted. " +
 			"Env must hold only non-secret values; secrets come from the drives. Needs agent:manage.",
 		Tags: tags,

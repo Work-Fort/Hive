@@ -474,7 +474,7 @@ func NewRollouts(store domain.Store, profiles *ProfileService, svc *replace.Serv
 		cfg.Replace = svc
 		cfg.Credentials = svc
 		cfg.Sleep = svc
-		cfg.Images = svc.Images
+		cfg.Images = svc.RuntimeImagesMap
 	}
 	return rollout.New(cfg)
 }

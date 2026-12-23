@@ -19,6 +19,7 @@ describe('routes of the five domains', () => {
     ['/hive/memory', 'memory'],
     ['/hive/accounts', 'accounts'],
     ['/hive/presets', 'accounts'],
+    ['/hive/images', 'accounts'],
   ])('%s -> %s', (route, section) => {
     expect(sectionFromRoute(route)).toBe(section);
   });
@@ -29,6 +30,7 @@ describe('routes of the five domains', () => {
     expect(rolesViewFromRoute('/hive/agents')).toBeUndefined();
     expect(accountsTabFromRoute('/hive/presets')).toBe('presets');
     expect(accountsTabFromRoute('/hive/accounts')).toBe('accounts');
+    expect(accountsTabFromRoute('/hive/images')).toBe('images');
     expect(accountsTabFromRoute('/hive/teams')).toBeUndefined();
   });
 });
@@ -62,6 +64,7 @@ describe('routeForState', () => {
     ['memory', 'prompts', 'presets', 'memory'],
     ['accounts', 'prompts', 'accounts', 'accounts'],
     ['accounts', 'roles', 'presets', 'presets'],
+    ['accounts', 'roles', 'images', 'images'],
   ] as const)('%s / %s / %s -> %s', (section, view, tab, want) => {
     expect(routeForState(section, view, tab)).toBe(want);
   });

@@ -50,6 +50,9 @@ type ServerConfig struct {
 	UIAssets     fs.FS
 	// Replacements replaces agents through Nexus; nil disables it.
 	Replacements *replace.Service
+	// RuntimeImages is the runtime → tool set → image map in the database.
+	// Nil: a catalog of Store.
+	RuntimeImages *replace.RuntimeImageCatalog
 	// Wake wakes persistent agents. Nil: Replacements, which wakes them
 	// through Nexus.
 	Wake *replace.Service
@@ -125,7 +128,11 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	registerModelIssueRoutes(api, cfg.Store, authz, cfg.PublicURL)
 	registerReplacementRoutes(api, cfg.Store, cfg.Replacements, cfg.Wake, profiles, authz)
 	registerToolSetRoutes(api, cfg.Store, cfg.Replacements, authz)
-	registerRuntimeImageRoutes(api, cfg.Replacements, authz)
+	runtimeImages := cfg.RuntimeImages
+	if runtimeImages == nil {
+		runtimeImages = replace.NewRuntimeImageCatalog(cfg.Store)
+	}
+	registerRuntimeImageRoutes(api, cfg.Replacements, runtimeImages, authz)
 	rollouts := cfg.Rollouts
 	if rollouts == nil {
 		var holds rollout.Holds
@@ -146,10 +153,11 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 
 	// MCP server — raw handler (JSON-RPC 2.0, not REST)
 	mcpHandler := NewMCPHandler(MCPDeps{
-		Store:        cfg.Store,
-		Provisioning: cfg.Provisioning,
-		Authz:        authz,
-		Metrics:      cfg.Metrics,
+		Store:         cfg.Store,
+		Provisioning:  cfg.Provisioning,
+		Authz:         authz,
+		Metrics:       cfg.Metrics,
+		RuntimeImages: runtimeImages,
 	})
 	mux.Handle("/mcp", mcpHandler)
 

@@ -2,6 +2,7 @@
 package replace
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -34,7 +35,7 @@ func TestImagesTarget(t *testing.T) {
 		{"openai", "reg:5000/acp-media:v1", "", `variant "media" of runtime "openai"`},
 		{"other", "reg:5000/acp-allot:v1", "", `variant "allot" of runtime "other"`},
 		// An unlisted image never changes.
-		{"acp", "reg:5000/acp-scope:v1", "", "reg:5000/acp-scope:v1 is not listed in --runtime-images"},
+		{"acp", "reg:5000/acp-scope:v1", "", "reg:5000/acp-scope:v1 is not listed in the runtime images"},
 		{"acp", "elsewhere/acp-allot:v1", "", "is not listed"},
 		{"other", "elsewhere/other:v1", "", "is not listed"},
 		// Told apart by tag only: the exact tag decides.
@@ -100,7 +101,7 @@ func TestServiceRuntime(t *testing.T) {
 			prof = &domain.ResolvedProfile{Runtime: tc.profile}
 		}
 		s := New(Config{Images: images, Env: env})
-		if got := s.runtime(&domain.Agent{Runtime: tc.record}, prof); got != tc.want {
+		if got := s.runtime(context.Background(), &domain.Agent{Runtime: tc.record}, prof); got != tc.want {
 			t.Errorf("record %q, profile %q: %q, want %q", tc.record, tc.profile, got, tc.want)
 		}
 	}
@@ -167,7 +168,7 @@ func TestServiceRuntime_NativeAlias(t *testing.T) {
 		{"acp unaffected", Images{"adjutant-openai": {"b": "o:1"}}, nil, agent(""), prof("adjutant-acp"), "adjutant-acp"},
 	} {
 		s := New(Config{Images: tc.images, Env: tc.env})
-		if got := s.runtime(tc.agent, tc.prof); got != tc.want {
+		if got := s.runtime(context.Background(), tc.agent, tc.prof); got != tc.want {
 			t.Errorf("%s: runtime = %q, want %q", tc.name, got, tc.want)
 		}
 	}

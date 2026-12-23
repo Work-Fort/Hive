@@ -415,7 +415,7 @@ func (s *Service) warnings(ctx context.Context, a *domain.Agent, eff *domain.Res
 	}
 	if from != "" && from != runtime {
 		w := fmt.Sprintf("The runtime changes from %s to %s: the image comes from the runtime image list (not yet tried live).", from, runtime)
-		if s.Images != nil && s.Images[strings.ToLower(runtime)] == nil {
+		if images := s.images(ctx); images != nil && images[strings.ToLower(runtime)] == nil {
 			w = fmt.Sprintf("The runtime changes from %s to %s, but no image is listed for %s.", from, runtime, runtime)
 		}
 		out = append(out, w)
@@ -531,4 +531,12 @@ func (a *PlanAgent) helper() bool {
 		}
 	}
 	return false
+}
+
+// images returns the images of each runtime, or nil when none are known.
+func (s *Service) images(ctx context.Context) map[string]map[string]string {
+	if s.Images == nil {
+		return nil
+	}
+	return s.Images(ctx)
 }

@@ -482,7 +482,7 @@ func TestReplace_PreflightLeavesAgentAlone(t *testing.T) {
 		"no image":      {func(e *env) { e.vms.images = []string{acpImage} }, "is not on node"},
 		"unmapped":      {func(e *env) { e.prof.Runtime = "custom" }, `no image is configured for variant "base" of runtime "custom"`},
 		"no variant":    {func(e *env) { e.vms.vm.Image = "localhost/adjutant-acp-media:v2" }, `variant "media" of runtime "adjutant-openai"`},
-		"unknown image": {func(e *env) { e.vms.vm.Image = "localhost/adjutant-acp-scope:v1" }, "localhost/adjutant-acp-scope:v1 is not listed in --runtime-images"},
+		"unknown image": {func(e *env) { e.vms.vm.Image = "localhost/adjutant-acp-scope:v1" }, "localhost/adjutant-acp-scope:v1 is not listed in the runtime images"},
 		"unregistered": {func(e *env) {
 			a := *e.agent
 			a.NexusVMID = ""

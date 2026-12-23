@@ -306,7 +306,7 @@ hive agents replacements hive-dev                   # progress, failure reasons 
 - One agent is replaced at a time. An agent that does not become idle within 35 minutes keeps running and the
   replacement fails. If the new version does not come up, Hive restores the previous image and environment.
 - Daemon settings: `--nexus-client-cert`, `--nexus-client-key` and `--nexus-ca-cert` (or `--nexus-token-file`),
-  `--runtime-images`, and `--runtime-env` for variables a runtime needs. `--runtime-env` must not contain
+  and `--runtime-env` for variables a runtime needs (`--runtime-images` is deprecated: see below). `--runtime-env` must not contain
   `ADJUTANT_AGENT_NAME`.
 - `--nexus-auth-share <share>` (`HIVE_NEXUS_AUTH_SHARE`, for example `workfort-auth`) lets Hive attach an account's login
   folder when an agent moves to an account that its VM does not mount: the restart adds `<share>/<credential_ref>`
@@ -319,22 +319,25 @@ hive agents replacements hive-dev                   # progress, failure reasons 
   `hive agents replace <agent>`, which attaches it.
 - In a wake spec, name one account's folder as `<share>/<credential_ref>`. The bare auth share is refused, because it holds
   every account's login. Hive updates the folder there after a successful switch.
-- `--runtime-images` maps runtime to variant to image. Give the images with the same tools the same variant name
-  under each runtime, and list every image agents run on:
-  `'{"adjutant-acp":{"sharkfin":"localhost/adjutant-acp-sharkfin:v1","allot":"localhost/adjutant-acp-allot:v1"},"adjutant-native":{"sharkfin":"localhost/adjutant-native-sharkfin:v1"}}'`.
+- The runtime images map runtime to tool set (variant) to image. They live in Hive's database and take effect without
+  a restart; change them with `hive runtime-images set <runtime> <tool-set> <image>` and
+  `hive runtime-images delete <runtime> <tool-set>` (agent:manage on every team), or under Accounts & Models →
+  Runtime images. Give the images with the same tools the same tool set name under each runtime, and list every image
+  agents run on. An image may belong to one runtime and tool set only. The old `--runtime-images` flag is imported
+  once, while the database has none, then ignored with a warning: remove it.
   An agent keeps its image unless its runtime changes; then it gets the same variant of the new runtime. Tags are
   ignored when Hive looks up the current image. The new image must already be on the VM's node.
 - Agents without a profile use the runtime of their agent record. Keep Adjutant's names there (`acp`, `claude`,
   `claude-agent-acp`, `agy`, `antigravity`, `openai`, `native`), because Adjutant does not start on `adjutant-acp`.
-  Hive looks them up as `adjutant-acp`, `adjutant-openai` or `adjutant-native`, unless `--runtime-images` or
-  `--runtime-env` lists the name itself.
+  Hive looks them up as `adjutant-acp`, `adjutant-openai` or `adjutant-native`, unless the runtime images or
+  `--runtime-env` list the name itself.
 - `adjutant-native` (`native`) is Adjutant's newer name for `adjutant-openai` (`openai`); the two are aliases both
-  ways. When `--runtime-images` or `--runtime-env` lists only one of them, agents of the other use it. Once both
+  ways. When the runtime images or `--runtime-env` list only one of them, agents of the other use it. Once both
   are listed, each agent uses its own exactly, so an `adjutant-native` agent moves from an `adjutant-openai` image
   to the `adjutant-native` one. Tool-set images reported for one also serve agents of the other until an image for
   their own runtime is reported, which then wins.
-- "is not listed in --runtime-images" or "no image is configured for variant": add the image and restart Hive. The
-  agent was left running.
+- "is not listed in the runtime images" or "no image is configured for variant": add the image with
+  `hive runtime-images set`; no restart is needed. The agent was left running.
 - "nexus has no VM with this ID" or "belongs to another agent": correct the mapping with `--nexus-vm-id`. Hive
   never searches for a VM.
 - "ADJUTANT_AGENT_NAME ... is missing or not readable": set it to the agent's ID in the VM's environment, or give
@@ -414,7 +417,7 @@ What the build script does:
 1. Read the sets with `hive tool-sets list --json`. For each runtime and node, build when `images` has no entry or its
    `set_revision` is lower than `revision`.
 2. Install `packages` and `binaries` (check `sha256`), set `env`, and run `checks` in the finished image. Use a new image
-   name or tag for every build: a name belongs to one set and runtime, and must not be in `--runtime-images`.
+   name or tag for every build: a name belongs to one set and runtime, and must not be among the runtime images.
 3. Load the image on the node, then report it with the `revision` it read in step 1:
 
 ```bash
@@ -424,7 +427,7 @@ hive tool-sets report-image media --runtime adjutant-acp --node <node-id> --imag
 The output lists the agents that are `queued`, and those `skipped` with the reason. Follow a rollout with
 `hive agents replacements <id>`.
 
-- `--runtime` is the name used in `--runtime-images`, also for agents whose record says `claude` or `openai`.
+- `--runtime` is the name used in the runtime images, also for agents whose record says `claude` or `openai`.
 - If an agent does not come up on the image, it gets its old image back, the image is marked as failed and the
   remaining agents are not touched ("Not started: image ... failed on agent ..."). Agents that were replaced before
   that stay on it until their next replacement. Report a fixed image.
@@ -473,7 +476,7 @@ needs the same setup and rights as a replacement.
 - Rollout tools and monitors must skip agents whose `Switch.enabled` is false (`hive agents list --json`). Any start
   call in Nexus turns the VM back on.
 - "an operator must tag it do-not-reap first": Nexus would delete the stopped VM. Add the tag and try again.
-- `switch=on` with "no image is configured for variant" or "is not listed in --runtime-images": Hive did not switch
+- `switch=on` with "no image is configured for variant" or "is not listed in the runtime images": Hive did not switch
   the agent off, because it could not start it again. Add the image, restart Hive and try again.
 - `switch=failed`: the agent did not become ready. Fix the reason, then run `enable` again.
 - "Still waiting, because the agent does not answer": Hive never forces this stop. Use `--now` if it is stuck.

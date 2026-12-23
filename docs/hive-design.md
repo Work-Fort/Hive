@@ -984,8 +984,9 @@ stopped. A failure before the stop leaves the agent running as it was.
   started and `error` asks an operator to fix the profile.
 - **Secrets**: `prev_env` holds the previous values of the changed keys only. It never appears in logs, responses or
   `error`, and a CHECK constraint keeps it out of finished rows.
-- **Images**: one runtime runs on several images with different tools, so `--runtime-images` maps a runtime to
-  variants and each variant to its image. It must list every image that agents run on, except those of tool sets.
+- **Images**: one runtime runs on several images with different tools, so the runtime images (stored in the
+  database, see [Runtime images](#runtime-images-migration-052); formerly `--runtime-images`) map a runtime to
+  variants (tool sets) and each variant to its image. It must list every image that agents run on, except those of tool sets.
   Hive decides before the drain:
 
   | The agent's current image is | Hive |
@@ -995,12 +996,12 @@ stopped. A failure before the stop leaves the agent running as it was.
   | not listed | fails, because it cannot tell which runtime the image is for |
 
   An exact match counts first, then the repository alone, so Hive keeps a newer tag that a rollout installed.
-  Without `--runtime-images`, or when neither the profile nor the agent names a runtime, Hive never changes the
+  Without runtime images, or when neither the profile nor the agent names a runtime, Hive never changes the
   image. An image may be listed only once. Runtime and variant names are case-insensitive.
 - **Runtime names**: a profile's runtime is used as it is. Without a profile Hive uses the agent record's `Runtime`,
   which has Adjutant's own names, and looks up images and environment under `adjutant-acp` for `acp`, `claude`,
   `claude-agent-acp`, `agy` and `antigravity`, under `adjutant-openai` for `openai`, and under `adjutant-native` for
-  `native` (the two are aliases both ways). If `--runtime-images` or `--runtime-env` lists the record's own name,
+  `native` (the two are aliases both ways). If the runtime images or `--runtime-env` list the record's own name,
   that one is used for both. Any other name is used as it is. The record never changes, because Adjutant refuses to start on a name it does not know.
 - **Lock**: whoever drains, stops or updates an agent's VM, Hive or a rollout tool, holds its expiring lock in
   `agent_replacement_locks`. Hive waits while someone else holds it.
@@ -1016,8 +1017,39 @@ stopped. A failure before the stop leaves the agent running as it was.
 | `--nexus-client-cert`, `--nexus-client-key`, `--nexus-ca-cert` | mTLS identity (`service-hive`) and CA |
 | `--nexus-token-file` | Bearer token file, as an alternative to mTLS |
 | `--nexus-auth-share` | Nexus share whose folders are the accounts' logins, for example `workfort-auth` (see below). Empty, the default: Hive never changes a VM's shares |
-| `--runtime-images` | Runtime to variant to image, as a JSON object or a map in the config file |
+| `--runtime-images` | **Deprecated.** Runtime to variant to image, as a JSON object or a map in the config file. Imported into the database once (see below), then ignored with a warning; remove it after that start |
 | `--runtime-env` | JSON object of runtime to the VM environment variables it needs. Hive does not start if it contains `ADJUTANT_AGENT_NAME` |
+
+#### Runtime images (migration 052)
+
+The runtime → tool set (variant) → image map lives in the `runtime_images` table (SQLite and PostgreSQL), one row per
+runtime and tool set. The rules of the old flag stay: names are case-insensitive and stored in lower case, neither
+may be empty or contain `/`, an image has no whitespace, and an image belongs to one runtime and tool set only (a
+UNIQUE index; a second entry with it is refused with 409).
+
+- **Import**: on start, while the table is empty and `--runtime-images` is set, Hive imports the flag in one
+  transaction and logs that the flag is now ignored and can be removed. Once the table has rows, the flag is ignored
+  with a warning on every start. An invalid flag still stops the start.
+- **Live**: every lookup (replacements, switches, wakes, tool set images, the rollout preview and the API) reads the
+  table through a cache of 10 seconds. Changes through this Hive invalidate it at once, so they take effect without a
+  restart; changes made through another Hive instance show within the cache time. When the table cannot be read, the
+  last map read is used.
+- **Audit**: each change is logged as an `audit` entry, `runtime_image.put` or `runtime_image.delete`, with the
+  runtime, tool set and image.
+- **Permissions**: reading needs `profile:resolve`, `agent:read` or `agent:manage`, each on every team; changes need
+  `agent:manage` on every team, as for tool sets.
+
+| Endpoint | |
+|---|---|
+| `GET /v1/runtime-images` | `workfort.hive.v1.ListRuntimeImagesResponse`, ordered by runtime and tool set |
+| `GET /v1/runtime-images/resolve?runtime=&tool_set=` or `&current_image=` | one `workfort.hive.v1.RuntimeImage`; 404 `RuntimeImageNotFound` |
+| `PUT /v1/runtime-images/{runtime}/{tool_set}` | body `workfort.hive.v1.RuntimeImage` (only `image` is needed; `runtime` and `tool_set`, when set, must match the path); returns the stored entry. 409 when another entry has the image, 422 for empty names or a bad image |
+| `DELETE /v1/runtime-images/{runtime}/{tool_set}` | 204; 404 without the entry |
+
+CLI: `hive runtime-images` (list or resolve), `hive runtime-images set <runtime> <tool-set> <image>`,
+`hive runtime-images delete <runtime> <tool-set>`. MCP: `list_runtime_images`, `set_runtime_image`,
+`delete_runtime_image` (agents with `agent:manage` on every team). Web: **Accounts & Models → Runtime images**, a table
+to add, edit and remove entries, for `agent:manage` holders.
 
 #### Attaching an account's login folder (migration 037)
 
@@ -1212,7 +1244,7 @@ commands. At most 200 entries of each kind and 256 KiB in total.
 `revision` starts at 1 and rises when the content changes, not when only the description does.
 
 - **Reports**: every report is a new row. The *current* image of a set, runtime and node is the one reported last that
-  is not marked as failed. An image name belongs to one set and runtime, and must not be in `--runtime-images`.
+  is not marked as failed. An image name belongs to one set and runtime, and must not be among the runtime images.
   Reporting an image again makes it current again, which is how to go back to an older image or to retry a failed one.
   Deleting a set deletes its reports.
 - **Rollout**: a report queues a replacement with `source: tool_set` for every switched-on agent of the set whose
@@ -1220,7 +1252,7 @@ commands. At most 200 entries of each kind and 256 KiB in total.
   A pending replacement is reused. If the agent runs the image by the time it is its turn, nothing is restarted. A
   later `manual` or `profile` request takes a pending `tool_set` replacement over, so that it does restart.
 - **Target image**: an agent with a set gets the current image for its runtime on its VM's node, in every kind of
-  replacement and when it is switched on. Without one, the rules of `--runtime-images` apply as for agents without a
+  replacement and when it is switched on. Without one, the rules of the runtime images apply as for agents without a
   set, except that an image of the agent's own set and runtime is kept.
 - **Bad images**: when a `tool_set` replacement fails after the image was changed, or because Nexus rejected the change,
   the agent is rolled back and the image is marked as failed on all nodes. The pending `tool_set` replacements for it
@@ -1616,7 +1648,7 @@ in `POST /v1/agents` and `PUT /v1/agents/:id` (omit it to keep it, `""` clears i
 - `DELETE /v1/tool-sets/:name` — 409 while an agent refers to it
 - `POST /v1/tool-sets/:name/images` — report an image: `{runtime, node_id, image, set_revision}`; returns
   `{image, queued: [{agent_id, replacement_id}], skipped: [{agent_id, reason}]}`. 422 when the image is not on the node
-  or the set never had that revision, 409 when the image belongs to another set or runtime or is in `--runtime-images`,
+  or the set never had that revision, 409 when the image belongs to another set or runtime or is among the runtime images,
   503 without Nexus or when it cannot be reached
 
 ### Tasks
