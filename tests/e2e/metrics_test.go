@@ -14,12 +14,13 @@ import (
 func TestMetricsListener(t *testing.T) {
 	for _, via := range []string{"flag", "env"} {
 		t.Run(via, func(t *testing.T) {
-			port, err := freePort()
+			// Pick the API and metrics ports together so they differ.
+			ports, err := freePorts(2)
 			if err != nil {
 				t.Fatal(err)
 			}
-			addr := fmt.Sprintf("127.0.0.1:%d", port)
-			var opts harnessOptions
+			addr := fmt.Sprintf("127.0.0.1:%d", ports[1])
+			opts := harnessOptions{Port: ports[0]}
 			if via == "flag" {
 				opts.ExtraArgs = []string{"--metrics-listen-addr", addr}
 			} else {
