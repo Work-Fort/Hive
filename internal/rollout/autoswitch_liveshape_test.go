@@ -59,9 +59,15 @@ func (s *slowStore) GetActiveAccountRollout(ctx context.Context) (*domain.Accoun
 
 // The live shape of #infrastructure#5484: 62 agents, 15 of them with auto
 // switch on and three accounts each, the current one mounted and the two
-// others to be attached (one share check each). Nexus calls take 150 ms
+// others to be attached (one share check each). Nexus API calls take 150 ms
 // (round trips over the VPN), store reads 1 ms. Flow's auto switch wants the
 // list in under 1 s.
+//
+// The drain status is an exec in the VM (adjutant drain --status), much slower
+// than an API call: 1.1 s here. With that, the credential checks of v0.95.1
+// (VM, then drain status, then share check, one after another) took 1.4 s,
+// as on the live cluster (wi_48fd0f64: targets 1.28-1.49 s warm, with
+// profiles about 70 ms).
 func TestAutoSwitchAgentsLiveShape(t *testing.T) {
 	if testing.Short() {
 		t.Skip("timing test")
@@ -78,7 +84,8 @@ func TestAutoSwitchAgentsLiveShape(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	nx := &slowNexus{latency: 150 * time.Millisecond, mounted: map[string][]string{}}
+	nx := &slowNexus{latency: 150 * time.Millisecond, execLatency: 1100 * time.Millisecond,
+		shares: []string{"models", "auth/work"}, mounted: map[string][]string{}}
 	const total, on = 62, 15
 	for i := range total {
 		id := fmt.Sprintf("g%02d", i)
@@ -103,7 +110,7 @@ func TestAutoSwitchAgentsLiveShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("%d agents, %d with auto switch x 3 accounts, 150ms Nexus, 1ms store: %s, %d Nexus calls", total, on, took, nx.calls.Load())
+	t.Logf("%d agents, %d with auto switch x 3 accounts, 150ms Nexus, 1.1s exec, 1ms store: %s, %d Nexus calls, %d execs", total, on, took, nx.calls.Load(), nx.execs.Load())
 	if len(list) != on {
 		t.Fatalf("len = %d", len(list))
 	}
@@ -118,9 +125,13 @@ func TestAutoSwitchAgentsLiveShape(t *testing.T) {
 		}
 	}
 	// All agents' VMs are read at once, and each agent's share checks run at
-	// once: 15 agents x 2 share checks in flight in the last wave.
+	// once: 15 agents x 2 share checks in flight in the last wave. The shares
+	// can be attached, so no drain status is needed.
 	if got := nx.maxInFlight.Load(); got < 2*on {
 		t.Errorf("at most %d Nexus calls at once, want %d", got, 2*on)
+	}
+	if got := nx.execs.Load(); got != 0 {
+		t.Errorf("%d drain status execs, want none", got)
 	}
 	if took >= time.Second && !raceOn {
 		t.Errorf("took %s, want < 1s", took)

@@ -314,3 +314,75 @@ func TestWake_AccountShare(t *testing.T) {
 		t.Errorf("shares = %v", got)
 	}
 }
+
+// With login folders Hive can attach, PreflightCredentials gives what
+// PreflightCredential gives for each profile. The drain status (an exec in the
+// VM) is read only when a share check fails or a profile cannot be attached,
+// and a share the VM has attached is never checked (the check asks to detach
+// it).
+func TestPreflightCredentials_ShareFirst(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		setup  func(e *env)
+		status bool // the drain status is read
+		probes int  // share checks
+	}{
+		"attachable": {func(e *env) {}, false, 2},
+		"no permission": {func(e *env) {
+			e.vms.fail["probe"] = &nexus.APIError{Op: "patch shares", Status: http.StatusForbidden, Detail: "needs vm:launch"}
+		}, true, 2},
+		"old nexus":      {func(e *env) { e.vms.oldNexus = true }, true, 2},
+		"shares unknown": {func(e *env) { e.vms.vm.Shares = nil }, true, 0},
+		"attached":       {func(e *env) { e.vms.vm.Shares = append(e.vms.vm.Shares, "auth/new", "auth/other") }, true, 0},
+		"mounted":        {func(e *env) { e.vms.authRefs = []string{"old", "new"} }, false, 2},
+		"setting empty":  {func(e *env) { e.svc.AuthShare = "" }, true, 0},
+		"secret":         {func(e *env) { e.withCredential(domain.AccountKindAnthropicAPI, "new") }, true, 0},
+		"vm stopped":     {func(e *env) { e.vms.vm.State = "stopped" }, false, 0},
+		"status fails":   {func(e *env) { e.vms.fail["status"] = errors.New("exited with code 1"); e.vms.oldNexus = true }, true, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e := newShareEnv(t)
+				e.agent.Switch.Enabled = true
+				tc.setup(e)
+				other := *e.prof
+				other.CredentialRef = "other"
+				profs := []*domain.ResolvedProfile{e.prof, nil, &other}
+				var want []error
+				for _, p := range profs {
+					want = append(want, e.svc.PreflightCredential(ctx, e.agent, p))
+				}
+				var status, probes, gets int
+				e.vms.hook = func(op string) {
+					switch op {
+					case "status":
+						status++
+					case "probe":
+						probes++
+					case "get":
+						gets++
+					}
+				}
+				shares := slices.Clone(e.vms.vm.Shares)
+				got := e.svc.PreflightCredentials(ctx, e.agent, profs)
+				for i := range profs {
+					if (got[i] == nil) != (want[i] == nil) || (got[i] != nil && got[i].Error() != want[i].Error()) {
+						t.Errorf("%d: got %v, want %v", i, got[i], want[i])
+					}
+				}
+				if (status > 0) != tc.status || status > 1 || gets != 1 {
+					t.Errorf("drain status reads = %d (want read %t), VM reads = %d", status, tc.status, gets)
+				}
+				if probes != tc.probes && !(tc.status && tc.probes == 0 && probes <= 2) {
+					t.Errorf("share checks = %d, want %d", probes, tc.probes)
+				}
+				if !slices.Equal(e.vms.vm.Shares, shares) {
+					t.Errorf("shares changed: %v", e.vms.vm.Shares)
+				}
+				e.calls()
+			})
+		})
+	}
+}

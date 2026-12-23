@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/nexus"
@@ -98,8 +99,7 @@ func (s *Service) shareToAttach(ctx context.Context, vmID string, st *nexus.Drai
 		return "", err
 	}
 	if cerr := s.VMs.CheckPatchShares(ctx, vmID, share); cerr != nil {
-		return "", fmt.Errorf("%w: credential_ref %q is not mounted in VM %s and Hive cannot attach it: %w",
-			domain.ErrCredentialNotMounted, prof.CredentialRef, vmID, cerr)
+		return "", cannotAttach(prof.CredentialRef, vmID, cerr)
 	}
 	return share, nil
 }
@@ -119,10 +119,19 @@ func (s *Service) PreflightCredential(ctx context.Context, agent *domain.Agent, 
 }
 
 // PreflightCredentials is PreflightCredential for several profiles of one
-// agent: it reads the agent's VM and its drain status once, not once per
-// profile, and returns one result per profile, in order. The profiles are
-// checked concurrently. Each Nexus read and each share check gets its own
-// checkTimeout, as in PreflightCredential.
+// agent, with the same result per profile, in order. It needs fewer Nexus
+// round trips, one after another:
+//
+//   - The VM and its drain status are read once, not once per profile.
+//   - A profile whose login folder Hive can attach (an auth share, see
+//     Config.AuthShare) passes when Hive may change the VM's shares, whether or
+//     not the folder is mounted. When the VM itself says the folder's share is
+//     not attached, its share check runs right after the read of the VM, and
+//     the drain status (an exec in the VM, the slowest call) is only read when
+//     a share check fails or another profile needs it. The share check asks to
+//     detach the share, so it never runs while the share is attached.
+//
+// Each Nexus call gets its own checkTimeout, as in PreflightCredential.
 func (s *Service) PreflightCredentials(ctx context.Context, agent *domain.Agent, profs []*domain.ResolvedProfile) []error {
 	errs := make([]error, len(profs))
 	if s == nil || agent.NexusVMID == "" || !agent.Switch.Enabled {
@@ -137,45 +146,145 @@ func (s *Service) PreflightCredentials(ctx context.Context, agent *domain.Agent,
 	if !need {
 		return errs
 	}
-	vmID, st := s.runningVMStatus(ctx, agent)
-	if st == nil {
+	start := time.Now()
+	vm := s.runningVM(ctx, agent)
+	vmTook := time.Since(start)
+	if vm == nil {
 		return errs
 	}
-	// The checks run at once: each may be a Nexus round trip (the share
-	// check), and they only read.
-	var wg sync.WaitGroup
+	// Per profile: the share to check first ("" for none) and its result.
+	shares := make([]string, len(profs))
+	shareErrs := make([]error, len(profs))
+	statusFirst := false
 	for i, prof := range profs {
 		if prof == nil || prof.CredentialRef == "" {
+			continue
+		}
+		if shares[i] = s.unattachedShare(ctx, vm, prof); shares[i] == "" {
+			statusFirst = true
+		}
+	}
+	var st *nexus.DrainStatus
+	var statusTook, sharesTook time.Duration
+	readStatus := func() {
+		t := time.Now()
+		st = s.drainStatus(ctx, vm.ID)
+		statusTook = time.Since(t)
+	}
+	var wg sync.WaitGroup
+	if statusFirst {
+		wg.Go(readStatus)
+	}
+	var mu sync.Mutex
+	for i, share := range shares {
+		if share == "" {
 			continue
 		}
 		wg.Go(func() {
 			cctx, cancel := context.WithTimeout(ctx, checkTimeout)
 			defer cancel()
-			_, errs[i] = s.shareToAttach(cctx, vmID, st, prof)
+			t := time.Now()
+			shareErrs[i] = s.VMs.CheckPatchShares(cctx, vm.ID, share)
+			mu.Lock()
+			sharesTook = max(sharesTook, time.Since(t))
+			mu.Unlock()
 		})
 	}
 	wg.Wait()
+	// The profiles the drain status decides: those without a share check
+	// first, and those whose share check failed (they pass when mounted).
+	var open []int
+	for i, prof := range profs {
+		if prof != nil && prof.CredentialRef != "" && (shares[i] == "" || shareErrs[i] != nil) {
+			open = append(open, i)
+		}
+	}
+	if len(open) > 0 && !statusFirst {
+		readStatus()
+	}
+	if st != nil {
+		// The rest run at once: each may be a Nexus round trip (the share
+		// check), and they only read.
+		for _, i := range open {
+			prof := profs[i]
+			if shares[i] != "" {
+				if errs[i] = s.checkCredential(ctx, vm.ID, st, prof); errors.Is(errs[i], domain.ErrCredentialNotMounted) {
+					errs[i] = cannotAttach(prof.CredentialRef, vm.ID, shareErrs[i])
+				}
+				continue
+			}
+			wg.Go(func() {
+				cctx, cancel := context.WithTimeout(ctx, checkTimeout)
+				defer cancel()
+				_, errs[i] = s.shareToAttach(cctx, vm.ID, st, prof)
+			})
+		}
+		wg.Wait()
+	}
+	s.log().Debug("credential preflight", "agent", agent.ID, "profiles", len(profs), "share_checks", countSet(shares),
+		"get_vm", vmTook, "share_check", sharesTook, "drain_status", statusTook, "total", time.Since(start))
 	return errs
 }
 
-// runningVMStatus returns the ID and drain status of the agent's running VM,
-// or a nil status when the VM is not running, is draining, belongs to another
-// agent, or cannot be read.
-func (s *Service) runningVMStatus(ctx context.Context, agent *domain.Agent) (string, *nexus.DrainStatus) {
+// unattachedShare returns the share with the login folder of prof when Hive
+// could attach it and the VM says it is not attached, "" otherwise (also when
+// the VM does not report its shares).
+func (s *Service) unattachedShare(ctx context.Context, vm *nexus.VM, prof *domain.ResolvedProfile) string {
+	if s.AuthShare == "" || vm.Shares == nil {
+		return ""
+	}
+	if src, err := s.credentialSource(ctx, prof); err != nil || src != domain.CredentialSourceAuthShare {
+		return ""
+	}
+	share, ok := domain.AccountShare(s.AuthShare, prof.CredentialRef)
+	if !ok || slices.Contains(vm.Shares, share) {
+		return ""
+	}
+	return share
+}
+
+func countSet(shares []string) int {
+	n := 0
+	for _, s := range shares {
+		if s != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// cannotAttach is the error of a credential that is not mounted in VM vmID and
+// whose login folder Hive cannot attach, because the share check failed with
+// cerr.
+func cannotAttach(ref, vmID string, cerr error) error {
+	return fmt.Errorf("%w: credential_ref %q is not mounted in VM %s and Hive cannot attach it: %w",
+		domain.ErrCredentialNotMounted, ref, vmID, cerr)
+}
+
+// runningVM returns the agent's VM, or nil when it is not running, is
+// draining, belongs to another agent, or cannot be read.
+func (s *Service) runningVM(ctx context.Context, agent *domain.Agent) *nexus.VM {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	vm, err := s.VMs.GetVM(ctx, agent.NexusVMID)
 	if err != nil || vm.State != nexus.StateRunning || vm.Draining {
-		return "", nil
+		return nil
 	}
 	if CheckVMAgent(vm, agent.ID) != nil {
-		return "", nil
+		return nil
 	}
-	st, err := s.VMs.DrainStatus(ctx, vm.ID)
+	return vm
+}
+
+// drainStatus reads the drain status of VM vmID, nil when it cannot be read.
+func (s *Service) drainStatus(ctx context.Context, vmID string) *nexus.DrainStatus {
+	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+	st, err := s.VMs.DrainStatus(ctx, vmID)
 	if err != nil {
-		return "", nil
+		return nil
 	}
-	return vm.ID, st
+	return st
 }
 
 // StagingWarning says what a profile saved without a restart waits for, when
