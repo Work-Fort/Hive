@@ -251,3 +251,45 @@ func TestBundleRights_APIKeyScopeNarrows(t *testing.T) {
 		s.expect(http.StatusForbidden, http.MethodPut, "/v1/policy/bundles/managers", user, grantsBody("managers", "policy:manage"))
 	}
 }
+
+// A bundle read with GET by a caller who may save it can be saved back
+// unchanged: POST and PUT accept and ignore can_replace (and privileged),
+// while other unknown fields are still refused.
+func TestBundleRights_ReadEditSaveRoundTrip(t *testing.T) {
+	s := newBundleRightsServer(t)
+	for user, name := range map[string]string{"mia": "reader", "alice": "managers"} {
+		got := s.expect(http.StatusOK, http.MethodGet, "/v1/policy/bundles/"+name, user, nil)
+		if got["can_replace"] != true {
+			t.Fatalf("%s GET %s: can_replace = %v, want true", user, name, got["can_replace"])
+		}
+		s.expect(http.StatusOK, http.MethodPut, "/v1/policy/bundles/"+name, user, got)
+	}
+	got := s.expect(http.StatusOK, http.MethodGet, "/v1/policy/bundles/reader", "mia", nil)
+	got["name"] = "reader-copy"
+	created := s.expect(http.StatusCreated, http.MethodPost, "/v1/policy/bundles", "mia", got)
+	if created["name"] != "reader-copy" || created["can_replace"] != true {
+		t.Errorf("POST copy: got %v", created)
+	}
+	// can_replace sent by a caller who may not save grants nothing.
+	got["name"] = "reader"
+	got["can_replace"] = true
+	s.expect(http.StatusForbidden, http.MethodPut, "/v1/policy/bundles/reader", "rita", got)
+	got["bogus"] = true
+	s.expect(http.StatusUnprocessableEntity, http.MethodPut, "/v1/policy/bundles/reader", "mia", got)
+}
+
+// can_create matches what a create does for the same caller.
+func TestBundleRights_CanCreateMatchesCreate(t *testing.T) {
+	s := newBundleRightsServer(t)
+	for user, want := range map[string]bool{"alice": true, "mia": true, "rita": false, "alice-read": false} {
+		list := s.expect(http.StatusOK, http.MethodGet, "/v1/policy/bundles", user, nil)
+		if (list["can_create"] == true) != want {
+			t.Errorf("%s: can_create = %v, want %v", user, list["can_create"], want)
+		}
+		code := http.StatusForbidden
+		if want {
+			code = http.StatusCreated
+		}
+		s.expect(code, http.MethodPost, "/v1/policy/bundles", user, grantsBody("new-"+user, "*:*:read"))
+	}
+}

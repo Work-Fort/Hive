@@ -58,13 +58,13 @@ type BundleNameInput struct {
 
 type CreateBundleInput struct {
 	IfMatch string `header:"If-Match" doc:"Bundles revision (the ETag of a list or get) the change is based on; 409 with the current revision in ETag when it is no longer current. Omit to save unconditionally."`
-	Body    *policyv1.Bundle
+	Body    *bundleWriteBody
 }
 
 type UpdateBundleInput struct {
 	Name    string `path:"name" doc:"Bundle name"`
 	IfMatch string `header:"If-Match" doc:"Bundles revision (the ETag of a list or get) the change is based on; 409 with the current revision in ETag when it is no longer current. Omit to save unconditionally."`
-	Body    *policyv1.Bundle
+	Body    *bundleWriteBody
 }
 
 type DeleteBundleInput struct {
@@ -425,7 +425,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if in.Body != nil {
 			name = strings.TrimSpace(in.Body.Name)
 		}
-		bundle, err := b.normalizeBundle(name, in.Body)
+		bundle, err := b.normalizeBundle(name, in.Body.proto())
 		if err != nil {
 			return nil, err
 		}
@@ -455,7 +455,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if in.Body != nil && in.Body.Name != "" && in.Body.Name != in.Name {
 			return nil, invalidBundle("invalid_name", "name", "body name %q does not match %q (bundles can't be renamed)", in.Body.Name, in.Name)
 		}
-		bundle, err := b.normalizeBundle(in.Name, in.Body)
+		bundle, err := b.normalizeBundle(in.Name, in.Body.proto())
 		if err != nil {
 			return nil, err
 		}

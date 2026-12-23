@@ -65,6 +65,30 @@ type bundleView struct {
 	CanReplace  bool              `json:"can_replace,omitempty" doc:"Whether the caller may save (replace or delete) this bundle, worked out with the check the writes use; absent means false"`
 }
 
+// bundleWriteBody is the body of a bundle create or replace: a
+// workfort.policy.v1 Bundle that also accepts, and ignores, the caller's
+// can_replace, so a bundle read with GET can be saved back unchanged. Other
+// unknown fields are still refused.
+type bundleWriteBody struct {
+	Name        string            `json:"name,omitempty"`
+	Label       string            `json:"label,omitempty"`
+	Description string            `json:"description,omitempty"`
+	Grants      []*policyv1.Grant `json:"grants,omitempty"`
+	Privileged  bool              `json:"privileged,omitempty" doc:"Ignored; Hive works it out from the grants"`
+	CanReplace  bool              `json:"can_replace,omitempty" doc:"Ignored; accepted so a bundle read with GET can be saved back unchanged"`
+}
+
+// proto returns the bundle without can_replace; nil stays nil.
+func (w *bundleWriteBody) proto() *policyv1.Bundle {
+	if w == nil {
+		return nil
+	}
+	return &policyv1.Bundle{
+		Name: w.Name, Label: w.Label, Description: w.Description,
+		Grants: w.Grants, Privileged: w.Privileged,
+	}
+}
+
 func (b *bundleAPI) view(bundle *domain.PolicyBundle, r bundleRights) *bundleView {
 	p := b.toProto(bundle)
 	return &bundleView{
