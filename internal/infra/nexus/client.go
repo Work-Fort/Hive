@@ -51,7 +51,10 @@ var (
 const (
 	requestTimeout   = 90 * time.Second
 	maxResponseBytes = 8 << 20
-	maxDetail        = 200
+	// maxIdleConnsPerHost is how many idle connections to one Nexus are kept
+	// (see New).
+	maxIdleConnsPerHost = 64
+	maxDetail           = 200
 )
 
 // VM is the part of a Nexus VM that Hive reads. Env may hold secrets.
@@ -219,6 +222,11 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Keep a connection per concurrent call open between calls. Go keeps only
+	// two idle connections per host by default, so concurrent reads (the auto
+	// switch list reads many VMs at once) would otherwise pay a new TCP and
+	// TLS handshake for most calls, which across a VPN is several round trips.
+	hc.Transport.(*http.Transport).MaxIdleConnsPerHost = maxIdleConnsPerHost
 	// A redirect could send the token elsewhere or repeat a change.
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if cfg.ClientCert != "" {
