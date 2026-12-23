@@ -44,6 +44,9 @@ type harnessOptions struct {
 	SANSuffix  string
 	// ExtraArgs are appended to the daemon's flags.
 	ExtraArgs []string
+	// Port is the daemon's API port. Zero picks a free one. Tests that give
+	// the daemon another listener pick both with freePorts so they differ.
+	Port int
 }
 
 // Harness manages a single daemon process for a test. Each call to
@@ -128,11 +131,20 @@ func newHarnessWithOpts(t *testing.T, opts harnessOptions) *Harness {
 		[]string{"admin"},
 	)
 
-	port, err := freePort()
+	// Pick the API and mTLS ports together so they can't be the same port.
+	nPorts := 1
+	if opts.EnableMTLS {
+		nPorts = 2
+	}
+	ports, err := freePorts(nPorts)
 	if err != nil {
 		stubStop()
 		os.RemoveAll(dir)
-		t.Fatalf("pick free port: %v", err)
+		t.Fatalf("pick free ports: %v", err)
+	}
+	port := ports[0]
+	if opts.Port != 0 {
+		port = opts.Port
 	}
 
 	dbDSN := os.Getenv("HIVE_DB")
@@ -171,11 +183,10 @@ func newHarnessWithOpts(t *testing.T, opts harnessOptions) *Harness {
 	var caCert *x509.Certificate
 	var caKey *ecdsa.PrivateKey
 	if opts.EnableMTLS {
-		mtlsPort, err = freePort()
-		if err != nil {
-			stubStop()
-			os.RemoveAll(dir)
-			t.Fatalf("pick free mTLS port: %v", err)
+		mtlsPort = ports[1]
+		if mtlsPort == port {
+			// opts.Port was given and happens to equal the picked port.
+			mtlsPort = ports[0]
 		}
 		caCert, caKey, caPath = writeHarnessCA(t, dir)
 		srvCert, srvKey := writeLeafCert(t, dir, "server", caCert, caKey, "127.0.0.1", []string{"localhost"}, []net.IP{net.ParseIP("127.0.0.1")}, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
@@ -375,13 +386,33 @@ func writeLeafCert(t *testing.T, dir, name string, caCert *x509.Certificate, caK
 }
 
 func freePort() (int, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ports, err := freePorts(1)
 	if err != nil {
 		return 0, err
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
-	return port, nil
+	return ports[0], nil
+}
+
+// freePorts returns n distinct free ports. It holds every listener open until
+// all n are picked, so the kernel can't hand out the same port twice (a port
+// picked and closed one call earlier can be returned again by the next).
+func freePorts(n int) ([]int, error) {
+	ports := make([]int, 0, n)
+	lns := make([]net.Listener, 0, n)
+	defer func() {
+		for _, ln := range lns {
+			ln.Close()
+		}
+	}()
+	for range n {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return nil, err
+		}
+		lns = append(lns, ln)
+		ports = append(ports, ln.Addr().(*net.TCPAddr).Port)
+	}
+	return ports, nil
 }
 
 func ctx() context.Context {
