@@ -1,0 +1,7 @@
+# Only the files the build image needs; everything else stays out of the context.
+*
+!mise.toml
+!go.mod
+!go.sum
+!client/go.mod
+!client/go.sum
