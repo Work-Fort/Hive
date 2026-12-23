@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Public build image for running Hive's checks as Nexus jobs
+# (ghcr.io/work-fort/hive-build). It holds the toolchain only: mise, the Go
+# and golangci-lint versions from mise.toml, Node LTS with npm, git, and a
+# warm Go module cache. No secrets, no Hive binary, no web/node_modules.
+# See docs/build-image.md.
+
+FROM debian:bookworm-slim
+
+ARG MISE_VERSION=v2026.12.6
+ARG NODE_VERSION=22
+
+ENV MISE_DATA_DIR=/opt/mise \
+    MISE_CACHE_DIR=/opt/mise/cache \
+    MISE_TRUSTED_CONFIG_PATHS=/ \
+    MISE_YES=1 \
+    GOPATH=/go \
+    GOMODCACHE=/go/pkg/mod \
+    GOCACHE=/go/cache \
+    GOTOOLCHAIN=local \
+    PATH=/opt/mise/shims:/go/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# build-essential: go test -race needs cgo (gcc, libc headers).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      bash build-essential ca-certificates curl git gnupg xz-utils \
+ && rm -rf /var/lib/apt/lists/* \
+ && git config --system --add safe.directory '*'
+
+RUN curl -fsSL https://mise.run | MISE_VERSION="${MISE_VERSION}" MISE_INSTALL_PATH=/usr/local/bin/mise sh \
+ && mise --version
+
+# The system config holds the repo's tools plus Node, so go, golangci-lint,
+# node and npm resolve from any directory, not only inside a checkout.
+COPY mise.toml /etc/mise/config.toml
+RUN printf 'node = "%s"\n' "${NODE_VERSION}" >> /etc/mise/config.toml \
+ && mise install \
+ && mise reshim \
+ && go version \
+ && golangci-lint version \
+ && node --version \
+ && npm --version
+
+# Warm the module cache. client/go.mod is needed for the ./client replace.
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY client/go.mod client/go.sum client/
+RUN go mod download \
+ && (cd client && go mod download) \
+ && rm -rf /src/* \
+ && chmod -R a+rwX /go /opt/mise
+
+WORKDIR /workspace
+CMD ["bash"]
