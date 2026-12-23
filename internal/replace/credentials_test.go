@@ -3,7 +3,6 @@ package replace
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"sync/atomic"
@@ -13,26 +12,27 @@ import (
 
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/nexus"
+	"github.com/Work-Fort/Proto/wire"
 )
 
 func TestDrainStatus_RefsDecode(t *testing.T) {
 	t.Parallel()
-	var omitted, none, some nexus.DrainStatus
-	if err := json.Unmarshal([]byte(`{"state":"running"}`), &omitted); err != nil {
+	omitted, none, some := &nexus.DrainStatus{}, &nexus.DrainStatus{}, &nexus.DrainStatus{}
+	if err := wire.Unmarshal([]byte(`{"state":"running"}`), omitted); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal([]byte(`{"state":"running","auth_refs":[],"secret_refs":[]}`), &none); err != nil {
+	if err := wire.Unmarshal([]byte(`{"state":"running","auth_refs":[],"secret_refs":[]}`), none); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal([]byte(`{"state":"running","auth_refs":["claude-work"],"secret_refs":["copilot-token"]}`), &some); err != nil {
+	if err := wire.Unmarshal([]byte(`{"state":"running","auth_refs":["claude-work"],"secret_refs":["copilot-token"]}`), some); err != nil {
 		t.Fatal(err)
 	}
 	// Omitted and empty lists both mean that nothing is mounted.
-	for _, st := range []nexus.DrainStatus{omitted, none} {
+	for _, st := range []*nexus.DrainStatus{omitted, none} {
 		if len(st.AuthRefs)+len(st.SecretRefs) != 0 {
 			t.Errorf("refs = %#v %#v, want none", st.AuthRefs, st.SecretRefs)
 		}
-		if err := CheckMountedCredential("vm1", &st, "", "claude-work"); !errors.Is(err, domain.ErrCredentialNotMounted) {
+		if err := CheckMountedCredential("vm1", st, "", "claude-work"); !errors.Is(err, domain.ErrCredentialNotMounted) {
 			t.Errorf("err = %v, want not mounted", err)
 		}
 	}

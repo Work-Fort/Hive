@@ -255,7 +255,7 @@ func (f *bootFailVM) CancelDrain(context.Context, string) error {
 }
 
 func (f *bootFailVM) DrainStatus(context.Context, string) (*nexus.DrainStatus, error) {
-	ready, rev := f.bootErr == "", f.rev
+	ready, rev := f.bootErr == "", uint32(f.rev)
 	// Hive's own preflight passes: the credentials look mounted.
 	return &nexus.DrainStatus{State: f.drain, Ready: &ready, ProfileRevision: &rev, Error: f.bootErr,
 		AuthRefs: []string{"work", "gemini"}}, nil

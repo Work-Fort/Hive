@@ -52,7 +52,7 @@ func (s *Service) ObserveApplied(ctx context.Context, agent *domain.Agent, prof 
 	if err != nil || st.ProfileRevision == nil || st.Ready == nil || !*st.Ready || st.Error != "" {
 		return nil
 	}
-	rev := *st.ProfileRevision
+	rev := int64(*st.ProfileRevision)
 	a := &domain.AppliedProfile{AgentID: agent.ID, Revision: rev, AppliedAt: time.Now().UTC()}
 	// The runtime, harness and model are only known when the VM runs the
 	// current revision; for an older one they are left empty.

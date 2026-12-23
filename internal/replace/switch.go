@@ -531,17 +531,17 @@ func (s *Service) switchVerify(ctx context.Context, w *switchWork) (time.Duratio
 			return 0, s.giveUp(ctx, w, "it could not start with its profile: "+st.Error)
 		case st.Ready == nil || st.ProfileRevision == nil:
 			last = "its Adjutant cannot report the profile"
-		case *st.Ready && *st.ProfileRevision >= want:
+		case *st.Ready && int64(*st.ProfileRevision) >= want:
 			// Record the verified state first, so whoever sees the switch
 			// on sees its new baseline too.
 			s.recordVerified(ctx, w.ID, w.vm.Image, domain.VerifiedSourceSwitchOn, w.Switch.ChangedBy, prof)
 			if err := s.settle(ctx, w, domain.SwitchOn, ""); err != nil {
 				return 0, err
 			}
-			s.recordApplied(ctx, w.ID, *st.ProfileRevision, s.runtime(ctx, w.Agent, prof), prof)
+			s.recordApplied(ctx, w.ID, int64(*st.ProfileRevision), s.runtime(ctx, w.Agent, prof), prof)
 			return 0, nil
 		default:
-			last = fmt.Sprintf("ready=%t, profile revision %d of %d", *st.Ready, *st.ProfileRevision, want)
+			last = fmt.Sprintf("ready=%t, profile revision %d of %d", *st.Ready, int64(*st.ProfileRevision), want)
 		}
 	}
 	if time.Since(w.since) >= s.Timing.VerifyTimeout {
