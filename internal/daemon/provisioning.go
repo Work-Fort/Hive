@@ -330,7 +330,7 @@ func (ps *ProvisioningService) resolve(ctx context.Context, agentID string, opt 
 
 		Handoff:               handoff,
 		ShutdownHandoffPrompt: shutdownPrompt,
-		ToolBindings:          toolBindings,
+		ToolBindings:          domain.ToolBindingsProto(toolBindings),
 	}, nil
 }
 

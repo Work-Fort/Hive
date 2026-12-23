@@ -3,86 +3,97 @@ package client
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
-	"time"
+
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+	"github.com/Work-Fort/Proto/wire"
+	"google.golang.org/protobuf/proto"
 )
 
-// ToolCredentialSource says where a runtime finds a tool credential: Kind
-// "file" is a file mounted read-only, named by the bare credential name Ref.
-// It never holds the secret. A runtime whose file is missing must fail the
-// tool closed.
-type ToolCredentialSource struct {
-	Kind string `json:"kind"`
-	Ref  string `json:"ref"`
-}
-
-// ToolAccountInput creates a tool account.
-type ToolAccountInput struct {
-	Tool             string               `json:"tool"`
-	Name             string               `json:"name"`
-	Description      string               `json:"description,omitempty"`
-	CredentialSource ToolCredentialSource `json:"credential_source"`
-}
+// Tool accounts are credentials for tools, separate from model accounts.
+// Their bodies are workfort.hive.v1 ToolAccount, ToolGrant and
+// ListToolBindingsResponse in ProtoJSON. A ToolCredentialSource names where
+// the runtime finds the credential (kind "file": a file mounted read-only,
+// named by the bare credential name ref); it never holds the secret, and a
+// runtime whose file is missing must fail the tool closed.
 
 // ToolAccountUpdate changes a tool account; nil fields stay as they are.
+// The ID and tool never change.
 type ToolAccountUpdate struct {
-	Name             *string               `json:"name,omitempty"`
-	Description      *string               `json:"description,omitempty"`
-	CredentialSource *ToolCredentialSource `json:"credential_source,omitempty"`
-}
-
-// ToolAccount is one set of credentials for one tool, separate from model
-// accounts. ID is stable; usage is recorded against it.
-type ToolAccount struct {
-	ID               string               `json:"id"`
-	Tool             string               `json:"tool"`
-	Name             string               `json:"name"`
-	Description      string               `json:"description"`
-	CredentialSource ToolCredentialSource `json:"credential_source"`
-	CreatedAt        time.Time            `json:"created_at"`
-	UpdatedAt        time.Time            `json:"updated_at"`
-}
-
-// ToolGrant gives a tool account to one agent.
-type ToolGrant struct {
-	ToolAccountID string    `json:"tool_account_id"`
-	AgentID       string    `json:"agent_id"`
-	GrantedBy     string    `json:"granted_by,omitempty"`
-	GrantedAt     time.Time `json:"granted_at"`
-}
-
-// ToolBinding is what a granted agent is given for one tool account.
-type ToolBinding struct {
-	Tool             string               `json:"tool"`
-	ToolAccountID    string               `json:"tool_account_id"`
-	CredentialSource ToolCredentialSource `json:"credential_source"`
+	Name             *string                      `json:"name,omitempty"`
+	Description      *string                      `json:"description,omitempty"`
+	CredentialSource *hivev1.ToolCredentialSource `json:"credential_source,omitempty"`
 }
 
 func toolAccountPath(id string) string { return "/v1/tool-accounts/" + url.PathEscape(id) }
 
+// doProto is do with ProtoJSON: body, when set, is encoded with wire.Marshal
+// and the response is decoded into out with wire.Unmarshal.
+func (c *Client) doProto(ctx context.Context, method, path string, body any, out proto.Message) error {
+	if m, ok := body.(proto.Message); ok {
+		raw, err := wire.Marshal(m)
+		if err != nil {
+			return fmt.Errorf("marshal request: %w", err)
+		}
+		body = json.RawMessage(raw)
+	}
+	var raw json.RawMessage
+	if err := c.do(ctx, method, path, body, &raw); err != nil {
+		return err
+	}
+	if out == nil || len(raw) == 0 {
+		return nil
+	}
+	if err := wire.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+	return nil
+}
+
+// doProtoList fetches a JSON array of ProtoJSON objects.
+func doProtoList[T any, P interface {
+	*T
+	proto.Message
+}](ctx context.Context, c *Client, path string) ([]P, error) {
+	var items []json.RawMessage
+	if err := c.do(ctx, http.MethodGet, path, nil, &items); err != nil {
+		return nil, err
+	}
+	out := make([]P, len(items))
+	for i, raw := range items {
+		out[i] = P(new(T))
+		if err := wire.Unmarshal(raw, out[i]); err != nil {
+			return nil, fmt.Errorf("decode response: %w", err)
+		}
+	}
+	return out, nil
+}
+
 // ListToolAccounts returns all tool accounts ordered by name.
-func (c *Client) ListToolAccounts(ctx context.Context) ([]ToolAccount, error) {
-	var out []ToolAccount
-	return out, c.do(ctx, http.MethodGet, "/v1/tool-accounts", nil, &out)
+func (c *Client) ListToolAccounts(ctx context.Context) ([]*hivev1.ToolAccount, error) {
+	return doProtoList[hivev1.ToolAccount](ctx, c, "/v1/tool-accounts")
 }
 
 // GetToolAccount returns one tool account.
-func (c *Client) GetToolAccount(ctx context.Context, id string) (*ToolAccount, error) {
-	var out ToolAccount
-	return &out, c.do(ctx, http.MethodGet, toolAccountPath(id), nil, &out)
+func (c *Client) GetToolAccount(ctx context.Context, id string) (*hivev1.ToolAccount, error) {
+	out := &hivev1.ToolAccount{}
+	return out, c.doProto(ctx, http.MethodGet, toolAccountPath(id), nil, out)
 }
 
-// CreateToolAccount creates a tool account; Hive assigns its ID.
-func (c *Client) CreateToolAccount(ctx context.Context, in ToolAccountInput) (*ToolAccount, error) {
-	var out ToolAccount
-	return &out, c.do(ctx, http.MethodPost, "/v1/tool-accounts", in, &out)
+// CreateToolAccount creates a tool account from in's tool, name, description
+// and credential source; Hive assigns the ID and timestamps.
+func (c *Client) CreateToolAccount(ctx context.Context, in *hivev1.ToolAccount) (*hivev1.ToolAccount, error) {
+	out := &hivev1.ToolAccount{}
+	return out, c.doProto(ctx, http.MethodPost, "/v1/tool-accounts", in, out)
 }
 
 // UpdateToolAccount changes a tool account's name, description or credential source.
-func (c *Client) UpdateToolAccount(ctx context.Context, id string, in ToolAccountUpdate) (*ToolAccount, error) {
-	var out ToolAccount
-	return &out, c.do(ctx, http.MethodPatch, toolAccountPath(id), in, &out)
+func (c *Client) UpdateToolAccount(ctx context.Context, id string, in ToolAccountUpdate) (*hivev1.ToolAccount, error) {
+	out := &hivev1.ToolAccount{}
+	return out, c.doProto(ctx, http.MethodPatch, toolAccountPath(id), in, out)
 }
 
 // DeleteToolAccount deletes a tool account and its grants.
@@ -91,15 +102,14 @@ func (c *Client) DeleteToolAccount(ctx context.Context, id string) error {
 }
 
 // ListToolGrants returns the agents granted a tool account.
-func (c *Client) ListToolGrants(ctx context.Context, id string) ([]ToolGrant, error) {
-	var out []ToolGrant
-	return out, c.do(ctx, http.MethodGet, toolAccountPath(id)+"/grants", nil, &out)
+func (c *Client) ListToolGrants(ctx context.Context, id string) ([]*hivev1.ToolGrant, error) {
+	return doProtoList[hivev1.ToolGrant](ctx, c, toolAccountPath(id)+"/grants")
 }
 
 // GrantToolAccount grants a tool account to an agent.
-func (c *Client) GrantToolAccount(ctx context.Context, id, agentID string) (*ToolGrant, error) {
-	var out ToolGrant
-	return &out, c.do(ctx, http.MethodPut, toolAccountPath(id)+"/grants/"+url.PathEscape(agentID), nil, &out)
+func (c *Client) GrantToolAccount(ctx context.Context, id, agentID string) (*hivev1.ToolGrant, error) {
+	out := &hivev1.ToolGrant{}
+	return out, c.doProto(ctx, http.MethodPut, toolAccountPath(id)+"/grants/"+url.PathEscape(agentID), nil, out)
 }
 
 // RevokeToolAccount revokes a tool account from an agent.
@@ -108,17 +118,13 @@ func (c *Client) RevokeToolAccount(ctx context.Context, id, agentID string) erro
 }
 
 // MyToolBindings returns the calling agent's tool bindings; none without a grant.
-func (c *Client) MyToolBindings(ctx context.Context) ([]ToolBinding, error) {
-	var out struct {
-		Bindings []ToolBinding `json:"bindings"`
-	}
-	return out.Bindings, c.do(ctx, http.MethodGet, "/v1/agents/me/tool-bindings", nil, &out)
+func (c *Client) MyToolBindings(ctx context.Context) (*hivev1.ListToolBindingsResponse, error) {
+	out := &hivev1.ListToolBindingsResponse{}
+	return out, c.doProto(ctx, http.MethodGet, "/v1/agents/me/tool-bindings", nil, out)
 }
 
 // AgentToolBindings returns an agent's tool bindings.
-func (c *Client) AgentToolBindings(ctx context.Context, agentID string) ([]ToolBinding, error) {
-	var out struct {
-		Bindings []ToolBinding `json:"bindings"`
-	}
-	return out.Bindings, c.do(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(agentID)+"/tool-bindings", nil, &out)
+func (c *Client) AgentToolBindings(ctx context.Context, agentID string) (*hivev1.ListToolBindingsResponse, error) {
+	out := &hivev1.ListToolBindingsResponse{}
+	return out, c.doProto(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(agentID)+"/tool-bindings", nil, out)
 }

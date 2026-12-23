@@ -4,17 +4,52 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+	"github.com/Work-Fort/Proto/wire"
 	"github.com/charmbracelet/log"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
-type toolBindingsResp struct {
-	Bindings []domain.ToolBinding `json:"bindings"`
+// decodeProto decodes a ProtoJSON body into a new T.
+func decodeProto[T any, P interface {
+	*T
+	proto.Message
+}](t *testing.T, raw []byte) P {
+	t.Helper()
+	m := P(new(T))
+	if err := wire.Unmarshal(raw, m); err != nil {
+		t.Fatalf("decode %T: %v (%s)", m, err, raw)
+	}
+	return m
+}
+
+// decodeProtoList decodes a JSON array of ProtoJSON objects.
+func decodeProtoList[T any, P interface {
+	*T
+	proto.Message
+}](t *testing.T, raw []byte) []P {
+	t.Helper()
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		t.Fatalf("decode list: %v (%s)", err, raw)
+	}
+	out := make([]P, len(items))
+	for i, it := range items {
+		out[i] = decodeProto[T, P](t, it)
+	}
+	return out
+}
+
+func bindings(t *testing.T, raw []byte) []*hivev1.ToolBinding {
+	t.Helper()
+	return decodeProto[hivev1.ListToolBindingsResponse](t, raw).GetBindings()
 }
 
 func TestREST_ToolAccounts(t *testing.T) {
@@ -45,12 +80,28 @@ func TestREST_ToolAccounts(t *testing.T) {
 			e.expect(http.StatusForbidden, http.MethodPost, "/v1/tool-accounts", tok, body)
 			e.expect(http.StatusForbidden, http.MethodGet, "/v1/tool-accounts", tok, nil)
 		}
-		acct := decodeJSON[toolAccountResponse](t, e.expect(http.StatusCreated, http.MethodPost, "/v1/tool-accounts", "root-tok", body))
-		if !domain.ValidToolAccountID(acct.ID) || acct.Tool != "web-search.brave" || acct.CredentialSource.Ref != "brave-search-config" || acct.CreatedAt.IsZero() {
-			t.Fatalf("created = %+v", acct)
+		acct := decodeProto[hivev1.ToolAccount](t, e.expect(http.StatusCreated, http.MethodPost, "/v1/tool-accounts", "root-tok", body))
+		if !domain.ValidToolAccountID(acct.GetId()) || acct.GetTool() != "web-search.brave" || acct.GetCredentialSource().GetRef() != "brave-search-config" ||
+			acct.GetCreatedAt().AsTime().IsZero() || acct.GetDescription() != "Shared search account" {
+			t.Fatalf("created = %v", acct)
 		}
 		e.expect(http.StatusConflict, http.MethodPost, "/v1/tool-accounts", "root-tok", body)
-		base := "/v1/tool-accounts/" + acct.ID
+		// Hive sets the ID, whatever the request says.
+		if other := decodeProto[hivev1.ToolAccount](t, e.expect(http.StatusCreated, http.MethodPost, "/v1/tool-accounts", "root-tok", map[string]any{
+			"id": acct.GetId(), "tool": "web-search.brave", "name": "search-own-id", "credential_source": map[string]any{"kind": "file", "ref": "x"},
+		})); other.GetId() == acct.GetId() || !domain.ValidToolAccountID(other.GetId()) {
+			t.Errorf("created with a given id = %v", other)
+		} else {
+			e.expect(http.StatusNoContent, http.MethodDelete, "/v1/tool-accounts/"+other.GetId(), "root-tok", nil)
+		}
+		// GET and the list return the same ProtoJSON object.
+		if got := decodeProto[hivev1.ToolAccount](t, e.expect(http.StatusOK, http.MethodGet, "/v1/tool-accounts/"+acct.GetId(), "root-tok", nil)); !proto.Equal(got, acct) {
+			t.Errorf("get = %v, want %v", got, acct)
+		}
+		if got := decodeProtoList[hivev1.ToolAccount](t, e.expect(http.StatusOK, http.MethodGet, "/v1/tool-accounts", "root-tok", nil)); len(got) != 1 || !proto.Equal(got[0], acct) {
+			t.Errorf("list = %v", got)
+		}
+		base := "/v1/tool-accounts/" + acct.GetId()
 
 		// Refused: other kinds, paths, URLs and anything that looks like a key.
 		// The error never repeats the value.
@@ -77,8 +128,8 @@ func TestREST_ToolAccounts(t *testing.T) {
 		if raw := string(e.expect(http.StatusOK, http.MethodGet, agentProv, "root-tok", nil)); strings.Contains(raw, "tool_bindings") {
 			t.Errorf("provisioning without a grant = %s", raw)
 		}
-		if got := decodeJSON[toolBindingsResp](t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/me/tool-bindings", "agent-tok", nil)); got.Bindings == nil || len(got.Bindings) != 0 {
-			t.Errorf("bindings without a grant = %+v", got)
+		if raw := strings.TrimSpace(string(e.expect(http.StatusOK, http.MethodGet, "/v1/agents/me/tool-bindings", "agent-tok", nil))); raw != "{}" {
+			t.Errorf("bindings without a grant = %s", raw)
 		}
 
 		// Granting needs org-wide agent:manage; agents cannot grant themselves.
@@ -88,44 +139,64 @@ func TestREST_ToolAccounts(t *testing.T) {
 		}
 		e.expect(http.StatusNotFound, http.MethodPut, base+"/grants/nope", "root-tok", nil)
 		e.expect(http.StatusNotFound, http.MethodPut, "/v1/tool-accounts/tac_0000000000000000/grants/"+e.agentA.ID, "root-tok", nil)
-		g := decodeJSON[toolGrantResponse](t, e.expect(http.StatusOK, http.MethodPut, grant, "root-tok", nil))
-		if g.AgentID != e.agentA.ID || g.GrantedBy != "root-admin" || g.GrantedAt.IsZero() {
-			t.Errorf("grant = %+v", g)
+		g := decodeProto[hivev1.ToolGrant](t, e.expect(http.StatusOK, http.MethodPut, grant, "root-tok", nil))
+		if g.GetToolAccountId() != acct.GetId() || g.GetAgentId() != e.agentA.ID || g.GetGrantedBy() != "root-admin" || g.GetGrantedAt().AsTime().IsZero() {
+			t.Errorf("grant = %v", g)
 		}
-		again := decodeJSON[toolGrantResponse](t, e.expect(http.StatusOK, http.MethodPut, grant, "root-tok", nil))
-		if !again.GrantedAt.Equal(g.GrantedAt) {
-			t.Errorf("grant again = %+v, first %+v", again, g)
+		again := decodeProto[hivev1.ToolGrant](t, e.expect(http.StatusOK, http.MethodPut, grant, "root-tok", nil))
+		if !again.GetGrantedAt().AsTime().Equal(g.GetGrantedAt().AsTime()) {
+			t.Errorf("grant again = %v, first %v", again, g)
 		}
 
-		want := domain.ToolBinding{Tool: "web-search.brave", ToolAccountID: acct.ID,
-			CredentialSource: domain.ToolCredentialSource{Kind: "file", Ref: "brave-search-config"}}
-		check := func(what string, got []domain.ToolBinding, n int) {
+		want := &hivev1.ToolBinding{Tool: "web-search.brave", ToolAccountId: acct.GetId(),
+			CredentialSource: &hivev1.ToolCredentialSource{Kind: "file", Ref: "brave-search-config"}}
+		check := func(what string, got []*hivev1.ToolBinding, n int) {
 			t.Helper()
-			if len(got) != n || (n == 1 && got[0] != want) {
-				t.Errorf("%s = %+v, want %d of %+v", what, got, n, want)
+			if len(got) != n || (n == 1 && !proto.Equal(got[0], want)) {
+				t.Errorf("%s = %v, want %d of %v", what, got, n, want)
 			}
 		}
-		check("own bindings", decodeJSON[toolBindingsResp](t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/me/tool-bindings", "agent-tok", nil)).Bindings, 1)
-		check("bindings by ID", decodeJSON[toolBindingsResp](t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/"+e.agentA.ID+"/tool-bindings", "agent-tok", nil)).Bindings, 1)
-		check("team manager", decodeJSON[toolBindingsResp](t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/"+e.agentA.ID+"/tool-bindings", "carol-tok", nil)).Bindings, 1)
-		prov := decodeJSON[domain.ProvisioningResponse](t, e.expect(http.StatusOK, http.MethodGet, agentProv, "root-tok", nil))
-		check("provisioning", prov.ToolBindings, 1)
+		check("own bindings", bindings(t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/me/tool-bindings", "agent-tok", nil)), 1)
+		check("bindings by ID", bindings(t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/"+e.agentA.ID+"/tool-bindings", "agent-tok", nil)), 1)
+		check("team manager", bindings(t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/"+e.agentA.ID+"/tool-bindings", "carol-tok", nil)), 1)
+		// Provisioning carries the same ToolBinding messages in tool_bindings.
+		var prov struct {
+			ToolBindings []json.RawMessage `json:"tool_bindings"`
+		}
+		if err := json.Unmarshal(e.expect(http.StatusOK, http.MethodGet, agentProv, "root-tok", nil), &prov); err != nil {
+			t.Fatal(err)
+		}
+		provBindings := make([]*hivev1.ToolBinding, len(prov.ToolBindings))
+		for i, raw := range prov.ToolBindings {
+			provBindings[i] = decodeProto[hivev1.ToolBinding](t, raw)
+		}
+		check("provisioning", provBindings, 1)
 		// Another agent, and a reader, see nothing of it.
 		e.expect(http.StatusForbidden, http.MethodGet, "/v1/agents/"+e.agentA.ID+"/tool-bindings", "ops-tok", nil)
 		e.expect(http.StatusForbidden, http.MethodGet, "/v1/agents/"+e.agentA.ID+"/tool-bindings", "reader-tok", nil)
-		check("other agent", decodeJSON[toolBindingsResp](t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/me/tool-bindings", "ops-tok", nil)).Bindings, 0)
-		if got := decodeJSON[[]toolGrantResponse](t, e.expect(http.StatusOK, http.MethodGet, base+"/grants", "root-tok", nil)); len(got) != 1 {
-			t.Errorf("grants = %+v", got)
+		check("other agent", bindings(t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/me/tool-bindings", "ops-tok", nil)), 0)
+		if got := decodeProtoList[hivev1.ToolGrant](t, e.expect(http.StatusOK, http.MethodGet, base+"/grants", "root-tok", nil)); len(got) != 1 || !proto.Equal(got[0], g) {
+			t.Errorf("grants = %v", got)
 		}
 
 		// The credential source moves with the account, the ID never does.
-		upd := decodeJSON[toolAccountResponse](t, e.expect(http.StatusOK, http.MethodPatch, base, "root-tok",
+		upd := decodeProto[hivev1.ToolAccount](t, e.expect(http.StatusOK, http.MethodPatch, base, "root-tok",
 			map[string]any{"credential_source": map[string]any{"kind": "file", "ref": "brave-search-config-2"}}))
-		if upd.ID != acct.ID || upd.Name != "search-main" || upd.CredentialSource.Ref != "brave-search-config-2" {
-			t.Errorf("updated = %+v", upd)
+		if upd.GetId() != acct.GetId() || upd.GetName() != "search-main" || upd.GetDescription() != "Shared search account" ||
+			upd.GetCredentialSource().GetRef() != "brave-search-config-2" {
+			t.Errorf("updated = %v", upd)
 		}
 		want.CredentialSource.Ref = "brave-search-config-2"
-		check("after update", decodeJSON[toolBindingsResp](t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/me/tool-bindings", "agent-tok", nil)).Bindings, 1)
+		check("after update", bindings(t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/me/tool-bindings", "agent-tok", nil)), 1)
+		// A field set to its empty value is a change; a field left out is not.
+		if upd := decodeProto[hivev1.ToolAccount](t, e.expect(http.StatusOK, http.MethodPatch, base, "root-tok",
+			map[string]any{"description": ""})); upd.GetDescription() != "" || upd.GetName() != "search-main" {
+			t.Errorf("cleared description = %v", upd)
+		}
+		// The ID and tool never change; repeating them is fine.
+		e.expect(http.StatusUnprocessableEntity, http.MethodPatch, base, "root-tok", map[string]any{"tool": "web-search.other"})
+		e.expect(http.StatusUnprocessableEntity, http.MethodPatch, base, "root-tok", map[string]any{"id": "tac_0000000000000000"})
+		e.expect(http.StatusOK, http.MethodPatch, base, "root-tok", map[string]any{"id": acct.GetId(), "tool": acct.GetTool(), "name": "search-main"})
 		e.expect(http.StatusUnprocessableEntity, http.MethodPatch, base, "root-tok",
 			map[string]any{"credential_source": map[string]any{"kind": "file", "ref": "ghp_secretvalue"}})
 
@@ -133,7 +204,7 @@ func TestREST_ToolAccounts(t *testing.T) {
 		e.expect(http.StatusForbidden, http.MethodDelete, grant, "agent-tok", nil)
 		e.expect(http.StatusNoContent, http.MethodDelete, grant, "root-tok", nil)
 		e.expect(http.StatusNotFound, http.MethodDelete, grant, "root-tok", nil)
-		check("revoked", decodeJSON[toolBindingsResp](t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/me/tool-bindings", "agent-tok", nil)).Bindings, 0)
+		check("revoked", bindings(t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/me/tool-bindings", "agent-tok", nil)), 0)
 		if raw := string(e.expect(http.StatusOK, http.MethodGet, agentProv, "root-tok", nil)); strings.Contains(raw, "tool_bindings") {
 			t.Errorf("provisioning after revoke = %s", raw)
 		}
@@ -165,13 +236,13 @@ func TestREST_ToolAccountsIsolatedFromModels(t *testing.T) {
 	before := decodeJSON[domain.ProvisioningResponse](t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/"+e.agentA.ID+"/provisioning", "root-tok", nil))
 
 	// A tool account may even share a model account's name.
-	acct := decodeJSON[toolAccountResponse](t, e.expect(http.StatusCreated, http.MethodPost, "/v1/tool-accounts", "root-tok", map[string]any{
+	acct := decodeProto[hivev1.ToolAccount](t, e.expect(http.StatusCreated, http.MethodPost, "/v1/tool-accounts", "root-tok", map[string]any{
 		"tool": "web-search.brave", "name": "search-only", "credential_source": map[string]any{"kind": "file", "ref": "brave-search-config"},
 	}))
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/tool-accounts", "root-tok", map[string]any{
 		"tool": "web-search.brave", "name": "agy", "credential_source": map[string]any{"kind": "file", "ref": "brave-2"},
 	})
-	e.expect(http.StatusOK, http.MethodPut, "/v1/tool-accounts/"+acct.ID+"/grants/"+e.agentA.ID, "root-tok", nil)
+	e.expect(http.StatusOK, http.MethodPut, "/v1/tool-accounts/"+acct.GetId()+"/grants/"+e.agentA.ID, "root-tok", nil)
 
 	raw := string(e.expect(http.StatusOK, http.MethodGet, "/v1/catalog/accounts", "root-tok", nil))
 	if strings.Contains(raw, "search-only") || strings.Contains(raw, "brave") {
@@ -189,7 +260,7 @@ func TestREST_ToolAccountsIsolatedFromModels(t *testing.T) {
 		after.Model != before.Model {
 		t.Errorf("model selection changed: before %+v, after %+v", before.Profile, after.Profile)
 	}
-	if len(after.ToolBindings) != 1 || after.ToolBindings[0].ToolAccountID != acct.ID {
+	if len(after.ToolBindings) != 1 || after.ToolBindings[0].GetToolAccountId() != acct.GetId() {
 		t.Errorf("tool bindings = %+v", after.ToolBindings)
 	}
 }

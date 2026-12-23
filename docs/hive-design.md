@@ -1310,8 +1310,11 @@ never see it, and it never changes the model an agent runs.
   account or deleting the agent removes the binding from the next provisioning on.
 - **Bindings**: `{tool, tool_account_id, credential_source}` per granted account, ordered by tool, in
   `tool_bindings` of the provisioning response (absent without a grant) and from `/v1/agents/me/tool-bindings`.
-- **Proto**: the JSON shapes are proposed as `workfort.hive.v1` `ToolAccount`, `ToolGrant`, `ToolBinding`,
-  `ToolCredentialSource` and `ListToolBindingsResponse` (Proto item wi_b2f15099).
+- **Proto**: every body is a `workfort.hive.v1` type in snake_case ProtoJSON (Proto `v0.35.0`): `ToolAccount` (also
+  the POST and PATCH bodies; PATCH changes only the fields it sets, and `id` and `tool` must match when set),
+  `ToolGrant`, and `ListToolBindingsResponse` from both tool-bindings endpoints (`bindings` is left out without a
+  grant). The lists of accounts and grants are JSON arrays of `ToolAccount` and `ToolGrant`. Provisioning's
+  `tool_bindings` holds `ToolBinding` messages. Empty fields are left out. `proto_contract_test.go` pins all of them.
 - **Audit**: `tool_account.create`, `tool_account.update`, `tool_account.delete`, `tool_account.grant`,
   `tool_account.revoke`.
 

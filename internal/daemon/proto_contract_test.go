@@ -782,3 +782,57 @@ func TestProtoContract_Refs(t *testing.T) {
 		t.Errorf("empty refs = %v", &none)
 	}
 }
+
+// Tool accounts, grants and bindings are encoded from Proto's own types;
+// the test pins that every response, including the tool_bindings of a
+// provisioning (which huma encodes with encoding/json), decodes as those
+// types with every field set and nothing extra.
+func TestProtoContract_ToolAccounts(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	const root = "root-tok"
+	raw := e.expect(http.StatusCreated, http.MethodPost, "/v1/tool-accounts", root, map[string]any{
+		"tool": "web-search.example", "name": "search-main", "description": "Shared account",
+		"credential_source": map[string]any{"kind": "file", "ref": "search-config"},
+	})
+	requireKeys(t, "tool account", jsonObject(t, raw), "id", "tool", "name", "description", "credential_source", "created_at", "updated_at")
+	requireKeys(t, "credential source", jsonObject(t, raw)["credential_source"].(map[string]any), "kind", "ref")
+	var acct hivev1.ToolAccount
+	assertWireDecodes(t, raw, &acct)
+	base := "/v1/tool-accounts/" + acct.GetId()
+	assertWireDecodes(t, e.expect(http.StatusOK, http.MethodGet, base, root, nil), &hivev1.ToolAccount{})
+
+	var list []json.RawMessage
+	if err := json.Unmarshal(e.expect(http.StatusOK, http.MethodGet, "/v1/tool-accounts", root, nil), &list); err != nil || len(list) != 1 {
+		t.Fatalf("list = %v, %v", list, err)
+	}
+	assertWireDecodes(t, list[0], &hivev1.ToolAccount{})
+
+	raw = e.expect(http.StatusOK, http.MethodPut, base+"/grants/"+e.agentA.ID, root, nil)
+	requireKeys(t, "grant", jsonObject(t, raw), "tool_account_id", "agent_id", "granted_by", "granted_at")
+	assertWireDecodes(t, raw, &hivev1.ToolGrant{})
+	if err := json.Unmarshal(e.expect(http.StatusOK, http.MethodGet, base+"/grants", root, nil), &list); err != nil || len(list) != 1 {
+		t.Fatalf("grants = %v, %v", list, err)
+	}
+	assertWireDecodes(t, list[0], &hivev1.ToolGrant{})
+
+	raw = e.expect(http.StatusOK, http.MethodGet, "/v1/agents/"+e.agentA.ID+"/tool-bindings", root, nil)
+	b := jsonObject(t, raw)["bindings"].([]any)
+	requireKeys(t, "binding", b[0].(map[string]any), "tool", "tool_account_id", "credential_source")
+	var bindings hivev1.ListToolBindingsResponse
+	assertWireDecodes(t, raw, &bindings)
+	if len(bindings.GetBindings()) != 1 || bindings.GetBindings()[0].GetToolAccountId() != acct.GetId() {
+		t.Fatalf("bindings = %v", &bindings)
+	}
+
+	// The provisioning field is a ListToolBindingsResponse's bindings.
+	prov := jsonObject(t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/"+e.agentA.ID+"/provisioning", root, nil))
+	provRaw, err := json.Marshal(map[string]any{"bindings": prov["tool_bindings"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fromProv hivev1.ListToolBindingsResponse
+	assertWireDecodes(t, provRaw, &fromProv)
+	if !proto.Equal(&fromProv, &bindings) {
+		t.Errorf("provisioning tool_bindings = %v, want %v", &fromProv, &bindings)
+	}
+}

@@ -8,12 +8,13 @@ replace github.com/Work-Fort/Hive/client => ../../client
 
 require (
 	github.com/Work-Fort/Hive/client v0.0.0-00010101000000-000000000000
+	github.com/Work-Fort/Proto v0.35.0
 	github.com/jackc/pgx/v5 v5.9.2
 	github.com/lestrrat-go/jwx/v2 v2.1.6
+	google.golang.org/protobuf v1.36.12
 )
 
 require (
-	github.com/Work-Fort/Proto v0.31.0 // indirect
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.0 // indirect
 	github.com/goccy/go-json v0.10.3 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
@@ -29,5 +30,4 @@ require (
 	golang.org/x/sync v0.17.0 // indirect
 	golang.org/x/sys v0.31.0 // indirect
 	golang.org/x/text v0.29.0 // indirect
-	google.golang.org/protobuf v1.36.12 // indirect
 )

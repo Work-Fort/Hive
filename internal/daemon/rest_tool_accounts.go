@@ -3,61 +3,124 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
-	"time"
 
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+	"github.com/Work-Fort/Proto/wire"
 	"github.com/danielgtaylor/huma/v2"
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
-type toolAccountResponse struct {
-	ID               string                      `json:"id" doc:"Stable tool account ID (tac_ + 16 hex); usage is recorded against it"`
-	Tool             string                      `json:"tool" doc:"Tool ID"`
-	Name             string                      `json:"name"`
-	Description      string                      `json:"description"`
-	CredentialSource domain.ToolCredentialSource `json:"credential_source"`
-	CreatedAt        time.Time                   `json:"created_at"`
-	UpdatedAt        time.Time                   `json:"updated_at"`
+// toolAccountBody encodes a workfort.hive.v1 ToolAccount as ProtoJSON.
+type toolAccountBody struct {
+	*hivev1.ToolAccount
 }
 
-type toolGrantResponse struct {
-	ToolAccountID string    `json:"tool_account_id"`
-	AgentID       string    `json:"agent_id"`
-	GrantedBy     string    `json:"granted_by,omitempty"`
-	GrantedAt     time.Time `json:"granted_at"`
+func (b toolAccountBody) MarshalJSON() ([]byte, error) { return wire.Marshal(b.ToolAccount) }
+
+func toolCredentialSourceSchema() *huma.Schema {
+	return &huma.Schema{
+		Type:        huma.TypeObject,
+		Description: "workfort.hive.v1 ToolCredentialSource: where the runtime finds the credential, never the secret itself",
+		Properties: map[string]*huma.Schema{
+			"kind": {Type: huma.TypeString, Description: "How the runtime resolves ref: \"file\", a read-only mounted file; a missing file fails the tool closed"},
+			"ref":  {Type: huma.TypeString, Description: "Bare credential name the runtime resolves (never a raw key, path or URL)"},
+		},
+	}
 }
+
+func (toolAccountBody) Schema(huma.Registry) *huma.Schema {
+	return &huma.Schema{
+		Type:        huma.TypeObject,
+		Description: "workfort.hive.v1 ToolAccount (snake_case ProtoJSON); empty fields are left out",
+		Properties: map[string]*huma.Schema{
+			"id":                {Type: huma.TypeString, Description: "Stable tool account ID (tac_ + 16 hex); usage is recorded against it"},
+			"tool":              {Type: huma.TypeString, Description: "Tool ID: lower-case letters, digits, dot, dash and underscore"},
+			"name":              {Type: huma.TypeString, Description: "Unique name: lower-case letters, digits, dot, dash and underscore"},
+			"description":       {Type: huma.TypeString},
+			"credential_source": toolCredentialSourceSchema(),
+			"created_at":        {Type: huma.TypeString, Format: "date-time"},
+			"updated_at":        {Type: huma.TypeString, Format: "date-time"},
+		},
+	}
+}
+
+// toolAccountInputBody decodes a workfort.hive.v1 ToolAccount from ProtoJSON
+// and remembers which fields the request set, so that PATCH changes only
+// those.
+type toolAccountInputBody struct {
+	*hivev1.ToolAccount
+	set map[string]bool
+}
+
+func (b *toolAccountInputBody) UnmarshalJSON(data []byte) error {
+	b.ToolAccount = &hivev1.ToolAccount{}
+	if err := wire.Unmarshal(data, b.ToolAccount); err != nil {
+		return err
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(data, &keys); err != nil {
+		return err
+	}
+	b.set = map[string]bool{}
+	fields := b.ToolAccount.ProtoReflect().Descriptor().Fields()
+	for i := 0; i < fields.Len(); i++ {
+		fd := fields.Get(i)
+		_, proto := keys[string(fd.Name())]
+		_, camel := keys[fd.JSONName()]
+		if proto || camel {
+			b.set[string(fd.Name())] = true
+		}
+	}
+	return nil
+}
+
+func (b *toolAccountInputBody) has(field string) bool { return b.set[field] }
 
 type ToolAccountOutput struct {
-	Body toolAccountResponse
+	Body toolAccountBody
 }
 
 type ToolAccountListOutput struct {
-	Body []toolAccountResponse
+	Body []toolAccountBody
 }
 
 type ToolAccountPathInput struct {
 	ID string `path:"id" doc:"Tool account ID"`
 }
 
+// createToolAccountBody is a ToolAccount with tool, name and
+// credential_source; Hive sets id and the timestamps.
+type createToolAccountBody struct{ toolAccountInputBody }
+
+func (createToolAccountBody) Schema(r huma.Registry) *huma.Schema {
+	s := toolAccountBody{}.Schema(r)
+	s.Description = "workfort.hive.v1 ToolAccount (snake_case ProtoJSON); id and the timestamps are set by Hive"
+	s.Required = []string{"tool", "name"}
+	return s
+}
+
 type CreateToolAccountInput struct {
-	Body struct {
-		Tool             string                      `json:"tool" doc:"Tool ID: lower-case letters, digits, dot, dash and underscore"`
-		Name             string                      `json:"name" doc:"Unique name: lower-case letters, digits, dot, dash and underscore"`
-		Description      string                      `json:"description,omitempty"`
-		CredentialSource domain.ToolCredentialSource `json:"credential_source"`
-	}
+	Body createToolAccountBody
+}
+
+// updateToolAccountBody is a partial ToolAccount: only name, description
+// and credential_source may change; id and tool, when set, must match.
+type updateToolAccountBody struct{ toolAccountInputBody }
+
+func (updateToolAccountBody) Schema(r huma.Registry) *huma.Schema {
+	s := toolAccountBody{}.Schema(r)
+	s.Description = "Partial workfort.hive.v1 ToolAccount (snake_case ProtoJSON): fields left out stay as they are; id and tool never change"
+	return s
 }
 
 type UpdateToolAccountInput struct {
 	ID   string `path:"id" doc:"Tool account ID"`
-	Body struct {
-		Name             *string                      `json:"name,omitempty"`
-		Description      *string                      `json:"description,omitempty"`
-		CredentialSource *domain.ToolCredentialSource `json:"credential_source,omitempty"`
-	}
+	Body updateToolAccountBody
 }
 
 type ToolGrantPathInput struct {
@@ -65,33 +128,68 @@ type ToolGrantPathInput struct {
 	AgentID string `path:"agent_id" doc:"Agent ID"`
 }
 
+// toolGrantBody encodes a workfort.hive.v1 ToolGrant as ProtoJSON.
+type toolGrantBody struct {
+	*hivev1.ToolGrant
+}
+
+func (b toolGrantBody) MarshalJSON() ([]byte, error) { return wire.Marshal(b.ToolGrant) }
+
+func (toolGrantBody) Schema(huma.Registry) *huma.Schema {
+	return &huma.Schema{
+		Type:        huma.TypeObject,
+		Description: "workfort.hive.v1 ToolGrant (snake_case ProtoJSON)",
+		Properties: map[string]*huma.Schema{
+			"tool_account_id": {Type: huma.TypeString},
+			"agent_id":        {Type: huma.TypeString},
+			"granted_by":      {Type: huma.TypeString, Description: "Who granted it"},
+			"granted_at":      {Type: huma.TypeString, Format: "date-time"},
+		},
+	}
+}
+
 type ToolGrantOutput struct {
-	Body toolGrantResponse
+	Body toolGrantBody
 }
 
 type ToolGrantListOutput struct {
-	Body []toolGrantResponse
+	Body []toolGrantBody
 }
 
 type ToolBindingsInput struct {
 	ID string `path:"id" doc:"Agent ID"`
 }
 
+// toolBindingsBody encodes a workfort.hive.v1 ListToolBindingsResponse as
+// ProtoJSON.
+type toolBindingsBody struct {
+	*hivev1.ListToolBindingsResponse
+}
+
+func (b toolBindingsBody) MarshalJSON() ([]byte, error) {
+	return wire.Marshal(b.ListToolBindingsResponse)
+}
+
+func (toolBindingsBody) Schema(huma.Registry) *huma.Schema {
+	return &huma.Schema{
+		Type:        huma.TypeObject,
+		Description: "workfort.hive.v1 ListToolBindingsResponse (snake_case ProtoJSON); bindings is left out without a grant",
+		Properties: map[string]*huma.Schema{
+			"bindings": {Type: huma.TypeArray, Description: "One per tool account granted to the agent", Items: &huma.Schema{
+				Type:        huma.TypeObject,
+				Description: "workfort.hive.v1 ToolBinding",
+				Properties: map[string]*huma.Schema{
+					"tool":              {Type: huma.TypeString, Description: "Tool ID"},
+					"tool_account_id":   {Type: huma.TypeString, Description: "Stable tool account ID; usage is recorded against it"},
+					"credential_source": toolCredentialSourceSchema(),
+				},
+			}},
+		},
+	}
+}
+
 type ToolBindingsOutput struct {
-	Body struct {
-		Bindings []domain.ToolBinding `json:"bindings" doc:"One per tool account granted to the agent; empty without a grant"`
-	}
-}
-
-func toolAccountToResponse(a *domain.ToolAccount) toolAccountResponse {
-	return toolAccountResponse{
-		ID: a.ID, Tool: a.Tool, Name: a.Name, Description: a.Description, CredentialSource: a.Credential,
-		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
-	}
-}
-
-func toolGrantToResponse(g *domain.ToolGrant) toolGrantResponse {
-	return toolGrantResponse{ToolAccountID: g.ToolAccountID, AgentID: g.AgentID, GrantedBy: g.GrantedBy, GrantedAt: g.GrantedAt}
+	Body toolBindingsBody
 }
 
 func toolBindingsOutput(ctx context.Context, store domain.Store, agentID string) (*ToolBindingsOutput, error) {
@@ -99,9 +197,7 @@ func toolBindingsOutput(ctx context.Context, store domain.Store, agentID string)
 	if err != nil {
 		return nil, mapDomainErr(err)
 	}
-	out := &ToolBindingsOutput{}
-	out.Body.Bindings = append([]domain.ToolBinding{}, b...)
-	return out, nil
+	return &ToolBindingsOutput{Body: toolBindingsBody{&hivev1.ListToolBindingsResponse{Bindings: domain.ToolBindingsProto(b)}}}, nil
 }
 
 // registerToolAccountRoutes exposes tool accounts: credentials for tools
@@ -131,9 +227,9 @@ func registerToolAccountRoutes(api huma.API, store domain.Store, authz *AuthzSer
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		out := &ToolAccountListOutput{Body: make([]toolAccountResponse, len(accounts))}
+		out := &ToolAccountListOutput{Body: make([]toolAccountBody, len(accounts))}
 		for i, a := range accounts {
-			out.Body[i] = toolAccountToResponse(a)
+			out.Body[i] = toolAccountBody{a.Proto()}
 		}
 		return out, nil
 	})
@@ -152,7 +248,7 @@ func registerToolAccountRoutes(api huma.API, store domain.Store, authz *AuthzSer
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return &ToolAccountOutput{Body: toolAccountToResponse(a)}, nil
+		return &ToolAccountOutput{Body: toolAccountBody{a.Proto()}}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -167,15 +263,16 @@ func registerToolAccountRoutes(api huma.API, store domain.Store, authz *AuthzSer
 		if err := manage(ctx); err != nil {
 			return nil, err
 		}
+		in := input.Body.ToolAccount
 		a := &domain.ToolAccount{
-			ID: NewID("tac"), Tool: input.Body.Tool, Name: input.Body.Name, Description: input.Body.Description,
-			Credential: input.Body.CredentialSource,
+			ID: NewID("tac"), Tool: in.GetTool(), Name: in.GetName(), Description: in.GetDescription(),
+			Credential: domain.ToolCredentialSourceFromProto(in.GetCredentialSource()),
 		}
 		if err := store.CreateToolAccount(ctx, a); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		auditTeam(ctx, "tool_account.create", "", "", "tool_account", a.ID, "tool", a.Tool)
-		return &ToolAccountOutput{Body: toolAccountToResponse(a)}, nil
+		return &ToolAccountOutput{Body: toolAccountBody{a.Proto()}}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -193,21 +290,29 @@ func registerToolAccountRoutes(api huma.API, store domain.Store, authz *AuthzSer
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if input.Body.Name != nil {
-			a.Name = *input.Body.Name
+		in := input.Body
+		if in.has("id") && in.GetId() != a.ID {
+			return nil, huma.Error422UnprocessableEntity("id never changes")
 		}
-		if input.Body.Description != nil {
-			a.Description = *input.Body.Description
+		if in.has("tool") && in.GetTool() != a.Tool {
+			return nil, huma.Error422UnprocessableEntity("tool never changes; create another tool account")
 		}
-		if input.Body.CredentialSource != nil {
-			a.Credential = *input.Body.CredentialSource
+		if in.has("name") {
+			a.Name = in.GetName()
+		}
+		if in.has("description") {
+			a.Description = in.GetDescription()
+		}
+		credentialChanged := in.has("credential_source")
+		if credentialChanged {
+			a.Credential = domain.ToolCredentialSourceFromProto(in.GetCredentialSource())
 		}
 		if err := store.UpdateToolAccount(ctx, a); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		auditTeam(ctx, "tool_account.update", "", "", "tool_account", a.ID, "tool", a.Tool,
-			"credential_source_changed", input.Body.CredentialSource != nil)
-		return &ToolAccountOutput{Body: toolAccountToResponse(a)}, nil
+			"credential_source_changed", credentialChanged)
+		return &ToolAccountOutput{Body: toolAccountBody{a.Proto()}}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -245,9 +350,9 @@ func registerToolAccountRoutes(api huma.API, store domain.Store, authz *AuthzSer
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		out := &ToolGrantListOutput{Body: make([]toolGrantResponse, len(grants))}
+		out := &ToolGrantListOutput{Body: make([]toolGrantBody, len(grants))}
 		for i, g := range grants {
-			out.Body[i] = toolGrantToResponse(g)
+			out.Body[i] = toolGrantBody{g.Proto()}
 		}
 		return out, nil
 	})
@@ -268,7 +373,7 @@ func registerToolAccountRoutes(api huma.API, store domain.Store, authz *AuthzSer
 			return nil, mapDomainErr(err)
 		}
 		auditTeam(ctx, "tool_account.grant", "", "", "tool_account", g.ToolAccountID, "agent_id", g.AgentID)
-		return &ToolGrantOutput{Body: toolGrantToResponse(g)}, nil
+		return &ToolGrantOutput{Body: toolGrantBody{g.Proto()}}, nil
 	})
 
 	huma.Register(api, huma.Operation{

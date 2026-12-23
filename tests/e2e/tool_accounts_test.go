@@ -6,6 +6,9 @@ import (
 	"errors"
 	"testing"
 
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/Work-Fort/Hive/client"
 )
 
@@ -23,32 +26,32 @@ func TestToolAccounts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	src := client.ToolCredentialSource{Kind: "file", Ref: "brave-search-config"}
-	a, err := h.Client.CreateToolAccount(ctx, client.ToolAccountInput{Tool: "web-search.brave", Name: "search", CredentialSource: src})
-	if err != nil || len(a.ID) != 20 || a.CredentialSource != src {
-		t.Fatalf("create = %+v, %v", a, err)
+	src := &hivev1.ToolCredentialSource{Kind: "file", Ref: "brave-search-config"}
+	a, err := h.Client.CreateToolAccount(ctx, &hivev1.ToolAccount{Tool: "web-search.brave", Name: "search", CredentialSource: src})
+	if err != nil || len(a.GetId()) != 20 || !proto.Equal(a.GetCredentialSource(), src) || a.GetCreatedAt().AsTime().IsZero() {
+		t.Fatalf("create = %v, %v", a, err)
 	}
-	if _, err := h.Client.CreateToolAccount(ctx, client.ToolAccountInput{Tool: "web-search.brave", Name: "bad",
-		CredentialSource: client.ToolCredentialSource{Kind: "file", Ref: "sk-0123456789"}}); !errors.Is(err, client.ErrUnprocessable) {
+	if _, err := h.Client.CreateToolAccount(ctx, &hivev1.ToolAccount{Tool: "web-search.brave", Name: "bad",
+		CredentialSource: &hivev1.ToolCredentialSource{Kind: "file", Ref: "sk-0123456789"}}); !errors.Is(err, client.ErrUnprocessable) {
 		t.Errorf("key as ref err = %v", err)
 	}
-	if _, err := h.Client.GrantToolAccount(ctx, a.ID, "lead"); err != nil {
+	if _, err := h.Client.GrantToolAccount(ctx, a.GetId(), "lead"); err != nil {
 		t.Fatal(err)
 	}
-	if b, err := h.Client.AgentToolBindings(ctx, "lead"); err != nil || len(b) != 1 ||
-		b[0] != (client.ToolBinding{Tool: "web-search.brave", ToolAccountID: a.ID, CredentialSource: src}) {
-		t.Errorf("lead bindings = %+v, %v", b, err)
+	want := &hivev1.ListToolBindingsResponse{Bindings: []*hivev1.ToolBinding{{Tool: "web-search.brave", ToolAccountId: a.GetId(), CredentialSource: src}}}
+	if b, err := h.Client.AgentToolBindings(ctx, "lead"); err != nil || !proto.Equal(b, want) {
+		t.Errorf("lead bindings = %v, %v", b, err)
 	}
-	if b, err := h.Client.AgentToolBindings(ctx, "other"); err != nil || len(b) != 0 {
+	if b, err := h.Client.AgentToolBindings(ctx, "other"); err != nil || len(b.GetBindings()) != 0 {
 		t.Errorf("other bindings = %+v, %v", b, err)
 	}
 	if accounts, err := h.Client.ListProviderAccounts(ctx); err != nil || len(accounts) != 0 {
 		t.Errorf("model accounts = %+v, %v", accounts, err)
 	}
-	if err := h.Client.RevokeToolAccount(ctx, a.ID, "lead"); err != nil {
+	if err := h.Client.RevokeToolAccount(ctx, a.GetId(), "lead"); err != nil {
 		t.Fatal(err)
 	}
-	if b, err := h.Client.AgentToolBindings(ctx, "lead"); err != nil || len(b) != 0 {
+	if b, err := h.Client.AgentToolBindings(ctx, "lead"); err != nil || len(b.GetBindings()) != 0 {
 		t.Errorf("bindings after revoke = %+v, %v", b, err)
 	}
 }

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
 )
 
 // TaskStatus represents the lifecycle state of a task.
@@ -375,7 +377,8 @@ type ProvisioningResponse struct {
 	// each with the opaque reference to its credential (never the secret).
 	// Absent when the agent has no grant. Separate from Profile: model
 	// selection and auto-switch never use them.
-	ToolBindings []ToolBinding `json:"tool_bindings,omitempty"`
+	// Each is a workfort.hive.v1 ToolBinding.
+	ToolBindings []*hivev1.ToolBinding `json:"tool_bindings,omitempty"`
 }
 
 // AgentIdentity is the subset of agent fields returned in a provisioning
