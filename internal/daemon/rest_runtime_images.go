@@ -26,13 +26,13 @@ func (b runtimeImagesBody) MarshalJSON() ([]byte, error) {
 }
 
 func (runtimeImagesBody) Schema(r huma.Registry) *huma.Schema {
-	return &huma.Schema{
+	return tagProto(&huma.Schema{
 		Type:        huma.TypeObject,
 		Description: "workfort.hive.v1 ListRuntimeImagesResponse (snake_case ProtoJSON); images is left out when empty",
 		Properties: map[string]*huma.Schema{
 			"images": {Type: huma.TypeArray, Items: runtimeImageBody{}.Schema(r)},
 		},
-	}
+	}, &hivev1.ListRuntimeImagesResponse{})
 }
 
 // runtimeImageBody encodes a RuntimeImage as ProtoJSON.
@@ -43,7 +43,7 @@ type runtimeImageBody struct {
 func (b runtimeImageBody) MarshalJSON() ([]byte, error) { return wire.Marshal(b.RuntimeImage) }
 
 func (runtimeImageBody) Schema(huma.Registry) *huma.Schema {
-	return &huma.Schema{
+	return tagProto(&huma.Schema{
 		Type:        huma.TypeObject,
 		Description: "workfort.hive.v1 RuntimeImage (snake_case ProtoJSON)",
 		Properties: map[string]*huma.Schema{
@@ -51,7 +51,7 @@ func (runtimeImageBody) Schema(huma.Registry) *huma.Schema {
 			"tool_set": {Type: huma.TypeString, Description: "Tool set (the variant)"},
 			"image":    {Type: huma.TypeString, Description: "Image reference, including its tag"},
 		},
-	}
+	}, &hivev1.RuntimeImage{})
 }
 
 // runtimeImageNotFound is the 404 of GET /v1/runtime-images/resolve: a

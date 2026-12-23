@@ -82,3 +82,35 @@ func TestSpecFromDrivesIsAnArray(t *testing.T) {
 		t.Errorf("drives = %+v", s.Drives)
 	}
 }
+
+// Answers are read as workfort.flow.v1 RuntimeAgentResponse: an int32 may
+// be a string, unknown fields are ignored, and a problem body gives detail.
+func TestClient_ReadsWireAnswers(t *testing.T) {
+	for _, c := range []struct {
+		body       string
+		status     string
+		retryAfter int
+		detail     string
+	}{
+		{`{"status":"capacity_exceeded","retry_after_seconds":"5","container_id":"c1","newer":{"x":1}}`, StatusCapacityExceeded, 5, ""},
+		{`{"title":"Conflict","status":409,"detail":"agent is busy"}`, "", 0, "agent is busy"},
+		{`not json`, "", 0, ""},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(c.body))
+		}))
+		cl, err := New(Config{URL: srv.URL, Token: "t"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := cl.Start(context.Background(), StartRequest{AgentID: "a"})
+		srv.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.Status != c.status || a.RetryAfterSeconds != c.retryAfter || a.Detail != c.detail {
+			t.Errorf("%s: answer = %+v", c.body, a)
+		}
+	}
+}

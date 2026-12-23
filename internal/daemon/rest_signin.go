@@ -10,6 +10,8 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
 )
@@ -65,20 +67,67 @@ type SignInOutput struct {
 	Body signInResponse
 }
 
+// PutSignInRequestInput reads a workfort.hive.v1 SignInRequest.
 type PutSignInRequestInput struct {
 	Account string `path:"account" doc:"Provider account name"`
-	Body    SignInRequestBody
+	Body    putSignInRequestBody
 }
 
+type putSignInRequestBody struct {
+	protoBody[hivev1.SignInRequest, *hivev1.SignInRequest]
+}
+
+func (putSignInRequestBody) Schema(huma.Registry) *huma.Schema {
+	s := protoSchema(&hivev1.SignInRequest{})
+	delete(s.Properties, "created_at") // set by Hive
+	requireProps(s, "version", "request_id", "account_id", "public_key", "host_id", "expires_at")
+	maxLengths(s, map[string]int{
+		"request_id": 128, "account_id": 64, "public_key": 4100, "host_id": 256, "client_id": 256,
+		"subject": 256, "start_id": 128, "url": 4096, "user_code": 64,
+	})
+	for p, d := range map[string]string{
+		"version":     "Request format version, 1 to 1000",
+		"request_id":  "Request ID chosen by the keeper",
+		"account_id":  "Must equal the account name",
+		"public_key":  "age recipient (age1...) the result is encrypted to",
+		"host_id":     "Keeper host ID",
+		"expires_at":  "Expiry, at most 48 hours from now",
+		"client_id":   "Optional OAuth client ID",
+		"subject":     "Optional expected subject",
+		"start_id":    "The pending start this request answers (required for claude-acp, agy-acp, github-copilot; 409 when it is not the pending start)",
+		"url":         "Sign-in link of the program: https, a host, no user info, at most 4096 characters (required for those kinds). Belongs to one sign-in; never logged",
+		"user_code":   "Code the user enters at the link, at most 64 printable characters. Never logged",
+		"needs_input": "Whether the user's answer (POST .../sign-in/sealed) is needed; false refuses an answer",
+	} {
+		s.Properties[p].Description = d
+	}
+	return s
+}
+
+// PutSignInStateInput reads a workfort.hive.v1 ReportSignInStateRequest.
 type PutSignInStateInput struct {
 	Account string `path:"account" doc:"Provider account name"`
-	Body    struct {
-		State     string `json:"state" doc:"Reported state" enum:"sign_in_required,connected,failed"`
-		Connected bool   `json:"connected" doc:"Whether the keeper has a working sign-in"`
-		Reason    string `json:"reason,omitempty" doc:"Reason shown to the user" maxLength:"1024"`
-		RequestID string `json:"request_id,omitempty" doc:"Closes this request (and deletes its delivery) when it is the open one" maxLength:"128"`
-		StartID   string `json:"start_id,omitempty" doc:"The start this report is about (claude-acp, agy-acp, github-copilot only): ends that start, also before a request was opened, or closes its request; 409 when the user has started again or the start has expired" maxLength:"128"`
+	Body    signInStateBody
+}
+
+type signInStateBody struct {
+	protoBody[hivev1.ReportSignInStateRequest, *hivev1.ReportSignInStateRequest]
+}
+
+func (signInStateBody) Schema(huma.Registry) *huma.Schema {
+	s := maxLengths(protoSchema(&hivev1.ReportSignInStateRequest{}), map[string]int{"reason": 1024, "request_id": 128, "start_id": 128})
+	s.Required = []string{"state"}
+	s.Properties["state"].Enum = []any{"sign_in_required", "connected", "failed"}
+	for p, d := range map[string]string{
+		"state":      "Reported state",
+		"connected":  "Whether the keeper has a working sign-in (default false)",
+		"reason":     "Reason shown to the user",
+		"request_id": "Closes this request (and deletes its delivery) when it is the open one",
+		"start_id":   "The start this report is about (claude-acp, agy-acp, github-copilot only): ends that start, also before a request was opened, or closes its request; 409 when the user has started again or the start has expired",
+	} {
+		s.Properties[p].Description = d
 	}
+	return s
 }
 
 type signInSealedBody struct {
@@ -86,9 +135,21 @@ type signInSealedBody struct {
 	Sealed    string `json:"sealed" doc:"Standard base64 of a binary age file (at most 64 KiB decoded)" minLength:"1" maxLength:"87384"`
 }
 
+// PostSignInSealedInput reads a workfort.hive.v1 SealedSignIn.
 type PostSignInSealedInput struct {
 	Account string `path:"account" doc:"Provider account name"`
-	Body    signInSealedBody
+	Body    postSignInSealedBody
+}
+
+type postSignInSealedBody struct {
+	protoBody[hivev1.SealedSignIn, *hivev1.SealedSignIn]
+}
+
+func (postSignInSealedBody) Schema(huma.Registry) *huma.Schema {
+	s := maxLengths(requireProps(protoSchema(&hivev1.SealedSignIn{}), "request_id", "sealed"), map[string]int{"request_id": 128, "sealed": 87384})
+	s.Properties["request_id"].Description = "The open request"
+	s.Properties["sealed"].Description = "Standard base64 of a binary age file (at most 64 KiB decoded)"
+	return s
 }
 
 type GetSignInSealedOutput struct {
@@ -389,15 +450,21 @@ func registerSignInRoutes(api huma.API, store domain.Store, authz *AuthzService,
 			return nil, mapDomainErr(err)
 		}
 		now := signInNow()
-		b := input.Body
+		b := input.Body.Message()
+		if err := bodyRange("version", int64(b.GetVersion()), 1, 1000); err != nil {
+			return nil, err
+		}
+		if b.GetExpiresAt() == nil {
+			return nil, bodyRequired("expires_at")
+		}
 		if !acct.SignInStartedByUser() && b.NeedsInput != nil {
 			return nil, mapDomainErr(fmt.Errorf("%w: needs_input is only for the kinds that sign in with their own program", domain.ErrInvalidSignIn))
 		}
 		si, err := store.UpdateAccountSignIn(ctx, input.Account, func(s *domain.AccountSignIn) error {
 			return s.OpenRequest(domain.SignInRequest{
-				Version: b.Version, RequestID: b.RequestID, AccountID: b.AccountID, PublicKey: b.PublicKey,
-				HostID: b.HostID, ExpiresAt: b.ExpiresAt, ClientID: b.ClientID, Subject: b.Subject,
-				StartID: b.StartID, URL: b.URL, UserCode: b.UserCode, NeedsInput: b.NeedsInput != nil && *b.NeedsInput,
+				Version: int(b.GetVersion()), RequestID: b.GetRequestId(), AccountID: b.GetAccountId(), PublicKey: b.GetPublicKey(),
+				HostID: b.GetHostId(), ExpiresAt: b.GetExpiresAt().AsTime(), ClientID: b.GetClientId(), Subject: b.GetSubject(),
+				StartID: b.GetStartId(), URL: b.GetUrl(), UserCode: b.GetUserCode(), NeedsInput: b.GetNeedsInput(),
 			}, now, acct.SignInStartedByUser())
 		})
 		if err != nil {
@@ -450,8 +517,8 @@ func registerSignInRoutes(api huma.API, store domain.Store, authz *AuthzService,
 			return nil, mapDomainErr(err)
 		}
 		now := signInNow()
-		b := input.Body
-		if b.StartID != "" {
+		b := input.Body.Message()
+		if b.GetStartId() != "" {
 			acct, err := store.GetProviderAccount(ctx, input.Account)
 			if err != nil {
 				return nil, mapDomainErr(err)
@@ -461,8 +528,8 @@ func registerSignInRoutes(api huma.API, store domain.Store, authz *AuthzService,
 			}
 		}
 		si, err := store.UpdateAccountSignIn(ctx, input.Account, func(s *domain.AccountSignIn) error {
-			return s.Report(domain.SignInReport{State: b.State, Connected: b.Connected, Reason: b.Reason,
-				RequestID: b.RequestID, StartID: b.StartID}, now)
+			return s.Report(domain.SignInReport{State: b.GetState(), Connected: b.GetConnected(), Reason: b.GetReason(),
+				RequestID: b.GetRequestId(), StartID: b.GetStartId()}, now)
 		})
 		if err != nil {
 			return nil, mapDomainErr(err)
@@ -486,7 +553,7 @@ func registerSignInRoutes(api huma.API, store domain.Store, authz *AuthzService,
 		}
 		now := signInNow()
 		si, err := store.UpdateAccountSignIn(ctx, input.Account, func(s *domain.AccountSignIn) error {
-			return s.Deliver(input.Body.RequestID, input.Body.Sealed, now)
+			return s.Deliver(input.Body.Message().GetRequestId(), input.Body.Message().GetSealed(), now)
 		})
 		if err != nil {
 			return nil, mapDomainErr(err)

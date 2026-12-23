@@ -10,6 +10,8 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/replace"
 	"github.com/Work-Fort/Hive/internal/rollout"
@@ -50,12 +52,23 @@ type AutoSwitchAgentsOutput struct {
 	}
 }
 
+// StartAutoSwitchInput reads a workfort.hive.v1 StartAutoSwitchRequest.
 type StartAutoSwitchInput struct {
-	Body struct {
-		Account string   `json:"account" minLength:"1" doc:"Account to switch to; every agent must list it"`
-		Model   string   `json:"model,omitempty" doc:"Model; when given, every agent must list the account with this model. Default: the model the agents list for the account (if they agree), else each agent keeps its model when the account offers it"`
-		Agents  []string `json:"agents" minItems:"1" maxItems:"1000" doc:"Agent IDs or names"`
-	}
+	Body startAutoSwitchBody
+}
+
+type startAutoSwitchBody struct {
+	protoBody[hivev1.StartAutoSwitchRequest, *hivev1.StartAutoSwitchRequest]
+}
+
+func (startAutoSwitchBody) Schema(huma.Registry) *huma.Schema {
+	s := requireProps(protoSchema(&hivev1.StartAutoSwitchRequest{}), "account", "agents")
+	lo, hi := 1, 1000
+	s.Properties["agents"].MinItems, s.Properties["agents"].MaxItems = &lo, &hi
+	s.Properties["account"].Description = "Account to switch to; every agent must list it"
+	s.Properties["model"].Description = "Model; when given, every agent must list the account with this model. Default: the model the agents list for the account (if they agree), else each agent keeps its model when the account offers it"
+	s.Properties["agents"].Description = "Agent IDs or names"
+	return s
 }
 
 type StartAutoSwitchOutput struct {
@@ -353,7 +366,7 @@ func registerRolloutRoutes(api huma.API, store domain.Store, svc *rollout.Servic
 		DefaultStatus: http.StatusCreated,
 	}, func(ctx context.Context, input *StartAutoSwitchInput) (*StartAutoSwitchOutput, error) {
 		req := rollout.AutoSwitchRequest{
-			Account: input.Body.Account, Model: input.Body.Model, Agents: input.Body.Agents, Actor: callerName(ctx),
+			Account: input.Body.Message().GetAccount(), Model: input.Body.Message().GetModel(), Agents: input.Body.Message().GetAgents(), Actor: callerName(ctx),
 			Authorize: func(teamID string) error { return autoSwitchAuth(ctx, teamID) },
 		}
 		if caller := callerAgent(ctx, store); caller != nil {

@@ -8,6 +8,8 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/validate"
 )
@@ -186,28 +188,49 @@ type ListAgentsInput struct {
 
 // --- agent pool ---
 
+// ClaimAgentInput reads a workfort.hive.v1 ClaimAgentRequest.
 type ClaimAgentInput struct {
-	Body struct {
-		Role            string `json:"role" doc:"Role the agent will fill" minLength:"1"`
-		Project         string `json:"project" doc:"Project the agent will work on" minLength:"1"`
-		WorkflowID      string `json:"workflow_id" doc:"Flow workflow holding the lease" minLength:"1"`
-		LeaseTTLSeconds int    `json:"lease_ttl_seconds" doc:"Lease duration in seconds" minimum:"1"`
-	}
+	Body claimAgentBody
 }
 
+type claimAgentBody struct {
+	protoBody[hivev1.ClaimAgentRequest, *hivev1.ClaimAgentRequest]
+}
+
+func (claimAgentBody) Schema(huma.Registry) *huma.Schema {
+	s := requireProps(protoSchema(&hivev1.ClaimAgentRequest{}), "role", "project", "workflow_id", "lease_ttl_seconds")
+	s.Properties["lease_ttl_seconds"].Description = "Lease duration in seconds, at least 1 (a JSON number or string)"
+	return s
+}
+
+// ReleaseAgentInput reads a workfort.hive.v1 ReleaseAgentRequest.
 type ReleaseAgentInput struct {
 	ID   string `path:"id" doc:"Agent ID"`
-	Body struct {
-		WorkflowID string `json:"workflow_id" doc:"Workflow holding the lease" minLength:"1"`
-	}
+	Body releaseAgentBody
 }
 
+type releaseAgentBody struct {
+	protoBody[hivev1.ReleaseAgentRequest, *hivev1.ReleaseAgentRequest]
+}
+
+func (releaseAgentBody) Schema(huma.Registry) *huma.Schema {
+	return requireProps(protoSchema(&hivev1.ReleaseAgentRequest{}), "workflow_id")
+}
+
+// RenewAgentInput reads a workfort.hive.v1 RenewAgentLeaseRequest.
 type RenewAgentInput struct {
 	ID   string `path:"id" doc:"Agent ID"`
-	Body struct {
-		WorkflowID      string `json:"workflow_id" doc:"Workflow holding the lease" minLength:"1"`
-		LeaseTTLSeconds int    `json:"lease_ttl_seconds" doc:"New lease duration in seconds from now" minimum:"1"`
-	}
+	Body renewAgentBody
+}
+
+type renewAgentBody struct {
+	protoBody[hivev1.RenewAgentLeaseRequest, *hivev1.RenewAgentLeaseRequest]
+}
+
+func (renewAgentBody) Schema(huma.Registry) *huma.Schema {
+	s := requireProps(protoSchema(&hivev1.RenewAgentLeaseRequest{}), "workflow_id", "lease_ttl_seconds")
+	s.Properties["lease_ttl_seconds"].Description = "New lease duration in seconds from now, at least 1 (a JSON number or string)"
+	return s
 }
 
 type CreateAgentInput struct {
@@ -462,14 +485,23 @@ type CreatePermissionOutput struct {
 
 // --- API keys ---
 
+// CreateAPIKeyInput reads a workfort.hive.v1 CreateApiKeyRequest.
 type CreateAPIKeyInput struct {
-	Body struct {
-		Name      string     `json:"name" doc:"Descriptive name for the API key" minLength:"1"`
-		Principal string     `json:"principal" doc:"Target principal (username or agent name)" minLength:"1"`
-		Scopes    []string   `json:"scopes,omitempty" doc:"Optional capability scopes (empty = unscoped; narrows policy)"`
-		ExpiresAt *time.Time `json:"expires_at,omitempty" doc:"Optional RFC3339 expiration timestamp"`
-		Runtime   string     `json:"runtime,omitempty" doc:"Adjutant runtime variant to save on the principal's agent; only for local workers in local mode. Omitted or blank keeps the stored one"`
-	}
+	Body createAPIKeyBody
+}
+
+type createAPIKeyBody struct {
+	protoBody[hivev1.CreateApiKeyRequest, *hivev1.CreateApiKeyRequest]
+}
+
+func (createAPIKeyBody) Schema(huma.Registry) *huma.Schema {
+	s := requireProps(protoSchema(&hivev1.CreateApiKeyRequest{}), "name", "principal")
+	s.Properties["name"].Description = "Descriptive name for the API key"
+	s.Properties["principal"].Description = "Target principal (username or agent name)"
+	s.Properties["scopes"].Description = "Optional capability scopes (empty = unscoped; narrows policy)"
+	s.Properties["expires_at"].Description = "Optional RFC3339 expiration timestamp"
+	s.Properties["runtime"].Description = "Adjutant runtime variant to save on the principal's agent; only for local workers in local mode. Omitted or blank keeps the stored one"
+	return s
 }
 
 type ListAPIKeysInput struct {

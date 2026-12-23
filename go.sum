@@ -1,5 +1,7 @@
 github.com/Work-Fort/Proto v0.35.0 h1:j+cMoqeNdbnPhY5FQccJIPPUj/w1HuLDsgQmvYh+FHo=
 github.com/Work-Fort/Proto v0.35.0/go.mod h1:1wTnVnVo1B7hNASQFwBfsbFXd09rQsmNz7JbuD/opz4=
+github.com/Work-Fort/Proto v0.40.0 h1:LL6ZHk4xpx6YFLq2Gb1Vw3fVTa/SgvuK3VjrVpY1LHU=
+github.com/Work-Fort/Proto v0.40.0/go.mod h1:1wTnVnVo1B7hNASQFwBfsbFXd09rQsmNz7JbuD/opz4=
 github.com/aymanbagabas/go-osc52/v2 v2.0.1 h1:HwpRHbFMcZLEVr42D4p7XBqjyuxQH5SMiErDT4WkJ2k=
 github.com/aymanbagabas/go-osc52/v2 v2.0.1/go.mod h1:uYgXzlJ7ZpABp8OJ+exZzJJhRNQ2ASbcXHWsFqH8hp8=
 github.com/bahlo/generic-list-go v0.2.0 h1:5sz/EEAK+ls5wF+NeqDpk5+iNdMDXrh3z3nPnH1Wvgk=

@@ -1052,8 +1052,12 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		expires := time.Now().UTC().Add(time.Duration(input.Body.LeaseTTLSeconds) * time.Second)
-		agent, err := store.ClaimAgent(ctx, input.Body.Role, input.Body.Project, input.Body.WorkflowID, expires)
+		req := input.Body.Message()
+		if err := bodyMinimum("lease_ttl_seconds", int64(req.GetLeaseTtlSeconds()), 1); err != nil {
+			return nil, err
+		}
+		expires := time.Now().UTC().Add(time.Duration(req.GetLeaseTtlSeconds()) * time.Second)
+		agent, err := store.ClaimAgent(ctx, req.GetRole(), req.GetProject(), req.GetWorkflowId(), expires)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -1082,7 +1086,7 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 				return nil, mapDomainErr(err)
 			}
 		}
-		if err := store.ReleaseAgent(ctx, input.ID, input.Body.WorkflowID); err != nil {
+		if err := store.ReleaseAgent(ctx, input.ID, input.Body.Message().GetWorkflowId()); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		return nil, nil
@@ -1096,6 +1100,10 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		DefaultStatus: http.StatusNoContent,
 		Tags:          []string{"Agents"},
 	}, func(ctx context.Context, input *RenewAgentInput) (*struct{}, error) {
+		req := input.Body.Message()
+		if err := bodyMinimum("lease_ttl_seconds", int64(req.GetLeaseTtlSeconds()), 1); err != nil {
+			return nil, err
+		}
 		if authz.PolicyActive() {
 			existing, err := store.GetAgent(ctx, input.ID)
 			if err != nil {
@@ -1110,8 +1118,8 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 				return nil, mapDomainErr(err)
 			}
 		}
-		expires := time.Now().UTC().Add(time.Duration(input.Body.LeaseTTLSeconds) * time.Second)
-		if err := store.RenewAgentLease(ctx, input.ID, input.Body.WorkflowID, expires); err != nil {
+		expires := time.Now().UTC().Add(time.Duration(req.GetLeaseTtlSeconds()) * time.Second)
+		if err := store.RenewAgentLease(ctx, input.ID, req.GetWorkflowId(), expires); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		return nil, nil
@@ -1438,15 +1446,16 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		name := strings.TrimSpace(input.Body.Name)
-		principal := strings.TrimSpace(input.Body.Principal)
+		req := input.Body.Message()
+		name := strings.TrimSpace(req.GetName())
+		principal := strings.TrimSpace(req.GetPrincipal())
 		if name == "" {
 			return nil, huma.Error400BadRequest("name must not be empty")
 		}
 		if principal == "" {
 			return nil, huma.Error400BadRequest("principal must not be empty")
 		}
-		scopes, err := normalizeAndValidateScopes(input.Body.Scopes)
+		scopes, err := normalizeAndValidateScopes(req.GetScopes())
 		if err != nil {
 			return nil, err
 		}
@@ -1458,15 +1467,15 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		}
 		now := time.Now().UTC()
 		var expiresAt *time.Time
-		if input.Body.ExpiresAt != nil {
-			exp := input.Body.ExpiresAt.UTC()
+		if req.GetExpiresAt() != nil {
+			exp := req.GetExpiresAt().AsTime().UTC()
 			if !exp.After(now) {
 				return nil, huma.Error400BadRequest("expires_at must be in the future")
 			}
 			expiresAt = &exp
 		}
 		localWorker := authz.isLocalWorker(principal)
-		runtime := strings.TrimSpace(input.Body.Runtime)
+		runtime := strings.TrimSpace(req.GetRuntime())
 		if runtime != "" && !localWorker {
 			return nil, huma.Error400BadRequest("runtime is only accepted in local mode, for a local worker principal")
 		}

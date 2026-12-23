@@ -11,6 +11,8 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
 )
@@ -50,20 +52,29 @@ type DeviceGrantsOutput struct {
 	Body deviceGrantsResponse
 }
 
-type authzCheckResourceBody struct {
-	Type   string `json:"type" enum:"device,team" doc:"Resource type"`
-	Kind   string `json:"kind,omitempty" doc:"Device kind (device)"`
-	Serial string `json:"serial,omitempty" doc:"Device serial (device)"`
-	Owner  string `json:"owner,omitempty" doc:"OIDC subject of the device owner (device)"`
-	Team   string `json:"team,omitempty" doc:"Team ID or name (team)"`
+// AuthzCheckInput reads a workfort.hive.v1 CheckAuthzRequest.
+type AuthzCheckInput struct {
+	Body authzCheckBody
 }
 
-type AuthzCheckInput struct {
-	Body struct {
-		Capability string                  `json:"capability" minLength:"1" doc:"Capability to check, e.g. device:use"`
-		Principal  string                  `json:"principal,omitempty" doc:"Who to check: an agent ID or OIDC subject (optionally prefixed agent: or user:). Omit to check the caller; set it only with authz:check"`
-		Resource   *authzCheckResourceBody `json:"resource,omitempty" doc:"What the capability is used on; omit for a global check"`
+type authzCheckBody struct {
+	protoBody[hivev1.CheckAuthzRequest, *hivev1.CheckAuthzRequest]
+}
+
+func (authzCheckBody) Schema(huma.Registry) *huma.Schema {
+	s := requireProps(protoSchema(&hivev1.CheckAuthzRequest{}), "capability")
+	s.Properties["capability"].Description = "Capability to check, e.g. device:use"
+	s.Properties["principal"].Description = "Who to check: an agent ID or OIDC subject (optionally prefixed agent: or user:). Omit to check the caller; set it only with authz:check"
+	r := s.Properties["resource"]
+	r.Description = "What the capability is used on; omit for a global check"
+	r.Properties["type"].Enum = []any{"device", "team"}
+	for p, d := range map[string]string{
+		"type": "Resource type", "kind": "Device kind (device)", "serial": "Device serial (device)",
+		"owner": "OIDC subject of the device owner (device)", "team": "Team ID or name (team)",
+	} {
+		r.Properties[p].Description = d
 	}
+	return s
 }
 
 type AuthzCheckOutput struct {
@@ -198,9 +209,10 @@ func registerDeviceRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			"A denial is 200 with allowed false.",
 		Tags: []string{"Authorization"},
 	}, func(ctx context.Context, input *AuthzCheckInput) (*AuthzCheckOutput, error) {
-		req := AuthzCheckRequest{Capability: input.Body.Capability, Principal: input.Body.Principal}
-		if r := input.Body.Resource; r != nil {
-			req.Resource = &AuthzCheckResource{Type: r.Type, Kind: r.Kind, Serial: r.Serial, Owner: r.Owner, Team: r.Team}
+		b := input.Body.Message()
+		req := AuthzCheckRequest{Capability: b.GetCapability(), Principal: b.GetPrincipal()}
+		if r := b.GetResource(); r != nil {
+			req.Resource = &AuthzCheckResource{Type: r.GetType(), Kind: r.GetKind(), Serial: r.GetSerial(), Owner: r.GetOwner(), Team: r.GetTeam()}
 		}
 		dec, err := authz.CheckAuthz(ctx, req)
 		if err != nil {
