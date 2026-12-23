@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	adjutantv1 "github.com/Work-Fort/Proto/gen/go/workfort/adjutant/v1"
 	"github.com/Work-Fort/Proto/wire"
 	"google.golang.org/protobuf/proto"
 
@@ -175,30 +176,19 @@ func (vm *VM) StoppedItself() bool {
 	return vm.State != StateRunning && (vm.ExitReason == "exited" || vm.ExitReason == "crashed")
 }
 
-// DrainStatus is the output of `adjutant drain --status --json`.
-type DrainStatus struct {
-	// State is running, draining or drained.
-	State string `json:"state"`
-	// Ready and ProfileRevision are nil for Adjutant releases that cannot
-	// report them.
-	Ready           *bool  `json:"ready"`
-	ProfileRevision *int64 `json:"profile_revision"`
-	// Error says why the agent could not start with its profile.
-	Error string `json:"error"`
-	// AuthRefs are the credential directories mounted under
-	// ADJUTANT_AUTH_SHARE_DIR (default /run/workfort-auth) and SecretRefs the
-	// secret files under ADJUTANT_SECRETS_DIR (default /run/secrets). A
-	// missing list means that none is mounted: adjutant.v1.DrainStatus leaves
-	// out empty repeated fields, and every Adjutant since v0.51.0 reports both.
-	AuthRefs   []string `json:"auth_refs"`
-	SecretRefs []string `json:"secret_refs"`
-	// Healthy is Adjutant's own verdict; nil for releases that do not report
-	// it. UnhealthyReason says why it is not healthy: start_failed, sign_in,
-	// provider_limit, prompt_failed or starting.
-	Healthy         *bool  `json:"healthy"`
-	UnhealthyReason string `json:"unhealthy_reason"`
-	UnhealthyDetail string `json:"unhealthy_detail"`
-}
+// DrainStatus is the output of `adjutant drain --status --json`, decoded
+// leniently with the wire helpers (unknown keys are ignored).
+//
+// Ready, ProfileRevision and Healthy are nil for Adjutant releases that cannot
+// report them. Error says why the agent could not start with its profile.
+// AuthRefs are the credential directories mounted under
+// ADJUTANT_AUTH_SHARE_DIR (default /run/workfort-auth) and SecretRefs the
+// secret files under ADJUTANT_SECRETS_DIR (default /run/secrets). A missing
+// list means that none is mounted: the wire helpers leave out empty repeated
+// fields, and every Adjutant since v0.51.0 reports both. UnhealthyReason says
+// why the agent is not healthy: start_failed, sign_in, provider_limit,
+// prompt_failed or starting.
+type DrainStatus = adjutantv1.DrainStatus
 
 // APIError is a non-2xx answer from Nexus. Transport failures are not.
 type APIError struct {
@@ -415,7 +405,7 @@ func (c *Client) DrainStatus(ctx context.Context, id string) (*DrainStatus, erro
 		return nil, err
 	}
 	var st DrainStatus
-	if json.Unmarshal([]byte(out), &st) != nil {
+	if wire.Unmarshal([]byte(out), &st) != nil {
 		return nil, fmt.Errorf("%q printed no valid JSON", strings.Join(cmdDrainStatus, " "))
 	}
 	st.Error = clip(st.Error)

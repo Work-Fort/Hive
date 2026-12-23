@@ -155,7 +155,7 @@ func (f *fakeVMs) DrainStatus(_ context.Context, id string) (*nexus.DrainStatus,
 		st.Healthy = &healthy
 	}
 	if !f.old {
-		ready, rev := f.ready, f.rev
+		ready, rev := f.ready, uint32(f.rev)
 		st.Ready, st.ProfileRevision = &ready, &rev
 	}
 	return st, nil

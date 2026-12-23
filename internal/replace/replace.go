@@ -510,7 +510,7 @@ func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *
 	}
 	// A profile saved during an earlier replacement may have been applied by it.
 	// An explicit request always restarts the agent.
-	upToDate := *st.Ready && *st.ProfileRevision >= r.TargetRevision && (r.TargetRevision > 0 || *st.ProfileRevision == 0)
+	upToDate := *st.Ready && int64(*st.ProfileRevision) >= r.TargetRevision && (r.TargetRevision > 0 || *st.ProfileRevision == 0)
 	if r.Source == domain.ReplacementSourceProfile && upToDate &&
 		r.TargetImage == "" && len(s.changedEnv(r.TargetRuntime, r.AgentID, vm.Env)) == 0 {
 		return true, false, nil
@@ -881,7 +881,7 @@ func (s *Service) verify(ctx context.Context, r *domain.AgentReplacement) error 
 			if err != nil {
 				return err
 			}
-			if *st.Ready && *st.ProfileRevision >= want {
+			if *st.Ready && int64(*st.ProfileRevision) >= want {
 				// Record the verified state first, so whoever sees the
 				// replacement applied sees its new baseline too.
 				s.recordVerifiedReplacement(ctx, r, prof)
@@ -889,10 +889,10 @@ func (s *Service) verify(ctx context.Context, r *domain.AgentReplacement) error 
 				if err := s.finish(ctx, r, domain.ReplacementApplied, ""); err != nil {
 					return err
 				}
-				s.recordApplied(ctx, r.AgentID, *st.ProfileRevision, r.TargetRuntime, prof)
+				s.recordApplied(ctx, r.AgentID, int64(*st.ProfileRevision), r.TargetRuntime, prof)
 				return nil
 			}
-			last = fmt.Sprintf("ready=%t, profile revision %d of %d", *st.Ready, *st.ProfileRevision, want)
+			last = fmt.Sprintf("ready=%t, profile revision %d of %d", *st.Ready, int64(*st.ProfileRevision), want)
 		}
 		if time.Now().After(deadline) {
 			return s.advanceOrRollBack(ctx, r, "", fmt.Sprintf("The agent was not ready within %s", s.Timing.VerifyTimeout), errors.New(last))
