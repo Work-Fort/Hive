@@ -262,7 +262,17 @@ func TestBashCLI_FullWorkflowViaHiveWorkspace(t *testing.T) {
 	}
 	runHiveCLI(t, workDir, "", "memory", "delete", "--org", orgDoc.ID)
 	runHiveCLI(t, workDir, "", "agents", "update", "agent-cli-worker", "--project", "")
-	runHiveCLI(t, workDir, "", "project", "delete", "cli")
+	other, err := h.Client.CreateTeam(ctx(), "studio")
+	if err != nil {
+		t.Fatalf("create second team: %v", err)
+	}
+	if out := runHiveCLI(t, workDir, "", "project", "update", "cli", "--team", other.ID, "--name", "cli2"); out != proj.ID+"\tcli2\tteam="+other.ID+"\n" {
+		t.Fatalf("project update --team --name: %q", out)
+	}
+	if got, err := h.Client.GetProject(ctx(), proj.ID); err != nil || got.Name != "cli2" || got.TeamID != other.ID {
+		t.Fatalf("project after update: %+v, %v", got, err)
+	}
+	runHiveCLI(t, workDir, "", "project", "delete", "cli2")
 
 	// Tasks create (auto-resolves --team via GetMe!), list, partial update preserves AgentID, delete
 	var tk client.Task

@@ -26,7 +26,8 @@ func newProjectsCmd() *cobra.Command {
 		Long: "A project is an application or service, such as sharkfin, that some agents of a\n" +
 			"team work on. Its agents (set with hive agents update --project) share its memory\n" +
 			"(hive memory --project). Creating and deleting projects needs agent:manage on the\n" +
-			"project's team.",
+			"project's team; moving a project (hive project update --team) also needs it on the\n" +
+			"new team.",
 		Example: "  hive project create sharkfin --team tm_abc123\n" +
 			"  hive agents update sharkfin-lead --project sharkfin\n" +
 			"  hive project suggest",
@@ -115,6 +116,46 @@ func newProjectsCmd() *cobra.Command {
 		},
 	}
 
+	var updateName, updateTeam string
+	updateCmd := &cobra.Command{
+		Use:   "update <name-or-id>",
+		Short: "Rename a project or move it to another team",
+		Long: "Renames a project (--name) or moves it to another team (--team). Its memory\n" +
+			"moves with it. Its agents keep their own team: move them with\n" +
+			"hive agents update <agent> --team <id>. Needs agent:manage on the project's team,\n" +
+			"and on the new team when moving it. A rename is refused while agents belong to\n" +
+			"the project.",
+		Example: "  hive project update sharkfin --team tm_abc123\n" +
+			"  hive project update old-name --name new-name",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if updateName == "" && updateTeam == "" {
+				return fmt.Errorf("nothing to update: set --name or --team")
+			}
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			teamID := updateTeam
+			if teamID != "" {
+				if teamID, err = resolveTeam(cmd.Context(), c, teamID); err != nil {
+					return err
+				}
+			}
+			p, err := c.UpdateProject(cmd.Context(), args[0], updateName, teamID)
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), p)
+			}
+			printProject(cmd.OutOrStdout(), *p)
+			return nil
+		},
+	}
+	updateCmd.Flags().StringVar(&updateName, "name", "", "New project name")
+	updateCmd.Flags().StringVar(&updateTeam, "team", "", "Team to move the project to (\"me\" = your own team)")
+
 	deleteCmd := &cobra.Command{
 		Use:   "delete <name-or-id>",
 		Short: "Delete a project and its memory (refused while agents belong to it)",
@@ -182,7 +223,7 @@ func newProjectsCmd() *cobra.Command {
 	}
 	suggestCmd.Flags().StringVar(&suggestTeam, "team", "", "Only this team's agents and projects (team ID, or \"me\" for your own team)")
 
-	cmd.AddCommand(createCmd, listCmd, getCmd, deleteCmd, suggestCmd)
+	cmd.AddCommand(createCmd, listCmd, getCmd, updateCmd, deleteCmd, suggestCmd)
 	return cmd
 }
 
