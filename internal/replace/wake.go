@@ -506,20 +506,20 @@ func (s *Service) recreate(ctx context.Context, node WakeVMs, agent *domain.Agen
 		}
 		return nil, image, w
 	}
-	for _, d := range []struct {
-		id       string
-		readOnly bool
-	}{{spec.StateDrive, false}, {spec.SecretsDrive, spec.SecretsDriveReadOnly}} {
-		if d.id == "" {
+	// The state and secrets drives first, then the further drives in the
+	// spec's order.
+	drives := []domain.WakeDrive{{ID: spec.StateDrive}, {ID: spec.SecretsDrive, ReadOnly: spec.SecretsDriveReadOnly}}
+	for _, d := range append(drives, spec.Drives...) {
+		if d.ID == "" {
 			continue
 		}
-		if err := node.AttachDrive(ctx, d.id, vm.ID, d.readOnly); err != nil {
+		if err := node.AttachDrive(ctx, d.ID, vm.ID, d.ReadOnly); err != nil {
 			if driveAttached(err) {
-				return fail(&WakeError{Status: WakeDriveAttached, Err: fmt.Errorf("drive %s is attached to another VM: %w", d.id, err)})
+				return fail(&WakeError{Status: WakeDriveAttached, Err: fmt.Errorf("drive %s is attached to another VM: %w", d.ID, err)})
 			}
-			return fail(nexusWakeErr("attach drive "+d.id, err))
+			return fail(nexusWakeErr("attach drive "+d.ID, err))
 		}
-		attached = append(attached, d.id)
+		attached = append(attached, d.ID)
 	}
 	if err := s.Store.SetAgentNexusVMID(ctx, agent.ID, vm.ID); err != nil {
 		return fail(fmt.Errorf("register the new VM: %w", err))

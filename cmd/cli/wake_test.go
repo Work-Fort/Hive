@@ -61,12 +61,13 @@ func TestAgentsWakeSpec(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		_, _ = io.WriteString(w, `{"agent_id":"dev","node_url":"https://node-1","node_id":"node-1","cores":2,"memory_gib":4,"secrets_drive_read_only":true,"tags":["agent"],"env":{"LOG_LEVEL":"info"},"stopped_ttl_sec":600}`)
+		_, _ = io.WriteString(w, `{"agent_id":"dev","node_url":"https://node-1","node_id":"node-1","cores":2,"memory_gib":4,"secrets_drive_read_only":true,"drives":[{"id":"dev-workspace"},{"id":"cache","read_only":true}],"tags":["agent"],"env":{"LOG_LEVEL":"info"},"stopped_ttl_sec":600}`)
 	}))
 	defer srv.Close()
 
 	out, err := runAgents(t, srv.URL, "wake-spec", "get", "dev")
-	if err != nil || !strings.Contains(out, "cores=2") || !strings.Contains(out, "env_keys=LOG_LEVEL") || strings.Contains(out, "info") {
+	if err != nil || !strings.Contains(out, "cores=2") || !strings.Contains(out, "env_keys=LOG_LEVEL") ||
+		!strings.Contains(out, "drives=dev-workspace,cache:ro") || strings.Contains(out, "info") {
 		t.Errorf("get = %q, %v", out, err)
 	}
 	file := filepath.Join(t.TempDir(), "spec.json")
@@ -74,7 +75,8 @@ func TestAgentsWakeSpec(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := runAgents(t, srv.URL, "wake-spec", "set", "dev", "--file", file, "--cores", "2", "--state-drive", "dev-state",
-		"--secrets-drive", "dev-secrets", "--env", "LOG_LEVEL=info", "--share", "models"); err != nil {
+		"--secrets-drive", "dev-secrets", "--env", "LOG_LEVEL=info", "--share", "models",
+		"--drive", "dev-workspace", "--drive", "cache:ro", "--drive", "ns:cache:rw"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := runAgents(t, srv.URL, "wake-spec", "set", "dev", "--node-url", "https://node-1", "--cores", "1", "--memory", "1",
@@ -88,12 +90,15 @@ func TestAgentsWakeSpec(t *testing.T) {
 	if _, err := runAgents(t, srv.URL, "wake-spec", "set", "dev", "--node-url", "https://n", "--env", "hunter22"); err == nil || strings.Contains(err.Error(), "hunter22") {
 		t.Errorf("bad --env err = %v", err)
 	}
+	if _, err := runAgents(t, srv.URL, "wake-spec", "set", "dev", "--cores", "1", "--drive", ":ro"); err == nil {
+		t.Error("--drive :ro was accepted")
+	}
 	if _, err := runAgents(t, srv.URL, "wake-spec", "delete", "dev"); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
 		"GET /v1/agents/dev/wake-spec",
-		`PUT /v1/agents/dev/wake-spec {"node_url":"https://node-1","state_drive":"dev-state","secrets_drive":"dev-secrets","shares":["models"],"cores":2,"memory_gib":2,"tags":["agent"],"env":{"LOG_LEVEL":"info"}}`,
+		`PUT /v1/agents/dev/wake-spec {"node_url":"https://node-1","state_drive":"dev-state","secrets_drive":"dev-secrets","drives":[{"id":"dev-workspace"},{"id":"cache","read_only":true},{"id":"ns:cache"}],"shares":["models"],"cores":2,"memory_gib":2,"tags":["agent"],"env":{"LOG_LEVEL":"info"}}`,
 		`PUT /v1/agents/dev/wake-spec {"node_url":"https://node-1","secrets_drive_read_only":false,"cores":1,"memory_gib":1}`,
 		`PUT /v1/agents/dev/wake-spec {"cores":1,"memory_gib":2}`,
 		"DELETE /v1/agents/dev/wake-spec",

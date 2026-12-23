@@ -455,6 +455,56 @@ func TestWake_FailedRecreateLeavesNothing(t *testing.T) {
 	}
 }
 
+func withDrives(w *domain.AgentWakeSpec) {
+	w.Drives = []domain.WakeDrive{{ID: "dev-workspace"}, {ID: "cache", ReadOnly: true}}
+}
+
+func TestWake_RecreateAttachesFurtherDrives(t *testing.T) {
+	e := newWakeEnv(t)
+	delete(e.node.vms, "vm1")
+	e.spec(withDrives)
+	e.verified(openaiImage)
+	res, err := e.wake()
+	if err != nil || res.Status != WakeWaking || !res.Recreated {
+		t.Fatalf("wake = %+v, %v", res, err)
+	}
+	e.calls("create dev", "attach dev-state vm-new ro=false", "attach dev-secrets vm-new ro=true",
+		"attach dev-workspace vm-new ro=false", "attach cache vm-new ro=true", "start vm-new")
+}
+
+func TestWake_FailedFurtherDriveDetachesAll(t *testing.T) {
+	attachAll := []string{"create dev", "attach dev-state vm-new ro=false", "attach dev-secrets vm-new ro=true",
+		"attach dev-workspace vm-new ro=false", "attach cache vm-new ro=true"}
+	detach := []string{"detach dev-state vm-new", "detach dev-secrets vm-new", "detach dev-workspace vm-new", "delete vm-new"}
+	for name, tc := range map[string]struct {
+		err    error
+		status string
+	}{
+		"drive attached": {&nexus.APIError{Op: "attach drive", Status: 409, Detail: "drive is attached to a VM"}, WakeDriveAttached},
+		"attach fails":   {&nexus.APIError{Op: "attach drive", Status: 500, Detail: "boom"}, WakeNexusUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newWakeEnv(t)
+			delete(e.node.vms, "vm1")
+			e.spec(withDrives)
+			e.verified(openaiImage)
+			e.node.fail["attach cache"] = tc.err
+			_, err := e.wake()
+			we := e.refused(err, tc.status)
+			if !strings.Contains(we.Error(), "cache") {
+				t.Errorf("err = %v", we)
+			}
+			e.calls(append(slices.Clone(attachAll), detach...)...)
+			if e.vmID() != "vm1" {
+				t.Errorf("nexus_vm_id = %q", e.vmID())
+			}
+			if _, ok := e.node.vms["vm-new"]; ok {
+				t.Error("the new VM was left behind")
+			}
+		})
+	}
+}
+
 func TestNexusWakeErr(t *testing.T) {
 	for _, tc := range []struct {
 		err    error

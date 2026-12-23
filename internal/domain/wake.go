@@ -38,22 +38,35 @@ type AgentWakeSpec struct {
 	StateDrive           string
 	SecretsDrive         string
 	SecretsDriveReadOnly bool
-	Shares               []string
-	NetworkID            string
-	Cores                int
-	MemoryGiB            int
-	RootSize             string
-	Tags                 []string
-	RunsAs               string
-	Env                  map[string]string
-	RestartPolicy        string
-	MaxIdleMinutes       int
-	MaxDurationMinutes   int
-	StoppedTTLSec        int
-	UpdatedBy            string
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
+	// Drives are further persistent drives (a workspace, a cache), attached
+	// after the state and secrets drives in this order.
+	Drives             []WakeDrive
+	Shares             []string
+	NetworkID          string
+	Cores              int
+	MemoryGiB          int
+	RootSize           string
+	Tags               []string
+	RunsAs             string
+	Env                map[string]string
+	RestartPolicy      string
+	MaxIdleMinutes     int
+	MaxDurationMinutes int
+	StoppedTTLSec      int
+	UpdatedBy          string
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
+
+// WakeDrive is a further drive of a wake spec. ID is a Nexus drive name or
+// ID; the drive is attached writable unless ReadOnly.
+type WakeDrive struct {
+	ID       string `json:"id"`
+	ReadOnly bool   `json:"read_only,omitempty"`
+}
+
+// MaxWakeDrives is how many further drives a wake spec may list.
+const MaxWakeDrives = 8
 
 var (
 	envKeyRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -166,6 +179,9 @@ func (s *AgentWakeSpec) Normalize() error {
 	if s.StateDrive != "" && s.StateDrive == s.SecretsDrive {
 		return fmt.Errorf("%w: state_drive and secrets_drive must differ", ErrInvalidWakeSpec)
 	}
+	if err := s.normalizeDrives(); err != nil {
+		return err
+	}
 	if s.Cores <= 0 {
 		return fmt.Errorf("%w: cores must be greater than 0", ErrInvalidWakeSpec)
 	}
@@ -216,6 +232,32 @@ func (s *AgentWakeSpec) Normalize() error {
 	if s.StoppedTTLSec == 0 {
 		s.StoppedTTLSec = DefaultWakeStoppedTTLSec
 	}
+	return nil
+}
+
+// normalizeDrives checks the further drives: valid refs, no duplicates, not
+// the state or secrets drive, at most MaxWakeDrives.
+func (s *AgentWakeSpec) normalizeDrives() error {
+	if len(s.Drives) > MaxWakeDrives {
+		return fmt.Errorf("%w: drives has more than %d entries", ErrInvalidWakeSpec, MaxWakeDrives)
+	}
+	out := make([]WakeDrive, 0, len(s.Drives))
+	seen := map[string]bool{}
+	for _, d := range s.Drives {
+		d.ID = strings.TrimSpace(d.ID)
+		if err := checkRef("drives[].id", d.ID, true); err != nil {
+			return err
+		}
+		if seen[d.ID] {
+			return fmt.Errorf("%w: drive %s is listed twice", ErrInvalidWakeSpec, d.ID)
+		}
+		if d.ID == s.StateDrive || d.ID == s.SecretsDrive {
+			return fmt.Errorf("%w: drive %s is already the state or secrets drive", ErrInvalidWakeSpec, d.ID)
+		}
+		seen[d.ID] = true
+		out = append(out, d)
+	}
+	s.Drives = out
 	return nil
 }
 

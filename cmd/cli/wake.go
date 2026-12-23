@@ -71,6 +71,17 @@ func newWakeCmds(opts *cliclient.Options, jsonOut *bool) []*cobra.Command {
 		ro := s.SecretsDriveReadOnly == nil || *s.SecretsDriveReadOnly
 		fmt.Fprintf(w, "%s\tnode_id=%s\tvm_name=%s\tcores=%d\tmemory_gib=%d\tstate_drive=%s\tsecrets_drive=%s\tsecrets_read_only=%t\ttags=%s\tstopped_ttl_sec=%d",
 			s.AgentID, s.NodeID, s.VMName, s.Cores, s.MemoryGiB, s.StateDrive, s.SecretsDrive, ro, strings.Join(s.Tags, ","), s.StoppedTTLSec)
+		if len(s.Drives) > 0 {
+			ds := make([]string, 0, len(s.Drives))
+			for _, d := range s.Drives {
+				if d.ReadOnly {
+					ds = append(ds, d.ID+":ro")
+				} else {
+					ds = append(ds, d.ID)
+				}
+			}
+			fmt.Fprintf(w, "\tdrives=%s", strings.Join(ds, ","))
+		}
 		keys := make([]string, 0, len(s.Env))
 		for k := range s.Env {
 			keys = append(keys, k)
@@ -104,6 +115,7 @@ func newWakeCmds(opts *cliclient.Options, jsonOut *bool) []*cobra.Command {
 		file            string
 		spec            client.AgentWakeSpec
 		envPairs        []string
+		driveArgs       []string
 		secretsWritable bool
 	)
 	setCmd := &cobra.Command{
@@ -160,6 +172,13 @@ func newWakeCmds(opts *cliclient.Options, jsonOut *bool) []*cobra.Command {
 			if f.Changed("share") {
 				s.Shares = spec.Shares
 			}
+			if f.Changed("drive") {
+				drives, err := parseWakeDrives(driveArgs)
+				if err != nil {
+					return err
+				}
+				s.Drives = drives
+			}
 			if f.Changed("tag") {
 				s.Tags = spec.Tags
 			}
@@ -197,6 +216,7 @@ func newWakeCmds(opts *cliclient.Options, jsonOut *bool) []*cobra.Command {
 	fl.StringVar(&spec.StateDrive, "state-drive", "", "Drive attached writable")
 	fl.StringVar(&spec.SecretsDrive, "secrets-drive", "", "Drive with the agent's secrets (read-only by default)")
 	fl.BoolVar(&secretsWritable, "secrets-drive-writable", false, "Attach the secrets drive writable")
+	fl.StringArrayVar(&driveArgs, "drive", nil, "Further drive to attach after the state and secrets drives, as <id> or <id>:ro (repeatable, in attach order; writable unless :ro)")
 	fl.StringSliceVar(&spec.Shares, "share", nil, "Allowlisted read-only host share (repeatable)")
 	fl.StringVar(&spec.NetworkID, "network", "", "Virtual network ID or name")
 	fl.IntVar(&spec.Cores, "cores", 0, "CPU cores")
@@ -228,4 +248,25 @@ func newWakeCmds(opts *cliclient.Options, jsonOut *bool) []*cobra.Command {
 	}
 	specCmd.AddCommand(getCmd, setCmd, deleteCmd)
 	return []*cobra.Command{wakeCmd, specCmd}
+}
+
+// parseWakeDrives parses --drive values: <id> (writable), <id>:ro or <id>:rw.
+// Drive IDs may hold ':', so only a trailing :ro or :rw is a mode. Hive
+// validates the IDs.
+func parseWakeDrives(args []string) ([]client.WakeDrive, error) {
+	out := make([]client.WakeDrive, 0, len(args))
+	for _, a := range args {
+		a = strings.TrimSpace(a)
+		d := client.WakeDrive{ID: a}
+		if id, ok := strings.CutSuffix(a, ":ro"); ok {
+			d = client.WakeDrive{ID: id, ReadOnly: true}
+		} else if id, ok := strings.CutSuffix(a, ":rw"); ok {
+			d.ID = id
+		}
+		if d.ID == "" {
+			return nil, errors.New("--drive takes <id>, <id>:ro or <id>:rw")
+		}
+		out = append(out, d)
+	}
+	return out, nil
 }

@@ -83,28 +83,38 @@ func (c *Client) WakeAgent(ctx context.Context, agentID string, req WakeRequest)
 // AgentWakeSpec is how Hive recreates a persistent agent's VM that Nexus
 // reaped. Env holds only non-secret values.
 type AgentWakeSpec struct {
-	AgentID              string            `json:"agent_id,omitempty"`
-	NodeURL              string            `json:"node_url,omitempty"`
-	NodeID               string            `json:"node_id,omitempty"`
-	VMName               string            `json:"vm_name,omitempty"`
-	StateDrive           string            `json:"state_drive,omitempty"`
-	SecretsDrive         string            `json:"secrets_drive,omitempty"`
-	SecretsDriveReadOnly *bool             `json:"secrets_drive_read_only,omitempty"`
-	Shares               []string          `json:"shares,omitempty"`
-	NetworkID            string            `json:"network_id,omitempty"`
-	Cores                int               `json:"cores"`
-	MemoryGiB            int               `json:"memory_gib"`
-	RootSize             string            `json:"root_size,omitempty"`
-	Tags                 []string          `json:"tags,omitempty"`
-	RunsAs               string            `json:"runs_as,omitempty"`
-	Env                  map[string]string `json:"env,omitempty"`
-	RestartPolicy        string            `json:"restart_policy,omitempty"`
-	MaxIdleMinutes       int               `json:"max_idle_minutes,omitempty"`
-	MaxDurationMinutes   int               `json:"max_duration_minutes,omitempty"`
-	StoppedTTLSec        int               `json:"stopped_ttl_sec,omitempty"`
-	UpdatedBy            string            `json:"updated_by,omitempty"`
-	CreatedAt            *time.Time        `json:"created_at,omitempty"`
-	UpdatedAt            *time.Time        `json:"updated_at,omitempty"`
+	AgentID              string `json:"agent_id,omitempty"`
+	NodeURL              string `json:"node_url,omitempty"`
+	NodeID               string `json:"node_id,omitempty"`
+	VMName               string `json:"vm_name,omitempty"`
+	StateDrive           string `json:"state_drive,omitempty"`
+	SecretsDrive         string `json:"secrets_drive,omitempty"`
+	SecretsDriveReadOnly *bool  `json:"secrets_drive_read_only,omitempty"`
+	// Drives are further drives attached after the state and secrets drives,
+	// in this order.
+	Drives             []WakeDrive       `json:"drives,omitempty"`
+	Shares             []string          `json:"shares,omitempty"`
+	NetworkID          string            `json:"network_id,omitempty"`
+	Cores              int               `json:"cores"`
+	MemoryGiB          int               `json:"memory_gib"`
+	RootSize           string            `json:"root_size,omitempty"`
+	Tags               []string          `json:"tags,omitempty"`
+	RunsAs             string            `json:"runs_as,omitempty"`
+	Env                map[string]string `json:"env,omitempty"`
+	RestartPolicy      string            `json:"restart_policy,omitempty"`
+	MaxIdleMinutes     int               `json:"max_idle_minutes,omitempty"`
+	MaxDurationMinutes int               `json:"max_duration_minutes,omitempty"`
+	StoppedTTLSec      int               `json:"stopped_ttl_sec,omitempty"`
+	UpdatedBy          string            `json:"updated_by,omitempty"`
+	CreatedAt          *time.Time        `json:"created_at,omitempty"`
+	UpdatedAt          *time.Time        `json:"updated_at,omitempty"`
+}
+
+// WakeDrive is a further drive of a wake spec, attached writable unless
+// ReadOnly.
+type WakeDrive struct {
+	ID       string `json:"id"`
+	ReadOnly bool   `json:"read_only,omitempty"`
 }
 
 func wakeSpecPath(agentID string) string {

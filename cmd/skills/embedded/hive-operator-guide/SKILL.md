@@ -504,7 +504,9 @@ hive agents wake hive-dev --reason "mention"   # returns at once; exits non-zero
 ```
 
 On a cluster Nexus runs the agent: Hive starts its stopped VM, or recreates a reaped one from its wake spec (set with
-`PUT /v1/agents/{id}/wake-spec`). In local mode Flow's local agent runtime runs it instead. The daemon picks the
+`PUT /v1/agents/{id}/wake-spec` or `hive agents wake-spec set`). List every persistent drive the VM must come back with:
+`--state-drive`, `--secrets-drive` and one `--drive <id>[:ro]` for each further drive (a workspace, a cache), or a
+recreated VM comes up without it. In local mode Flow's local agent runtime runs it instead. The daemon picks the
 backend with `--wake-backend` / `HIVE_WAKE_BACKEND` (`flow` with `--local-mode`, else `nexus`). The `flow` backend
 needs `--flow-runtime-url` / `HIVE_FLOW_RUNTIME_URL` and Hive's service identity for Flow
 (`--flow-runtime-client-cert` and `--flow-runtime-client-key`, or `--flow-runtime-token-file`;

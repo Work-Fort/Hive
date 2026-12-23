@@ -160,6 +160,18 @@ func TestFlowRuntime_SendsWakeSpecWithoutNodeURL(t *testing.T) {
 	}
 }
 
+func TestFlowRuntime_SendsDrives(t *testing.T) {
+	f := &fakeFlow{code: 202, body: `{"status":"started"}`}
+	e := flowEnv(t, f)
+	e.spec(withDrives)
+	if _, err := e.wake(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.raw[0], `"drives":[{"id":"dev-workspace"},{"id":"cache","read_only":true}]`) {
+		t.Errorf("start body = %s", f.raw[0])
+	}
+}
+
 func TestFlowRuntime_NoWakeSpecSendsNull(t *testing.T) {
 	f := &fakeFlow{code: 202, body: `{"status":"started"}`}
 	e := flowEnv(t, f)
