@@ -120,9 +120,11 @@ func newProjectsCmd() *cobra.Command {
 	updateCmd := &cobra.Command{
 		Use:   "update <name-or-id>",
 		Short: "Rename a project or move it to another team",
-		Long: "Renames a project (--name) or moves it to another team (--team), keeping its\n" +
-			"memory and agents. Needs agent:manage on the project's team, and on the new team\n" +
-			"when moving it. A rename is refused while agents belong to the project.",
+		Long: "Renames a project (--name) or moves it to another team (--team). Its memory\n" +
+			"moves with it. Its agents keep their own team: move them with\n" +
+			"hive agents update <agent> --team <id>. Needs agent:manage on the project's team,\n" +
+			"and on the new team when moving it. A rename is refused while agents belong to\n" +
+			"the project.",
 		Example: "  hive project update sharkfin --team tm_abc123\n" +
 			"  hive project update old-name --name new-name",
 		Args: cobra.ExactArgs(1),
