@@ -128,9 +128,7 @@ POST /v1/org/memory request
 POST /v1/org/memory response
 POST /v1/permissions request
 POST /v1/permissions response
-POST /v1/policy/assignments request
 POST /v1/policy/assignments response
-POST /v1/policy/bundles request
 POST /v1/policy/bundles response
 POST /v1/policy/bundles/rollback request
 POST /v1/policy/bundles/rollback response
@@ -193,9 +191,7 @@ PUT /v1/me/preferences/{namespace} request
 PUT /v1/me/preferences/{namespace} response
 PUT /v1/org/memory/{doc_id} request
 PUT /v1/org/memory/{doc_id} response
-PUT /v1/policy/assignments/{id} request
 PUT /v1/policy/assignments/{id} response
-PUT /v1/policy/bundles/{name} request
 PUT /v1/policy/bundles/{name} response
 PUT /v1/policy/groups/{name} request
 PUT /v1/policy/groups/{name} response

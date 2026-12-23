@@ -65,27 +65,47 @@ type bundleView struct {
 	CanReplace  bool              `json:"can_replace,omitempty" doc:"Whether the caller may save (replace or delete) this bundle, worked out with the check the writes use; absent means false"`
 }
 
-// bundleWriteBody is the body of a bundle create or replace: a
-// workfort.policy.v1 Bundle that also accepts, and ignores, the caller's
-// can_replace, so a bundle read with GET can be saved back unchanged. Other
-// unknown fields are still refused.
-type bundleWriteBody struct {
+// createBundleBody and updateBundleBody read a bundle create or replace as
+// workfort.policy.v1 CreateBundleRequest and UpdateBundleRequest. The
+// read-only fields of a get (privileged, can_replace, revision) are unknown
+// to them and ignored, so a bundle read with GET can be saved back
+// unchanged; its revision is never used as the check.
+type createBundleBody struct {
+	protoBody[policyv1.CreateBundleRequest, *policyv1.CreateBundleRequest]
+}
+
+type updateBundleBody struct {
+	protoBody[policyv1.UpdateBundleRequest, *policyv1.UpdateBundleRequest]
+}
+
+func (b *createBundleBody) bundle() *policyv1.Bundle {
+	m := b.Message()
+	return &policyv1.Bundle{Name: m.GetName(), Label: m.GetLabel(), Description: m.GetDescription(), Grants: m.GetGrants()}
+}
+
+func (b *updateBundleBody) bundle() *policyv1.Bundle {
+	m := b.Message()
+	return &policyv1.Bundle{Name: m.GetName(), Label: m.GetLabel(), Description: m.GetDescription(), Grants: m.GetGrants()}
+}
+
+// bundleOneView is a bundle with the bundles revision: the body of a get,
+// create or replace (workfort.policy.v1 GetBundleResponse and the write
+// responses).
+type bundleOneView struct {
 	Name        string            `json:"name,omitempty"`
 	Label       string            `json:"label,omitempty"`
 	Description string            `json:"description,omitempty"`
 	Grants      []*policyv1.Grant `json:"grants,omitempty"`
-	Privileged  bool              `json:"privileged,omitempty" doc:"Ignored; Hive works it out from the grants"`
-	CanReplace  bool              `json:"can_replace,omitempty" doc:"Ignored; accepted so a bundle read with GET can be saved back unchanged"`
+	Privileged  bool              `json:"privileged,omitempty"`
+	CanReplace  bool              `json:"can_replace,omitempty" doc:"Whether the caller may save (replace or delete) this bundle, worked out with the check the writes use; absent means false"`
+	Revision    int64             `json:"revision" doc:"Bundles revision (after a write: the new one), to send back as base_revision"`
 }
 
-// proto returns the bundle without can_replace; nil stays nil.
-func (w *bundleWriteBody) proto() *policyv1.Bundle {
-	if w == nil {
-		return nil
-	}
-	return &policyv1.Bundle{
-		Name: w.Name, Label: w.Label, Description: w.Description,
-		Grants: w.Grants, Privileged: w.Privileged,
+func (b *bundleAPI) oneView(bundle *domain.PolicyBundle, r bundleRights, rev int64) *bundleOneView {
+	v := b.view(bundle, r)
+	return &bundleOneView{
+		Name: v.Name, Label: v.Label, Description: v.Description, Grants: v.Grants,
+		Privileged: v.Privileged, CanReplace: v.CanReplace, Revision: rev,
 	}
 }
 

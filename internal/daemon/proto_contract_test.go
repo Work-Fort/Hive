@@ -36,6 +36,7 @@ import (
 
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+	policyv1 "github.com/Work-Fort/Proto/gen/go/workfort/policy/v1"
 	"github.com/Work-Fort/Proto/wire"
 
 	"github.com/Work-Fort/Hive/internal/domain"
@@ -835,5 +836,137 @@ func TestProtoContract_ToolAccounts(t *testing.T) {
 	assertWireDecodes(t, provRaw, &fromProv)
 	if !proto.Equal(&fromProv, &bindings) {
 		t.Errorf("provisioning tool_bindings = %v, want %v", &fromProv, &bindings)
+	}
+}
+
+// bundleWire sends msg (nil: no body) as ProtoJSON, written by Proto's own
+// wire helpers, and returns the status and raw answer.
+func (s *bundleTestServer) bundleWire(method, path string, msg proto.Message) (int, []byte) {
+	s.t.Helper()
+	var body []byte
+	if msg != nil {
+		var err error
+		if body, err = wire.Marshal(msg); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+	r := httptest.NewRequest(method, path, bytes.NewReader(body))
+	if msg != nil {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	r.Header.Set("Authorization", "Bearer mia")
+	rr := httptest.NewRecorder()
+	s.srv.Handler.ServeHTTP(rr, r)
+	return rr.Code, rr.Body.Bytes()
+}
+
+// Bundle and assignment management (workfort.policy.v1 BundleService):
+// writes are Proto's Create/Update*Request as Proto writes them (base_revision
+// is an int64, so a JSON string), and the get, write and list answers decode
+// as the matching responses with the bundles revision.
+func TestProtoContract_PolicyBundleRevisions(t *testing.T) {
+	s := newBundleTestServer(t)
+	grants := []*policyv1.Grant{{Permission: "*:*:read"}}
+
+	code, raw := s.bundleWire(http.MethodPost, "/v1/policy/bundles", &policyv1.CreateBundleRequest{
+		Name: "reader", Label: "Reader", Description: "Reads everything", Grants: grants,
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create = %d: %s", code, raw)
+	}
+	requireKeys(t, "create bundle", jsonObject(t, raw), "name", "label", "description", "grants", "can_replace", "revision")
+	var created policyv1.CreateBundleResponse
+	assertWireDecodes(t, raw, &created)
+	rev := created.GetRevision()
+	if rev < 1 || !created.GetCanReplace() {
+		t.Fatalf("created = %v", &created)
+	}
+
+	code, raw = s.bundleWire(http.MethodGet, "/v1/policy/bundles/reader", nil)
+	if code != http.StatusOK {
+		t.Fatalf("get = %d: %s", code, raw)
+	}
+	var got policyv1.GetBundleResponse
+	assertWireDecodes(t, raw, &got)
+	if got.GetRevision() != rev || got.GetLabel() != "Reader" {
+		t.Fatalf("get = %v, want revision %d", &got, rev)
+	}
+
+	stale := rev
+	update := &policyv1.UpdateBundleRequest{Label: "Readers", Grants: grants, BaseRevision: &stale}
+	code, raw = s.bundleWire(http.MethodPut, "/v1/policy/bundles/reader", update)
+	if code != http.StatusOK {
+		t.Fatalf("update = %d: %s", code, raw)
+	}
+	var updated policyv1.UpdateBundleResponse
+	assertWireDecodes(t, raw, &updated)
+	if updated.GetRevision() != rev+1 || updated.GetLabel() != "Readers" {
+		t.Fatalf("updated = %v", &updated)
+	}
+	rev = updated.GetRevision()
+	if code, raw = s.bundleWire(http.MethodPut, "/v1/policy/bundles/reader", update); code != http.StatusConflict {
+		t.Fatalf("stale update (base_revision %d) = %d: %s", stale, code, raw)
+	}
+
+	code, raw = s.bundleWire(http.MethodPost, "/v1/policy/assignments", &policyv1.CreateBundleAssignmentRequest{
+		Id: "a1", Bundle: "reader", Principals: []string{"team:core"}, Scope: map[string]string{"project": "hive"},
+		Description: "Core team reads", BaseRevision: proto.Int64(rev),
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create assignment = %d: %s", code, raw)
+	}
+	requireKeys(t, "create assignment", jsonObject(t, raw), "id", "bundle", "principals", "scope", "description", "revision")
+	var ca policyv1.CreateBundleAssignmentResponse
+	assertWireDecodes(t, raw, &ca)
+	if ca.GetRevision() != rev+1 {
+		t.Fatalf("created assignment = %v", &ca)
+	}
+	rev = ca.GetRevision()
+
+	code, raw = s.bundleWire(http.MethodGet, "/v1/policy/assignments/a1", nil)
+	if code != http.StatusOK {
+		t.Fatalf("get assignment = %d: %s", code, raw)
+	}
+	var ga policyv1.GetBundleAssignmentResponse
+	assertWireDecodes(t, raw, &ga)
+	if ga.GetRevision() != rev || ga.GetScope()["project"] != "hive" {
+		t.Fatalf("get assignment = %v", &ga)
+	}
+
+	code, raw = s.bundleWire(http.MethodPut, "/v1/policy/assignments/a1", &policyv1.UpdateBundleAssignmentRequest{
+		Bundle: "reader", Principals: []string{"team:core"}, Description: "Core team", BaseRevision: proto.Int64(rev),
+	})
+	if code != http.StatusOK {
+		t.Fatalf("update assignment = %d: %s", code, raw)
+	}
+	var ua policyv1.UpdateBundleAssignmentResponse
+	assertWireDecodes(t, raw, &ua)
+	if ua.GetRevision() != rev+1 || ua.GetDescription() != "Core team" {
+		t.Fatalf("updated assignment = %v", &ua)
+	}
+	rev = ua.GetRevision()
+
+	code, raw = s.bundleWire(http.MethodGet, "/v1/policy/assignments", nil)
+	if code != http.StatusOK {
+		t.Fatalf("list assignments = %d: %s", code, raw)
+	}
+	var la policyv1.ListBundleAssignmentsResponse
+	assertWireDecodes(t, raw, &la)
+	if la.GetRevision() != rev || len(la.GetAssignments()) != 1 {
+		t.Fatalf("list assignments = %v", &la)
+	}
+
+	// The editor's bundle list is a ListBundlesResponse with bundles and
+	// revision; can_create (Hive's own) is the only extra key.
+	code, raw = s.bundleWire(http.MethodGet, "/v1/policy/bundles", nil)
+	if code != http.StatusOK {
+		t.Fatalf("list bundles = %d: %s", code, raw)
+	}
+	var lb policyv1.ListBundlesResponse
+	if err := wire.Unmarshal(raw, &lb); err != nil {
+		t.Fatal(err)
+	}
+	if lb.GetRevision() != rev || len(lb.GetBundles()) != 1 {
+		t.Fatalf("list bundles = %v", &lb)
 	}
 }

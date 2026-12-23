@@ -211,7 +211,7 @@ func registerBundleRevisionRoutes(api huma.API, b *bundleAPI) {
 			return nil, invalidBundle("invalid_snapshot", "revision",
 				"revision %d no longer validates: %s", in.Body.Revision, invalid.Error())
 		case err != nil:
-			return nil, mapBundleErr(err, "revision")
+			return nil, mapBundleErr(err, "revision", location)
 		}
 		b.authz.InvalidateBundles()
 		out := &RollbackBundlesOutput{Revision: rev.Revision, ETag: bundlesETag(rev.Revision)}

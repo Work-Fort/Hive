@@ -265,3 +265,75 @@ func TestPolicyBundles_GetETagNotNewerThanContent(t *testing.T) {
 		wantConflict(t, "PUT "+c.put+" based on the racing GET", code, out, h, s.currentRevision())
 	}
 }
+
+// TestPolicyBundles_BaseRevisionBody checks base_revision in the bundle and
+// assignment write bodies (workfort.policy.v1 Create/Update*Request): it
+// means the same as If-Match, may be a JSON string (ProtoJSON int64) or
+// number, and must agree with If-Match when both are sent.
+func TestPolicyBundles_BaseRevisionBody(t *testing.T) {
+	s := newBundleTestServer(t)
+	s.expect(http.StatusCreated, http.MethodPost, "/v1/policy/bundles", "mia", grantsBody("reader", "*:*:read"))
+	base := s.currentRevision()
+	s.expect(http.StatusCreated, http.MethodPost, "/v1/policy/bundles", "mia", grantsBody("other", "*:*:read"))
+	cur := base + 1
+
+	withBase := func(body map[string]any, rev any) map[string]any {
+		out := map[string]any{"base_revision": rev}
+		for k, v := range body {
+			out[k] = v
+		}
+		return out
+	}
+	assignment := map[string]any{"id": "a1", "bundle": "reader", "principals": []string{"team:core"}}
+
+	for _, w := range []struct {
+		what, method, path string
+		body               map[string]any
+	}{
+		{"bundle create", http.MethodPost, "/v1/policy/bundles", grantsBody("third", "*:*:read")},
+		{"bundle update", http.MethodPut, "/v1/policy/bundles/reader", grantsBody("reader", "*:*:write")},
+		{"assignment create", http.MethodPost, "/v1/policy/assignments", assignment},
+	} {
+		code, out, h := s.do(w.method, w.path, "mia", withBase(w.body, base))
+		wantConflict(t, "stale "+w.what, code, out, h, cur)
+		if loc := out["errors"].([]any)[0].(map[string]any)["location"]; loc != "body.base_revision" {
+			t.Errorf("stale %s: conflict location = %v", w.what, loc)
+		}
+		// Both set and different: 400, whichever is current.
+		code, out, _ = s.doIfMatch(w.method, w.path, "mia", etagOf(cur), withBase(w.body, base))
+		if code != http.StatusBadRequest {
+			t.Errorf("%s with disagreeing If-Match = %d, want 400: %v", w.what, code, out)
+		}
+		code, out, _ = s.do(w.method, w.path, "mia", withBase(w.body, 0))
+		if code != http.StatusBadRequest {
+			t.Errorf("%s with base_revision 0 = %d, want 400: %v", w.what, code, out)
+		}
+	}
+	if s.currentRevision() != cur {
+		t.Fatalf("refused writes moved the revision")
+	}
+
+	// The current revision saves, as a ProtoJSON string or a number, alone
+	// or with an agreeing If-Match; the response carries the new revision.
+	out := s.expect(http.StatusOK, http.MethodPut, "/v1/policy/bundles/reader", "mia",
+		withBase(grantsBody("reader", "*:*:write"), strconv.FormatInt(cur, 10)))
+	if int64(out["revision"].(float64)) != cur+1 {
+		t.Errorf("update revision = %v, want %d", out["revision"], cur+1)
+	}
+	code, out, h := s.doIfMatch(http.MethodPost, "/v1/policy/assignments", "mia", etagOf(cur+1), withBase(assignment, cur+1))
+	if code != http.StatusCreated || h.Get("ETag") != etagOf(cur+2) || int64(out["revision"].(float64)) != cur+2 {
+		t.Fatalf("assignment create = %d, ETag %q: %v", code, h.Get("ETag"), out)
+	}
+	// A revision read with GET is ignored: a read assignment saves back.
+	got := s.expect(http.StatusOK, http.MethodGet, "/v1/policy/assignments/a1", "rita", nil)
+	if int64(got["revision"].(float64)) != cur+2 {
+		t.Errorf("get assignment revision = %v, want %d", got["revision"], cur+2)
+	}
+	got["revision"] = 1
+	got["base_revision"] = cur + 2
+	delete(got, "$schema")
+	s.expect(http.StatusOK, http.MethodPut, "/v1/policy/assignments/a1", "mia", got)
+	stale := withBase(assignment, cur+2)
+	code, out, h = s.do(http.MethodPut, "/v1/policy/assignments/a1", "mia", stale)
+	wantConflict(t, "stale assignment update", code, out, h, cur+3)
+}
