@@ -91,6 +91,27 @@ and may be an explicit member (`team_members`) of others.
   membership or `agents.team_id` change, including agent create and delete. An
   agent rename does not bump it.
 
+#### Tester teams
+
+Outside testers (decision 0064) use the existing model; no schema or API is
+specific to them. Each tester gets one team, `tester-<name>`, with one explicit
+`user` member:
+
+```json
+{"kind": "user", "principal": "tester:<sub>", "username": "t-<name>", "can_hold_handle": false}
+```
+
+- `principal` is the tester's subject as Sharkfin sees it, `tester:<sub>`
+  (#workfort#2665). Sharkfin reads `GET /v1/directory/teams` and matches people
+  on the exact subject, so store it verbatim. Percent-encode it in
+  `DELETE /v1/teams/{id}/members/user/tester%3A<sub>`.
+- Offboarding removes the member and deletes the team. Like every team, its
+  slug and name are never reused, so a later tester with the same name gets a
+  new name (for example `tester-ana-2`) and inherits nothing.
+- A membership gives no Hive rights. Hive trusts only the main OIDC issuer and
+  has no tester issuer, so a tester never authenticates to Hive; the record only
+  tells other services which team the subject belongs to.
+
 ### Roles
 
 ```sql
