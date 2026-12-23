@@ -120,7 +120,7 @@ func registerTools(s *server.MCPServer, deps MCPDeps) {
 	// --- Provisioning ---
 	s.AddTool(
 		mcp.NewTool("get_provisioning",
-			mcp.WithDescription("Get your composed role documents and memory (hierarchical)."),
+			mcp.WithDescription("Get your composed role documents and memory (hierarchical), and whether Hive can wake you again after your VM stops (wakeable, wake_blocker)."),
 		),
 		makeGetProvisioning(deps),
 	)

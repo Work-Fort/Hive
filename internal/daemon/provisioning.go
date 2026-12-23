@@ -12,6 +12,7 @@ import (
 
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/metrics"
+	"github.com/Work-Fort/Hive/internal/replace"
 	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
 	"github.com/charmbracelet/log"
 )
@@ -25,6 +26,16 @@ type ProvisioningService struct {
 	maxRoleDepth int
 	metrics      *metrics.Metrics
 	memoryShare  float64
+	// wake wakes persistent agents; it decides Wakeable. Nil: the nexus
+	// backend without --nexus-url.
+	wake *replace.Service
+}
+
+// SetWake sets the service that wakes persistent agents (nil: the nexus
+// backend without --nexus-url), which decides whether an agent is wakeable.
+// Call it before serving requests.
+func (ps *ProvisioningService) SetWake(wake *replace.Service) {
+	ps.wake = wake
 }
 
 // ProvisioningOptions are what the caller reports about itself. Both are
@@ -295,6 +306,15 @@ func (ps *ProvisioningService) resolve(ctx context.Context, agentID string, opt 
 		return nil, fmt.Errorf("list tool bindings: %w", err)
 	}
 
+	wakeSpec, err := ps.store.GetAgentWakeSpec(ctx, agentID)
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		wakeSpec = nil
+	case err != nil:
+		return nil, fmt.Errorf("get agent wake spec: %w", err)
+	}
+	wakeBlocker := ps.wake.WakeBlocker(agent, wakeSpec)
+
 	sel, err := ps.selectMemory(ctx, agent, profile, provider, opt, &memory, &teamMemory, &orgMemory, &projectMemory, &refs)
 	if err != nil {
 		return nil, err
@@ -331,6 +351,8 @@ func (ps *ProvisioningService) resolve(ctx context.Context, agentID string, opt 
 		Handoff:               handoff,
 		ShutdownHandoffPrompt: shutdownPrompt,
 		ToolBindings:          domain.ToolBindingsProto(toolBindings),
+		Wakeable:              wakeBlocker == "",
+		WakeBlocker:           wakeBlocker,
 	}, nil
 }
 

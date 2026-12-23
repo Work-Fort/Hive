@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"strings"
@@ -88,6 +89,12 @@ func printProvisioningMarkdown(w io.Writer, p *client.ProvisioningResponse) {
 
 	if p.Agent.Provider != "" {
 		fmt.Fprintf(w, "- Provider: %s\n", p.Agent.Provider)
+	}
+
+	if p.Wakeable {
+		fmt.Fprintln(w, "- Wakeable: yes")
+	} else {
+		fmt.Fprintf(w, "- Wakeable: no (%s)\n", cmp.Or(p.WakeBlocker, "unknown"))
 	}
 
 	if pr := p.Profile; pr != nil {

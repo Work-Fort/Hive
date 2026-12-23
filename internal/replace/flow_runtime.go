@@ -34,7 +34,7 @@ var errFlowNotConfigured = errors.New("Flow's agent runtime is not configured: s
 // time) and not_wakeable. Anything else, and a transport failure, is
 // runtime_unavailable.
 func (r FlowRuntime) Start(ctx context.Context, agent *domain.Agent, spec *domain.AgentWakeSpec) (*WakeResult, string, error) {
-	if r.Client == nil {
+	if r.specBlocker(nil, spec) == WakeBlockerBackendUnconfigured {
 		return nil, "", &WakeError{Status: WakeRuntimeUnavailable, Err: errFlowNotConfigured}
 	}
 	a, err := r.Client.Start(ctx, flowruntime.StartRequest{AgentID: agent.ID, WakeSpec: flowruntime.SpecFrom(spec)})

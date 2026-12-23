@@ -515,7 +515,8 @@ role documents and memory into a hierarchical response.
    that model, else the catalog. A known provider ceiling caps the selected window. The
    response echoes `model`, `tier`, `context_window`, `memory_budget_tokens`,
    `memory_tokens` and `scaffold_dropped`
-6. Return structured response
+6. Add `wakeable` and `wake_blocker` (see [Waking Persistent Agents](#waking-persistent-agents))
+7. Return structured response
 
 Runtimes sort `base_prompts` by `priority`, so the `priority` returned for a team
 prompt is not the stored one: team prompts are numbered from one above the highest
@@ -529,6 +530,12 @@ that do not know the new fields keep working with `team_memory` and `memory`.
 tells the agent how many reference documents each level holds beyond what it
 received, so runtimes can mention them in the prompt. Clients that ignore the
 field see the same response as before, minus the reference documents.
+
+`wakeable` (always present) is true only when `POST /v1/agents/{id}/wake` could bring
+the agent back after its VM stops; `wake_blocker` (always present, empty when
+wakeable) says why not. An agent's runner sleeps only when `wakeable` is true
+(decision 0071, #workfort#3173). Both are JSON only until provisioning gets its
+Proto type; `hive get-provisioning` shows them as `- Wakeable:`.
 
 ### Memory search
 
@@ -1173,6 +1180,19 @@ Flow like to Nexus: an mTLS client certificate or a Bearer token file.
 | `--flow-runtime-token-file` | Bearer token file, as an alternative to mTLS |
 
 Every wake is an `audit` log entry (`agent.wake`) with its outcome; it never logs environment values.
+
+**Wakeable in provisioning.** Provisioning (`GET /v1/agents/me/provisioning`, `/v1/agents/{id}/provisioning`, MCP
+`get_provisioning`) reports `wakeable` and `wake_blocker`, so that an agent's runner sleeps only when Hive can wake it
+again. `replace.Service.WakeBlocker` decides it from the checks the wake runs itself (one helper, so the two cannot
+drift); holds are left out because they are temporary. The first blocker that applies wins:
+
+| `wake_blocker` | When | Wake answers |
+|---|---|---|
+| `switched_off` | The agent is switched off, or being switched | `disabled` or `locked` |
+| `no_wake_spec` | The agent has no wake spec (a reaped VM cannot come back) | `not_wakeable` |
+| `no_node_url` | `nexus` backend: the spec has no `node_url` | `not_wakeable` |
+| `backend_unconfigured` | `nexus` backend without `--nexus-url`; `flow` backend without a Flow runtime URL | `nexus_unavailable` or `runtime_unavailable` |
+| `spec_not_wakeable` | The spec names the bare login-folder parent share; or, `nexus` backend, it has no `state_drive` | `not_wakeable`; without a state drive the wake still recreates a VM, but without the agent's state, so the agent must not sleep on it |
 
 ### Holds (Flow hold lookup)
 

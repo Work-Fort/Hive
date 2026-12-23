@@ -379,6 +379,15 @@ type ProvisioningResponse struct {
 	// selection and auto-switch never use them.
 	// Each is a workfort.hive.v1 ToolBinding.
 	ToolBindings []*hivev1.ToolBinding `json:"tool_bindings,omitempty"`
+	// Wakeable is true only when POST /v1/agents/{id}/wake could bring the
+	// agent back after its VM stops (switched on, a usable wake spec, a
+	// configured wake backend). Holds are left out: they are temporary. A
+	// runner sleeps only when it is true (#workfort#3173).
+	Wakeable bool `json:"wakeable"`
+	// WakeBlocker says why the agent is not wakeable: switched_off,
+	// no_wake_spec, no_node_url, backend_unconfigured or spec_not_wakeable.
+	// Empty when Wakeable.
+	WakeBlocker string `json:"wake_blocker"`
 }
 
 // AgentIdentity is the subset of agent fields returned in a provisioning
