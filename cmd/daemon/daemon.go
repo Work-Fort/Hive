@@ -327,6 +327,10 @@ func run(version string) error {
 	if err != nil {
 		return err
 	}
+	if holds != nil {
+		// Reports only: a failing lookup never stops boot.
+		health.RegisterPeriodicCheck(hiveDaemon.FlowHoldsCheckName, hiveDaemon.FlowHoldsCheck(holds))
+	}
 	// Set before either service runs.
 	for _, svc := range []*replace.Service{replacements, wake} {
 		if svc != nil {

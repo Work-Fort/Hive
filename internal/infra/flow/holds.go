@@ -57,6 +57,8 @@ type HoldResult struct {
 	Hold *flowv1.Hold
 	// Err says why State is HoldUnavailable. It never names Flow's host.
 	Err error
+	// HTTPStatus is Flow's HTTP status code, or 0 when Flow did not answer.
+	HTTPStatus int
 }
 
 // HoldID returns the open hold's ID, or "".
@@ -179,11 +181,21 @@ func (c *HoldClient) lookup(ctx context.Context, kind, id string) HoldResult {
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHoldBody))
 	if err != nil {
-		return unavailable("read response: %w", err)
+		r := unavailable("read response: %w", err)
+		r.HTTPStatus = resp.StatusCode
+		return r
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return unavailable("Flow answered HTTP %d", resp.StatusCode)
+		r := unavailable("Flow answered HTTP %d", resp.StatusCode)
+		r.HTTPStatus = resp.StatusCode
+		return r
 	}
+	r := decodeHold(raw, kind, id)
+	r.HTTPStatus = resp.StatusCode
+	return r
+}
+
+func decodeHold(raw []byte, kind, id string) HoldResult {
 	var out flowv1.ActiveHoldResponse
 	if err := wire.Unmarshal(raw, &out); err != nil {
 		return unavailable("malformed answer: not an ActiveHoldResponse")
