@@ -133,6 +133,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 		runtimeImages = replace.NewRuntimeImageCatalog(cfg.Store)
 	}
 	registerRuntimeImageRoutes(api, cfg.Replacements, runtimeImages, authz)
+	registerToolAccountRoutes(api, cfg.Store, authz)
 	rollouts := cfg.Rollouts
 	if rollouts == nil {
 		var holds rollout.Holds
