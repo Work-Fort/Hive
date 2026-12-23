@@ -194,6 +194,10 @@ func registerBundleRevisionRoutes(api huma.API, b *bundleAPI) {
 					"base_revision %d does not match If-Match revision %d", *in.Body.BaseRevision, base)
 			}
 			base, location = *in.Body.BaseRevision, "body.base_revision"
+			if base < 1 {
+				// Never current: a 0 must not mean "no check".
+				return nil, b.notCurrent(ctx, base, location)
+			}
 		}
 		validate := func(snap *domain.BundlesSnapshot) error {
 			if err := b.validateSnapshot(snap); err != nil {

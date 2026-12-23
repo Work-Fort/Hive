@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -111,6 +112,14 @@ func TestPolicyBundles_IfMatch(t *testing.T) {
 	wantConflict(t, "stale rollback (base_revision)", code, out, h, cur)
 	if loc := out["errors"].([]any)[0].(map[string]any)["location"]; loc != "body.base_revision" {
 		t.Errorf("rollback conflict location = %v", loc)
+	}
+	// A base_revision below 1 is never current: 409, not "no check".
+	for _, low := range []int64{0, -1} {
+		code, out, h = s.do(http.MethodPost, "/v1/policy/bundles/rollback", "mia", map[string]any{"revision": base, "base_revision": low})
+		wantConflict(t, fmt.Sprintf("rollback with base_revision %d", low), code, out, h, cur)
+		if loc := out["errors"].([]any)[0].(map[string]any)["location"]; loc != "body.base_revision" {
+			t.Errorf("rollback base_revision %d: conflict location = %v", low, loc)
+		}
 	}
 	if s.currentRevision() != cur {
 		t.Fatalf("refused writes moved the revision")
@@ -304,9 +313,13 @@ func TestPolicyBundles_BaseRevisionBody(t *testing.T) {
 		if code != http.StatusBadRequest {
 			t.Errorf("%s with disagreeing If-Match = %d, want 400: %v", w.what, code, out)
 		}
-		code, out, _ = s.do(w.method, w.path, "mia", withBase(w.body, 0))
-		if code != http.StatusBadRequest {
-			t.Errorf("%s with base_revision 0 = %d, want 400: %v", w.what, code, out)
+		// Below 1 is never current: 409 with the current revision.
+		for _, low := range []int64{0, -3} {
+			code, out, h = s.do(w.method, w.path, "mia", withBase(w.body, low))
+			wantConflict(t, fmt.Sprintf("%s with base_revision %d", w.what, low), code, out, h, cur)
+			if loc := out["errors"].([]any)[0].(map[string]any)["location"]; loc != "body.base_revision" {
+				t.Errorf("%s with base_revision %d: conflict location = %v", w.what, low, loc)
+			}
 		}
 	}
 	if s.currentRevision() != cur {

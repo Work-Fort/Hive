@@ -212,21 +212,31 @@ const ifMatchLocation = "header.If-Match"
 
 // writeBase returns the base revision of a write from its If-Match header
 // and body base_revision, which mean the same; both set and different is
-// 400. It also returns where a 409 should point.
-func writeBase(ifMatch string, body *int64) (int64, string, error) {
+// 400. A body base_revision below 1 is never current: 409 with the current
+// revision, like any stale base. It also returns where a 409 should point.
+func (b *bundleAPI) writeBase(ctx context.Context, ifMatch string, body *int64) (int64, string, error) {
 	base, err := parseIfMatch(ifMatch)
 	if err != nil || body == nil {
 		return base, ifMatchLocation, err
-	}
-	if *body < 1 {
-		msg := fmt.Sprintf("invalid_base_revision: base_revision %d must be a bundles revision (1 or more) as sent in revision", *body)
-		return 0, "", huma.NewError(http.StatusBadRequest, msg, &huma.ErrorDetail{Message: msg, Location: "body.base_revision", Value: *body})
 	}
 	if base > 0 && base != *body {
 		msg := fmt.Sprintf("invalid_base_revision: base_revision %d does not match If-Match revision %d", *body, base)
 		return 0, "", huma.NewError(http.StatusBadRequest, msg, &huma.ErrorDetail{Message: msg, Location: "body.base_revision", Value: *body})
 	}
+	if *body < 1 {
+		return 0, "", b.notCurrent(ctx, *body, "body.base_revision")
+	}
 	return *body, "body.base_revision", nil
+}
+
+// notCurrent is the 409 of a base revision that can't be current (below
+// 1), carrying the current revision like any stale base.
+func (b *bundleAPI) notCurrent(ctx context.Context, base int64, location string) error {
+	cur, err := b.store.GetBundlesRevision(ctx)
+	if err != nil {
+		return huma.Error500InternalServerError("read bundles revision")
+	}
+	return revisionConflict(&domain.RevisionConflictError{Base: base, Current: cur}, location)
 }
 
 // revisionConflict is the 409 of a write whose base revision is no longer
@@ -479,7 +489,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		base, baseAt, err := writeBase(in.IfMatch, in.Body.Message().BaseRevision)
+		base, baseAt, err := b.writeBase(ctx, in.IfMatch, in.Body.Message().BaseRevision)
 		if err != nil {
 			return nil, err
 		}
@@ -507,7 +517,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		base, baseAt, err := writeBase(in.IfMatch, in.Body.Message().BaseRevision)
+		base, baseAt, err := b.writeBase(ctx, in.IfMatch, in.Body.Message().BaseRevision)
 		if err != nil {
 			return nil, err
 		}
@@ -603,7 +613,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		base, baseAt, err := writeBase(in.IfMatch, in.Body.Message().BaseRevision)
+		base, baseAt, err := b.writeBase(ctx, in.IfMatch, in.Body.Message().BaseRevision)
 		if err != nil {
 			return nil, err
 		}
@@ -632,7 +642,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		base, baseAt, err := writeBase(in.IfMatch, in.Body.Message().BaseRevision)
+		base, baseAt, err := b.writeBase(ctx, in.IfMatch, in.Body.Message().BaseRevision)
 		if err != nil {
 			return nil, err
 		}
