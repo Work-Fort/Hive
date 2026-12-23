@@ -187,9 +187,9 @@ type DrainStatus struct {
 	Error string `json:"error"`
 	// AuthRefs are the credential directories mounted under
 	// ADJUTANT_AUTH_SHARE_DIR (default /run/workfort-auth) and SecretRefs the
-	// secret files under ADJUTANT_SECRETS_DIR (default /run/secrets). Nil
-	// means an older Adjutant that does not report them; an empty non-nil
-	// slice means that none is mounted.
+	// secret files under ADJUTANT_SECRETS_DIR (default /run/secrets). A
+	// missing list means that none is mounted: adjutant.v1.DrainStatus leaves
+	// out empty repeated fields, and every Adjutant since v0.51.0 reports both.
 	AuthRefs   []string `json:"auth_refs"`
 	SecretRefs []string `json:"secret_refs"`
 	// Healthy is Adjutant's own verdict; nil for releases that do not report

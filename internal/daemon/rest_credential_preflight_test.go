@@ -119,9 +119,10 @@ func TestREST_ApplyImmediatelyCredentialPreflight(t *testing.T) {
 	vms.st.AuthRefs, vms.st.SecretRefs = []string{"work"}, []string{"copilot-token"}
 	put(http.StatusOK, "claude", true)
 	put(http.StatusOK, "copilot", true)
-	// An older Adjutant does not report refs: not checked.
+	// Omitted refs mean that nothing is mounted (adjutant.v1.DrainStatus
+	// leaves out empty lists).
 	vms.st.AuthRefs, vms.st.SecretRefs = nil, nil
-	put(http.StatusOK, "claude", true)
+	put(http.StatusUnprocessableEntity, "claude", true)
 }
 
 func TestREST_DeleteProfileCredentialPreflight(t *testing.T) {

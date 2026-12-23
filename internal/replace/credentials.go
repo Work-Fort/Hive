@@ -35,13 +35,9 @@ func (s *Service) credentialSource(ctx context.Context, prof *domain.ResolvedPro
 
 // checkCredential returns an error wrapping domain.ErrCredentialNotMounted
 // when Adjutant reports that the credential prof needs is not mounted in VM
-// vmID. A profile without credential_ref always passes, and so does an older
-// Adjutant that does not report its mounted refs.
+// vmID. A profile without credential_ref always passes.
 func (s *Service) checkCredential(ctx context.Context, vmID string, st *nexus.DrainStatus, prof *domain.ResolvedProfile) error {
 	if prof == nil || prof.CredentialRef == "" || st == nil {
-		return nil
-	}
-	if st.AuthRefs == nil && st.SecretRefs == nil {
 		return nil
 	}
 	source, err := s.credentialSource(ctx, prof)
@@ -54,25 +50,16 @@ func (s *Service) checkCredential(ctx context.Context, vmID string, st *nexus.Dr
 }
 
 // CheckMountedCredential checks that ref from source is in st. For an unknown
-// source ("") ref may be in either list, and it is only checked when Adjutant
-// reports both. A list that is nil was not reported and is not checked.
+// source ("") ref may be in either list. A missing list means that nothing is
+// mounted there (see nexus.DrainStatus).
 func CheckMountedCredential(vmID string, st *nexus.DrainStatus, source, ref string) error {
 	var mounted bool
 	switch source {
 	case domain.CredentialSourceAuthShare:
-		if st.AuthRefs == nil {
-			return nil
-		}
 		mounted = slices.Contains(st.AuthRefs, ref)
 	case domain.CredentialSourceSecret:
-		if st.SecretRefs == nil {
-			return nil
-		}
 		mounted = slices.Contains(st.SecretRefs, ref)
 	default:
-		if st.AuthRefs == nil || st.SecretRefs == nil {
-			return nil
-		}
 		mounted = slices.Contains(st.AuthRefs, ref) || slices.Contains(st.SecretRefs, ref)
 	}
 	if mounted {
