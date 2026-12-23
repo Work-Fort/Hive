@@ -290,6 +290,11 @@ func (ps *ProvisioningService) resolve(ctx context.Context, agentID string, opt 
 		return nil, fmt.Errorf("get agent handoff: %w", err)
 	}
 
+	toolBindings, err := ps.store.ListToolBindings(ctx, agentID)
+	if err != nil {
+		return nil, fmt.Errorf("list tool bindings: %w", err)
+	}
+
 	sel, err := ps.selectMemory(ctx, agent, profile, provider, opt, &memory, &teamMemory, &orgMemory, &projectMemory, &refs)
 	if err != nil {
 		return nil, err
@@ -325,6 +330,7 @@ func (ps *ProvisioningService) resolve(ctx context.Context, agentID string, opt 
 
 		Handoff:               handoff,
 		ShutdownHandoffPrompt: shutdownPrompt,
+		ToolBindings:          domain.ToolBindingsProto(toolBindings),
 	}, nil
 }
 

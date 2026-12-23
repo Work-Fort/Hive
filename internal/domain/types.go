@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
 )
 
 // TaskStatus represents the lifecycle state of a task.
@@ -371,6 +373,12 @@ type ProvisioningResponse struct {
 	// restart. Absent when the bp_shutdown_handoff base prompt is missing or
 	// disabled.
 	ShutdownHandoffPrompt string `json:"shutdown_handoff_prompt,omitempty"`
+	// ToolBindings are the tool accounts explicitly granted to the agent,
+	// each with the opaque reference to its credential (never the secret).
+	// Absent when the agent has no grant. Separate from Profile: model
+	// selection and auto-switch never use them.
+	// Each is a workfort.hive.v1 ToolBinding.
+	ToolBindings []*hivev1.ToolBinding `json:"tool_bindings,omitempty"`
 }
 
 // AgentIdentity is the subset of agent fields returned in a provisioning

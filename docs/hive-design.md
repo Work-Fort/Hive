@@ -1287,6 +1287,37 @@ commands. At most 200 entries of each kind and 256 KiB in total.
   reference. Imported sets get their own revisions.
 - **Audit**: `tool_set.put`, `tool_set.delete`, `tool_set.image_report`, `tool_set.image_failed`, `agent.tool_set`.
 
+### Tool Accounts (migration 053)
+
+```sql
+tool_accounts (id PRIMARY KEY, tool, name UNIQUE, description, credential_kind, credential_ref, created_at, updated_at)
+tool_grants (tool_account_id REFERENCES tool_accounts ON DELETE CASCADE, agent_id REFERENCES agents ON DELETE CASCADE,
+             granted_by, granted_at, PRIMARY KEY (tool_account_id, agent_id))
+```
+
+A tool account is one set of credentials for one tool (for example a web search provider). It is **not a model
+account**: it lives in its own table, so `/v1/catalog/accounts`, profiles, model selection, rollouts and auto-switch
+never see it, and it never changes the model an agent runs.
+
+- **ID**: `tac_` + 16 hex, assigned by Hive, never changed or reused. Usage accounting (Allot) keys on it.
+- **Tool**: a slug such as `web-search.brave`; it never changes. The tool ID is data, not a type.
+- **Credential source**: `{kind, ref}`. `kind` is `file` (the only kind): the runtime mounts the credential as a file,
+  read-only, and fails the tool closed when the file is missing. `ref` is a bare credential name (slug, at most 128
+  characters). **Hive never stores, returns or logs the secret**: refs that look like keys (`sk-`, `ghp_`, `hvk_`, ...)
+  are refused, errors never repeat the ref, and audit entries leave it out.
+- **Grants**: an agent (a lead or a worker identity) gets a binding only for the accounts granted to it explicitly.
+  Agents without a grant, including all agents from before migration 053, get none. Revoking a grant, deleting the
+  account or deleting the agent removes the binding from the next provisioning on.
+- **Bindings**: `{tool, tool_account_id, credential_source}` per granted account, ordered by tool, in
+  `tool_bindings` of the provisioning response (absent without a grant) and from `/v1/agents/me/tool-bindings`.
+- **Proto**: every body is a `workfort.hive.v1` type in snake_case ProtoJSON (Proto `v0.35.0`): `ToolAccount` (also
+  the POST and PATCH bodies; PATCH changes only the fields it sets, and `id` and `tool` must match when set),
+  `ToolGrant`, and `ListToolBindingsResponse` from both tool-bindings endpoints (`bindings` is left out without a
+  grant). The lists of accounts and grants are JSON arrays of `ToolAccount` and `ToolGrant`. Provisioning's
+  `tool_bindings` holds `ToolBinding` messages. Empty fields are left out. `proto_contract_test.go` pins all of them.
+- **Audit**: `tool_account.create`, `tool_account.update`, `tool_account.delete`, `tool_account.grant`,
+  `tool_account.revoke`.
+
 ### Account Rollouts (migration 023)
 
 ```sql
@@ -1671,6 +1702,24 @@ in `POST /v1/agents` and `PUT /v1/agents/:id` (omit it to keep it, `""` clears i
   `{image, queued: [{agent_id, replacement_id}], skipped: [{agent_id, reason}]}`. 422 when the image is not on the node
   or the set never had that revision, 409 when the image belongs to another set or runtime or is among the runtime images,
   503 without Nexus or when it cannot be reached
+
+### Tool Accounts
+
+Managing accounts and grants needs `agent:manage` across all teams. An agent reads its own bindings with `role:read`,
+`agent:read` or `agent:manage` on its team; another caller needs `agent:manage` on the agent's team.
+
+- `GET /v1/tool-accounts`, `GET /v1/tool-accounts/:id` — `{id, tool, name, description, credential_source: {kind, ref},
+  created_at, updated_at}`
+- `POST /v1/tool-accounts` — `{tool, name, description?, credential_source}`; 201 with the new ID, 409 when the name
+  is taken, 422 for a bad tool, name or credential source
+- `PATCH /v1/tool-accounts/:id` — `{name?, description?, credential_source?}`
+- `DELETE /v1/tool-accounts/:id` — also deletes its grants
+- `GET /v1/tool-accounts/:id/grants` — `[{tool_account_id, agent_id, granted_by, granted_at}]`
+- `PUT /v1/tool-accounts/:id/grants/:agent_id` — grant (granting again keeps the first grant); 404 without the account
+  or agent
+- `DELETE /v1/tool-accounts/:id/grants/:agent_id` — revoke; 404 when there is no grant
+- `GET /v1/agents/me/tool-bindings`, `GET /v1/agents/:id/tool-bindings` — `{bindings: [{tool, tool_account_id,
+  credential_source}]}`, empty without a grant
 
 ### Tasks
 
