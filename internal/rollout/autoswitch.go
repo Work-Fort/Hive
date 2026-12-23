@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/charmbracelet/log"
 )
 
 // ErrAutoSwitchRefused is returned when an agent has not got the auto switch
@@ -38,8 +40,11 @@ type AutoSwitchAgent struct {
 	Targets []AutoSwitchTarget
 }
 
-// autoSwitchWorkers bounds how many agents AutoSwitchAgents works out at once.
-const autoSwitchWorkers = 8
+// autoSwitchWorkers bounds how many agents AutoSwitchAgents works out at once,
+// and how many profiles it computes at once. It is above the number of agents
+// that have auto switch on in a usual fleet, so their Nexus round trips run in
+// one wave and not in several.
+const autoSwitchWorkers = 32
 
 // CredentialsBatch is implemented by Credentials that can check several
 // profiles of one agent with one read of its VM (see
@@ -54,32 +59,45 @@ type CredentialsBatch interface {
 // it (the credential preflight of a rollout). Agents are worked out
 // concurrently; each agent's VM is read once, not once per account.
 func (s *Service) AutoSwitchAgents(ctx context.Context) ([]*AutoSwitchAgent, error) {
+	start := time.Now()
 	everyone, err := s.Store.ListAgents(ctx, "")
 	if err != nil {
 		return nil, err
 	}
-	var on []*domain.Agent
-	owns := map[string]*domain.ProfileSpec{}
-	for _, a := range everyone {
-		own, err := s.ownProfile(ctx, a.ID)
-		if err != nil {
-			return nil, err
+	// The own and the effective profile of every agent, worked out
+	// concurrently: offeredModels and defaultModel read the models every agent
+	// runs, so the effective profiles of all agents are needed, and each takes
+	// a few store reads.
+	owns := make([]*domain.ProfileSpec, len(everyone))
+	effs := make([]*domain.ResolvedProfile, len(everyone))
+	ownErrs := make([]error, len(everyone))
+	forEach(len(everyone), autoSwitchWorkers, func(i int) {
+		a := everyone[i]
+		if owns[i], ownErrs[i] = s.ownProfile(ctx, a.ID); ownErrs[i] != nil {
+			return
 		}
-		if own != nil && own.Routing.AutoSwitch.On() {
+		if r, err := s.Profiles.Compute(ctx, a); err == nil && r != nil {
+			effs[i] = r
+		}
+	})
+	var on []*domain.Agent
+	own := map[string]*domain.ProfileSpec{}
+	effective := map[string]*domain.ResolvedProfile{}
+	for i, a := range everyone {
+		if ownErrs[i] != nil {
+			return nil, ownErrs[i]
+		}
+		if effs[i] != nil {
+			effective[a.ID] = effs[i]
+		}
+		if owns[i] != nil && owns[i].Routing.AutoSwitch.On() {
 			on = append(on, a)
-			owns[a.ID] = own
+			own[a.ID] = owns[i]
 		}
 	}
+	profilesTook := time.Since(start)
 	if len(on) == 0 {
 		return []*AutoSwitchAgent{}, nil
-	}
-	// offeredModels and defaultModel read the models every agent runs, so
-	// the effective profiles of all agents are needed.
-	effective := map[string]*domain.ResolvedProfile{}
-	for _, a := range everyone {
-		if r, err := s.Profiles.Compute(ctx, a); err == nil && r != nil {
-			effective[a.ID] = r
-		}
 	}
 	inRollout := map[string]bool{}
 	if r, err := s.Store.GetActiveAccountRollout(ctx); err == nil {
@@ -96,7 +114,7 @@ func (s *Service) AutoSwitchAgents(ctx context.Context) ([]*AutoSwitchAgent, err
 	accounts := map[string]*domain.ProviderAccount{}
 	offered := map[string]map[string]bool{}
 	for _, a := range on {
-		for _, e := range owns[a.ID].Routing.AutoSwitch.Accounts {
+		for _, e := range own[a.ID].Routing.AutoSwitch.Accounts {
 			if _, ok := accounts[e.Account]; ok {
 				continue
 			}
@@ -119,27 +137,39 @@ func (s *Service) AutoSwitchAgents(ctx context.Context) ([]*AutoSwitchAgent, err
 			defaults[name] = defaultModel(acct.Name, offered[name], effective)
 		}
 	}
+	accountsTook := time.Since(start) - profilesTook
 	out := make([]*AutoSwitchAgent, len(on))
-	sem := make(chan struct{}, autoSwitchWorkers)
+	forEach(len(on), autoSwitchWorkers, func(i int) {
+		a := on[i]
+		res := &AutoSwitchAgent{Agent: a, RolloutActive: inRollout[a.ID]}
+		eff := effective[a.ID]
+		if eff != nil {
+			res.Account, res.Model = eff.Account, eff.Model
+		}
+		res.OffList = own[a.ID].Routing.AutoSwitch.OffList(res.Account)
+		res.Targets = s.autoSwitchTargets(ctx, a, own[a.ID], eff, accounts, offered, defaults)
+		out[i] = res
+	})
+	log.Debug("auto switch agents: listed", "agents", len(everyone), "auto_switch", len(on),
+		"profiles", profilesTook, "accounts", accountsTook, "targets", time.Since(start)-profilesTook-accountsTook, "total", time.Since(start))
+	return out, nil
+}
+
+// forEach calls do(0) … do(n-1) with at most workers calls at once, and
+// returns when all have returned.
+func forEach(n, workers int, do func(i int)) {
+	sem := make(chan struct{}, workers)
 	var wg sync.WaitGroup
-	for i, a := range on {
+	for i := range n {
 		wg.Add(1)
 		sem <- struct{}{}
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			res := &AutoSwitchAgent{Agent: a, RolloutActive: inRollout[a.ID]}
-			eff := effective[a.ID]
-			if eff != nil {
-				res.Account, res.Model = eff.Account, eff.Model
-			}
-			res.OffList = owns[a.ID].Routing.AutoSwitch.OffList(res.Account)
-			res.Targets = s.autoSwitchTargets(ctx, a, owns[a.ID], eff, accounts, offered, defaults)
-			out[i] = res
+			do(i)
 		}()
 	}
 	wg.Wait()
-	return out, nil
 }
 
 // autoSwitchTargets works out every listed account of one agent. The read

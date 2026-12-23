@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/nexus"
@@ -119,8 +120,9 @@ func (s *Service) PreflightCredential(ctx context.Context, agent *domain.Agent, 
 
 // PreflightCredentials is PreflightCredential for several profiles of one
 // agent: it reads the agent's VM and its drain status once, not once per
-// profile, and returns one result per profile, in order. Each Nexus read and
-// each share check gets its own checkTimeout, as in PreflightCredential.
+// profile, and returns one result per profile, in order. The profiles are
+// checked concurrently. Each Nexus read and each share check gets its own
+// checkTimeout, as in PreflightCredential.
 func (s *Service) PreflightCredentials(ctx context.Context, agent *domain.Agent, profs []*domain.ResolvedProfile) []error {
 	errs := make([]error, len(profs))
 	if s == nil || agent.NexusVMID == "" || !agent.Switch.Enabled {
@@ -139,14 +141,20 @@ func (s *Service) PreflightCredentials(ctx context.Context, agent *domain.Agent,
 	if st == nil {
 		return errs
 	}
+	// The checks run at once: each may be a Nexus round trip (the share
+	// check), and they only read.
+	var wg sync.WaitGroup
 	for i, prof := range profs {
 		if prof == nil || prof.CredentialRef == "" {
 			continue
 		}
-		cctx, cancel := context.WithTimeout(ctx, checkTimeout)
-		_, errs[i] = s.shareToAttach(cctx, vmID, st, prof)
-		cancel()
+		wg.Go(func() {
+			cctx, cancel := context.WithTimeout(ctx, checkTimeout)
+			defer cancel()
+			_, errs[i] = s.shareToAttach(cctx, vmID, st, prof)
+		})
 	}
+	wg.Wait()
 	return errs
 }
 

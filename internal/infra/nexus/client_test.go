@@ -369,3 +369,15 @@ func TestStartHeldRefusalDecodesCheck(t *testing.T) {
 		t.Errorf("start error = %#v", err)
 	}
 }
+
+// Concurrent calls (the auto switch list reads many VMs at once) reuse their
+// connections instead of paying a new handshake for most calls.
+func TestNewKeepsIdleConnections(t *testing.T) {
+	c, err := New(Config{URL: "https://nexus.invalid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.http.Transport.(*http.Transport).MaxIdleConnsPerHost; got < 32 {
+		t.Errorf("MaxIdleConnsPerHost = %d, want >= 32", got)
+	}
+}

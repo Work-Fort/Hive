@@ -26,10 +26,16 @@ type slowNexus struct {
 	mu          sync.Mutex
 	mounted     map[string][]string
 	broken      map[string]bool // GetVM fails
+	inFlight    atomic.Int64
+	maxInFlight atomic.Int64 // most calls at once
 }
 
 func (n *slowNexus) wait(ctx context.Context) error {
 	n.calls.Add(1)
+	cur := n.inFlight.Add(1)
+	defer n.inFlight.Add(-1)
+	for m := n.maxInFlight.Load(); cur > m && !n.maxInFlight.CompareAndSwap(m, cur); m = n.maxInFlight.Load() {
+	}
 	select {
 	case <-time.After(n.latency):
 		return nil
