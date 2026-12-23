@@ -380,6 +380,7 @@ type RoutingCandidate struct {
 	ID               string           `json:"id"`
 	Tier             string           `json:"tier"`
 	CredentialSource string           `json:"credential_source"`
+	CredentialShare  string           `json:"credential_share,omitempty"`
 	Allot            CandidateAllot   `json:"allot"`
 	Profile          CandidateProfile `json:"profile"`
 }

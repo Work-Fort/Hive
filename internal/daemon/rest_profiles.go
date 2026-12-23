@@ -455,6 +455,7 @@ type routingCandidateResponse struct {
 	ID               string                   `json:"id" doc:"Stable opaque ID: <account>:<native model id>"`
 	Tier             string                   `json:"tier" enum:"subscription,overflow"`
 	CredentialSource string                   `json:"credential_source" doc:"auth_share, secret, or empty when the kind does not tell"`
+	CredentialShare  string                   `json:"credential_share" doc:"Nexus share the runtime mounts for this account's credential: <nexus-auth-share>/<credential_ref> for auth_share accounts (the share named credential_ref when Hive has no --nexus-auth-share); empty for secret and unknown sources"`
 	Allot            candidateAllotResponse   `json:"allot"`
 	Profile          candidateProfileResponse `json:"profile"`
 }
@@ -1623,7 +1624,7 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 				settings = map[string]any{}
 			}
 			out.Body.Candidates[i] = routingCandidateResponse{
-				ID: c.ID, Tier: c.Tier, CredentialSource: c.CredentialSource,
+				ID: c.ID, Tier: c.Tier, CredentialSource: c.CredentialSource, CredentialShare: c.CredentialShare,
 				Allot: candidateAllotResponse{Provider: c.Allot.Provider, Account: c.Allot.Account, Group: c.Allot.Group},
 				Profile: candidateProfileResponse{
 					Account: p.Account, AccountKind: p.AccountKind, Runtime: p.Runtime, Harness: p.Harness,

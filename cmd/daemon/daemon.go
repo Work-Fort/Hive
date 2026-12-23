@@ -319,6 +319,11 @@ func run(version string) error {
 	if err := importRuntimeImages(rootCtx, runtimeImages); err != nil {
 		return err
 	}
+	authShare, err := nexusAuthShare()
+	if err != nil {
+		return err
+	}
+	provisioning.Profiles().SetAuthShare(authShare)
 	replacements, err := newReplacements(rootCtx, store, provisioning.Profiles(), runtimeImages)
 	if err != nil {
 		return err

@@ -715,10 +715,10 @@ func newProfileCmd() *cobra.Command {
 			fmt.Fprintf(w, "agent: %s canonical_model=%s strategy=%s avoid_cold_start=%s\n",
 				res.AgentID, res.CanonicalModel, res.Strategy, avoid)
 			for _, cand := range res.Candidates {
-				fmt.Fprintf(w, "%s\ttier=%s\tallot=%s/%s group=%s\tkind=%s runtime=%s harness=%s model=%s\tcredential=%s:%s\n",
+				fmt.Fprintf(w, "%s\ttier=%s\tallot=%s/%s group=%s\tkind=%s runtime=%s harness=%s model=%s\tcredential=%s:%s share=%s\n",
 					cand.ID, cand.Tier, cand.Allot.Provider, cand.Allot.Account, cand.Allot.Group,
 					cand.Profile.AccountKind, cand.Profile.Runtime, cand.Profile.Harness, cand.Profile.Model,
-					cand.CredentialSource, cand.Profile.CredentialRef)
+					cand.CredentialSource, cand.Profile.CredentialRef, cand.CredentialShare)
 			}
 			return nil
 		},

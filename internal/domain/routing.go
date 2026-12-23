@@ -327,8 +327,11 @@ type RoutingCandidate struct {
 	ID               string
 	Tier             string
 	CredentialSource string
-	Allot            AllotRef
-	Profile          *ResolvedProfile
+	// CredentialShare is the Nexus share the runtime mounts for the
+	// account's credential (CandidateShare); empty when it has none.
+	CredentialShare string
+	Allot           AllotRef
+	Profile         *ResolvedProfile
 }
 
 // RoutingCandidates is the result of candidate resolution for an agent.
@@ -345,12 +348,30 @@ func CandidateID(account, modelID string) string {
 	return account + ":" + modelID
 }
 
+// CandidateShare returns the Nexus share the runtime mounts for a credential
+// of source at ref: for an auth_share login, <authShare>/<ref> (AccountShare)
+// when Hive knows the parent share (--nexus-auth-share), else the share named
+// after the login itself (the fixed share per account). Empty for secrets,
+// sources Hive does not know and refs that cannot name a share.
+func CandidateShare(source, ref, authShare string) string {
+	if source != CredentialSourceAuthShare || !validShareFolder(ref) {
+		return ""
+	}
+	if share, ok := AccountShare(authShare, ref); ok {
+		return share
+	}
+	return ref
+}
+
 // NewRoutingCandidate builds the candidate for a resolved profile on acct.
-func NewRoutingCandidate(acct *ProviderAccount, r *ResolvedProfile, allotGroup string) RoutingCandidate {
+// authShare is the parent share of the accounts' logins ("" when none).
+func NewRoutingCandidate(acct *ProviderAccount, r *ResolvedProfile, allotGroup, authShare string) RoutingCandidate {
+	source := acct.CredentialSource()
 	return RoutingCandidate{
 		ID:               CandidateID(acct.Name, r.Model),
 		Tier:             acct.EffectiveTier(),
-		CredentialSource: acct.CredentialSource(),
+		CredentialSource: source,
+		CredentialShare:  CandidateShare(source, r.CredentialRef, authShare),
 		Allot: AllotRef{
 			Provider: acct.EffectiveAllotProvider(),
 			Account:  acct.EffectiveAllotAccount(),
