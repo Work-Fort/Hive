@@ -64,3 +64,6 @@ const toolSetImagesLock = "LOCK TABLE tool_set_images IN SHARE ROW EXCLUSIVE MOD
 // afterPurge has nothing to do: PostgreSQL keeps the purged text in dead rows
 // until vacuum removes them (see docs).
 func (s *Store) afterPurge(context.Context) {}
+
+// runtimeImagesLock keeps two Hives from importing --runtime-images at once.
+const runtimeImagesLock = "LOCK TABLE runtime_images IN EXCLUSIVE MODE"

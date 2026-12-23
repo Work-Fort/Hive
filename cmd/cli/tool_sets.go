@@ -157,7 +157,7 @@ func newToolSetsCmd() *cobra.Command {
 			return nil
 		},
 	}
-	reportCmd.Flags().StringVar(&report.Runtime, "runtime", "", "Runtime the image is for, as in --runtime-images")
+	reportCmd.Flags().StringVar(&report.Runtime, "runtime", "", "Runtime the image is for, as in hive runtime-images")
 	reportCmd.Flags().StringVar(&report.NodeID, "node", "", "Nexus node ID that has the image")
 	reportCmd.Flags().StringVar(&report.Image, "image", "", "Image as Nexus lists it")
 	reportCmd.Flags().Int64Var(&report.SetRevision, "revision", 0, "Revision of the tool set that the build read")

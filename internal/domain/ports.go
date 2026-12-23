@@ -485,6 +485,7 @@ type Store interface {
 	ReplacementStore
 	WakeSpecStore
 	ToolSetStore
+	RuntimeImageStore
 	SwitchStore
 	LocalModeStore
 	RolloutStore

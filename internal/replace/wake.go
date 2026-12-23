@@ -319,7 +319,7 @@ func (s *Service) wakeExisting(ctx context.Context, vms VMs, agent *domain.Agent
 	if err != nil {
 		return nil, &WakeError{Status: WakeNotWakeable, Err: fmt.Errorf("the agent's profile does not resolve: %w", err)}
 	}
-	runtime := s.runtime(agent, prof)
+	runtime := s.runtime(ctx, agent, prof)
 	image, err := s.wakeTarget(ctx, vms, agent, runtime, vm)
 	if err != nil {
 		return nil, err
@@ -412,25 +412,25 @@ func (s *Service) wakeImage(ctx context.Context, agent *domain.Agent, runtime, n
 			if image == "" {
 				continue
 			}
-			if moved, err := s.Images.target(runtime, image); err == nil && moved != "" {
+			if moved, err := s.images(ctx).target(runtime, image); err == nil && moved != "" {
 				return moved, nil
 			}
 			return image, nil
 		}
 	}
-	variants, ok := lookupFold(s.Images, runtime)
+	variants, ok := lookupFold(s.images(ctx), runtime)
 	if !ok {
 		if alias, found := domain.PairedRuntime(runtime); found {
-			variants, ok = lookupFold(s.Images, alias)
+			variants, ok = lookupFold(s.images(ctx), alias)
 		}
 	}
 	if ok && len(variants) == 1 {
 		return slices.Collect(maps.Values(variants))[0], nil
 	}
 	if len(variants) > 1 {
-		return "", wakeErr(WakeNotWakeable, "the agent's image is unknown: it has no verified state and runtime %q has several images in --runtime-images", runtime)
+		return "", wakeErr(WakeNotWakeable, "the agent's image is unknown: it has no verified state and runtime %q has several runtime images", runtime)
 	}
-	return "", wakeErr(WakeNotWakeable, "the agent's image is unknown: no tool set image, no verified state and no image of runtime %q in --runtime-images", runtime)
+	return "", wakeErr(WakeNotWakeable, "the agent's image is unknown: no tool set image, no verified state and no runtime image of runtime %q", runtime)
 }
 
 // recreate creates the agent's VM from spec on its node, attaches its drives,
@@ -448,7 +448,7 @@ func (s *Service) recreate(ctx context.Context, node WakeVMs, agent *domain.Agen
 	if err != nil {
 		return nil, "", &WakeError{Status: WakeNotWakeable, Err: fmt.Errorf("the agent's profile does not resolve: %w", err)}
 	}
-	runtime := s.runtime(agent, prof)
+	runtime := s.runtime(ctx, agent, prof)
 	image, err := s.wakeImage(ctx, agent, runtime, spec.NodeID)
 	if err != nil {
 		return nil, "", err

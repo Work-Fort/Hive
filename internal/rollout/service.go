@@ -83,8 +83,9 @@ type Config struct {
 	Holds Holds
 	// Sleep, if set, lets the preview say which agents are asleep.
 	Sleep Sleeper
-	// Images lists the images of each runtime, for the preview only.
-	Images map[string]map[string]string
+	// Images returns the images of each runtime, for the preview only. Nil:
+	// none are known, and the preview does not check them.
+	Images func(ctx context.Context) map[string]map[string]string
 	NewID  func() string
 	// Interval is how often a running rollout looks at its agent.
 	Interval time.Duration

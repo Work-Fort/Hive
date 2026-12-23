@@ -305,7 +305,7 @@ func (s *Service) switchCheck(ctx context.Context, w *switchWork) (time.Duration
 	if err != nil {
 		return s.unresolved(ctx, w, err)
 	}
-	_, err = s.switchTarget(ctx, w, s.runtime(w.Agent, prof))
+	_, err = s.switchTarget(ctx, w, s.runtime(ctx, w.Agent, prof))
 	if errors.Is(err, errReports) {
 		return s.Timing.Retry, err
 	}
@@ -439,7 +439,7 @@ func (s *Service) switchUpdate(ctx context.Context, w *switchWork) (time.Duratio
 		return s.unresolved(ctx, w, err)
 	}
 	w.Switch.TargetRevision = targetRevision(prof)
-	runtime := s.runtime(w.Agent, prof)
+	runtime := s.runtime(ctx, w.Agent, prof)
 	switch {
 	case w.running(): // someone else started it
 		return 0, s.advanceSwitch(ctx, w, domain.SwitchVerifying)
@@ -538,7 +538,7 @@ func (s *Service) switchVerify(ctx context.Context, w *switchWork) (time.Duratio
 			if err := s.settle(ctx, w, domain.SwitchOn, ""); err != nil {
 				return 0, err
 			}
-			s.recordApplied(ctx, w.ID, *st.ProfileRevision, s.runtime(w.Agent, prof), prof)
+			s.recordApplied(ctx, w.ID, *st.ProfileRevision, s.runtime(ctx, w.Agent, prof), prof)
 			return 0, nil
 		default:
 			last = fmt.Sprintf("ready=%t, profile revision %d of %d", *st.Ready, *st.ProfileRevision, want)

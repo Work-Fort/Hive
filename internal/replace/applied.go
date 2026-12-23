@@ -57,7 +57,7 @@ func (s *Service) ObserveApplied(ctx context.Context, agent *domain.Agent, prof 
 	// The runtime, harness and model are only known when the VM runs the
 	// current revision; for an older one they are left empty.
 	if prof != nil && rev >= prof.ProfileRevision {
-		a.Runtime, a.Harness, a.Model = s.runtime(agent, prof), prof.Harness, prof.Model
+		a.Runtime, a.Harness, a.Model = s.runtime(ctx, agent, prof), prof.Harness, prof.Model
 	}
 	if err := s.Store.RecordAppliedProfile(ctx, a); err != nil {
 		log.Warn("record observed applied profile", "agent_id", agent.ID, "revision", rev, "err", err)

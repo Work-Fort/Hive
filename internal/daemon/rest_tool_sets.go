@@ -14,7 +14,7 @@ import (
 )
 
 type toolSetImageResponse struct {
-	Runtime     string    `json:"runtime" doc:"Runtime the image is for, as in --runtime-images"`
+	Runtime     string    `json:"runtime" doc:"Runtime the image is for, as in the runtime images"`
 	NodeID      string    `json:"node_id" doc:"Nexus node that has the image"`
 	Image       string    `json:"image"`
 	SetRevision int64     `json:"set_revision" doc:"Revision of the set the build read"`
@@ -55,7 +55,7 @@ type PutToolSetInput struct {
 type ReportToolSetImageInput struct {
 	Name string `path:"name" doc:"Tool set name"`
 	Body struct {
-		Runtime     string `json:"runtime" doc:"Runtime the image is for, as in --runtime-images"`
+		Runtime     string `json:"runtime" doc:"Runtime the image is for, as in the runtime images"`
 		NodeID      string `json:"node_id" doc:"Nexus node that has the image"`
 		Image       string `json:"image" doc:"Image as Nexus lists it"`
 		SetRevision int64  `json:"set_revision" doc:"Revision of the set the build read"`

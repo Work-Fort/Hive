@@ -288,6 +288,13 @@ export interface Credential {
   last_seen_at?: string;
 }
 
+/** The image of one runtime with one tool set. */
+export interface RuntimeImage {
+  runtime: string;
+  tool_set: string;
+  image: string;
+}
+
 export interface ModelPreset {
   name: string;
   provider_pattern: string;
@@ -1076,6 +1083,20 @@ export class HiveClient {
     return this.request<void>('DELETE', presetPath(name));
   }
 
+  async listRuntimeImages(): Promise<RuntimeImage[]> {
+    // An empty list is omitted from the answer.
+    return (await this.get<{ images?: RuntimeImage[] }>('/v1/runtime-images')).images ?? [];
+  }
+
+  /** Sets the image of a runtime and tool set, adding or changing the entry. */
+  putRuntimeImage(runtime: string, toolSet: string, image: string): Promise<RuntimeImage> {
+    return this.request<RuntimeImage>('PUT', runtimeImagePath(runtime, toolSet), { image });
+  }
+
+  deleteRuntimeImage(runtime: string, toolSet: string): Promise<void> {
+    return this.request<void>('DELETE', runtimeImagePath(runtime, toolSet));
+  }
+
   /**
    * Every readable agent's profile in one request. Undefined when the server
    * predates the endpoint, so the caller can read them one by one.
@@ -1209,6 +1230,10 @@ function accountPath(name: string): string {
 
 function presetPath(name: string): string {
   return `/v1/catalog/presets/${encodeURIComponent(name)}`;
+}
+
+function runtimeImagePath(runtime: string, toolSet: string): string {
+  return `/v1/runtime-images/${encodeURIComponent(runtime)}/${encodeURIComponent(toolSet)}`;
 }
 
 function profilePath(scope: 'agents' | 'teams', id: string): string {

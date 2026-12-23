@@ -147,7 +147,11 @@ type Config struct {
 	// retry and a rollback start (see checkHold). Nil: no hold checks.
 	Holds Holds
 	// Images lists the images of each runtime. Empty: never change an image.
+	// Catalog, when set, replaces it.
 	Images Images
+	// Catalog reads the images of each runtime from the database, so that
+	// changes take effect without a restart. Nil: Images.
+	Catalog *RuntimeImageCatalog
 	// Env maps a runtime to the VM environment variables it needs.
 	Env map[string]map[string]string
 	// CredentialSource classifies the credential_ref of account kinds that
@@ -411,7 +415,7 @@ func (s *Service) preflight(ctx context.Context, r *domain.AgentReplacement) (bo
 	// The mapping and the profile may have changed since the request.
 	r.NexusVMID = agent.NexusVMID
 	r.TargetRevision = targetRevision(prof)
-	r.TargetRuntime = s.runtime(agent, prof)
+	r.TargetRuntime = s.runtime(ctx, agent, prof)
 
 	satisfied, asleep, err := s.check(ctx, r, agent, prof)
 	if errors.Is(err, errReports) {

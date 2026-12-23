@@ -726,7 +726,7 @@ func TestSwitch_NoImageForNextStart(t *testing.T) {
 		"runtime":         {func(e *env) { e.noProfile("custom") }, `no image is configured for variant "base" of runtime "custom"`},
 		"profile runtime": {func(e *env) { e.prof.Runtime = "acp" }, `no image is configured for variant "base" of runtime "acp"`},
 		"variant":         {func(e *env) { e.vms.vm.Image = "localhost/adjutant-acp-media:v1" }, `variant "media" of runtime "adjutant-openai"`},
-		"image":           {func(e *env) { e.vms.vm.Image = "localhost/other:v1" }, "is not listed in --runtime-images"},
+		"image":           {func(e *env) { e.vms.vm.Image = "localhost/other:v1" }, "is not listed in the runtime images"},
 		"profile": {func(e *env) {
 			e.svc.Resolve = func(context.Context, *domain.Agent) (*domain.ResolvedProfile, error) {
 				return nil, errors.New("no such account")
