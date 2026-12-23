@@ -26,12 +26,13 @@ func (s *stillVM) GetVM(_ context.Context, id string) (*nexus.VM, error) {
 	return &vm, nil
 }
 
-// DrainStatus reports an older Adjutant: no profile and no mounted refs.
+// DrainStatus reports an Adjutant without a profile revision, with the
+// credential of the account "work" mounted.
 func (s *stillVM) DrainStatus(_ context.Context, id string) (*nexus.DrainStatus, error) {
 	if id != s.vm.ID {
 		return nil, nexus.ErrVMNotFound
 	}
-	return &nexus.DrainStatus{State: "running"}, nil
+	return &nexus.DrainStatus{State: "running", AuthRefs: []string{"work"}}, nil
 }
 
 func TestREST_SwitchAgent(t *testing.T) {

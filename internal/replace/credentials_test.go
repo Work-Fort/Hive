@@ -17,8 +17,8 @@ import (
 
 func TestDrainStatus_RefsDecode(t *testing.T) {
 	t.Parallel()
-	var old, none, some nexus.DrainStatus
-	if err := json.Unmarshal([]byte(`{"state":"running"}`), &old); err != nil {
+	var omitted, none, some nexus.DrainStatus
+	if err := json.Unmarshal([]byte(`{"state":"running"}`), &omitted); err != nil {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal([]byte(`{"state":"running","auth_refs":[],"secret_refs":[]}`), &none); err != nil {
@@ -27,11 +27,14 @@ func TestDrainStatus_RefsDecode(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"state":"running","auth_refs":["claude-work"],"secret_refs":["copilot-token"]}`), &some); err != nil {
 		t.Fatal(err)
 	}
-	if old.AuthRefs != nil || old.SecretRefs != nil {
-		t.Errorf("omitted refs = %v %v, want nil", old.AuthRefs, old.SecretRefs)
-	}
-	if none.AuthRefs == nil || none.SecretRefs == nil || len(none.AuthRefs)+len(none.SecretRefs) != 0 {
-		t.Errorf("empty refs = %#v %#v, want empty non-nil", none.AuthRefs, none.SecretRefs)
+	// Omitted and empty lists both mean that nothing is mounted.
+	for _, st := range []nexus.DrainStatus{omitted, none} {
+		if len(st.AuthRefs)+len(st.SecretRefs) != 0 {
+			t.Errorf("refs = %#v %#v, want none", st.AuthRefs, st.SecretRefs)
+		}
+		if err := CheckMountedCredential("vm1", &st, "", "claude-work"); !errors.Is(err, domain.ErrCredentialNotMounted) {
+			t.Errorf("err = %v, want not mounted", err)
+		}
 	}
 	if len(some.AuthRefs) != 1 || len(some.SecretRefs) != 1 {
 		t.Errorf("refs = %v %v", some.AuthRefs, some.SecretRefs)
@@ -46,18 +49,18 @@ func TestCheckMountedCredential(t *testing.T) {
 		source, ref  string
 		want         string // "" = passes
 	}{
-		"auth present":            {[]string{"claude-work"}, []string{}, auth, "claude-work", ""},
-		"auth missing":            {[]string{"other"}, []string{"claude-work"}, auth, "claude-work", "/run/workfort-auth/claude-work"},
-		"auth reported empty":     {[]string{}, nil, auth, "claude-work", "/run/workfort-auth/claude-work"},
-		"auth not reported":       {nil, []string{}, auth, "claude-work", ""},
-		"secret present":          {[]string{}, []string{"copilot-token"}, secret, "copilot-token", ""},
-		"secret missing":          {[]string{"copilot-token"}, []string{}, secret, "copilot-token", "/run/secrets/copilot-token"},
-		"secret not reported":     {[]string{}, nil, secret, "copilot-token", ""},
-		"unknown in auth":         {[]string{"x"}, []string{}, "", "x", ""},
-		"unknown in secret":       {[]string{}, []string{"x"}, "", "x", ""},
-		"unknown missing":         {[]string{}, []string{}, "", "x", "/run/workfort-auth/x or /run/secrets/x"},
-		"unknown one unreported":  {[]string{}, nil, "", "x", ""},
-		"unknown both unreported": {nil, nil, "", "x", ""},
+		"auth present":                    {[]string{"claude-work"}, []string{}, auth, "claude-work", ""},
+		"auth missing":                    {[]string{"other"}, []string{"claude-work"}, auth, "claude-work", "/run/workfort-auth/claude-work"},
+		"auth reported empty":             {[]string{}, nil, auth, "claude-work", "/run/workfort-auth/claude-work"},
+		"auth omitted":                    {nil, []string{"claude-work"}, auth, "claude-work", "/run/workfort-auth/claude-work"},
+		"secret present":                  {[]string{}, []string{"copilot-token"}, secret, "copilot-token", ""},
+		"secret missing":                  {[]string{"copilot-token"}, []string{}, secret, "copilot-token", "/run/secrets/copilot-token"},
+		"secret omitted":                  {[]string{"copilot-token"}, nil, secret, "copilot-token", "/run/secrets/copilot-token"},
+		"unknown in auth":                 {[]string{"x"}, []string{}, "", "x", ""},
+		"unknown in secret":               {[]string{}, []string{"x"}, "", "x", ""},
+		"unknown missing":                 {[]string{}, []string{}, "", "x", "/run/workfort-auth/x or /run/secrets/x"},
+		"unknown in auth, secret omitted": {[]string{"x"}, nil, "", "x", ""},
+		"unknown both omitted":            {nil, nil, "", "x", "/run/workfort-auth/x or /run/secrets/x"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -107,7 +110,7 @@ func TestReplace_CredentialPreflight(t *testing.T) {
 		"auth present":         {domain.AccountKindClaudeACP, "claude-work", []string{"claude-work"}, []string{}, ""},
 		"secret missing":       {domain.AccountKindCopilotToken, "copilot-token", []string{"copilot-token"}, []string{}, "/run/secrets/copilot-token"},
 		"secret present":       {domain.AccountKindAnthropicAPI, "anthropic-key", []string{}, []string{"anthropic-key"}, ""},
-		"older adjutant":       {domain.AccountKindClaudeACP, "claude-work", nil, nil, ""},
+		"refs omitted":         {domain.AccountKindClaudeACP, "claude-work", nil, nil, "/run/workfort-auth/claude-work"},
 		"no credential_ref":    {domain.AccountKindAgyACP, "", []string{}, []string{}, ""},
 		"unknown kind missing": {"github-copilot", "gh", []string{}, []string{}, "or /run/secrets/gh"},
 		"unknown kind present": {"github-copilot", "gh", []string{"gh"}, []string{}, ""},
@@ -159,7 +162,7 @@ func TestPreflightCredential(t *testing.T) {
 	}{
 		"missing":           {func(e *env) {}, true},
 		"present":           {func(e *env) { e.vms.authRefs = []string{"claude-work"} }, false},
-		"older adjutant":    {func(e *env) { e.vms.authRefs, e.vms.secretRefs = nil, nil }, false},
+		"refs omitted":      {func(e *env) { e.vms.authRefs, e.vms.secretRefs = nil, nil }, true},
 		"switched off":      {func(e *env) { e.agent.Switch.Enabled = false }, false},
 		"no vm":             {func(e *env) { e.agent.NexusVMID = "" }, false},
 		"vm stopped":        {func(e *env) { e.vms.vm.State = "stopped" }, false},
