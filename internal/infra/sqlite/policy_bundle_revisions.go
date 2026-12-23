@@ -31,6 +31,14 @@ type bundlesRecord struct {
 	author         string
 	note           string
 	rolledBackFrom *int64
+	// base, when non-zero, must be the current revision or the write
+	// fails with a *domain.RevisionConflictError.
+	base int64
+}
+
+// guardRecord is the record of a write under guard.
+func guardRecord(guard domain.BundleGuard) bundlesRecord {
+	return bundlesRecord{author: guard.Author, base: guard.BaseRevision}
 }
 
 // bundlesQueryer is satisfied by *sql.DB and *sql.Tx.
@@ -57,6 +65,9 @@ func (s *Store) withBundlesTxRev(ctx context.Context, rec bundlesRecord, fn func
 	var current int64
 	if err := tx.QueryRowContext(ctx, "SELECT revision FROM policy_bundles_meta WHERE id = 1"+policyForUpdate).Scan(&current); err != nil {
 		return out, fmt.Errorf("lock bundles revision: %w", err)
+	}
+	if rec.base > 0 && rec.base != current {
+		return out, &domain.RevisionConflictError{Base: rec.base, Current: current}
 	}
 	// Revisions saved before revision history existed (or the empty
 	// starting state) get a baseline snapshot, so the first write can be
@@ -319,11 +330,12 @@ func (s *Store) GetBundlesRevisionSnapshot(ctx context.Context, revision int64) 
 
 func (s *Store) RollbackBundles(ctx context.Context, revision, baseRevision int64, note string, validate func(*domain.BundlesSnapshot) error, guard domain.BundleGuard) (*domain.BundlesRevision, error) {
 	from := revision
-	rec := bundlesRecord{author: guard.Author, note: note, rolledBackFrom: &from}
-	out, err := s.withBundlesTxRev(ctx, rec, func(tx *sql.Tx, current int64) error {
-		if baseRevision > 0 && baseRevision != current {
-			return fmt.Errorf("%w: base revision %d is not the current revision %d", domain.ErrRevisionConflict, baseRevision, current)
-		}
+	rec := guardRecord(guard)
+	rec.note, rec.rolledBackFrom = note, &from
+	if baseRevision > 0 {
+		rec.base = baseRevision
+	}
+	out, err := s.withBundlesTxRev(ctx, rec, func(tx *sql.Tx, _ int64) error {
 		_, target, err := getBundlesRevisionSnapshot(ctx, tx, revision)
 		if err != nil {
 			return err

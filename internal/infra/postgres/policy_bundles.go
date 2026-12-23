@@ -88,7 +88,7 @@ func (s *Store) CreatePolicyBundle(ctx context.Context, b *domain.PolicyBundle, 
 		return 0, err
 	}
 	now := time.Now().UTC()
-	rev, err := s.withBundlesTx(ctx, bundlesRecord{author: guard.Author}, func(tx *sql.Tx) error {
+	rev, err := s.withBundlesTx(ctx, guardRecord(guard), func(tx *sql.Tx) error {
 		if !guard.AllowPrivileged && guard.IsPrivileged(b.Grants) {
 			return fmt.Errorf("%w: bundle %q would be privileged", domain.ErrPrivilegedBundle, b.Name)
 		}
@@ -116,7 +116,7 @@ func (s *Store) UpdatePolicyBundle(ctx context.Context, b *domain.PolicyBundle, 
 	}
 	now := time.Now().UTC()
 	var createdAt time.Time
-	rev, err := s.withBundlesTx(ctx, bundlesRecord{author: guard.Author}, func(tx *sql.Tx) error {
+	rev, err := s.withBundlesTx(ctx, guardRecord(guard), func(tx *sql.Tx) error {
 		// Locking the bundle row orders this update against assignment
 		// writes of the bundle, which lock it too.
 		cur, err := lockPolicyBundle(ctx, tx, b.Name, policyForUpdate)
@@ -151,7 +151,7 @@ func (s *Store) UpdatePolicyBundle(ctx context.Context, b *domain.PolicyBundle, 
 }
 
 func (s *Store) DeletePolicyBundle(ctx context.Context, name string, guard domain.BundleGuard) (int64, error) {
-	return s.withBundlesTx(ctx, bundlesRecord{author: guard.Author}, func(tx *sql.Tx) error {
+	return s.withBundlesTx(ctx, guardRecord(guard), func(tx *sql.Tx) error {
 		cur, err := lockPolicyBundle(ctx, tx, name, policyForUpdate)
 		if err != nil {
 			return err
@@ -339,7 +339,7 @@ func (s *Store) CreateBundleAssignment(ctx context.Context, a *domain.BundleAssi
 		return 0, err
 	}
 	now := time.Now().UTC()
-	rev, err := s.withBundlesTx(ctx, bundlesRecord{author: guard.Author}, func(tx *sql.Tx) error {
+	rev, err := s.withBundlesTx(ctx, guardRecord(guard), func(tx *sql.Tx) error {
 		if err := checkAssignable(ctx, tx, a, guard); err != nil {
 			return err
 		}
@@ -367,7 +367,7 @@ func (s *Store) UpdateBundleAssignment(ctx context.Context, a *domain.BundleAssi
 	}
 	now := time.Now().UTC()
 	var createdAt time.Time
-	rev, err := s.withBundlesTx(ctx, bundlesRecord{author: guard.Author}, func(tx *sql.Tx) error {
+	rev, err := s.withBundlesTx(ctx, guardRecord(guard), func(tx *sql.Tx) error {
 		cur, err := lockBundleAssignment(ctx, tx, a.ID)
 		if err != nil {
 			return err
@@ -396,7 +396,7 @@ func (s *Store) UpdateBundleAssignment(ctx context.Context, a *domain.BundleAssi
 }
 
 func (s *Store) DeleteBundleAssignment(ctx context.Context, id string, guard domain.BundleGuard) (int64, error) {
-	return s.withBundlesTx(ctx, bundlesRecord{author: guard.Author}, func(tx *sql.Tx) error {
+	return s.withBundlesTx(ctx, guardRecord(guard), func(tx *sql.Tx) error {
 		cur, err := lockBundleAssignment(ctx, tx, id)
 		if err != nil {
 			return err

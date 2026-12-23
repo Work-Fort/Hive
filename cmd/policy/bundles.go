@@ -108,10 +108,18 @@ func printAssignment(a *policyv1.BundleAssignment) {
 	fmt.Println()
 }
 
+// baseRevisionFlag registers --base-revision on a bundle or assignment
+// write.
+func baseRevisionFlag(c *cobra.Command, rev *int64) {
+	c.Flags().Int64Var(rev, "base-revision", 0,
+		"Fail (409) unless this is still the current bundles revision (the revision of list --json)")
+}
+
 type bundleFlags struct {
 	grants             []string
 	label, description string
 	file               string
+	baseRevision       int64
 }
 
 func (f *bundleFlags) register(c *cobra.Command) {
@@ -119,6 +127,7 @@ func (f *bundleFlags) register(c *cobra.Command) {
 	c.Flags().StringVar(&f.label, "label", "", "Label")
 	c.Flags().StringVar(&f.description, "description", "", "Description")
 	c.Flags().StringVar(&f.file, "file", "", "Bundle JSON file; other flags override its fields")
+	baseRevisionFlag(c, &f.baseRevision)
 }
 
 // bundle builds the request body from --file and the flags.
@@ -221,7 +230,7 @@ func newBundlesCmd(opts *cliclient.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			b, err := c.CreatePolicyBundle(cmd.Context(), in)
+			b, err := c.CreatePolicyBundle(cmd.Context(), in, client.IfBundlesRevision(createIn.baseRevision))
 			if err != nil {
 				return err
 			}
@@ -243,7 +252,7 @@ func newBundlesCmd(opts *cliclient.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			b, err := c.UpdatePolicyBundle(cmd.Context(), args[0], in)
+			b, err := c.UpdatePolicyBundle(cmd.Context(), args[0], in, client.IfBundlesRevision(updateIn.baseRevision))
 			if err != nil {
 				return err
 			}
@@ -253,6 +262,7 @@ func newBundlesCmd(opts *cliclient.Options) *cobra.Command {
 	}
 	updateIn.register(update)
 
+	var delBundleBase int64
 	del := &cobra.Command{
 		Use: "delete <name>", Short: "Delete a permission bundle", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -260,13 +270,14 @@ func newBundlesCmd(opts *cliclient.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := c.DeletePolicyBundle(cmd.Context(), args[0]); err != nil {
+			if err := c.DeletePolicyBundle(cmd.Context(), args[0], client.IfBundlesRevision(delBundleBase)); err != nil {
 				return err
 			}
 			fmt.Printf("deleted bundle %s\n", args[0])
 			return nil
 		},
 	}
+	baseRevisionFlag(del, &delBundleBase)
 
 	cmd.AddCommand(list, get, create, update, del, newBundleRevisionsCmd(opts), newBundleRollbackCmd(opts))
 	return cmd
@@ -275,6 +286,7 @@ func newBundlesCmd(opts *cliclient.Options) *cobra.Command {
 type assignmentFlags struct {
 	bundle, target, description string
 	scope                       []string
+	baseRevision                int64
 }
 
 func (f *assignmentFlags) register(c *cobra.Command) {
@@ -284,6 +296,7 @@ func (f *assignmentFlags) register(c *cobra.Command) {
 	c.Flags().StringVar(&f.description, "description", "", "Description")
 	_ = c.MarkFlagRequired("bundle")
 	_ = c.MarkFlagRequired("target")
+	baseRevisionFlag(c, &f.baseRevision)
 }
 
 func (f *assignmentFlags) assignment(id string) (*policyv1.BundleAssignment, error) {
@@ -356,7 +369,7 @@ func newAssignmentsCmd(opts *cliclient.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			a, err := c.CreateBundleAssignment(cmd.Context(), in)
+			a, err := c.CreateBundleAssignment(cmd.Context(), in, client.IfBundlesRevision(createIn.baseRevision))
 			if err != nil {
 				return err
 			}
@@ -379,7 +392,7 @@ func newAssignmentsCmd(opts *cliclient.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			a, err := c.UpdateBundleAssignment(cmd.Context(), args[0], in)
+			a, err := c.UpdateBundleAssignment(cmd.Context(), args[0], in, client.IfBundlesRevision(updateIn.baseRevision))
 			if err != nil {
 				return err
 			}
@@ -389,6 +402,7 @@ func newAssignmentsCmd(opts *cliclient.Options) *cobra.Command {
 	}
 	updateIn.register(update)
 
+	var delAssignmentBase int64
 	del := &cobra.Command{
 		Use: "delete <id>", Short: "Delete a bundle assignment", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -396,13 +410,14 @@ func newAssignmentsCmd(opts *cliclient.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := c.DeleteBundleAssignment(cmd.Context(), args[0]); err != nil {
+			if err := c.DeleteBundleAssignment(cmd.Context(), args[0], client.IfBundlesRevision(delAssignmentBase)); err != nil {
 				return err
 			}
 			fmt.Printf("deleted assignment %s\n", args[0])
 			return nil
 		},
 	}
+	baseRevisionFlag(del, &delAssignmentBase)
 
 	cmd.AddCommand(list, get, create, update, del)
 	return cmd

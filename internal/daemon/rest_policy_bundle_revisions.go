@@ -67,7 +67,8 @@ type BundleRevisionOutput struct {
 }
 
 type RollbackBundlesInput struct {
-	Body struct {
+	IfMatch string `header:"If-Match" doc:"Same as base_revision, as the ETag of a list or get; when both are set they must agree"`
+	Body    struct {
 		Revision     int64  `json:"revision" minimum:"1" doc:"Revision to restore"`
 		BaseRevision *int64 `json:"base_revision,omitempty" doc:"If set, refuse (409) unless this is still the current revision"`
 		Note         string `json:"note,omitempty" maxLength:"500"`
@@ -75,7 +76,8 @@ type RollbackBundlesInput struct {
 }
 
 type RollbackBundlesOutput struct {
-	Revision int64 `header:"X-Bundles-Revision" doc:"Bundles revision after this call"`
+	Revision int64  `header:"X-Bundles-Revision" doc:"Bundles revision after this call"`
+	ETag     string `header:"ETag" doc:"The same revision as an entity tag, for If-Match"`
 	Body     struct {
 		Saved    bool                `json:"saved"`
 		Revision BundlesRevisionBody `json:"revision"`
@@ -181,9 +183,17 @@ func registerBundleRevisionRoutes(api huma.API, b *bundleAPI) {
 		if err != nil {
 			return nil, err
 		}
-		var base int64
+		base, err := parseIfMatch(in.IfMatch)
+		if err != nil {
+			return nil, err
+		}
+		location := "header.If-Match"
 		if in.Body.BaseRevision != nil {
-			base = *in.Body.BaseRevision
+			if base > 0 && base != *in.Body.BaseRevision {
+				return nil, invalidBundle("invalid_base_revision", "base_revision",
+					"base_revision %d does not match If-Match revision %d", *in.Body.BaseRevision, base)
+			}
+			base, location = *in.Body.BaseRevision, "body.base_revision"
 		}
 		validate := func(snap *domain.BundlesSnapshot) error {
 			if err := b.validateSnapshot(snap); err != nil {
@@ -191,9 +201,12 @@ func registerBundleRevisionRoutes(api huma.API, b *bundleAPI) {
 			}
 			return nil
 		}
-		rev, err := b.store.RollbackBundles(ctx, in.Body.Revision, base, in.Body.Note, validate, b.guard(ctx, admin))
+		rev, err := b.store.RollbackBundles(ctx, in.Body.Revision, base, in.Body.Note, validate, b.guard(ctx, admin, 0))
 		var invalid errSnapshotInvalid
+		var conflict *domain.RevisionConflictError
 		switch {
+		case errors.As(err, &conflict):
+			return nil, revisionConflict(conflict, location)
 		case errors.As(err, &invalid):
 			return nil, invalidBundle("invalid_snapshot", "revision",
 				"revision %d no longer validates: %s", in.Body.Revision, invalid.Error())
@@ -201,7 +214,7 @@ func registerBundleRevisionRoutes(api huma.API, b *bundleAPI) {
 			return nil, mapBundleErr(err, "revision")
 		}
 		b.authz.InvalidateBundles()
-		out := &RollbackBundlesOutput{Revision: rev.Revision}
+		out := &RollbackBundlesOutput{Revision: rev.Revision, ETag: bundlesETag(rev.Revision)}
 		out.Body.Saved = true
 		out.Body.Revision = revisionBody(rev)
 		return out, nil
