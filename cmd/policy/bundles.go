@@ -113,6 +113,22 @@ func printAssignment(a *policyv1.BundleAssignment) {
 func baseRevisionFlag(c *cobra.Command, rev *int64) {
 	c.Flags().Int64Var(rev, "base-revision", 0,
 		"Fail (409) unless this is still the current bundles revision (the revision of list --json)")
+	requirePositiveBaseRevision(c, rev)
+}
+
+// requirePositiveBaseRevision rejects an explicit --base-revision of 0 or
+// less, which would otherwise send no If-Match and save unconditionally.
+func requirePositiveBaseRevision(c *cobra.Command, rev *int64) {
+	prev := c.PreRunE
+	c.PreRunE = func(cmd *cobra.Command, args []string) error {
+		if cmd.Flags().Changed("base-revision") && *rev <= 0 {
+			return fmt.Errorf("--base-revision must be a positive revision, got %d", *rev)
+		}
+		if prev != nil {
+			return prev(cmd, args)
+		}
+		return nil
+	}
 }
 
 type bundleFlags struct {

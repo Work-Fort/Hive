@@ -3,6 +3,7 @@ package policy
 
 import (
 	"maps"
+	"strings"
 	"testing"
 )
 
@@ -35,6 +36,26 @@ func TestParseGrant(t *testing.T) {
 		}
 		if g.Permission != tc.perm || !maps.Equal(g.Scope, tc.scope) {
 			t.Errorf("parseGrant(%q) = %q %v, want %q %v", tc.in, g.Permission, g.Scope, tc.perm, tc.scope)
+		}
+	}
+}
+
+// An explicit --base-revision of 0 or less would send no If-Match and save
+// unconditionally, so the CLI refuses it before contacting Hive.
+func TestBaseRevisionRejectsNonPositive(t *testing.T) {
+	for _, args := range [][]string{
+		{"bundles", "create", "b1", "--grant", "a:b:c", "--base-revision", "0"},
+		{"bundles", "update", "b1", "--grant", "a:b:c", "--base-revision", "-1"},
+		{"bundles", "delete", "b1", "--base-revision", "0"},
+		{"assignments", "delete", "a1", "--base-revision", "0"},
+		{"bundles", "rollback", "3", "--base-revision", "0"},
+	} {
+		cmd := NewCmd()
+		cmd.SetArgs(args)
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		err := cmd.Execute()
+		if err == nil || !strings.Contains(err.Error(), "--base-revision must be a positive revision") {
+			t.Errorf("%v: err = %v, want positive-revision error", args, err)
 		}
 	}
 }

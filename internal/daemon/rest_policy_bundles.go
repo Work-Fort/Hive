@@ -384,11 +384,14 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err := b.authorizeRead(ctx); err != nil {
 			return nil, err
 		}
-		bundle, err := store.GetPolicyBundle(ctx, in.Name)
+		// Read the revision before the object: a save landing between the
+		// two reads then yields an older ETag (a spurious 409 at worst),
+		// never old content under a newer ETag (a lost update).
+		rev, err := store.GetBundlesRevision(ctx)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		rev, err := store.GetBundlesRevision(ctx)
+		bundle, err := store.GetPolicyBundle(ctx, in.Name)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -507,11 +510,14 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err := b.authorizeRead(ctx); err != nil {
 			return nil, err
 		}
-		a, err := store.GetBundleAssignment(ctx, in.ID)
+		// Read the revision before the object: a save landing between the
+		// two reads then yields an older ETag (a spurious 409 at worst),
+		// never old content under a newer ETag (a lost update).
+		rev, err := store.GetBundlesRevision(ctx)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		rev, err := store.GetBundlesRevision(ctx)
+		a, err := store.GetBundleAssignment(ctx, in.ID)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}

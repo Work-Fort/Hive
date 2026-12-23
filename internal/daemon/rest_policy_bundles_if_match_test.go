@@ -3,12 +3,15 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"sync"
 	"testing"
+
+	"github.com/Work-Fort/Hive/internal/domain"
 )
 
 // doIfMatch is do with an If-Match header ("" sends none).
@@ -186,5 +189,79 @@ func TestPolicyBundles_IfMatchRace(t *testing.T) {
 	}
 	if saved != 1 || s.currentRevision() != base+1 {
 		t.Fatalf("codes %v, revision %d: want exactly one save at %d", codes, s.currentRevision(), base+1)
+	}
+}
+
+// raceReadStore returns the object as read before running onRead, so a
+// save made by onRead lands between the object read and the handler's
+// other reads.
+type raceReadStore struct {
+	domain.Store
+	onRead func()
+}
+
+func (r *raceReadStore) fire() {
+	if f := r.onRead; f != nil {
+		r.onRead = nil
+		f()
+	}
+}
+
+func (r *raceReadStore) GetPolicyBundle(ctx context.Context, name string) (*domain.PolicyBundle, error) {
+	b, err := r.Store.GetPolicyBundle(ctx, name)
+	r.fire()
+	return b, err
+}
+
+func (r *raceReadStore) GetBundleAssignment(ctx context.Context, id string) (*domain.BundleAssignment, error) {
+	a, err := r.Store.GetBundleAssignment(ctx, id)
+	r.fire()
+	return a, err
+}
+
+// A save landing while a single-item GET runs must not hand out old
+// content under the new ETag: the If-Match write based on that GET has to
+// conflict instead of silently overwriting the save.
+func TestPolicyBundles_GetETagNotNewerThanContent(t *testing.T) {
+	base, err := openTestStore(t)
+	if err != nil {
+		t.Fatalf("open test store: %v", err)
+	}
+	t.Cleanup(func() { base.Close() })
+	rs := &raceReadStore{Store: base}
+	s := newBundleTestServerWith(t, rs, nil)
+	s.expect(http.StatusCreated, http.MethodPost, "/v1/policy/bundles", "mia", grantsBody("reader", "*:*:read"))
+	s.expect(http.StatusCreated, http.MethodPost, "/v1/policy/assignments", "mia",
+		map[string]any{"id": "a1", "bundle": "reader", "principals": []string{"team:core"}})
+
+	cases := []struct {
+		get, put string
+		save     func()
+		body     map[string]any
+	}{
+		{
+			get: "/v1/policy/bundles/reader", put: "/v1/policy/bundles/reader",
+			save: func() {
+				s.expect(http.StatusOK, http.MethodPut, "/v1/policy/bundles/reader", "mia", grantsBody("reader", "*:*:read", "*:*:list"))
+			},
+			body: grantsBody("reader", "*:*:read", "*:*:get"),
+		},
+		{
+			get: "/v1/policy/assignments/a1", put: "/v1/policy/assignments/a1",
+			save: func() {
+				s.expect(http.StatusOK, http.MethodPut, "/v1/policy/assignments/a1", "mia",
+					map[string]any{"bundle": "reader", "principals": []string{"team:ops"}})
+			},
+			body: map[string]any{"bundle": "reader", "principals": []string{"team:dev"}},
+		},
+	}
+	for _, c := range cases {
+		rs.onRead = c.save
+		code, out, h := s.do(http.MethodGet, c.get, "rita", nil)
+		if code != http.StatusOK {
+			t.Fatalf("GET %s = %d: %v", c.get, code, out)
+		}
+		code, out, h = s.doIfMatch(http.MethodPut, c.put, "mia", h.Get("ETag"), c.body)
+		wantConflict(t, "PUT "+c.put+" based on the racing GET", code, out, h, s.currentRevision())
 	}
 }

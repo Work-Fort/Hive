@@ -130,5 +130,6 @@ func newBundleRollbackCmd(opts *cliclient.Options) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&note, "note", "", "Note saved with the new revision")
 	cmd.Flags().Int64Var(&base, "base-revision", 0, "Fail unless this is still the current revision")
+	requirePositiveBaseRevision(cmd, &base)
 	return cmd
 }
