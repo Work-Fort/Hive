@@ -194,6 +194,10 @@ func registerBundleRevisionRoutes(api huma.API, b *bundleAPI) {
 					"base_revision %d does not match If-Match revision %d", *in.Body.BaseRevision, base)
 			}
 			base, location = *in.Body.BaseRevision, "body.base_revision"
+			if base < 1 {
+				// Never current: a 0 must not mean "no check".
+				return nil, b.notCurrent(ctx, base, location)
+			}
 		}
 		validate := func(snap *domain.BundlesSnapshot) error {
 			if err := b.validateSnapshot(snap); err != nil {
@@ -211,7 +215,7 @@ func registerBundleRevisionRoutes(api huma.API, b *bundleAPI) {
 			return nil, invalidBundle("invalid_snapshot", "revision",
 				"revision %d no longer validates: %s", in.Body.Revision, invalid.Error())
 		case err != nil:
-			return nil, mapBundleErr(err, "revision")
+			return nil, mapBundleErr(err, "revision", location)
 		}
 		b.authz.InvalidateBundles()
 		out := &RollbackBundlesOutput{Revision: rev.Revision, ETag: bundlesETag(rev.Revision)}

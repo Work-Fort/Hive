@@ -253,8 +253,8 @@ func TestBundleRights_APIKeyScopeNarrows(t *testing.T) {
 }
 
 // A bundle read with GET by a caller who may save it can be saved back
-// unchanged: POST and PUT accept and ignore can_replace (and privileged),
-// while other unknown fields are still refused.
+// unchanged: POST and PUT read workfort.policy.v1 Create/UpdateBundleRequest,
+// which ignore can_replace, privileged, revision and other unknown fields.
 func TestBundleRights_ReadEditSaveRoundTrip(t *testing.T) {
 	s := newBundleRightsServer(t)
 	for user, name := range map[string]string{"mia": "reader", "alice": "managers"} {
@@ -275,7 +275,7 @@ func TestBundleRights_ReadEditSaveRoundTrip(t *testing.T) {
 	got["can_replace"] = true
 	s.expect(http.StatusForbidden, http.MethodPut, "/v1/policy/bundles/reader", "rita", got)
 	got["bogus"] = true
-	s.expect(http.StatusUnprocessableEntity, http.MethodPut, "/v1/policy/bundles/reader", "mia", got)
+	s.expect(http.StatusOK, http.MethodPut, "/v1/policy/bundles/reader", "mia", got)
 }
 
 // can_create matches what a create does for the same caller.
