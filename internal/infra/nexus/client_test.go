@@ -395,3 +395,19 @@ func TestResizeVMSendsBothValues(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// VMs are read as workfort.nexus.v1 Vm with the wire helpers: an int32 may
+// be a string and unknown fields are ignored.
+func TestGetVMReadsWireVM(t *testing.T) {
+	c, _ := serve(t, map[string]reply{"GET /v1/vms/vm1": {200, `{"id":"vm1","state":"stopped","cores":"2","memory_mib":2048,` +
+		`"memory_gib":2,"stopped_ttl_sec":"600","tags":["agent"],"hold":{"held":true,"generation":3,"hold_id":"h1","principal":"flow"},` +
+		`"health":{"state":"healthy","restarts":"1"},"field_from_a_newer_nexus":[1,2]}`}})
+	vm, err := c.GetVM(context.Background(), "vm1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vm.Cores != 2 || vm.MemoryMiB != 2048 || vm.MemoryGiB != 2 || vm.StoppedTTLSec != 600 || !vm.Held() ||
+		vm.Hold.Generation != 3 || vm.Hold.HoldID != "h1" || vm.Health == nil || vm.Health.Restarts != 1 {
+		t.Errorf("vm = %+v hold=%+v health=%+v", vm, vm.Hold, vm.Health)
+	}
+}

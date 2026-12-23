@@ -34,7 +34,7 @@ func toolCredentialSourceSchema() *huma.Schema {
 }
 
 func (toolAccountBody) Schema(huma.Registry) *huma.Schema {
-	return &huma.Schema{
+	return tagProto(&huma.Schema{
 		Type:        huma.TypeObject,
 		Description: "workfort.hive.v1 ToolAccount (snake_case ProtoJSON); empty fields are left out",
 		Properties: map[string]*huma.Schema{
@@ -46,7 +46,7 @@ func (toolAccountBody) Schema(huma.Registry) *huma.Schema {
 			"created_at":        {Type: huma.TypeString, Format: "date-time"},
 			"updated_at":        {Type: huma.TypeString, Format: "date-time"},
 		},
-	}
+	}, &hivev1.ToolAccount{})
 }
 
 // toolAccountInputBody decodes a workfort.hive.v1 ToolAccount from ProtoJSON
@@ -136,7 +136,7 @@ type toolGrantBody struct {
 func (b toolGrantBody) MarshalJSON() ([]byte, error) { return wire.Marshal(b.ToolGrant) }
 
 func (toolGrantBody) Schema(huma.Registry) *huma.Schema {
-	return &huma.Schema{
+	return tagProto(&huma.Schema{
 		Type:        huma.TypeObject,
 		Description: "workfort.hive.v1 ToolGrant (snake_case ProtoJSON)",
 		Properties: map[string]*huma.Schema{
@@ -145,7 +145,7 @@ func (toolGrantBody) Schema(huma.Registry) *huma.Schema {
 			"granted_by":      {Type: huma.TypeString, Description: "Who granted it"},
 			"granted_at":      {Type: huma.TypeString, Format: "date-time"},
 		},
-	}
+	}, &hivev1.ToolGrant{})
 }
 
 type ToolGrantOutput struct {
@@ -171,7 +171,7 @@ func (b toolBindingsBody) MarshalJSON() ([]byte, error) {
 }
 
 func (toolBindingsBody) Schema(huma.Registry) *huma.Schema {
-	return &huma.Schema{
+	return tagProto(&huma.Schema{
 		Type:        huma.TypeObject,
 		Description: "workfort.hive.v1 ListToolBindingsResponse (snake_case ProtoJSON); bindings is left out without a grant",
 		Properties: map[string]*huma.Schema{
@@ -185,7 +185,7 @@ func (toolBindingsBody) Schema(huma.Registry) *huma.Schema {
 				},
 			}},
 		},
-	}
+	}, &hivev1.ListToolBindingsResponse{})
 }
 
 type ToolBindingsOutput struct {

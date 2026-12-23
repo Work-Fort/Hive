@@ -23,6 +23,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Work-Fort/Proto/wire"
+
+	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
+	flowv1 "github.com/Work-Fort/Proto/gen/go/workfort/flow/v1"
+
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
 )
@@ -216,18 +221,21 @@ func (c *Client) post(ctx context.Context, op, agentID string, body any) (*Answe
 		return nil, fmt.Errorf("flow runtime %s: read response: %w", op, err)
 	}
 	a := &Answer{HTTPStatus: resp.StatusCode}
-	var out struct {
-		Status            string `json:"status"`
-		RetryAfterSeconds int    `json:"retry_after_seconds"`
-		Error             string `json:"error"`
-		Detail            string `json:"detail"`
-	}
-	if len(bytes.TrimSpace(raw)) > 0 && json.Unmarshal(raw, &out) == nil {
-		a.Status = strings.TrimSpace(out.Status)
-		a.RetryAfterSeconds = max(out.RetryAfterSeconds, 0)
-		a.Detail = out.Error
+	if len(bytes.TrimSpace(raw)) > 0 {
+		// A runtime answer, or a problem body (detail) for errors Flow
+		// answers before it reaches the runtime. Both are read with the
+		// wire helpers, which ignore the other's fields.
+		var out flowv1.RuntimeAgentResponse
+		if wire.Unmarshal(raw, &out) == nil {
+			a.Status = strings.TrimSpace(out.GetStatus())
+			a.RetryAfterSeconds = max(int(out.GetRetryAfterSeconds()), 0)
+			a.Detail = out.GetError()
+		}
 		if a.Detail == "" {
-			a.Detail = out.Detail
+			var problem commonv1.Problem
+			if wire.Unmarshal(raw, &problem) == nil {
+				a.Detail = problem.GetDetail()
+			}
 		}
 		a.Detail = clip(a.Detail)
 	}

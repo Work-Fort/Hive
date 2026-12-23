@@ -11,17 +11,28 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
+// handoffBody reads a workfort.hive.v1 PutHandoffRequest.
 type handoffBody struct {
-	Content string `json:"content" doc:"Markdown handoff; trimmed, must not be empty, at most 32768 bytes"`
+	protoBody[hivev1.PutHandoffRequest, *hivev1.PutHandoffRequest]
+	// Content is the trimmed content, set by normalize.
+	Content string `json:"-"`
+}
+
+func (handoffBody) Schema(huma.Registry) *huma.Schema {
+	s := requireProps(protoSchema(&hivev1.PutHandoffRequest{}), "content")
+	s.Properties["content"].Description = "Markdown handoff; trimmed, must not be empty, at most 32768 bytes"
+	return s
 }
 
 // normalize trims the content and checks it.
 func (b *handoffBody) normalize(prefix *huma.PathBuffer) []error {
-	b.Content = strings.TrimSpace(b.Content)
+	b.Content = strings.TrimSpace(b.Message().GetContent())
 	var msg string
 	switch {
 	case b.Content == "":

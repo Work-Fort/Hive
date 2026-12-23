@@ -353,13 +353,23 @@ type appliedProfileResponse struct {
 	InSync                 bool      `json:"in_sync" doc:"applied_profile_revision >= profile_revision"`
 }
 
+// PutAppliedProfileInput reads a workfort.hive.v1 ReportAppliedProfileRequest.
 type PutAppliedProfileInput struct {
-	Body struct {
-		AppliedProfileRevision int64  `json:"applied_profile_revision" minimum:"0" doc:"Profile revision the runtime booted or reloaded with (0: no profile)"`
-		Runtime                string `json:"runtime,omitempty" maxLength:"128" doc:"Runtime the runner actually runs"`
-		Harness                string `json:"harness,omitempty" maxLength:"128" doc:"ACP harness the runner actually runs"`
-		Model                  string `json:"model,omitempty" maxLength:"256" doc:"Model the runner actually uses"`
-	}
+	Body appliedProfileBody
+}
+
+type appliedProfileBody struct {
+	protoBody[hivev1.ReportAppliedProfileRequest, *hivev1.ReportAppliedProfileRequest]
+}
+
+func (appliedProfileBody) Schema(huma.Registry) *huma.Schema {
+	s := maxLengths(protoSchema(&hivev1.ReportAppliedProfileRequest{}), map[string]int{"runtime": 128, "harness": 128, "model": 256})
+	s.Required = []string{"applied_profile_revision"}
+	s.Properties["applied_profile_revision"].Description = "Profile revision the runtime booted or reloaded with (0: no profile)"
+	s.Properties["runtime"].Description = "Runtime the runner actually runs"
+	s.Properties["harness"].Description = "ACP harness the runner actually runs"
+	s.Properties["model"].Description = "Model the runner actually uses"
+	return s
 }
 
 type AppliedProfileOutput struct {
@@ -421,11 +431,20 @@ func (f RoutingFields) policy() domain.RoutingPolicy {
 	}
 }
 
+// ResolveCandidatesInput reads a workfort.hive.v1 ResolveCandidatesRequest.
 type ResolveCandidatesInput struct {
-	Body struct {
-		Agent string `json:"agent" doc:"Agent ID or identity handle" minLength:"1"`
-		Model string `json:"model,omitempty" doc:"Canonical model override (e.g. per work item); default: the profile's canonical_model" maxLength:"256"`
-	}
+	Body resolveCandidatesBody
+}
+
+type resolveCandidatesBody struct {
+	protoBody[hivev1.ResolveCandidatesRequest, *hivev1.ResolveCandidatesRequest]
+}
+
+func (resolveCandidatesBody) Schema(huma.Registry) *huma.Schema {
+	s := maxLengths(requireProps(protoSchema(&hivev1.ResolveCandidatesRequest{}), "agent"), map[string]int{"model": 256})
+	s.Properties["agent"].Description = "Agent ID or identity handle"
+	s.Properties["model"].Description = "Canonical model override (e.g. per work item); default: the profile's canonical_model"
+	return s
 }
 
 type candidateAllotResponse struct {
@@ -1473,12 +1492,10 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		if err := authz.AuthorizeRESTAny(ctx, agent.TeamID, "role:read", "agent:read", "agent:manage"); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if input.Body.AppliedProfileRevision < 0 {
-			return nil, huma.Error422UnprocessableEntity("applied_profile_revision must be >= 0")
-		}
+		b := input.Body.Message()
 		a := &domain.AppliedProfile{
-			AgentID: agent.ID, Revision: input.Body.AppliedProfileRevision,
-			Runtime: input.Body.Runtime, Harness: input.Body.Harness, Model: input.Body.Model,
+			AgentID: agent.ID, Revision: int64(b.GetAppliedProfileRevision()),
+			Runtime: b.GetRuntime(), Harness: b.GetHarness(), Model: b.GetModel(),
 			AppliedAt: time.Now().UTC(),
 		}
 		if err := store.RecordAppliedProfile(ctx, a); err != nil {
@@ -1595,7 +1612,7 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		Tags: tags,
 	}, func(ctx context.Context, input *ResolveCandidatesInput) (*ResolveCandidatesOutput, error) {
 		caps := []string{"profile:resolve", "agent:manage"}
-		agent, err := lookupAgentByHandle(ctx, store, input.Body.Agent)
+		agent, err := lookupAgentByHandle(ctx, store, input.Body.Message().GetAgent())
 		if err != nil {
 			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
 				if authErr := authorizeAnyTeam(ctx, store, authz, caps...); authErr != nil {
@@ -1607,7 +1624,7 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		if err := authz.AuthorizeRESTAny(ctx, agent.TeamID, caps...); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		res, err := profiles.ResolveCandidates(ctx, agent, input.Body.Model)
+		res, err := profiles.ResolveCandidates(ctx, agent, input.Body.Message().GetModel())
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}

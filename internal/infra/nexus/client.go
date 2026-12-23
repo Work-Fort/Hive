@@ -24,6 +24,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Work-Fort/Proto/wire"
+	"google.golang.org/protobuf/proto"
+
+	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
+	nexusv1 "github.com/Work-Fort/Proto/gen/go/workfort/nexus/v1"
+
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 )
 
@@ -89,6 +95,23 @@ type VM struct {
 	// Hold is the VM's Nexus hold (workfort.nexus.v1 VmHold); nil when the
 	// VM was never held or Nexus does not report holds.
 	Hold *VMHold `json:"hold,omitempty"`
+}
+
+// vmFromProto keeps the part of a workfort.nexus.v1 Vm that Hive reads.
+func vmFromProto(pb *nexusv1.Vm) *VM {
+	vm := &VM{
+		ID: pb.GetId(), NodeID: pb.GetNodeId(), Name: pb.GetName(), State: pb.GetState(), Draining: pb.GetDraining(),
+		ExitReason: pb.GetExitReason(), Image: pb.GetImage(), Env: pb.GetEnv(), Tags: pb.GetTags(), Shares: pb.GetShares(),
+		StoppedTTLSec: int(pb.GetStoppedTtlSec()), Cores: int(pb.GetCores()), MemoryMiB: int(pb.GetMemoryMib()),
+		MemoryGiB: int(pb.GetMemoryGib()), RestartGaveUp: pb.GetRestartGaveUp(),
+	}
+	if h := pb.GetHealth(); h != nil {
+		vm.Health = &Health{State: h.GetState(), Restarts: int(h.GetRestarts()), GaveUp: h.GetGaveUp(), LastFailure: h.GetLastFailure()}
+	}
+	if h := pb.GetHold(); h != nil {
+		vm.Hold = &VMHold{Held: h.GetHeld(), Generation: h.GetGeneration(), HoldID: h.GetHoldId(), Reason: h.GetReason()}
+	}
+	return vm
 }
 
 // VMHold is a Nexus VM hold. While held, Nexus starts nothing on the VM until
@@ -276,7 +299,10 @@ func retryAfter(v string) int {
 
 // do sends one request. With secret set, an error never includes the response
 // body, because Nexus may echo the rejected value.
-func (c *Client) do(ctx context.Context, op, method, path string, secret bool, body, out any) error {
+//
+// out, when set, is read with the generated Proto type and the wire helpers
+// (workfort.nexus.v1), which ignore unknown fields.
+func (c *Client) do(ctx context.Context, op, method, path string, secret bool, body any, out proto.Message) error {
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -313,16 +339,12 @@ func (c *Client) do(ctx context.Context, op, method, path string, secret bool, b
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		ae := &APIError{Op: op, Status: resp.StatusCode, RetryAfter: retryAfter(resp.Header.Get("Retry-After"))}
-		var problem struct {
-			Detail string `json:"detail"`
-			Code   string `json:"code"`
-			Check  string `json:"check"`
-		}
-		if json.Unmarshal(raw, &problem) == nil {
+		var problem commonv1.Problem
+		if wire.Unmarshal(raw, &problem) == nil {
 			// Code and check are fixed identifiers, never secrets.
-			ae.Code, ae.Check = clip(problem.Code), clip(problem.Check)
+			ae.Code, ae.Check = clip(problem.GetCode()), clip(problem.GetCheck())
 			if !secret {
-				ae.Detail = clip(problem.Detail)
+				ae.Detail = clip(problem.GetDetail())
 			}
 		}
 		return ae
@@ -330,7 +352,7 @@ func (c *Client) do(ctx context.Context, op, method, path string, secret bool, b
 	if err != nil {
 		return fmt.Errorf("nexus %s: read response: %w", op, err)
 	}
-	if out != nil && json.Unmarshal(raw, out) != nil {
+	if out != nil && wire.Unmarshal(raw, out) != nil {
 		return fmt.Errorf("nexus %s: malformed response", op)
 	}
 	return nil
@@ -341,8 +363,8 @@ func vmPath(id, action string) string { return "/v1/vms/" + url.PathEscape(id) +
 // GetVM returns the VM with this ID. Nexus also resolves names, so an answer
 // for another ID counts as not found.
 func (c *Client) GetVM(ctx context.Context, id string) (*VM, error) {
-	var vm VM
-	err := c.do(ctx, "get VM", http.MethodGet, vmPath(id, ""), false, nil, &vm)
+	var pb nexusv1.Vm
+	err := c.do(ctx, "get VM", http.MethodGet, vmPath(id, ""), false, nil, &pb)
 	var ae *APIError
 	if errors.As(err, &ae) && ae.Status == http.StatusNotFound {
 		return nil, ErrVMNotFound
@@ -350,20 +372,17 @@ func (c *Client) GetVM(ctx context.Context, id string) (*VM, error) {
 	if err != nil {
 		return nil, err
 	}
+	vm := vmFromProto(&pb)
 	if vm.ID != id {
 		return nil, ErrVMNotFound
 	}
-	return &vm, nil
+	return vm, nil
 }
 
 // exec runs one of the fixed commands above and returns its stdout. Nexus
 // answers 200 even when the command fails, so the exit code is checked here.
 func (c *Client) exec(ctx context.Context, id string, cmd []string) (string, error) {
-	var res struct {
-		ExitCode *int   `json:"exit_code"`
-		Stdout   string `json:"stdout"`
-		Stderr   string `json:"stderr"`
-	}
+	var res nexusv1.ExecVmResponse
 	if err := c.do(ctx, "exec", http.MethodPost, vmPath(id, "/exec"), false, map[string]any{"cmd": cmd}, &res); err != nil {
 		return "", err
 	}
@@ -371,10 +390,10 @@ func (c *Client) exec(ctx context.Context, id string, cmd []string) (string, err
 	if res.ExitCode == nil {
 		return "", fmt.Errorf("%q: nexus reported no exit code", name)
 	}
-	if *res.ExitCode != 0 {
-		return "", fmt.Errorf("%q exited with code %d: %s", name, *res.ExitCode, clip(res.Stderr))
+	if res.GetExitCode() != 0 {
+		return "", fmt.Errorf("%q exited with code %d: %s", name, res.GetExitCode(), clip(res.GetStderr()))
 	}
-	return res.Stdout, nil
+	return res.GetStdout(), nil
 }
 
 // Drain asks the agent to finish its turn, save its handoff and stay idle.
@@ -501,8 +520,8 @@ type CreateVMRequest struct {
 
 // CreateVM creates a stopped VM and returns it.
 func (c *Client) CreateVM(ctx context.Context, req CreateVMRequest) (*VM, error) {
-	var vm VM
-	if err := c.do(ctx, "create VM", http.MethodPost, "/v1/vms", false, req, &vm); err != nil {
+	var pb nexusv1.Vm
+	if err := c.do(ctx, "create VM", http.MethodPost, "/v1/vms", false, req, &pb); err != nil {
 		// The detail tells a full quota from other refusals, but Nexus may
 		// echo a rejected environment value: those are removed.
 		var ae *APIError
@@ -511,10 +530,11 @@ func (c *Client) CreateVM(ctx context.Context, req CreateVMRequest) (*VM, error)
 		}
 		return nil, err
 	}
+	vm := vmFromProto(&pb)
 	if vm.ID == "" {
 		return nil, errors.New("nexus create VM: no VM ID in the response")
 	}
-	return &vm, nil
+	return vm, nil
 }
 
 // DeleteVM deletes a VM. Its drives stay. A VM that is gone already counts as
@@ -550,32 +570,24 @@ func (c *Client) DetachDrive(ctx context.Context, driveID, vmID string) error {
 func (c *Client) HasImage(ctx context.Context, nodeID, ref string) (bool, error) {
 	path := "/v1/images"
 	if nodeID != "" {
-		var peers struct {
-			Self string `json:"self"`
-		}
+		var peers nexusv1.ListPeersResponse
 		err := c.do(ctx, "list peers", http.MethodGet, "/v1/peers", false, nil, &peers)
 		var ae *APIError
 		if err != nil && (!errors.As(err, &ae) || ae.Status != http.StatusNotFound) {
 			return false, err
 		}
 		// Without the peer route there is only this node.
-		if err == nil && peers.Self != nodeID {
+		if err == nil && peers.GetSelf() != nodeID {
 			path = "/v1/peers/" + url.PathEscape(nodeID) + "/v1/images"
 		}
 		path += "?node_id=" + url.QueryEscape(nodeID)
 	}
-	var list struct {
-		Images []struct {
-			Ref string `json:"ref"`
-		} `json:"images"`
-	}
+	var list nexusv1.ListImagesResponse
 	if err := c.do(ctx, "list images", http.MethodGet, path, false, nil, &list); err != nil {
 		return false, err
 	}
-	return slices.ContainsFunc(list.Images, func(i struct {
-		Ref string `json:"ref"`
-	}) bool {
-		return i.Ref == ref
+	return slices.ContainsFunc(list.GetImages(), func(i *nexusv1.NodeImage) bool {
+		return i.GetRef() == ref
 	}), nil
 }
 

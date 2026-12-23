@@ -207,6 +207,7 @@ func TestProtoContract_ResolvedProfileToProfileRef(t *testing.T) {
 		Provider: "anthropic", Model: "claude-opus-5-5", Preset: "default", BaseUrl: "https://llm.example.test",
 		CredentialRef: "anthropic-main", ProfileRevision: 7, RestartRequestedRevision: 6,
 		ModelContext: r.ModelContext, ContextWindow: proto.Uint32(200000), MaxOutputTokens: proto.Uint32(64000),
+		AllotProvider: "claude-max", AllotAccount: "work-fleet",
 	}
 	settings, err := structpb.NewStruct(r.Settings)
 	if err != nil {

@@ -12,6 +12,8 @@ import (
 	"github.com/charmbracelet/log"
 	"github.com/danielgtaylor/huma/v2"
 
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/replace"
 )
@@ -36,14 +38,25 @@ type wakeResponse struct {
 	Error             string          `json:"error,omitempty"`
 }
 
+// WakeAgentInput reads an optional workfort.hive.v1 WakeAgentRequest.
 type WakeAgentInput struct {
 	ID   string `path:"id" doc:"Agent ID"`
-	Body *struct {
-		Reason      string `json:"reason,omitempty" maxLength:"512" doc:"Why the agent is woken, for the audit log"`
-		Channel     string `json:"channel,omitempty" maxLength:"128" doc:"Sharkfin channel of the message that woke it"`
-		MessageID   string `json:"message_id,omitempty" maxLength:"128" doc:"ID of the message that woke it"`
-		RequestedBy string `json:"requested_by,omitempty" maxLength:"128" doc:"Who the wake is for, e.g. the sender of the message"`
-	}
+	Body *wakeAgentBody
+}
+
+type wakeAgentBody struct {
+	protoBody[hivev1.WakeAgentRequest, *hivev1.WakeAgentRequest]
+}
+
+func (wakeAgentBody) Schema(huma.Registry) *huma.Schema {
+	s := maxLengths(protoSchema(&hivev1.WakeAgentRequest{}), map[string]int{
+		"reason": 512, "channel": 128, "message_id": 128, "requested_by": 128,
+	})
+	s.Properties["reason"].Description = "Why the agent is woken, for the audit log"
+	s.Properties["channel"].Description = "Sharkfin channel of the message that woke it"
+	s.Properties["message_id"].Description = "ID of the message that woke it"
+	s.Properties["requested_by"].Description = "Who the wake is for, e.g. the sender of the message"
+	return s
 }
 
 type WakeAgentOutput struct {
@@ -138,29 +151,60 @@ type WakeSpecOutput struct {
 	Body wakeSpecResponse
 }
 
+// PutWakeSpecInput reads a workfort.hive.v1 PutWakeSpecRequest.
 type PutWakeSpecInput struct {
 	ID   string `path:"id" doc:"Agent ID"`
-	Body struct {
-		NodeURL              string             `json:"node_url,omitempty" maxLength:"512" doc:"Nexus node that has the agent's drives; Hive calls it directly. Required only by the nexus wake backend; Flow's local runtime ignores it"`
-		NodeID               string             `json:"node_id,omitempty" maxLength:"128" doc:"Cluster ID of that node, for tool set images"`
-		VMName               string             `json:"vm_name,omitempty" maxLength:"128" doc:"Name of the recreated VM (default the agent ID)"`
-		StateDrive           string             `json:"state_drive,omitempty" maxLength:"128" doc:"Drive attached writable"`
-		SecretsDrive         string             `json:"secrets_drive,omitempty" maxLength:"128" doc:"Drive with the agent's secrets"`
-		SecretsDriveReadOnly *bool              `json:"secrets_drive_read_only,omitempty" doc:"Attach the secrets drive read-only (default true)"`
-		Drives               []domain.WakeDrive `json:"drives,omitempty" maxItems:"8" doc:"Further persistent drives (a workspace, a cache), attached after the state and secrets drives in this order; writable unless read_only. No duplicates, none the state or secrets drive"`
-		Shares               []string           `json:"shares,omitempty" maxItems:"32" doc:"Allowlisted read-only host shares, each <share> or <share>/<folder>. A replacement that attaches another account's login folder updates it here"`
-		NetworkID            string             `json:"network_id,omitempty" maxLength:"128"`
-		Cores                int                `json:"cores" doc:"CPU cores, greater than 0"`
-		MemoryGiB            int                `json:"memory_gib" doc:"Memory in GiB, greater than 0"`
-		RootSize             string             `json:"root_size,omitempty" maxLength:"32" doc:"Root filesystem size, e.g. 10G"`
-		Tags                 []string           `json:"tags,omitempty" maxItems:"32" doc:"VM tags; must include agent and not do-not-reap (default [agent])"`
-		RunsAs               string             `json:"runs_as,omitempty" maxLength:"128"`
-		Env                  map[string]string  `json:"env,omitempty" doc:"Non-secret VM environment variables; Hive adds the runtime's and ADJUTANT_AGENT_NAME"`
-		RestartPolicy        string             `json:"restart_policy,omitempty" doc:"none, on-boot or always"`
-		MaxIdleMinutes       int                `json:"max_idle_minutes,omitempty" doc:"Nexus reaps the VM after this long idle (0: Nexus policy)"`
-		MaxDurationMinutes   int                `json:"max_duration_minutes,omitempty" doc:"Nexus reaps the VM after this long (0: Nexus policy)"`
-		StoppedTTLSec        int                `json:"stopped_ttl_sec,omitempty" doc:"Nexus deletes the VM this long after it stopped (default 600)"`
+	Body putWakeSpecBody
+}
+
+type putWakeSpecBody struct {
+	protoBody[hivev1.PutWakeSpecRequest, *hivev1.PutWakeSpecRequest]
+}
+
+func (putWakeSpecBody) Schema(huma.Registry) *huma.Schema {
+	s := maxLengths(protoSchema(&hivev1.PutWakeSpecRequest{}), map[string]int{
+		"node_url": 512, "node_id": 128, "vm_name": 128, "state_drive": 128, "secrets_drive": 128,
+		"network_id": 128, "root_size": 32, "runs_as": 128,
+	})
+	s.Required = []string{"cores", "memory_gib"}
+	maxItems := func(p string, n int) { s.Properties[p].MaxItems = &n }
+	maxItems("drives", domain.MaxWakeDrives)
+	maxItems("shares", 32)
+	maxItems("tags", 32)
+	for p, d := range map[string]string{
+		"node_url":                "Nexus node that has the agent's drives; Hive calls it directly. Required only by the nexus wake backend; Flow's local runtime ignores it",
+		"node_id":                 "Cluster ID of that node, for tool set images",
+		"vm_name":                 "Name of the recreated VM (default the agent ID)",
+		"state_drive":             "Drive attached writable",
+		"secrets_drive":           "Drive with the agent's secrets",
+		"secrets_drive_read_only": "Attach the secrets drive read-only (default true)",
+		"drives":                  "Further persistent drives (a workspace, a cache), attached after the state and secrets drives in this order; writable unless read_only. No duplicates, none the state or secrets drive",
+		"shares":                  "Allowlisted read-only host shares, each <share> or <share>/<folder>. A replacement that attaches another account's login folder updates it here",
+		"cores":                   "CPU cores, greater than 0",
+		"memory_gib":              "Memory in GiB, greater than 0",
+		"root_size":               "Root filesystem size, e.g. 10G",
+		"tags":                    "VM tags; must include agent and not do-not-reap (default [agent])",
+		"env":                     "Non-secret VM environment variables; Hive adds the runtime's and ADJUTANT_AGENT_NAME",
+		"restart_policy":          "none, on-boot or always",
+		"max_idle_minutes":        "Nexus reaps the VM after this long idle (0: Nexus policy)",
+		"max_duration_minutes":    "Nexus reaps the VM after this long (0: Nexus policy)",
+		"stopped_ttl_sec":         "Nexus deletes the VM this long after it stopped (default 600)",
+	} {
+		s.Properties[p].Description = d
 	}
+	return s
+}
+
+// wakeDrivesFromProto converts the drives of a PutWakeSpecRequest.
+func wakeDrivesFromProto(in []*hivev1.WakeDrive) []domain.WakeDrive {
+	if in == nil {
+		return nil
+	}
+	out := make([]domain.WakeDrive, len(in))
+	for i, d := range in {
+		out[i] = domain.WakeDrive{ID: d.GetId(), ReadOnly: d.GetReadOnly()}
+	}
+	return out
 }
 
 // registerWakeRoutes exposes waking persistent agents (Flow's wake
@@ -206,10 +250,11 @@ func registerWakeRoutes(api huma.API, store domain.Store, svc *replace.Service, 
 		case err != nil:
 			return wakeErrorOut(err), nil
 		}
-		var req replace.WakeRequest
-		if b := input.Body; b != nil {
-			req = replace.WakeRequest{Reason: b.Reason, Channel: b.Channel, MessageID: b.MessageID, RequestedBy: b.RequestedBy}
+		b := &hivev1.WakeAgentRequest{}
+		if input.Body != nil {
+			b = input.Body.Message()
 		}
+		req := replace.WakeRequest{Reason: b.GetReason(), Channel: b.GetChannel(), MessageID: b.GetMessageId(), RequestedBy: b.GetRequestedBy()}
 		res, err := svc.Wake(ctx, agent.ID, callerName(ctx), req)
 		if err != nil {
 			return wakeErrorOut(err), nil
@@ -255,13 +300,15 @@ func registerWakeRoutes(api huma.API, store domain.Store, svc *replace.Service, 
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		b := input.Body
+		b := input.Body.Message()
 		w := &domain.AgentWakeSpec{
-			AgentID: agent.ID, NodeURL: b.NodeURL, NodeID: b.NodeID, VMName: b.VMName, StateDrive: b.StateDrive,
-			SecretsDrive: b.SecretsDrive, SecretsDriveReadOnly: b.SecretsDriveReadOnly == nil || *b.SecretsDriveReadOnly,
-			Drives: b.Drives, Shares: b.Shares, NetworkID: b.NetworkID, Cores: b.Cores, MemoryGiB: b.MemoryGiB, RootSize: b.RootSize,
-			Tags: b.Tags, RunsAs: b.RunsAs, Env: b.Env, RestartPolicy: b.RestartPolicy, MaxIdleMinutes: b.MaxIdleMinutes,
-			MaxDurationMinutes: b.MaxDurationMinutes, StoppedTTLSec: b.StoppedTTLSec, UpdatedBy: callerName(ctx),
+			AgentID: agent.ID, NodeURL: b.GetNodeUrl(), NodeID: b.GetNodeId(), VMName: b.GetVmName(), StateDrive: b.GetStateDrive(),
+			SecretsDrive: b.GetSecretsDrive(), SecretsDriveReadOnly: b.SecretsDriveReadOnly == nil || b.GetSecretsDriveReadOnly(),
+			Drives: wakeDrivesFromProto(b.GetDrives()), Shares: b.GetShares(), NetworkID: b.GetNetworkId(),
+			Cores: int(b.GetCores()), MemoryGiB: int(b.GetMemoryGib()), RootSize: b.GetRootSize(),
+			Tags: b.GetTags(), RunsAs: b.GetRunsAs(), Env: b.GetEnv(), RestartPolicy: b.GetRestartPolicy(),
+			MaxIdleMinutes: int(b.GetMaxIdleMinutes()), MaxDurationMinutes: int(b.GetMaxDurationMinutes()),
+			StoppedTTLSec: int(b.GetStoppedTtlSec()), UpdatedBy: callerName(ctx),
 		}
 		if len(w.Tags) == 0 {
 			w.Tags = []string{domain.WakeSpecAgentTag}

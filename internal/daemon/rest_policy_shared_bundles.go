@@ -40,7 +40,7 @@ func (b sharedBundlesBody) MarshalJSON() ([]byte, error) {
 }
 
 func (sharedBundlesBody) Schema(huma.Registry) *huma.Schema {
-	return &huma.Schema{
+	return tagProto(&huma.Schema{
 		Type:        huma.TypeObject,
 		Description: "workfort.policy.v1 ListBundlesResponse (snake_case ProtoJSON)",
 		Properties: map[string]*huma.Schema{
@@ -51,7 +51,7 @@ func (sharedBundlesBody) Schema(huma.Registry) *huma.Schema {
 			"can_create":  {Type: huma.TypeBoolean, Description: "Whether the caller may create bundles; absent means false. Each bundle carries can_replace the same way"},
 		},
 		AdditionalProperties: true,
-	}
+	}, &policyv1.ListBundlesResponse{})
 }
 
 type SharedBundlesOutput struct {
