@@ -44,24 +44,25 @@ const (
 // WakeSpec is the agent's stored wake spec as Flow receives it. Env holds
 // only the non-secret values of the wake spec; Hive never sends a secret.
 type WakeSpec struct {
-	NodeURL              string            `json:"node_url,omitempty"`
-	NodeID               string            `json:"node_id,omitempty"`
-	VMName               string            `json:"vm_name,omitempty"`
-	StateDrive           string            `json:"state_drive,omitempty"`
-	SecretsDrive         string            `json:"secrets_drive,omitempty"`
-	SecretsDriveReadOnly bool              `json:"secrets_drive_read_only"`
-	Shares               []string          `json:"shares"`
-	NetworkID            string            `json:"network_id,omitempty"`
-	Cores                int               `json:"cores"`
-	MemoryGiB            int               `json:"memory_gib"`
-	RootSize             string            `json:"root_size,omitempty"`
-	Tags                 []string          `json:"tags"`
-	RunsAs               string            `json:"runs_as,omitempty"`
-	Env                  map[string]string `json:"env"`
-	RestartPolicy        string            `json:"restart_policy,omitempty"`
-	MaxIdleMinutes       int               `json:"max_idle_minutes,omitempty"`
-	MaxDurationMinutes   int               `json:"max_duration_minutes,omitempty"`
-	StoppedTTLSec        int               `json:"stopped_ttl_sec"`
+	NodeURL              string             `json:"node_url,omitempty"`
+	NodeID               string             `json:"node_id,omitempty"`
+	VMName               string             `json:"vm_name,omitempty"`
+	StateDrive           string             `json:"state_drive,omitempty"`
+	SecretsDrive         string             `json:"secrets_drive,omitempty"`
+	SecretsDriveReadOnly bool               `json:"secrets_drive_read_only"`
+	Drives               []domain.WakeDrive `json:"drives"`
+	Shares               []string           `json:"shares"`
+	NetworkID            string             `json:"network_id,omitempty"`
+	Cores                int                `json:"cores"`
+	MemoryGiB            int                `json:"memory_gib"`
+	RootSize             string             `json:"root_size,omitempty"`
+	Tags                 []string           `json:"tags"`
+	RunsAs               string             `json:"runs_as,omitempty"`
+	Env                  map[string]string  `json:"env"`
+	RestartPolicy        string             `json:"restart_policy,omitempty"`
+	MaxIdleMinutes       int                `json:"max_idle_minutes,omitempty"`
+	MaxDurationMinutes   int                `json:"max_duration_minutes,omitempty"`
+	StoppedTTLSec        int                `json:"stopped_ttl_sec"`
 }
 
 // SpecFrom converts a stored wake spec; nil stays nil.
@@ -69,9 +70,13 @@ func SpecFrom(w *domain.AgentWakeSpec) *WakeSpec {
 	if w == nil {
 		return nil
 	}
+	drives := w.Drives
+	if drives == nil {
+		drives = []domain.WakeDrive{}
+	}
 	return &WakeSpec{
 		NodeURL: w.NodeURL, NodeID: w.NodeID, VMName: w.VMName, StateDrive: w.StateDrive, SecretsDrive: w.SecretsDrive,
-		SecretsDriveReadOnly: w.SecretsDriveReadOnly, Shares: w.Shares, NetworkID: w.NetworkID, Cores: w.Cores,
+		SecretsDriveReadOnly: w.SecretsDriveReadOnly, Drives: drives, Shares: w.Shares, NetworkID: w.NetworkID, Cores: w.Cores,
 		MemoryGiB: w.MemoryGiB, RootSize: w.RootSize, Tags: w.Tags, RunsAs: w.RunsAs, Env: w.Env,
 		RestartPolicy: w.RestartPolicy, MaxIdleMinutes: w.MaxIdleMinutes, MaxDurationMinutes: w.MaxDurationMinutes,
 		StoppedTTLSec: w.StoppedTTLSec,

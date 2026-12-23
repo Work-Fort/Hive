@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/Work-Fort/Hive/internal/domain"
 )
 
 func TestClient_StartSendsTokenAndReadsAnswer(t *testing.T) {
@@ -68,5 +70,15 @@ func TestNew_RejectsBadConfig(t *testing.T) {
 func TestSpecFromNil(t *testing.T) {
 	if SpecFrom(nil) != nil {
 		t.Error("SpecFrom(nil) != nil")
+	}
+}
+
+func TestSpecFromDrivesIsAnArray(t *testing.T) {
+	if s := SpecFrom(&domain.AgentWakeSpec{}); s.Drives == nil {
+		t.Error("drives = nil, want []")
+	}
+	w := &domain.AgentWakeSpec{Drives: []domain.WakeDrive{{ID: "ws"}, {ID: "cache", ReadOnly: true}}}
+	if s := SpecFrom(w); len(s.Drives) != 2 || s.Drives[1] != (domain.WakeDrive{ID: "cache", ReadOnly: true}) {
+		t.Errorf("drives = %+v", s.Drives)
 	}
 }

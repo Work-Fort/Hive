@@ -18,13 +18,13 @@ import (
 // GetAgentWakeSpec returns the agent's wake spec.
 func (s *Store) GetAgentWakeSpec(ctx context.Context, agentID string) (*domain.AgentWakeSpec, error) {
 	w := &domain.AgentWakeSpec{AgentID: agentID}
-	var shares, tags, env string
+	var shares, drives, tags, env string
 	err := s.db.QueryRowContext(ctx, profileQ(
-		`SELECT node_url, node_id, vm_name, state_drive, secrets_drive, secrets_drive_read_only, shares, network_id,
+		`SELECT node_url, node_id, vm_name, state_drive, secrets_drive, secrets_drive_read_only, shares, drives, network_id,
 		   cores, memory_gib, root_size, tags, runs_as, env, restart_policy, max_idle_minutes, max_duration_minutes,
 		   stopped_ttl_sec, updated_by, created_at, updated_at
 		 FROM agent_wake_specs WHERE agent_id = ?`), agentID).
-		Scan(&w.NodeURL, &w.NodeID, &w.VMName, &w.StateDrive, &w.SecretsDrive, &w.SecretsDriveReadOnly, &shares, &w.NetworkID,
+		Scan(&w.NodeURL, &w.NodeID, &w.VMName, &w.StateDrive, &w.SecretsDrive, &w.SecretsDriveReadOnly, &shares, &drives, &w.NetworkID,
 			&w.Cores, &w.MemoryGiB, &w.RootSize, &tags, &w.RunsAs, &env, &w.RestartPolicy, &w.MaxIdleMinutes, &w.MaxDurationMinutes,
 			&w.StoppedTTLSec, &w.UpdatedBy, profileTime{&w.CreatedAt}, profileTime{&w.UpdatedAt})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -34,7 +34,8 @@ func (s *Store) GetAgentWakeSpec(ctx context.Context, agentID string) (*domain.A
 		return nil, fmt.Errorf("get agent wake spec: %w", err)
 	}
 	// Never wrap the decoder's errors: they can quote the input.
-	if json.Unmarshal([]byte(shares), &w.Shares) != nil || json.Unmarshal([]byte(tags), &w.Tags) != nil ||
+	if json.Unmarshal([]byte(shares), &w.Shares) != nil || json.Unmarshal([]byte(drives), &w.Drives) != nil ||
+		json.Unmarshal([]byte(tags), &w.Tags) != nil ||
 		json.Unmarshal([]byte(env), &w.Env) != nil {
 		return nil, fmt.Errorf("wake spec of agent %s is corrupt", agentID)
 	}
@@ -53,6 +54,9 @@ func (s *Store) PutAgentWakeSpec(ctx context.Context, w *domain.AgentWakeSpec) e
 	if w.Shares == nil {
 		w.Shares = []string{}
 	}
+	if w.Drives == nil {
+		w.Drives = []domain.WakeDrive{}
+	}
 	if w.Tags == nil {
 		w.Tags = []string{}
 	}
@@ -60,6 +64,10 @@ func (s *Store) PutAgentWakeSpec(ctx context.Context, w *domain.AgentWakeSpec) e
 		w.Env = map[string]string{}
 	}
 	shares, err := enc(w.Shares)
+	if err != nil {
+		return err
+	}
+	drives, err := enc(w.Drives)
 	if err != nil {
 		return err
 	}
@@ -74,19 +82,19 @@ func (s *Store) PutAgentWakeSpec(ctx context.Context, w *domain.AgentWakeSpec) e
 	now := time.Now().UTC()
 	_, err = s.db.ExecContext(ctx, profileQ(
 		`INSERT INTO agent_wake_specs (agent_id, node_url, node_id, vm_name, state_drive, secrets_drive, secrets_drive_read_only,
-		   shares, network_id, cores, memory_gib, root_size, tags, runs_as, env, restart_policy, max_idle_minutes,
+		   shares, drives, network_id, cores, memory_gib, root_size, tags, runs_as, env, restart_policy, max_idle_minutes,
 		   max_duration_minutes, stopped_ttl_sec, updated_by, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (agent_id) DO UPDATE SET node_url = excluded.node_url, node_id = excluded.node_id,
 		   vm_name = excluded.vm_name, state_drive = excluded.state_drive, secrets_drive = excluded.secrets_drive,
-		   secrets_drive_read_only = excluded.secrets_drive_read_only, shares = excluded.shares,
+		   secrets_drive_read_only = excluded.secrets_drive_read_only, shares = excluded.shares, drives = excluded.drives,
 		   network_id = excluded.network_id, cores = excluded.cores, memory_gib = excluded.memory_gib,
 		   root_size = excluded.root_size, tags = excluded.tags, runs_as = excluded.runs_as, env = excluded.env,
 		   restart_policy = excluded.restart_policy, max_idle_minutes = excluded.max_idle_minutes,
 		   max_duration_minutes = excluded.max_duration_minutes, stopped_ttl_sec = excluded.stopped_ttl_sec,
 		   updated_by = excluded.updated_by, updated_at = excluded.updated_at`),
 		w.AgentID, w.NodeURL, w.NodeID, w.VMName, w.StateDrive, w.SecretsDrive, w.SecretsDriveReadOnly,
-		shares, w.NetworkID, w.Cores, w.MemoryGiB, w.RootSize, tags, w.RunsAs, env, w.RestartPolicy, w.MaxIdleMinutes,
+		shares, drives, w.NetworkID, w.Cores, w.MemoryGiB, w.RootSize, tags, w.RunsAs, env, w.RestartPolicy, w.MaxIdleMinutes,
 		w.MaxDurationMinutes, w.StoppedTTLSec, w.UpdatedBy, profileTS(now), profileTS(now))
 	if err != nil {
 		if isForeignKeyViolation(err) {

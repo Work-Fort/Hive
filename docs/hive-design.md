@@ -1151,6 +1151,36 @@ its wake spec (`PUT /v1/agents/{id}/wake-spec`; env holds only non-secret values
 | `nexus` | Default without `--local-mode` | Starts the agent's stopped VM after applying image and environment changes, or recreates the VM that Nexus reaped from the wake spec on the spec's node, attaches its drives and starts it |
 | `flow` | Default with `--local-mode` | Flow's local agent runtime plays Nexus's part: `POST {flow}/v1/runtime/agents/{id}/start` with `{agent_id, wake_spec}` (`wake_spec` is the stored spec, `null` without one); `.../stop` with `{agent_id}`. Hive never sends a secret value |
 
+**Wake spec fields.** `node_url`, `node_id` (the node with the drives), `vm_name` (default the agent ID), the drives,
+`shares`, `network_id`, `cores`, `memory_gib`, `root_size`, `tags` (must include `agent`, never `do-not-reap`),
+`runs_as`, `env` (non-secret only), `restart_policy`, `max_idle_minutes`, `max_duration_minutes` and `stopped_ttl_sec`
+(default 600). An agent's VM can carry three kinds of persistent drive:
+
+| Field | Attached | Notes |
+|---|---|---|
+| `state_drive` | writable | The agent's state |
+| `secrets_drive` | read-only unless `secrets_drive_read_only: false` | The agent's secrets; never the same drive as `state_drive` |
+| `drives` | writable unless the entry has `read_only: true` | Further drives such as a workspace with clones and unpushed work, or a cache: a list of `{id, read_only}`, at most 8, each a Nexus drive name or ID, no duplicates and none equal to `state_drive` or `secrets_drive` (422 otherwise) |
+
+CLI: `hive agents wake-spec set <id> --drive <id>[:ro]` (repeatable, in attach order; a trailing `:rw` is the default);
+`hive agents wake-spec get` shows them as `drives=<id>,<id>:ro`. Flow's local runtime receives `drives` in the wake spec
+(always an array). Stored in `agent_wake_specs.drives` as JSON (migration 054).
+
+**Recreating a reaped VM** (`nexus` backend):
+
+1. Check the spec's shares against the allowlist and ask Flow whether the agent is held.
+2. Resolve the image (tool set, verified state or runtime image) and check it is on the node.
+3. Create the VM with the spec's sizes, tags, shares and environment.
+4. Attach `state_drive`, then `secrets_drive`, then every entry of `drives` in the listed order. A drive attached to
+   another VM answers `drive_attached`; any other Nexus error `nexus_unavailable`.
+5. Register the VM as the agent's `nexus_vm_id` and start it.
+
+When any step after 3 fails, Hive restores the previous `nexus_vm_id`, detaches every drive it attached and deletes the
+new VM, so that no stopped VM holds quota or a drive.
+
+Replace and waking a stopped VM don't touch drives: they stay attached to the VM that Nexus kept, so `drives` matters
+only when the VM is recreated.
+
 Flow answers a start with a `status`, which maps to wake statuses:
 
 | Flow | Wake | HTTP |

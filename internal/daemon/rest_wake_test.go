@@ -171,6 +171,7 @@ func TestREST_WakeSpecAndRecreate(t *testing.T) {
 	spec := map[string]any{
 		"node_url": "https://node-1:8377", "node_id": "node-1", "cores": 2, "memory_gib": 4,
 		"state_drive": "alpha-state", "secrets_drive": "alpha-secrets", "env": map[string]string{"LOG_LEVEL": "info"},
+		"drives": []map[string]any{{"id": "alpha-workspace"}, {"id": "cache", "read_only": true}},
 	}
 
 	e.expect(http.StatusNotFound, http.MethodGet, base+"/wake-spec", "flow-tok", nil)
@@ -189,6 +190,10 @@ func TestREST_WakeSpecAndRecreate(t *testing.T) {
 		{"node_url": "https://node-1", "cores": 1, "memory_gib": 4, "tags": []string{"agent", "do-not-reap"}},
 		{"node_url": "https://node-1", "cores": 1, "memory_gib": 4, "tags": []string{"dev"}},
 		{"node_url": "https://node-1", "cores": 1, "memory_gib": 4, "env": map[string]string{"BAD KEY": "hunter22"}},
+		{"cores": 1, "memory_gib": 4, "drives": []map[string]any{{"id": "ws"}, {"id": "ws"}}},
+		{"cores": 1, "memory_gib": 4, "state_drive": "st", "drives": []map[string]any{{"id": "st"}}},
+		{"cores": 1, "memory_gib": 4, "drives": []map[string]any{{"id": "a/b"}}},
+		{"cores": 1, "memory_gib": 4, "drives": []map[string]any{{"id": "1"}, {"id": "2"}, {"id": "3"}, {"id": "4"}, {"id": "5"}, {"id": "6"}, {"id": "7"}, {"id": "8"}, {"id": "9"}}},
 	} {
 		if raw := string(e.expect(http.StatusUnprocessableEntity, http.MethodPut, base+"/wake-spec", "carol-tok", bad)); strings.Contains(raw, "hunter22") {
 			t.Errorf("error echoes an env value: %s", raw)
@@ -198,7 +203,7 @@ func TestREST_WakeSpecAndRecreate(t *testing.T) {
 	// Local mode has no Nexus node: a spec without node_url is accepted.
 	local := decodeJSON[wakeSpecResponse](t, e.expect(http.StatusOK, http.MethodPut, base+"/wake-spec", "carol-tok",
 		map[string]any{"cores": 1, "memory_gib": 2}))
-	if local.NodeURL != "" || local.Cores != 1 {
+	if local.NodeURL != "" || local.Cores != 1 || local.Drives == nil || len(local.Drives) != 0 {
 		t.Errorf("spec without node_url = %+v", local)
 	}
 
@@ -209,7 +214,8 @@ func TestREST_WakeSpecAndRecreate(t *testing.T) {
 	}
 	for _, tok := range []string{"reader-tok", "flow-tok", "carol-tok"} {
 		got = decodeJSON[wakeSpecResponse](t, e.expect(http.StatusOK, http.MethodGet, base+"/wake-spec", tok, nil))
-		if got.Cores != 2 || got.StateDrive != "alpha-state" {
+		if got.Cores != 2 || got.StateDrive != "alpha-state" ||
+			!slices.Equal(got.Drives, []domain.WakeDrive{{ID: "alpha-workspace"}, {ID: "cache", ReadOnly: true}}) {
 			t.Errorf("spec as %s = %+v", tok, got)
 		}
 	}
@@ -225,7 +231,8 @@ func TestREST_WakeSpecAndRecreate(t *testing.T) {
 	if m["recreated"] != true || m["nexus_vm_id"] != "vm-new" {
 		t.Errorf("answer = %v", m)
 	}
-	if want := []string{"create " + e.agentA.ID, "attach alpha-state vm-new", "attach alpha-secrets vm-new", "start vm-new"}; !slices.Equal(n.calls, want) {
+	if want := []string{"create " + e.agentA.ID, "attach alpha-state vm-new", "attach alpha-secrets vm-new",
+		"attach alpha-workspace vm-new", "attach cache vm-new", "start vm-new"}; !slices.Equal(n.calls, want) {
 		t.Errorf("calls = %v", n.calls)
 	}
 	if a, _ := e.store.GetAgent(context.Background(), e.agentA.ID); a.NexusVMID != "vm-new" {

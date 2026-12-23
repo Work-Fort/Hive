@@ -56,6 +56,16 @@ func TestAgentWakeSpecNormalize(t *testing.T) {
 		"share long":     func(s *AgentWakeSpec) { s.Shares = []string{"auth/" + strings.Repeat("a", 129)} },
 		"tag with slash": func(s *AgentWakeSpec) { s.Tags = []string{"agent", "a/b"} },
 		"negative idle":  func(s *AgentWakeSpec) { s.MaxIdleMinutes = -5 },
+		"drive twice":    func(s *AgentWakeSpec) { s.Drives = []WakeDrive{{ID: "ws"}, {ID: " ws", ReadOnly: true}} },
+		"drive is state": func(s *AgentWakeSpec) { s.StateDrive, s.Drives = "st", []WakeDrive{{ID: "st"}} },
+		"drive secrets":  func(s *AgentWakeSpec) { s.SecretsDrive, s.Drives = "sec", []WakeDrive{{ID: "sec"}} },
+		"bad drive ref":  func(s *AgentWakeSpec) { s.Drives = []WakeDrive{{ID: "a/b"}} },
+		"empty drive":    func(s *AgentWakeSpec) { s.Drives = []WakeDrive{{ID: " "}} },
+		"too many drives": func(s *AgentWakeSpec) {
+			for i := range MaxWakeDrives + 1 {
+				s.Drives = append(s.Drives, WakeDrive{ID: "d" + strings.Repeat("x", i)})
+			}
+		},
 	} {
 		s := validWakeSpec()
 		change(s)
@@ -74,6 +84,20 @@ func TestWakeSpecShareFolders(t *testing.T) {
 	s.Shares = []string{"models", " workfort-auth/claude-work ", "workfort-auth/claude-work", long}
 	if err := s.Normalize(); err != nil || !slices.Equal(s.Shares, []string{"models", "workfort-auth/claude-work", long}) {
 		t.Errorf("shares = %v, %v", s.Shares, err)
+	}
+}
+
+func TestWakeSpecDrives(t *testing.T) {
+	s := validWakeSpec()
+	s.StateDrive, s.SecretsDrive = "dev-state", "dev-secrets"
+	for i := range MaxWakeDrives {
+		s.Drives = append(s.Drives, WakeDrive{ID: " d" + strings.Repeat("x", i) + " ", ReadOnly: i%2 == 1})
+	}
+	if err := s.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Drives) != MaxWakeDrives || s.Drives[0] != (WakeDrive{ID: "d"}) || s.Drives[1] != (WakeDrive{ID: "dx", ReadOnly: true}) {
+		t.Errorf("drives = %+v", s.Drives)
 	}
 }
 
