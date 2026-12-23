@@ -29,6 +29,7 @@ var rolloutStatusLabel = map[string]string{
 	"restarting": "restarting",
 	"switched":   "switched",
 	"updated":    "profile updated (applies at its next start)",
+	"pending":    "waiting for its next turn",
 	"failed":     "failed",
 	"skipped":    "skipped",
 	"cancelled":  "cancelled",
@@ -245,6 +246,9 @@ func rolloutStatus(a client.RolloutAgent) string {
 		label += " (hold lookup unavailable)"
 	} else if a.HoldCheck != "" {
 		label += " (held)"
+	}
+	if a.Status == "pending" && a.PendingSince != nil {
+		label += fmt.Sprintf(" (pending for %s)", time.Since(*a.PendingSince).Round(time.Second))
 	}
 	if a.Reason != "" && (a.Status == "failed" || a.Status == "skipped" || a.Status == "updated" || a.Status == "cancelled") {
 		label += ": " + a.Reason

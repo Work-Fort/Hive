@@ -24,6 +24,7 @@ type Store interface {
 	LookupTeamByName(ctx context.Context, name string) (*domain.Team, error)
 	GetAgentProfile(ctx context.Context, agentID string) (*domain.AgentProfile, error)
 	GetProviderAccount(ctx context.Context, name string) (*domain.ProviderAccount, error)
+	GetAppliedProfile(ctx context.Context, agentID string) (*domain.AppliedProfile, error)
 	ListProviderAccounts(ctx context.Context) ([]*domain.ProviderAccount, error)
 	ListDiscoveredModels(ctx context.Context, account string) ([]*domain.DiscoveredModel, error)
 	GetModelPreset(ctx context.Context, name string) (*domain.ModelPreset, error)
@@ -359,6 +360,9 @@ func (s *Service) Step(ctx context.Context) (busy bool, err error) {
 		r.State, r.FinishedAt = domain.RolloutDone, time.Now().UTC()
 		done, total := r.Counts()
 		r.Message = fmt.Sprintf("%d of %d agents switched.", done, total)
+		if n := r.Pending(); n > 0 {
+			r.Message += fmt.Sprintf(" %d pending their next turn.", n)
+		}
 		if held, unavailable := holdCounts(r); held+unavailable > 0 {
 			r.Message += fmt.Sprintf(" Skipped because of a hold: %d held, %d lookup unavailable.", held, unavailable)
 		}
@@ -422,8 +426,12 @@ func (s *Service) start(ctx context.Context, r *domain.AccountRollout, a *domain
 		}
 	}
 	if action == domain.RolloutActionUpdate {
-		if _, err := s.Profiles.SaveAgentProfileQuietly(ctx, agent, *spec, agent.Switch.Enabled); err != nil {
+		prof, err := s.Profiles.SaveAgentProfileQuietly(ctx, agent, *spec, agent.Switch.Enabled)
+		if err != nil {
 			return s.fail(ctx, r, a, agent, "The profile could not be saved: "+err.Error())
+		}
+		if s.pends(agent) && prof != nil {
+			return s.pend(ctx, r, a, prof.ProfileRevision)
 		}
 		a.Status, a.Reason = domain.RolloutAgentUpdated, reason
 		log.Info("account rollout: profile updated", "rollout_id", r.ID, "agent_id", a.AgentID)
@@ -436,6 +444,70 @@ func (s *Service) start(ctx context.Context, r *domain.AccountRollout, a *domain
 		return err
 	}
 	return s.queue(ctx, r, a, agent, spec)
+}
+
+// pend marks a pending: its profile is saved at revision rev and it applies it
+// at its next turn. The rollout goes on with the next agent. An applied report
+// that already reaches rev (the profile resolved as before) verifies it now.
+func (s *Service) pend(ctx context.Context, r *domain.AccountRollout, a *domain.RolloutAgent, rev int64) error {
+	a.Status, a.Reason = domain.RolloutAgentPending, pendingWait
+	a.ToRevision, a.PendingSince = rev, time.Now().UTC()
+	if err := s.Store.UpdateRolloutAgent(ctx, a); err != nil {
+		return err
+	}
+	log.Info("account rollout: agent pending its next turn", "rollout_id", r.ID, "agent_id", a.AgentID, "to_revision", rev)
+	if ap, err := s.Store.GetAppliedProfile(ctx, a.AgentID); err == nil && ap != nil {
+		return s.settle(ctx, a, ap)
+	}
+	return nil
+}
+
+// pendingWait is the reason of a pending agent.
+const pendingWait = "Waiting for its next turn: the profile is saved and the agent applies it in place at a turn boundary; its applied-profile report verifies it."
+
+// AppliedReported is called after an agent's runtime reported the profile it
+// runs (PUT /v1/agents/me/applied-profile): every pending entry of the agent,
+// in any rollout, becomes switched when the report reaches its revision, and
+// failed when the report was sent after the switch but names an older
+// revision. A report from before the switch changes nothing. Errors are
+// logged; the report itself is already recorded.
+func (s *Service) AppliedReported(ctx context.Context, ap *domain.AppliedProfile) {
+	if ap == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list, err := s.Store.ListPendingRolloutAgents(ctx, ap.AgentID)
+	if err != nil {
+		log.Error("account rollout: list pending agents for an applied report", "agent_id", ap.AgentID, "err", err)
+		return
+	}
+	for _, a := range list {
+		if err := s.settle(ctx, a, ap); err != nil {
+			log.Error("account rollout: settle a pending agent", "rollout_id", a.RolloutID, "agent_id", a.AgentID, "err", err)
+		}
+	}
+}
+
+// settle moves the pending agent a on by the applied report ap. The new
+// profile stays on failure: the old account may be the one that ran out.
+func (s *Service) settle(ctx context.Context, a *domain.RolloutAgent, ap *domain.AppliedProfile) error {
+	if a.Status != domain.RolloutAgentPending || ap.AgentID != a.AgentID {
+		return nil
+	}
+	switch {
+	case ap.Revision >= a.ToRevision:
+		a.Status, a.Reason = domain.RolloutAgentSwitched, fmt.Sprintf("Applied profile revision %d at its turn (reported %s).", ap.Revision, ap.AppliedAt.UTC().Format(time.RFC3339))
+		log.Info("account rollout: pending agent switched", "rollout_id", a.RolloutID, "agent_id", a.AgentID, "revision", ap.Revision)
+	case ap.AppliedAt.After(a.PendingSince):
+		a.Status = domain.RolloutAgentFailed
+		a.Reason = fmt.Sprintf("Its runtime reported revision %d after the switch, not %d: it could not apply the new profile in place. "+
+			"The new profile was kept; restart or replace the agent so it starts with it.", ap.Revision, a.ToRevision)
+		log.Warn("account rollout: pending agent failed", "rollout_id", a.RolloutID, "agent_id", a.AgentID, "revision", ap.Revision, "to_revision", a.ToRevision)
+	default:
+		return nil // a report from before the switch
+	}
+	return s.Store.UpdateRolloutAgent(ctx, a)
 }
 
 func (s *Service) queue(ctx context.Context, r *domain.AccountRollout, a *domain.RolloutAgent, agent *domain.Agent, spec *domain.ProfileSpec) error {

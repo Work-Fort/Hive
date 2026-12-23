@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Rollout } from '../api';
-import { isActive, isRollout, rolloutRequest, rolloutSummary, statusLabel } from './rollout';
+import { isActive, isRollout, pendingFor, rolloutRequest, rolloutSummary, statusLabel } from './rollout';
 
 describe('rollout helpers', () => {
   const form = { agents: ['a1', 'a2'], account: 'new', model: '', preset: '', exclude: [] };
@@ -39,5 +39,26 @@ describe('rollout helpers', () => {
       agents: [agent('switched'), agent('updated'), agent('failed'), agent('cancelled'), agent('skipped')],
     } as Rollout;
     expect(rolloutSummary(r)).toBe('2 of 4 agents switched, 1 failed, 1 skipped, 1 left unchanged');
+  });
+
+  it('counts agents pending their next turn', () => {
+    const r = {
+      switched: 1,
+      total: 2,
+      agents: [{ status: 'switched' }, { status: 'pending' }],
+    } as unknown as Rollout;
+    expect(rolloutSummary(r)).toBe('1 of 2 agents switched, 1 pending their next turn');
+  });
+
+  it('says how long an agent has been pending', () => {
+    const since = '2026-12-23T10:00:00Z';
+    const at = (mins: number) => Date.parse(since) + mins * 60000;
+    expect(pendingFor(undefined)).toBe('');
+    expect(pendingFor('nope')).toBe('');
+    expect(pendingFor(since, at(0))).toBe('less than a minute');
+    expect(pendingFor(since, at(5))).toBe('5m');
+    expect(pendingFor(since, at(130))).toBe('2h 10m');
+    expect(pendingFor(since, at(60))).toBe('1h');
+    expect(pendingFor(since, at(1440 + 180))).toBe('1d 3h');
   });
 });

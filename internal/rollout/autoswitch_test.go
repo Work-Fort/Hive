@@ -84,7 +84,7 @@ func TestAutoRolloutNeverPauses(t *testing.T) {
 	for e.step() {
 	}
 	got := e.get(r.ID)
-	if got.State != domain.RolloutDone || !strings.Contains(e.status(r), "a1=failed") || !strings.Contains(e.status(r), "a2=switched") || !strings.Contains(e.status(r), "a3=updated") {
+	if got.State != domain.RolloutDone || !strings.Contains(e.status(r), "a1=failed") || !strings.Contains(e.status(r), "a2=switched") || !strings.Contains(e.status(r), "a3=pending") {
 		t.Errorf("end: %s %s", got.State, e.status(r))
 	}
 	if !got.Auto {

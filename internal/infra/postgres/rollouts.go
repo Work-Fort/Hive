@@ -17,7 +17,7 @@ import (
 
 const rolloutCols = "id, state, account, model, preset, scope, team_id, actor, message, confirmed, version, created_at, updated_at, finished_at, auto"
 
-const rolloutAgentCols = "rollout_id, agent_id, position, agent_name, team_id, action, status, reason, from_account, from_model, to_model, prev_profile, prev_saved, replacement_id, updated_at, hold_check, hold_id"
+const rolloutAgentCols = "rollout_id, agent_id, position, agent_name, team_id, action, status, reason, from_account, from_model, to_model, prev_profile, prev_saved, replacement_id, updated_at, hold_check, hold_id, to_revision, pending_since"
 
 // rolloutSpec is the stored form of a previous profile.
 type rolloutSpec struct {
@@ -50,7 +50,7 @@ func scanRolloutAgent(row interface{ Scan(dest ...any) error }) (*domain.Rollout
 	var a domain.RolloutAgent
 	var prev sql.NullString
 	if err := row.Scan(&a.RolloutID, &a.AgentID, &a.Position, &a.AgentName, &a.TeamID, &a.Action, &a.Status, &a.Reason,
-		&a.FromAccount, &a.FromModel, &a.ToModel, &prev, &a.PrevSaved, &a.ReplacementID, replacementTime{&a.UpdatedAt}, &a.HoldCheck, &a.HoldID); err != nil {
+		&a.FromAccount, &a.FromModel, &a.ToModel, &prev, &a.PrevSaved, &a.ReplacementID, replacementTime{&a.UpdatedAt}, &a.HoldCheck, &a.HoldID, &a.ToRevision, replacementTime{&a.PendingSince}); err != nil {
 		return nil, err
 	}
 	if prev.Valid {
@@ -103,9 +103,9 @@ func (s *Store) CreateAccountRollout(ctx context.Context, r *domain.AccountRollo
 			return err
 		}
 		_, err = tx.ExecContext(ctx, profileQ(
-			`INSERT INTO account_rollout_agents (`+rolloutAgentCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+			`INSERT INTO account_rollout_agents (`+rolloutAgentCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 			r.ID, a.AgentID, a.Position, a.AgentName, a.TeamID, string(a.Action), string(a.Status), a.Reason,
-			a.FromAccount, a.FromModel, a.ToModel, prev, a.PrevSaved, a.ReplacementID, profileTS(now), a.HoldCheck, a.HoldID)
+			a.FromAccount, a.FromModel, a.ToModel, prev, a.PrevSaved, a.ReplacementID, profileTS(now), a.HoldCheck, a.HoldID, a.ToRevision, replacementTS(a.PendingSince))
 		if err != nil {
 			return fmt.Errorf("create account rollout agent: %w", err)
 		}
@@ -209,9 +209,10 @@ func (s *Store) UpdateRolloutAgent(ctx context.Context, a *domain.RolloutAgent) 
 	}
 	now := time.Now().UTC()
 	res, err := s.db.ExecContext(ctx, profileQ(
-		`UPDATE account_rollout_agents SET status = ?, reason = ?, to_model = ?, prev_profile = ?, prev_saved = ?, replacement_id = ?, updated_at = ?, hold_check = ?, hold_id = ?
+		`UPDATE account_rollout_agents SET status = ?, reason = ?, to_model = ?, prev_profile = ?, prev_saved = ?, replacement_id = ?, updated_at = ?, hold_check = ?, hold_id = ?, to_revision = ?, pending_since = ?
 		 WHERE rollout_id = ? AND agent_id = ?`),
-		string(a.Status), a.Reason, a.ToModel, prev, a.PrevSaved, a.ReplacementID, profileTS(now), a.HoldCheck, a.HoldID, a.RolloutID, a.AgentID)
+		string(a.Status), a.Reason, a.ToModel, prev, a.PrevSaved, a.ReplacementID, profileTS(now), a.HoldCheck, a.HoldID,
+		a.ToRevision, replacementTS(a.PendingSince), a.RolloutID, a.AgentID)
 	if err != nil {
 		return fmt.Errorf("update account rollout agent: %w", err)
 	}
@@ -220,4 +221,24 @@ func (s *Store) UpdateRolloutAgent(ctx context.Context, a *domain.RolloutAgent) 
 	}
 	a.UpdatedAt = now
 	return nil
+}
+
+// ListPendingRolloutAgents returns the agent's pending entries of every
+// rollout, finished ones included, oldest first.
+func (s *Store) ListPendingRolloutAgents(ctx context.Context, agentID string) ([]*domain.RolloutAgent, error) {
+	rows, err := s.db.QueryContext(ctx, profileQ("SELECT "+rolloutAgentCols+" FROM account_rollout_agents WHERE agent_id = ? AND status = ? ORDER BY updated_at, rollout_id"),
+		agentID, string(domain.RolloutAgentPending))
+	if err != nil {
+		return nil, fmt.Errorf("list pending account rollout agents: %w", err)
+	}
+	defer rows.Close()
+	var out []*domain.RolloutAgent
+	for rows.Next() {
+		a, err := scanRolloutAgent(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }

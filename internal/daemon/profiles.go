@@ -36,6 +36,8 @@ type ProfileService struct {
 	// observe, if set, asks a single agent's running VM which profile
 	// revision it runs (fallback for older Adjutant releases).
 	observe ObserveAppliedHook
+	// onApplied runs after an agent's runtime reported its applied profile.
+	onApplied AppliedReportedHook
 	// authShare is the Nexus share whose folders are the accounts' logins
 	// (--nexus-auth-share), "" when none.
 	authShare string
@@ -57,6 +59,23 @@ type ObserveAppliedHook func(ctx context.Context, agent *domain.Agent, prof *dom
 // running agent. Call it before the service is used.
 func (s *ProfileService) OnObserveApplied(hook ObserveAppliedHook) {
 	s.observe = hook
+}
+
+// AppliedReportedHook is told about every applied-profile report an agent's
+// runtime sent, after it was recorded. It must be bounded.
+type AppliedReportedHook func(ctx context.Context, a *domain.AppliedProfile)
+
+// OnAppliedReported sets the hook told about applied-profile reports (account
+// rollouts verify pending agents with it). Call it before the service is used.
+func (s *ProfileService) OnAppliedReported(hook AppliedReportedHook) {
+	s.onApplied = hook
+}
+
+// AppliedReported runs the applied-report hook, when set.
+func (s *ProfileService) AppliedReported(ctx context.Context, a *domain.AppliedProfile) {
+	if s.onApplied != nil {
+		s.onApplied(ctx, a)
+	}
 }
 
 // PreflightHook checks, before anything is saved, that agent can be restarted

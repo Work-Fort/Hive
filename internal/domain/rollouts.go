@@ -58,6 +58,12 @@ const (
 	// RolloutAgentUpdated has the new profile, but there was nothing to
 	// restart: it applies to the next worker or the next start (not verified).
 	RolloutAgentUpdated RolloutAgentStatus = "updated"
+	// RolloutAgentPending has the new profile and is waiting for its next
+	// turn: a switched-on agent without a Nexus VM, which applies the new
+	// revision in place at a turn boundary. Its applied-profile report makes
+	// it switched (it reached ToRevision) or failed (a report after the switch
+	// still names an older revision). The rollout does not wait for it.
+	RolloutAgentPending RolloutAgentStatus = "pending"
 	// RolloutAgentFailed was returned to its previous profile; Reason says why.
 	RolloutAgentFailed RolloutAgentStatus = "failed"
 	// RolloutAgentSkipped was not changed; Reason says why.
@@ -71,10 +77,11 @@ func (s RolloutAgentStatus) InProgress() bool {
 	return s == RolloutAgentDraining || s == RolloutAgentRestarting
 }
 
-// Settled reports whether nothing is left to do for the agent.
+// Settled reports whether nothing is left for the rollout to do for the agent.
+// A pending agent is settled: only its own report moves it on.
 func (s RolloutAgentStatus) Settled() bool {
 	switch s {
-	case RolloutAgentSwitched, RolloutAgentUpdated, RolloutAgentSkipped, RolloutAgentCancelled:
+	case RolloutAgentSwitched, RolloutAgentUpdated, RolloutAgentPending, RolloutAgentSkipped, RolloutAgentCancelled:
 		return true
 	}
 	return false
@@ -92,7 +99,9 @@ const (
 	// RolloutActionSwitch saves the profile and replaces the agent's VM.
 	RolloutActionSwitch RolloutAction = "switch"
 	// RolloutActionUpdate only saves the profile: the agent has no VM of its
-	// own, is switched off, or Hive cannot replace agents.
+	// own, is switched off, or Hive cannot replace agents. A switched-on agent
+	// without a VM then waits as pending for its next turn (see
+	// RolloutAgentPending).
 	RolloutActionUpdate RolloutAction = "update"
 	// RolloutActionSkip leaves the agent unchanged.
 	RolloutActionSkip RolloutAction = "skip"
@@ -136,7 +145,8 @@ type AccountRollout struct {
 }
 
 // Counts returns how many agents ended up on the new account and how many the
-// rollout covers in total (skipped agents excluded).
+// rollout covers in total (skipped agents excluded). Pending agents count in
+// total but not in done.
 func (r *AccountRollout) Counts() (done, total int) {
 	for _, a := range r.Agents {
 		if a.Action == RolloutActionSkip {
@@ -175,5 +185,20 @@ type RolloutAgent struct {
 	// HoldCheck*); HoldID names the hold when known.
 	HoldCheck string
 	HoldID    string
-	UpdatedAt time.Time
+	// ToRevision is the profile revision a pending agent must report applied;
+	// PendingSince is when it began waiting (zero when it never was pending).
+	ToRevision   int64
+	PendingSince time.Time
+	UpdatedAt    time.Time
+}
+
+// Pending returns how many agents wait for their next turn.
+func (r *AccountRollout) Pending() int {
+	n := 0
+	for _, a := range r.Agents {
+		if a.Status == RolloutAgentPending {
+			n++
+		}
+	}
+	return n
 }

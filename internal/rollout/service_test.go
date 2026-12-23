@@ -190,7 +190,7 @@ func TestPlan(t *testing.T) {
 	if p.DefaultModel != "gemini-pro" || p.AccountKind != domain.AccountKindAgyACP || p.Harness != "agy" {
 		t.Errorf("plan = %+v", p)
 	}
-	if !strings.Contains(p.Agents[1].Reason, "cannot switch itself") || !strings.Contains(p.Agents[2].Reason, "next worker") ||
+	if !strings.Contains(p.Agents[1].Reason, "cannot switch itself") || !strings.Contains(p.Agents[2].Reason, "next turn") ||
 		!strings.Contains(p.Agents[3].Reason, "switched on") {
 		t.Errorf("reasons = %q / %q / %q", p.Agents[1].Reason, p.Agents[2].Reason, p.Agents[3].Reason)
 	}
@@ -291,10 +291,11 @@ func TestRolloutRun(t *testing.T) {
 		t.Fatalf("resume: %v", err)
 	}
 
-	// a3 (no VM) and a4 (switched off) only get the profile; ops goes last.
+	// a3 (no VM) gets the profile and waits for its next turn, a4 (switched
+	// off) only gets the profile; ops goes last.
 	for e.step() {
 	}
-	if e.status(r) != "a1=switched a2=skipped a3=updated a4=updated ops=draining" || e.account("a3") != "agy/gemini-pro" {
+	if e.status(r) != "a1=switched a2=skipped a3=pending a4=updated ops=draining" || e.account("a3") != "agy/gemini-pro" {
 		t.Errorf("profile only: %s", e.status(r))
 	}
 	if rev, _ := e.store.GetProfileRevision(e.ctx, "a4"); rev.RestartRequestedRevision != 0 {
@@ -307,8 +308,10 @@ func TestRolloutRun(t *testing.T) {
 	for e.step() {
 	}
 	got = e.get(r.ID)
-	if done, total := got.Counts(); got.State != domain.RolloutDone || done != 4 || total != 5 || got.FinishedAt.IsZero() {
-		t.Errorf("done: %s %d of %d", got.State, done, total)
+	// a3 is still pending: the rollout does not wait for it.
+	if done, total := got.Counts(); got.State != domain.RolloutDone || done != 3 || total != 5 || got.FinishedAt.IsZero() ||
+		!strings.Contains(got.Message, "1 pending their next turn") {
+		t.Errorf("done: %s %d of %d (%s)", got.State, done, total, got.Message)
 	}
 	if _, err := e.svc.Get(e.ctx, "active"); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("active after done: %v", err)

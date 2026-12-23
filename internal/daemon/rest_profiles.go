@@ -1501,6 +1501,7 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		if err := store.RecordAppliedProfile(ctx, a); err != nil {
 			return nil, mapDomainErr(err)
 		}
+		profiles.AppliedReported(ctx, a)
 		r, err := profiles.Resolve(ctx, agent)
 		if err != nil {
 			return nil, mapDomainErr(err)

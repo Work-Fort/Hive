@@ -394,14 +394,24 @@ func targetSpec(own *domain.ProfileSpec, acct *domain.ProviderAccount, model, pr
 }
 
 // action decides how the agent gets its new profile.
+// pendingReason is the plan text of an agent that waits for its next turn.
+const pendingReason = "No VM of its own: the profile is updated and the agent applies it at its next turn; the rollout goes on and its applied-profile report verifies it (pending until then)."
+
+// pends reports whether a, when its profile is only updated, waits as pending
+// for an applied-profile report: it is switched on and has no VM of its own,
+// and Hive has Nexus.
+func (s *Service) pends(a *domain.Agent) bool {
+	return a.Switch.Enabled && s.Replace != nil && a.NexusVMID == ""
+}
+
 func (s *Service) action(a *domain.Agent) (domain.RolloutAction, string) {
 	switch {
 	case !a.Switch.Enabled:
 		return domain.RolloutActionUpdate, "Switched off: the profile is updated and applies when the agent is switched on."
-	case a.NexusVMID == "":
-		return domain.RolloutActionUpdate, "No VM of its own: the profile is updated and applies to the next worker or the next start (not verified)."
 	case s.Replace == nil:
 		return domain.RolloutActionUpdate, "Hive cannot restart agents (no Nexus): the profile is updated and applies at the next start (not verified)."
+	case a.NexusVMID == "":
+		return domain.RolloutActionUpdate, pendingReason
 	}
 	return domain.RolloutActionSwitch, ""
 }

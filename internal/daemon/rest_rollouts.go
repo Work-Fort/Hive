@@ -117,19 +117,21 @@ type rolloutPreviewResponse struct {
 }
 
 type rolloutAgentResponse struct {
-	AgentID       string    `json:"agent_id"`
-	AgentName     string    `json:"agent_name"`
-	TeamID        string    `json:"team_id,omitempty"`
-	Action        string    `json:"action" enum:"switch,update,skip"`
-	Status        string    `json:"status" enum:"waiting,draining,restarting,switched,updated,failed,skipped,cancelled" doc:"draining: finishing its turn"`
-	Reason        string    `json:"reason,omitempty"`
-	FromAccount   string    `json:"from_account,omitempty"`
-	FromModel     string    `json:"from_model,omitempty"`
-	ToModel       string    `json:"to_model,omitempty"`
-	ReplacementID string    `json:"replacement_id,omitempty"`
-	HoldCheck     string    `json:"hold_check,omitempty" enum:"held,nexus_held,unavailable" doc:"Set when the agent was skipped because of a hold: held (Flow), nexus_held (Nexus) or unavailable (the Flow hold lookup failed); unlike failed, the rollout goes on"`
-	HoldID        string    `json:"hold_id,omitempty" doc:"The hold's ID, when known"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	AgentID       string     `json:"agent_id"`
+	AgentName     string     `json:"agent_name"`
+	TeamID        string     `json:"team_id,omitempty"`
+	Action        string     `json:"action" enum:"switch,update,skip"`
+	Status        string     `json:"status" enum:"waiting,draining,restarting,switched,updated,pending,failed,skipped,cancelled" doc:"draining: finishing its turn; pending: an agent without a VM of its own that applies the new profile at its next turn, verified by its applied-profile report (the rollout does not wait for it)"`
+	Reason        string     `json:"reason,omitempty"`
+	FromAccount   string     `json:"from_account,omitempty"`
+	FromModel     string     `json:"from_model,omitempty"`
+	ToModel       string     `json:"to_model,omitempty"`
+	ReplacementID string     `json:"replacement_id,omitempty"`
+	HoldCheck     string     `json:"hold_check,omitempty" enum:"held,nexus_held,unavailable" doc:"Set when the agent was skipped because of a hold: held (Flow), nexus_held (Nexus) or unavailable (the Flow hold lookup failed); unlike failed, the rollout goes on"`
+	HoldID        string     `json:"hold_id,omitempty" doc:"The hold's ID, when known"`
+	ToRevision    int64      `json:"to_revision,omitempty" doc:"Profile revision a pending agent must report applied"`
+	PendingSince  *time.Time `json:"pending_since,omitempty" doc:"When the agent began waiting for its next turn (set once it was pending)"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
 type rolloutResponse struct {
@@ -215,6 +217,7 @@ func rolloutToResponse(r *domain.AccountRollout) rolloutResponse {
 		out.Agents = append(out.Agents, rolloutAgentResponse{
 			AgentID: a.AgentID, AgentName: a.AgentName, TeamID: a.TeamID, Action: string(a.Action), Status: string(a.Status), Reason: a.Reason,
 			FromAccount: a.FromAccount, FromModel: a.FromModel, ToModel: a.ToModel, ReplacementID: a.ReplacementID, HoldCheck: a.HoldCheck, HoldID: a.HoldID, UpdatedAt: a.UpdatedAt,
+			ToRevision: a.ToRevision, PendingSince: timePtr(a.PendingSince),
 		})
 	}
 	return out

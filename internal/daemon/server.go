@@ -142,6 +142,8 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 		}
 		rollouts = NewRollouts(cfg.Store, profiles, cfg.Replacements, holds)
 	}
+	// Pending agents of account rollouts are verified by their reports.
+	profiles.OnAppliedReported(rollouts.AppliedReported)
 	registerRolloutRoutes(api, cfg.Store, rollouts, authz)
 	registerCommandRoutes(api, cfg.Store, profiles, authz)
 	registerDirectoryRoutes(api, cfg.Store, cfg.LocalHumanSub)
