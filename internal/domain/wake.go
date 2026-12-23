@@ -68,6 +68,21 @@ type WakeDrive struct {
 // MaxWakeDrives is how many further drives a wake spec may list.
 const MaxWakeDrives = 8
 
+// VMSize is a VM's CPU cores and memory; 0 is no limit.
+type VMSize struct {
+	Cores     int `json:"cores"`
+	MemoryGiB int `json:"memory_gib"`
+}
+
+// VMResize is a resize of a stopped VM to its wake spec's size before a start.
+// Failed is set, with Nexus's reason, when Nexus refused it: the VM then
+// started at its old size From.
+type VMResize struct {
+	From   VMSize `json:"from"`
+	To     VMSize `json:"to"`
+	Failed string `json:"failed,omitempty"`
+}
+
 var (
 	envKeyRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	nexusRefRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)

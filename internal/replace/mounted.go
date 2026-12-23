@@ -174,6 +174,12 @@ func (v forgettingVMs) Start(ctx context.Context, id string) error {
 	return v.VMs.Start(ctx, id)
 }
 
+func (v forgettingVMs) ResizeVM(ctx context.Context, id string, cores, memoryGiB int) error {
+	v.c.forget(id)
+	defer v.c.forget(id)
+	return v.VMs.ResizeVM(ctx, id, cores, memoryGiB)
+}
+
 func (v forgettingVMs) SetImage(ctx context.Context, id, image string) error {
 	v.c.forget(id)
 	defer v.c.forget(id)

@@ -42,6 +42,9 @@ func (c cluster) SetImage(ctx context.Context, id, image string) error {
 func (c cluster) PatchEnv(ctx context.Context, id string, set map[string]string, unset []string) error {
 	return c.at(id).PatchEnv(ctx, id, set, unset)
 }
+func (c cluster) ResizeVM(ctx context.Context, id string, cores, memoryGiB int) error {
+	return c.at(id).ResizeVM(ctx, id, cores, memoryGiB)
+}
 func (c cluster) PatchShares(ctx context.Context, id string, add, remove []string) error {
 	return c.at(id).PatchShares(ctx, id, add, remove)
 }

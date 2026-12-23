@@ -512,6 +512,11 @@ needs `--flow-runtime-url` / `HIVE_FLOW_RUNTIME_URL` and Hive's service identity
 (`--flow-runtime-client-cert` and `--flow-runtime-client-key`, or `--flow-runtime-token-file`;
 `--flow-runtime-ca-cert` to verify Flow). In local mode both normally come from the seed.
 
+The wake spec's `--cores` and `--memory` apply at the next wake or replacement: Hive resizes the stopped VM in place
+before it starts it (it keeps its ID and drives). This is how a Lead VM, which is never reaped, changes size. If Nexus
+refuses the size (quota, policy limit), the agent still starts at its old size. The answer's `resize.resize_failed`
+gives Nexus's reason.
+
 - `runtime_unavailable` with "not configured": local mode has neither Flow settings from the seed nor `--flow-runtime-url`, or the saved file is unusable (the log says so). Set the flag and Flow credentials, or fix the file, and restart Hive.
 - `runtime_unavailable`: Hive could not reach Flow's agent runtime, or Flow answered something unexpected. A 404 means
   Flow is not in local mode; a 401 or 403 means Hive's identity lacks `runtime:agents:write` in Flow's policy.

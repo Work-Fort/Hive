@@ -42,6 +42,8 @@ func (e *env) shares(want ...string) {
 func (e *env) wakeSpec(shares ...string) {
 	e.t.Helper()
 	w := &domain.AgentWakeSpec{AgentID: "dev", Cores: 1, MemoryGiB: 1, Tags: []string{"agent"}, Shares: shares}
+	// The VM has the spec's size already: these tests are about its shares.
+	e.vms.vm.Cores, e.vms.vm.MemoryGiB, e.vms.vm.MemoryMiB = 1, 1, 1024
 	if err := e.store.PutAgentWakeSpec(context.Background(), w); err != nil {
 		e.t.Fatal(err)
 	}
