@@ -4,6 +4,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -30,6 +31,11 @@ type BundleGuard struct {
 	AllowPrivileged bool
 	// Author is the principal recorded on the revision the write saves.
 	Author string
+	// BaseRevision, when non-zero, is the bundles revision the caller's
+	// change is based on (optimistic concurrency). The write fails with a
+	// *RevisionConflictError, saving nothing, unless it is still the
+	// current revision when the write's transaction holds the revision.
+	BaseRevision int64
 }
 
 // IsPrivileged reports whether grants are privileged under g.
@@ -86,7 +92,8 @@ type BundleAssignment struct {
 // revision and saves an immutable BundlesRevision of the result. Methods taking a BundleGuard enforce it in that transaction:
 // ErrPrivilegedBundle when a privileged bundle (before or after the write)
 // is touched without AllowPrivileged, ErrPrivilegedScoped when a privileged
-// bundle would end up with a scoped assignment.
+// bundle would end up with a scoped assignment, and ErrRevisionConflict when
+// a non-zero BaseRevision is not the current revision.
 type BundleStore interface {
 	GetBundlesRevision(ctx context.Context) (int64, error)
 
@@ -120,13 +127,27 @@ type BundleStore interface {
 	// RolledBackFrom set. validate runs on the snapshot in the transaction;
 	// its error aborts the rollback unchanged. The guard applies to every
 	// bundle or assignment the rollback changes. A non-zero baseRevision
-	// that is not the current revision returns ErrRevisionConflict.
+	// (or, when it is zero, guard.BaseRevision) that is not the current
+	// revision returns ErrRevisionConflict.
 	RollbackBundles(ctx context.Context, revision, baseRevision int64, note string, validate func(*BundlesSnapshot) error, guard BundleGuard) (*BundlesRevision, error)
 }
 
 // ErrRevisionConflict is returned when a write names a base revision that
-// is no longer the current one.
+// is no longer the current one. Stores return it as *RevisionConflictError.
 var ErrRevisionConflict = errors.New("revision conflict")
+
+// RevisionConflictError is the ErrRevisionConflict of a bundle write: the
+// base revision the caller sent and the current revision it lost to.
+type RevisionConflictError struct {
+	Base    int64
+	Current int64
+}
+
+func (e *RevisionConflictError) Error() string {
+	return fmt.Sprintf("%s: base revision %d is not the current revision %d", ErrRevisionConflict, e.Base, e.Current)
+}
+
+func (e *RevisionConflictError) Is(target error) bool { return target == ErrRevisionConflict }
 
 // BundlesSnapshot is the full content of the shared bundles and central
 // assignments at one revision, bundles ordered by name and assignments by

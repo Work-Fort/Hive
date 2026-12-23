@@ -23,6 +23,29 @@ type BundleAssignmentList struct {
 	Assignments []*policyv1.BundleAssignment `json:"assignments"`
 }
 
+// BundleWriteOption changes a bundle or assignment write.
+type BundleWriteOption func(http.Header)
+
+// IfBundlesRevision makes a bundle or assignment write fail with
+// ErrConflict (409), saving nothing, unless rev is still the current bundles
+// revision (PolicyBundleList.Revision, or the ETag of a list or get). A
+// non-positive rev sends no condition.
+func IfBundlesRevision(rev int64) BundleWriteOption {
+	return func(h http.Header) {
+		if rev > 0 {
+			h.Set("If-Match", `"`+strconv.FormatInt(rev, 10)+`"`)
+		}
+	}
+}
+
+func bundleWriteHeader(opts []BundleWriteOption) http.Header {
+	h := http.Header{}
+	for _, o := range opts {
+		o(h)
+	}
+	return h
+}
+
 // ListPolicyBundles lists shared permission bundles.
 func (c *Client) ListPolicyBundles(ctx context.Context) (*PolicyBundleList, error) {
 	var out PolicyBundleList
@@ -36,20 +59,20 @@ func (c *Client) GetPolicyBundle(ctx context.Context, name string) (*policyv1.Bu
 }
 
 // CreatePolicyBundle creates a shared permission bundle.
-func (c *Client) CreatePolicyBundle(ctx context.Context, bundle *policyv1.Bundle) (*policyv1.Bundle, error) {
+func (c *Client) CreatePolicyBundle(ctx context.Context, bundle *policyv1.Bundle, opts ...BundleWriteOption) (*policyv1.Bundle, error) {
 	out := &policyv1.Bundle{}
-	return out, c.do(ctx, http.MethodPost, "/v1/policy/bundles", bundle, out)
+	return out, c.doWithHeader(ctx, http.MethodPost, "/v1/policy/bundles", bundleWriteHeader(opts), bundle, out)
 }
 
 // UpdatePolicyBundle replaces a shared permission bundle.
-func (c *Client) UpdatePolicyBundle(ctx context.Context, name string, bundle *policyv1.Bundle) (*policyv1.Bundle, error) {
+func (c *Client) UpdatePolicyBundle(ctx context.Context, name string, bundle *policyv1.Bundle, opts ...BundleWriteOption) (*policyv1.Bundle, error) {
 	out := &policyv1.Bundle{}
-	return out, c.do(ctx, http.MethodPut, "/v1/policy/bundles/"+url.PathEscape(name), bundle, out)
+	return out, c.doWithHeader(ctx, http.MethodPut, "/v1/policy/bundles/"+url.PathEscape(name), bundleWriteHeader(opts), bundle, out)
 }
 
 // DeletePolicyBundle deletes a shared permission bundle without assignments.
-func (c *Client) DeletePolicyBundle(ctx context.Context, name string) error {
-	return c.do(ctx, http.MethodDelete, "/v1/policy/bundles/"+url.PathEscape(name), nil, nil)
+func (c *Client) DeletePolicyBundle(ctx context.Context, name string, opts ...BundleWriteOption) error {
+	return c.doWithHeader(ctx, http.MethodDelete, "/v1/policy/bundles/"+url.PathEscape(name), bundleWriteHeader(opts), nil, nil)
 }
 
 // ListBundleAssignments lists Hive's central bundle assignments.
@@ -65,20 +88,20 @@ func (c *Client) GetBundleAssignment(ctx context.Context, id string) (*policyv1.
 }
 
 // CreateBundleAssignment creates a central bundle assignment.
-func (c *Client) CreateBundleAssignment(ctx context.Context, a *policyv1.BundleAssignment) (*policyv1.BundleAssignment, error) {
+func (c *Client) CreateBundleAssignment(ctx context.Context, a *policyv1.BundleAssignment, opts ...BundleWriteOption) (*policyv1.BundleAssignment, error) {
 	out := &policyv1.BundleAssignment{}
-	return out, c.do(ctx, http.MethodPost, "/v1/policy/assignments", a, out)
+	return out, c.doWithHeader(ctx, http.MethodPost, "/v1/policy/assignments", bundleWriteHeader(opts), a, out)
 }
 
 // UpdateBundleAssignment replaces a central bundle assignment.
-func (c *Client) UpdateBundleAssignment(ctx context.Context, id string, a *policyv1.BundleAssignment) (*policyv1.BundleAssignment, error) {
+func (c *Client) UpdateBundleAssignment(ctx context.Context, id string, a *policyv1.BundleAssignment, opts ...BundleWriteOption) (*policyv1.BundleAssignment, error) {
 	out := &policyv1.BundleAssignment{}
-	return out, c.do(ctx, http.MethodPut, "/v1/policy/assignments/"+url.PathEscape(id), a, out)
+	return out, c.doWithHeader(ctx, http.MethodPut, "/v1/policy/assignments/"+url.PathEscape(id), bundleWriteHeader(opts), a, out)
 }
 
 // DeleteBundleAssignment deletes a central bundle assignment.
-func (c *Client) DeleteBundleAssignment(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodDelete, "/v1/policy/assignments/"+url.PathEscape(id), nil, nil)
+func (c *Client) DeleteBundleAssignment(ctx context.Context, id string, opts ...BundleWriteOption) error {
+	return c.doWithHeader(ctx, http.MethodDelete, "/v1/policy/assignments/"+url.PathEscape(id), bundleWriteHeader(opts), nil, nil)
 }
 
 // PolicyBundlesRevision is the metadata of a saved revision of the shared

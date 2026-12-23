@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,6 +38,7 @@ var (
 )
 
 type BundleListOutput struct {
+	ETag string `header:"ETag" doc:"Bundles revision as an entity tag; send it back in If-Match to save without overwriting a newer change"`
 	Body struct {
 		Revision int64              `json:"revision" doc:"Bundles revision; increases on every bundle or assignment change"`
 		Bundles  []*policyv1.Bundle `json:"bundles"`
@@ -44,7 +46,8 @@ type BundleListOutput struct {
 }
 
 type BundleOutput struct {
-	Revision int64 `header:"X-Bundles-Revision" doc:"Bundles revision after this call"`
+	Revision int64  `header:"X-Bundles-Revision" doc:"Bundles revision after this call"`
+	ETag     string `header:"ETag" doc:"The same revision as an entity tag, for If-Match"`
 	Body     *policyv1.Bundle
 }
 
@@ -53,19 +56,28 @@ type BundleNameInput struct {
 }
 
 type CreateBundleInput struct {
-	Body *policyv1.Bundle
+	IfMatch string `header:"If-Match" doc:"Bundles revision (the ETag of a list or get) the change is based on; 409 with the current revision in ETag when it is no longer current. Omit to save unconditionally."`
+	Body    *policyv1.Bundle
 }
 
 type UpdateBundleInput struct {
-	Name string `path:"name" doc:"Bundle name"`
-	Body *policyv1.Bundle
+	Name    string `path:"name" doc:"Bundle name"`
+	IfMatch string `header:"If-Match" doc:"Bundles revision (the ETag of a list or get) the change is based on; 409 with the current revision in ETag when it is no longer current. Omit to save unconditionally."`
+	Body    *policyv1.Bundle
+}
+
+type DeleteBundleInput struct {
+	Name    string `path:"name" doc:"Bundle name"`
+	IfMatch string `header:"If-Match" doc:"Bundles revision (the ETag of a list or get) the change is based on; 409 with the current revision in ETag when it is no longer current. Omit to save unconditionally."`
 }
 
 type BundleDeleteOutput struct {
-	Revision int64 `header:"X-Bundles-Revision" doc:"Bundles revision after this call"`
+	Revision int64  `header:"X-Bundles-Revision" doc:"Bundles revision after this call"`
+	ETag     string `header:"ETag" doc:"The same revision as an entity tag, for If-Match"`
 }
 
 type BundleAssignmentListOutput struct {
+	ETag string `header:"ETag" doc:"Bundles revision as an entity tag; send it back in If-Match to save without overwriting a newer change"`
 	Body struct {
 		Revision    int64                        `json:"revision" doc:"Bundles revision; increases on every bundle or assignment change"`
 		Assignments []*policyv1.BundleAssignment `json:"assignments"`
@@ -73,7 +85,8 @@ type BundleAssignmentListOutput struct {
 }
 
 type BundleAssignmentOutput struct {
-	Revision int64 `header:"X-Bundles-Revision" doc:"Bundles revision after this call"`
+	Revision int64  `header:"X-Bundles-Revision" doc:"Bundles revision after this call"`
+	ETag     string `header:"ETag" doc:"The same revision as an entity tag, for If-Match"`
 	Body     *policyv1.BundleAssignment
 }
 
@@ -82,12 +95,19 @@ type BundleAssignmentIDInput struct {
 }
 
 type CreateBundleAssignmentInput struct {
-	Body *policyv1.BundleAssignment
+	IfMatch string `header:"If-Match" doc:"Bundles revision (the ETag of a list or get) the change is based on; 409 with the current revision in ETag when it is no longer current. Omit to save unconditionally."`
+	Body    *policyv1.BundleAssignment
 }
 
 type UpdateBundleAssignmentInput struct {
-	ID   string `path:"id" doc:"Assignment ID"`
-	Body *policyv1.BundleAssignment
+	ID      string `path:"id" doc:"Assignment ID"`
+	IfMatch string `header:"If-Match" doc:"Bundles revision (the ETag of a list or get) the change is based on; 409 with the current revision in ETag when it is no longer current. Omit to save unconditionally."`
+	Body    *policyv1.BundleAssignment
+}
+
+type DeleteBundleAssignmentInput struct {
+	ID      string `path:"id" doc:"Assignment ID"`
+	IfMatch string `header:"If-Match" doc:"Bundles revision (the ETag of a list or get) the change is based on; 409 with the current revision in ETag when it is no longer current. Omit to save unconditionally."`
 }
 
 type bundleAPI struct {
@@ -116,16 +136,58 @@ func (b *bundleAPI) privileged(bundle *domain.PolicyBundle) bool {
 	return b.privilegedGrants(bundle.Grants)
 }
 
-// guard returns the privileged rules the store checks in the write's
-// transaction.
-func (b *bundleAPI) guard(ctx context.Context, admin bool) domain.BundleGuard {
-	return domain.BundleGuard{Privileged: b.privilegedGrants, AllowPrivileged: admin, Author: callerName(ctx)}
+// guard returns the privileged rules and the base revision the store
+// checks in the write's transaction.
+func (b *bundleAPI) guard(ctx context.Context, admin bool, base int64) domain.BundleGuard {
+	return domain.BundleGuard{Privileged: b.privilegedGrants, AllowPrivileged: admin, Author: callerName(ctx), BaseRevision: base}
+}
+
+// bundlesETag is the entity tag of a bundles revision.
+func bundlesETag(rev int64) string {
+	return `"` + strconv.FormatInt(rev, 10) + `"`
+}
+
+// parseIfMatch reads the bundles revision of an If-Match header: one entity
+// tag as sent in ETag ("12"; a weak W/"12" or a bare 12 are accepted too).
+// Empty and "*" (the bundles always exist) mean no check and return 0.
+func parseIfMatch(h string) (int64, error) {
+	h = strings.TrimSpace(h)
+	if h == "" || h == "*" {
+		return 0, nil
+	}
+	tag := strings.TrimPrefix(h, "W/")
+	if len(tag) >= 2 && tag[0] == '"' && tag[len(tag)-1] == '"' {
+		tag = tag[1 : len(tag)-1]
+	}
+	rev, err := strconv.ParseInt(tag, 10, 64)
+	if err != nil || rev < 1 {
+		msg := fmt.Sprintf("invalid_if_match: If-Match %q must be one bundles revision as sent in ETag (for example \"12\")", h)
+		return 0, huma.NewError(http.StatusBadRequest, msg, &huma.ErrorDetail{Message: msg, Location: "header.If-Match", Value: h})
+	}
+	return rev, nil
+}
+
+// revisionConflict is the 409 of a write whose base revision is no longer
+// current. The current revision is in the ETag and X-Bundles-Revision
+// headers and in the error detail's value, so the caller can re-read,
+// merge and retry.
+func revisionConflict(c *domain.RevisionConflictError, location string) error {
+	err := huma.NewError(http.StatusConflict, c.Error(), &huma.ErrorDetail{
+		Message: "current revision", Location: location, Value: c.Current,
+	})
+	return huma.ErrorWithHeaders(err, http.Header{
+		"Etag":               {bundlesETag(c.Current)},
+		"X-Bundles-Revision": {strconv.FormatInt(c.Current, 10)},
+	})
 }
 
 // mapBundleErr maps a store error of a bundle write; path locates the
 // field a privileged_scoped error points at.
 func mapBundleErr(err error, path string) error {
+	var conflict *domain.RevisionConflictError
 	switch {
+	case errors.As(err, &conflict):
+		return revisionConflict(conflict, "header.If-Match")
 	case errors.Is(err, domain.ErrPrivilegedBundle):
 		return forbiddenAdmin(strings.TrimPrefix(err.Error(), domain.ErrPrivilegedBundle.Error()+": "))
 	case errors.Is(err, domain.ErrPrivilegedScoped):
@@ -306,7 +368,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		out := &BundleListOutput{}
+		out := &BundleListOutput{ETag: bundlesETag(rev)}
 		out.Body.Revision = rev
 		out.Body.Bundles = make([]*policyv1.Bundle, len(list))
 		for i := range list {
@@ -322,15 +384,18 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err := b.authorizeRead(ctx); err != nil {
 			return nil, err
 		}
-		bundle, err := store.GetPolicyBundle(ctx, in.Name)
-		if err != nil {
-			return nil, mapDomainErr(err)
-		}
+		// Read the revision before the object: a save landing between the
+		// two reads then yields an older ETag (a spurious 409 at worst),
+		// never old content under a newer ETag (a lost update).
 		rev, err := store.GetBundlesRevision(ctx)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return &BundleOutput{Revision: rev, Body: b.toProto(bundle)}, nil
+		bundle, err := store.GetPolicyBundle(ctx, in.Name)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		return &BundleOutput{Revision: rev, ETag: bundlesETag(rev), Body: b.toProto(bundle)}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -339,6 +404,10 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		DefaultStatus: http.StatusCreated,
 	}, func(ctx context.Context, in *CreateBundleInput) (*BundleOutput, error) {
 		admin, err := b.authorizeWrite(ctx)
+		if err != nil {
+			return nil, err
+		}
+		base, err := parseIfMatch(in.IfMatch)
 		if err != nil {
 			return nil, err
 		}
@@ -353,12 +422,12 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if b.privileged(bundle) && !admin {
 			return nil, forbiddenAdmin("the bundle grants a privileged permission")
 		}
-		rev, err := store.CreatePolicyBundle(ctx, bundle, b.guard(ctx, admin))
+		rev, err := store.CreatePolicyBundle(ctx, bundle, b.guard(ctx, admin, base))
 		if err != nil {
 			return nil, mapBundleErr(err, "grants")
 		}
 		b.authz.InvalidateBundles()
-		return &BundleOutput{Revision: rev, Body: b.toProto(bundle)}, nil
+		return &BundleOutput{Revision: rev, ETag: bundlesETag(rev), Body: b.toProto(bundle)}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -366,6 +435,10 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		Summary: "Replace a shared permission bundle (privileged bundles need policy:admin)", Tags: tags,
 	}, func(ctx context.Context, in *UpdateBundleInput) (*BundleOutput, error) {
 		admin, err := b.authorizeWrite(ctx)
+		if err != nil {
+			return nil, err
+		}
+		base, err := parseIfMatch(in.IfMatch)
 		if err != nil {
 			return nil, err
 		}
@@ -377,29 +450,33 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 			return nil, err
 		}
 		// The store checks the privileged rules in the update's transaction.
-		rev, err := store.UpdatePolicyBundle(ctx, bundle, b.guard(ctx, admin))
+		rev, err := store.UpdatePolicyBundle(ctx, bundle, b.guard(ctx, admin, base))
 		if err != nil {
 			return nil, mapBundleErr(err, "grants")
 		}
 		b.authz.InvalidateBundles()
-		return &BundleOutput{Revision: rev, Body: b.toProto(bundle)}, nil
+		return &BundleOutput{Revision: rev, ETag: bundlesETag(rev), Body: b.toProto(bundle)}, nil
 	})
 
 	huma.Register(api, huma.Operation{
 		OperationID: "delete-policy-bundle", Method: http.MethodDelete, Path: "/v1/policy/bundles/{name}",
 		Summary: "Delete a shared permission bundle without assignments (privileged bundles need policy:admin)", Tags: tags,
 		DefaultStatus: http.StatusNoContent,
-	}, func(ctx context.Context, in *BundleNameInput) (*BundleDeleteOutput, error) {
+	}, func(ctx context.Context, in *DeleteBundleInput) (*BundleDeleteOutput, error) {
 		admin, err := b.authorizeWrite(ctx)
 		if err != nil {
 			return nil, err
 		}
-		rev, err := store.DeletePolicyBundle(ctx, in.Name, b.guard(ctx, admin))
+		base, err := parseIfMatch(in.IfMatch)
+		if err != nil {
+			return nil, err
+		}
+		rev, err := store.DeletePolicyBundle(ctx, in.Name, b.guard(ctx, admin, base))
 		if err != nil {
 			return nil, mapBundleErr(err, "")
 		}
 		b.authz.InvalidateBundles()
-		return &BundleDeleteOutput{Revision: rev}, nil
+		return &BundleDeleteOutput{Revision: rev, ETag: bundlesETag(rev)}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -417,7 +494,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		out := &BundleAssignmentListOutput{}
+		out := &BundleAssignmentListOutput{ETag: bundlesETag(rev)}
 		out.Body.Revision = rev
 		out.Body.Assignments = make([]*policyv1.BundleAssignment, len(list))
 		for i := range list {
@@ -433,15 +510,18 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err := b.authorizeRead(ctx); err != nil {
 			return nil, err
 		}
-		a, err := store.GetBundleAssignment(ctx, in.ID)
-		if err != nil {
-			return nil, mapDomainErr(err)
-		}
+		// Read the revision before the object: a save landing between the
+		// two reads then yields an older ETag (a spurious 409 at worst),
+		// never old content under a newer ETag (a lost update).
 		rev, err := store.GetBundlesRevision(ctx)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return &BundleAssignmentOutput{Revision: rev, Body: assignmentToProto(a)}, nil
+		a, err := store.GetBundleAssignment(ctx, in.ID)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		return &BundleAssignmentOutput{Revision: rev, ETag: bundlesETag(rev), Body: assignmentToProto(a)}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -450,6 +530,10 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		DefaultStatus: http.StatusCreated,
 	}, func(ctx context.Context, in *CreateBundleAssignmentInput) (*BundleAssignmentOutput, error) {
 		admin, err := b.authorizeWrite(ctx)
+		if err != nil {
+			return nil, err
+		}
+		base, err := parseIfMatch(in.IfMatch)
 		if err != nil {
 			return nil, err
 		}
@@ -464,12 +548,12 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		rev, err := store.CreateBundleAssignment(ctx, a, b.guard(ctx, admin))
+		rev, err := store.CreateBundleAssignment(ctx, a, b.guard(ctx, admin, base))
 		if err != nil {
 			return nil, mapBundleErr(err, "scope")
 		}
 		b.authz.InvalidateBundles()
-		return &BundleAssignmentOutput{Revision: rev, Body: assignmentToProto(a)}, nil
+		return &BundleAssignmentOutput{Revision: rev, ETag: bundlesETag(rev), Body: assignmentToProto(a)}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -480,6 +564,10 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
+		base, err := parseIfMatch(in.IfMatch)
+		if err != nil {
+			return nil, err
+		}
 		if in.Body != nil && in.Body.Id != "" && in.Body.Id != in.ID {
 			return nil, invalidBundle("invalid_id", "id", "body id %q does not match %q (ids are stable)", in.Body.Id, in.ID)
 		}
@@ -487,28 +575,32 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		rev, err := store.UpdateBundleAssignment(ctx, a, b.guard(ctx, admin))
+		rev, err := store.UpdateBundleAssignment(ctx, a, b.guard(ctx, admin, base))
 		if err != nil {
 			return nil, mapBundleErr(err, "scope")
 		}
 		b.authz.InvalidateBundles()
-		return &BundleAssignmentOutput{Revision: rev, Body: assignmentToProto(a)}, nil
+		return &BundleAssignmentOutput{Revision: rev, ETag: bundlesETag(rev), Body: assignmentToProto(a)}, nil
 	})
 
 	huma.Register(api, huma.Operation{
 		OperationID: "delete-policy-bundle-assignment", Method: http.MethodDelete, Path: "/v1/policy/assignments/{id}",
 		Summary: "Delete a central bundle assignment; privileged bundles need policy:admin", Tags: tags,
 		DefaultStatus: http.StatusNoContent,
-	}, func(ctx context.Context, in *BundleAssignmentIDInput) (*BundleDeleteOutput, error) {
+	}, func(ctx context.Context, in *DeleteBundleAssignmentInput) (*BundleDeleteOutput, error) {
 		admin, err := b.authorizeWrite(ctx)
 		if err != nil {
 			return nil, err
 		}
-		rev, err := store.DeleteBundleAssignment(ctx, in.ID, b.guard(ctx, admin))
+		base, err := parseIfMatch(in.IfMatch)
+		if err != nil {
+			return nil, err
+		}
+		rev, err := store.DeleteBundleAssignment(ctx, in.ID, b.guard(ctx, admin, base))
 		if err != nil {
 			return nil, mapBundleErr(err, "")
 		}
 		b.authz.InvalidateBundles()
-		return &BundleDeleteOutput{Revision: rev}, nil
+		return &BundleDeleteOutput{Revision: rev, ETag: bundlesETag(rev)}, nil
 	})
 }
