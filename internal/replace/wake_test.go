@@ -88,6 +88,14 @@ func (f *fakeNode) PatchEnv(_ context.Context, id string, set map[string]string,
 	return nil
 }
 
+func (f *fakeNode) ResizeVM(_ context.Context, id string, cores, memoryGiB int) error {
+	if err := f.failed(fmt.Sprintf("resize %s %d %d", id, cores, memoryGiB)); err != nil {
+		return err
+	}
+	f.vms[id].Cores, f.vms[id].MemoryGiB, f.vms[id].MemoryMiB = cores, memoryGiB, memoryGiB*1024
+	return nil
+}
+
 func (f *fakeNode) HasImage(_ context.Context, _, ref string) (bool, error) {
 	return slices.Contains(f.images, ref), nil
 }
@@ -576,10 +584,11 @@ func TestWake_ExistingVMForgetsMountedCache(t *testing.T) {
 	for name, withSpec := range map[string]bool{"cluster": false, "node": true} {
 		t.Run(name, func(t *testing.T) {
 			e := newWakeEnv(t)
+			vm := e.node.vms["vm1"]
 			if withSpec {
 				e.spec()
+				vm.Cores, vm.MemoryGiB = 2, 4 // the spec's size
 			}
-			vm := e.node.vms["vm1"]
 			vm.State, vm.ExitReason = "stopped", "crashed"
 			// Store an entry with the fingerprint the VM has after the wake,
 			// so only forgetting it, not a fingerprint change, removes it.

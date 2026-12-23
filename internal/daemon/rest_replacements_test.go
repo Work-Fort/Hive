@@ -4,6 +4,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -268,6 +269,11 @@ func (f *bootFailVM) Start(context.Context, string) error {
 	f.calls = append(f.calls, "start")
 	f.vm.State, f.vm.ExitReason, f.drain = nexus.StateRunning, "", "running"
 	f.bootErr = `credential_ref "gemini": folder is not mounted`
+	return nil
+}
+
+func (f *bootFailVM) ResizeVM(_ context.Context, _ string, cores, memoryGiB int) error {
+	f.calls = append(f.calls, fmt.Sprintf("resize %d %d", cores, memoryGiB))
 	return nil
 }
 

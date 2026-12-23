@@ -18,22 +18,23 @@ const defaultLockTTLSeconds = 600
 
 // replacementResponse never includes the previous environment.
 type replacementResponse struct {
-	ID             string     `json:"id"`
-	AgentID        string     `json:"agent_id"`
-	NexusVMID      string     `json:"nexus_vm_id"`
-	TargetRevision int64      `json:"target_revision" doc:"Profile revision the restarted agent must report (0 = no profile)"`
-	State          string     `json:"state" enum:"pending,draining,stopping,updating,starting,verifying,applied,rolling_back,failed"`
-	PrevImage      string     `json:"prev_image,omitempty"`
-	TargetImage    string     `json:"target_image,omitempty" doc:"Absent when the image does not change"`
-	Error          string     `json:"error,omitempty" doc:"Why it failed or is being rolled back"`
-	HoldCheck      string     `json:"hold_check,omitempty" enum:"held,nexus_held,unavailable" doc:"Set when a hold ended it without changing the agent further: held (Flow), nexus_held (Nexus) or unavailable (the Flow hold lookup failed)"`
-	HoldID         string     `json:"hold_id,omitempty" doc:"The hold's ID, when known"`
-	Actor          string     `json:"actor,omitempty" doc:"Who requested it"`
-	Source         string     `json:"source" doc:"profile (apply_immediately), manual, tool_set (a new image was reported) or recovery (automatic recovery to the verified state)"`
-	DrainStartedAt *time.Time `json:"drain_started_at,omitempty"`
-	DrainedAt      *time.Time `json:"drained_at,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ID             string          `json:"id"`
+	AgentID        string          `json:"agent_id"`
+	NexusVMID      string          `json:"nexus_vm_id"`
+	TargetRevision int64           `json:"target_revision" doc:"Profile revision the restarted agent must report (0 = no profile)"`
+	State          string          `json:"state" enum:"pending,draining,stopping,updating,starting,verifying,applied,rolling_back,failed"`
+	PrevImage      string          `json:"prev_image,omitempty"`
+	TargetImage    string          `json:"target_image,omitempty" doc:"Absent when the image does not change"`
+	Error          string          `json:"error,omitempty" doc:"Why it failed or is being rolled back"`
+	HoldCheck      string          `json:"hold_check,omitempty" enum:"held,nexus_held,unavailable" doc:"Set when a hold ended it without changing the agent further: held (Flow), nexus_held (Nexus) or unavailable (the Flow hold lookup failed)"`
+	HoldID         string          `json:"hold_id,omitempty" doc:"The hold's ID, when known"`
+	Resize         *resizeResponse `json:"resize,omitempty" doc:"Set when the replacement resized the stopped VM to the agent's wake spec, or tried to"`
+	Actor          string          `json:"actor,omitempty" doc:"Who requested it"`
+	Source         string          `json:"source" doc:"profile (apply_immediately), manual, tool_set (a new image was reported) or recovery (automatic recovery to the verified state)"`
+	DrainStartedAt *time.Time      `json:"drain_started_at,omitempty"`
+	DrainedAt      *time.Time      `json:"drained_at,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
 }
 
 type replacementLockResponse struct {
@@ -107,8 +108,32 @@ func timePtr(t time.Time) *time.Time {
 func replacementToResponse(r *domain.AgentReplacement) replacementResponse {
 	return replacementResponse{
 		ID: r.ID, AgentID: r.AgentID, NexusVMID: r.NexusVMID, TargetRevision: r.TargetRevision, State: string(r.State),
-		PrevImage: r.PrevImage, TargetImage: r.TargetImage, Error: r.Error, HoldCheck: r.HoldCheck, HoldID: r.HoldID, Actor: r.Actor, Source: r.Source,
+		PrevImage: r.PrevImage, TargetImage: r.TargetImage, Error: r.Error, HoldCheck: r.HoldCheck, HoldID: r.HoldID, Resize: resizeToResponse(r.Resize), Actor: r.Actor, Source: r.Source,
 		DrainStartedAt: timePtr(r.DrainStartedAt), DrainedAt: timePtr(r.DrainedAt), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+	}
+}
+
+// vmSizeResponse is a VM's size; 0 is no limit.
+type vmSizeResponse struct {
+	Cores     int `json:"cores" doc:"CPU core limit (0 = no limit)"`
+	MemoryGiB int `json:"memory_gib" doc:"Memory limit in GiB (0 = no limit)"`
+}
+
+// resizeResponse is a resize of a stopped VM to its wake spec's size.
+type resizeResponse struct {
+	From         vmSizeResponse `json:"from" doc:"The VM's size before"`
+	To           vmSizeResponse `json:"to" doc:"The wake spec's size"`
+	ResizeFailed string         `json:"resize_failed,omitempty" doc:"Set when Nexus refused the resize (quota, policy limit, VM not stopped), with its reason: the VM started at its old size"`
+}
+
+func resizeToResponse(rz *domain.VMResize) *resizeResponse {
+	if rz == nil {
+		return nil
+	}
+	return &resizeResponse{
+		From:         vmSizeResponse{Cores: rz.From.Cores, MemoryGiB: rz.From.MemoryGiB},
+		To:           vmSizeResponse{Cores: rz.To.Cores, MemoryGiB: rz.To.MemoryGiB},
+		ResizeFailed: rz.Failed,
 	}
 }
 

@@ -973,7 +973,7 @@ all agents, which a unique index enforces, and stores every step in `agent_repla
 | `pending` | Waits for its turn and the agent's lock. Then checks, while the agent still works: the VM exists, its saved `ADJUTANT_AGENT_NAME` is the agent's ID, it runs, reports its profile, and its node has the target image |
 | `draining` | `adjutant drain`, then reads the status once a minute. After 35 minutes it cancels the drain and fails |
 | `stopping` | Checks again that the agent is drained (it resumes by itself after 15 minutes), then stops the VM with 10 s grace and waits until it is `stopped` |
-| `updating` | `PATCH /shares` (only to attach an account's login folder), `PUT /image` and `PATCH /env`, only for what differs. Checks right before that the node still has the image, because Nexus deletes the old container first; if not, it rolls back |
+| `updating` | `PATCH /shares` (only to attach an account's login folder), `PUT /image` and `PATCH /env`, only for what differs. Checks right before that the node still has the image, because Nexus deletes the old container first; if not, it rolls back. Then resizes the VM to the agent's wake spec (see [Resizing to the wake spec](#resizing-to-the-wake-spec)); a refused resize never fails the replacement |
 | `starting` | Starts the VM |
 | `verifying` | Waits up to 10 minutes for `ready == true` and `profile_revision >= target_revision` |
 | `rolling_back` | Drains the agent first if it may be in a turn. Restores the previous own profile (see below), login folder, image and environment, starts the VM, and keeps trying while Nexus is unreachable |
@@ -1223,6 +1223,25 @@ drift); holds are left out because they are temporary. The first blocker that ap
 | `no_node_url` | `nexus` backend: the spec has no `node_url` | `not_wakeable` |
 | `backend_unconfigured` | `nexus` backend without `--nexus-url`; `flow` backend without a Flow runtime URL | `nexus_unavailable` or `runtime_unavailable` |
 | `spec_not_wakeable` | The spec names the bare login-folder parent share; or, `nexus` backend, it has no `state_drive` | `not_wakeable`; without a state drive the wake still recreates a VM, but without the agent's state, so the agent must not sleep on it |
+
+#### Resizing to the wake spec
+
+The wake spec's `cores` and `memory_gib` (`hive agents wake-spec set --cores --memory`) apply at the next wake or
+replacement, not only when a reaped VM is recreated (decision 0071, #workfort#3185). A Lead VM carries `do-not-reap`, so
+this is how it changes size. Before a wake starts a stopped VM, and in a replacement's `updating` step, Hive compares
+the spec's size with the VM's. When either differs, it calls `PUT /v1/vms/{id}/resources` with
+`{"cores": N, "memory_gib": N}` (Nexus #workfort#3189). The VM keeps its ID, drives, environment and root filesystem.
+Hive always sends both values: a field that the spec leaves at 0 gets the VM's current value, because 0 means "no
+limit" to Nexus. If the VM's memory is not a whole number of GiB and the spec sets no `memory_gib`, Hive leaves the size
+alone. A running VM is never resized.
+
+Nexus checks the size against its policy limits and quota, and answers 409 while the VM runs. When it refuses, Hive
+**starts the VM at its old size anyway**: a resize never leaves an agent down. Hive logs a warning, and the result
+records the resize as `resize: {from, to, resize_failed}`, `resize_failed` holding Nexus's reason. The result is the
+wake response, or the replacement (stored in `agent_replacements.resize`, migration 055). The `agent.wake` and
+`agent.replacement.*` audit entries carry `resize_from_cores`, `resize_from_memory_gib`, `resize_to_cores`,
+`resize_to_memory_gib` and, on a refusal, `resize_failed`. Hive's Nexus identity needs `vm:launch` on the agents' VMs
+in its `vm_scope`.
 
 ### Holds (Flow hold lookup)
 

@@ -25,14 +25,15 @@ const wakeStatusForbidden = "forbidden"
 // wakeResponse is every answer of POST /v1/agents/{id}/wake: it always has a
 // status (locked contract, #workfort#1396).
 type wakeResponse struct {
-	Status            string `json:"status" enum:"waking,already_running,disabled,locked,not_wakeable,capacity_exceeded,drive_attached,nexus_unavailable,runtime_unavailable,held,hold_unavailable,forbidden,internal_error"`
-	AgentID           string `json:"agent_id,omitempty"`
-	NexusVMID         string `json:"nexus_vm_id,omitempty"`
-	Recreated         *bool  `json:"recreated,omitempty" doc:"Set on success: Hive created a new VM from the wake spec"`
-	RetryAfterSeconds int    `json:"retry_after_seconds,omitempty" doc:"With capacity_exceeded: when to try again"`
-	HoldCheck         string `json:"hold_check,omitempty" enum:"held,nexus_held,unavailable" doc:"With held or hold_unavailable: held (a Flow hold), nexus_held (a direct Nexus hold of the VM) or unavailable (Flow could not say)"`
-	HoldID            string `json:"hold_id,omitempty" doc:"With held: the hold's ID, when known"`
-	Error             string `json:"error,omitempty"`
+	Status            string          `json:"status" enum:"waking,already_running,disabled,locked,not_wakeable,capacity_exceeded,drive_attached,nexus_unavailable,runtime_unavailable,held,hold_unavailable,forbidden,internal_error"`
+	AgentID           string          `json:"agent_id,omitempty"`
+	NexusVMID         string          `json:"nexus_vm_id,omitempty"`
+	Recreated         *bool           `json:"recreated,omitempty" doc:"Set on success: Hive created a new VM from the wake spec"`
+	RetryAfterSeconds int             `json:"retry_after_seconds,omitempty" doc:"With capacity_exceeded: when to try again"`
+	HoldCheck         string          `json:"hold_check,omitempty" enum:"held,nexus_held,unavailable" doc:"With held or hold_unavailable: held (a Flow hold), nexus_held (a direct Nexus hold of the VM) or unavailable (Flow could not say)"`
+	HoldID            string          `json:"hold_id,omitempty" doc:"With held: the hold's ID, when known"`
+	Resize            *resizeResponse `json:"resize,omitempty" doc:"Set when Hive resized the stopped VM to the wake spec's cores and memory_gib before starting it, or tried to"`
+	Error             string          `json:"error,omitempty"`
 }
 
 type WakeAgentInput struct {
@@ -218,7 +219,7 @@ func registerWakeRoutes(api huma.API, store domain.Store, svc *replace.Service, 
 			code = http.StatusOK
 		}
 		recreated := res.Recreated
-		return wakeOut(code, wakeResponse{Status: res.Status, AgentID: res.AgentID, NexusVMID: res.NexusVMID, Recreated: &recreated}), nil
+		return wakeOut(code, wakeResponse{Status: res.Status, AgentID: res.AgentID, NexusVMID: res.NexusVMID, Recreated: &recreated, Resize: resizeToResponse(res.Resize)}), nil
 	})
 
 	huma.Register(api, huma.Operation{

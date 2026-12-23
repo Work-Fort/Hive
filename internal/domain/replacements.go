@@ -90,8 +90,11 @@ type AgentReplacement struct {
 	Error string
 	// HoldCheck is set when a hold ended the replacement without changing
 	// the agent further (see HoldCheck*); HoldID names the hold when known.
-	HoldCheck      string
-	HoldID         string
+	HoldCheck string
+	HoldID    string
+	// Resize is set when the replacement resized the stopped VM to its wake
+	// spec's size, or tried to (see VMResize.Failed).
+	Resize         *VMResize
 	Actor          string
 	Source         string
 	DrainStartedAt time.Time

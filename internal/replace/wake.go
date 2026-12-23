@@ -84,6 +84,9 @@ type WakeResult struct {
 	NexusVMID string
 	// Recreated is set when Hive created a new VM from the wake spec.
 	Recreated bool
+	// Resize is set when Hive resized the stopped VM to the wake spec's size
+	// before it started it, or tried to (see domain.VMResize.Failed).
+	Resize *domain.VMResize
 }
 
 // WakeError is a wake that did not happen. Its message never holds an
@@ -262,7 +265,7 @@ func (r nexusRuntime) Start(ctx context.Context, agent *domain.Agent, spec *doma
 		case err != nil:
 			return nil, "", nexusWakeErr("read the agent's VM", err)
 		default:
-			res, err := s.wakeExisting(ctx, vms, agent, vm)
+			res, err := s.wakeExisting(ctx, vms, agent, vm, spec)
 			if err != nil {
 				err = holdWakeErr(err)
 			}
@@ -296,8 +299,9 @@ func (r nexusRuntime) Stop(ctx context.Context, agent *domain.Agent) error {
 }
 
 // wakeExisting starts the agent's stopped VM after applying what changed
-// while it was down, as switching it on would.
-func (s *Service) wakeExisting(ctx context.Context, vms VMs, agent *domain.Agent, vm *nexus.VM) (*WakeResult, error) {
+// while it was down, as switching it on would, and resizes it to the wake
+// spec's size (spec may be nil).
+func (s *Service) wakeExisting(ctx context.Context, vms VMs, agent *domain.Agent, vm *nexus.VM, spec *domain.AgentWakeSpec) (*WakeResult, error) {
 	if err := CheckVMAgent(vm, agent.ID); err != nil {
 		return nil, &WakeError{Status: WakeNotWakeable, Err: err}
 	}
@@ -331,7 +335,8 @@ func (s *Service) wakeExisting(ctx context.Context, vms VMs, agent *domain.Agent
 	for k := range s.changedEnv(runtime, agent.ID, vm.Env) {
 		set[k] = want[k]
 	}
-	if (image != "" || len(set) > 0) && vm.StoppedItself() {
+	_, _, resize, _ := specSize(spec, vm)
+	if (image != "" || len(set) > 0 || resize) && vm.StoppedItself() {
 		// Keep Nexus from restarting it during the update.
 		if err := vms.Stop(ctx, vm.ID, stopGraceSec); err != nil {
 			return nil, nexusWakeErr("hold the stopped VM", err)
@@ -348,7 +353,10 @@ func (s *Service) wakeExisting(ctx context.Context, vms VMs, agent *domain.Agent
 			return nil, nexusWakeErr("change the VM's environment", err)
 		}
 	}
-	if image != "" || len(set) > 0 {
+	if resize {
+		res.Resize = s.resizeToSpec(ctx, vms, agent.ID, spec, vm, func(m string) string { return scrubValues(m, nil) })
+	}
+	if image != "" || len(set) > 0 || res.Resize != nil {
 		// Recheck right before the start: the changes took a while.
 		if err := s.checkHold(ctx, agent.ID, "wake start"); err != nil {
 			return nil, err
@@ -543,7 +551,8 @@ func (s *Service) auditWake(agentID, actor string, req WakeRequest, image string
 		"timestamp", time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if res != nil {
-		s.log().Info("audit", append(kv, "outcome", res.Status, "nexus_vm_id", res.NexusVMID, "recreated", res.Recreated)...)
+		kv = append(kv, "outcome", res.Status, "nexus_vm_id", res.NexusVMID, "recreated", res.Recreated)
+		s.log().Info("audit", append(kv, resizeAudit(res.Resize)...)...)
 		return
 	}
 	outcome := "error"

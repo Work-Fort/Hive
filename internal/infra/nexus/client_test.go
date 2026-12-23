@@ -381,3 +381,17 @@ func TestNewKeepsIdleConnections(t *testing.T) {
 		t.Errorf("MaxIdleConnsPerHost = %d, want >= 32", got)
 	}
 }
+
+func TestResizeVMSendsBothValues(t *testing.T) {
+	c, got := serve(t, map[string]reply{"PUT /v1/vms/vm1/resources": {200, `{"id":"vm1","cores":2,"memory_mib":4096,"memory_gib":4}`}})
+	if err := c.ResizeVM(context.Background(), "vm1", 2, 0); err != nil {
+		t.Fatal(err)
+	}
+	if (*got)[0] != `PUT /v1/vms/vm1/resources {"cores":2,"memory_gib":0}` {
+		t.Errorf("request = %s", (*got)[0])
+	}
+	var ae *APIError
+	if err := c.ResizeVM(context.Background(), "vm2", 2, 4); !errors.As(err, &ae) || ae.Status != 404 {
+		t.Errorf("err = %v", err)
+	}
+}

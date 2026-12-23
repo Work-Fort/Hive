@@ -77,6 +77,8 @@ type VMs interface {
 	Start(ctx context.Context, id string) error
 	SetImage(ctx context.Context, id, image string) error
 	PatchEnv(ctx context.Context, id string, set map[string]string, unset []string) error
+	// ResizeVM sets the stopped VM's cores and memory for its next start.
+	ResizeVM(ctx context.Context, id string, cores, memoryGiB int) error
 	HasImage(ctx context.Context, nodeID, ref string) (bool, error)
 	PatchShares(ctx context.Context, id string, add, remove []string) error
 	CheckPatchShares(ctx context.Context, id, share string) error
@@ -755,7 +757,35 @@ func (s *Service) updateVM(ctx context.Context, r *domain.AgentReplacement) (cha
 		}
 		return nil
 	})
+	if err == nil {
+		s.resizeReplaced(ctx, r)
+	}
 	return changed, err
+}
+
+// resizeReplaced resizes the stopped VM to the agent's wake spec, so that a
+// replacement brings it to its spec's size too. Like a wake, it never fails
+// the replacement: the VM then starts at its old size and r.Resize records
+// why.
+func (s *Service) resizeReplaced(ctx context.Context, r *domain.AgentReplacement) {
+	spec, err := s.Store.GetAgentWakeSpec(ctx, r.AgentID)
+	if errors.Is(err, domain.ErrNotFound) || (err == nil && spec.Cores <= 0 && spec.MemoryGiB <= 0) {
+		return
+	}
+	if err != nil {
+		s.log().Warn("replacement: the VM keeps its size, the wake spec could not be read", "replacement_id", r.ID, "agent_id", r.AgentID, "err", err)
+		return
+	}
+	vm, err := s.VMs.GetVM(ctx, r.NexusVMID)
+	if err != nil {
+		s.log().Warn("replacement: the VM keeps its size, it could not be read", "replacement_id", r.ID, "agent_id", r.AgentID, "err", s.scrub(r, err.Error()))
+		return
+	}
+	// A replacement that runs this step again after a restart keeps the
+	// resize it recorded.
+	if rz := s.resizeToSpec(ctx, s.mut(), r.AgentID, spec, vm, func(m string) string { return s.scrub(r, m) }); rz != nil {
+		r.Resize = rz
+	}
 }
 
 func (s *Service) start(ctx context.Context, r *domain.AgentReplacement) error {
@@ -1304,7 +1334,7 @@ func (s *Service) audit(action string, r *domain.AgentReplacement, extra ...any)
 		"actor", r.Actor, "action", action, "replacement_id", r.ID, "agent_id", r.AgentID, "nexus_vm_id", r.NexusVMID,
 		"target_revision", r.TargetRevision, "target_image", r.TargetImage, "target_share", r.TargetShare, "source", r.Source, "outcome", string(r.State), "error", r.Error,
 		"timestamp", time.Now().UTC().Format(time.RFC3339Nano),
-	}, extra...)...)
+	}, append(resizeAudit(r.Resize), extra...)...)...)
 }
 
 func sleep(ctx context.Context, d time.Duration) error {

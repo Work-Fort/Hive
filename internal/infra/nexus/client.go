@@ -74,6 +74,13 @@ type VM struct {
 	Shares []string `json:"shares"`
 	// StoppedTTLSec is how long Nexus keeps the stopped VM; 0 is forever.
 	StoppedTTLSec int `json:"stopped_ttl_sec"`
+	// Cores is the VM's CPU core limit; 0 is no limit.
+	Cores int `json:"cores,omitempty"`
+	// MemoryMiB is the VM's memory limit in MiB; 0 is no limit, or a Nexus
+	// that only reports MemoryGiB.
+	MemoryMiB int `json:"memory_mib,omitempty"`
+	// MemoryGiB is the memory limit in GiB, rounded up from MemoryMiB.
+	MemoryGiB int `json:"memory_gib,omitempty"`
 	// Health is Nexus' restart supervision of the VM; nil for Nexus releases
 	// that do not report it.
 	Health *Health `json:"health,omitempty"`
@@ -410,6 +417,15 @@ func (c *Client) Stop(ctx context.Context, id string, graceSec int) error {
 // Start starts a stopped VM.
 func (c *Client) Start(ctx context.Context, id string) error {
 	return c.do(ctx, "start VM", http.MethodPost, vmPath(id, "/start"), false, nil, nil)
+}
+
+// ResizeVM sets the stopped VM's CPU cores and memory; the next start applies
+// them. The VM keeps its ID, drives, environment and root filesystem. Both
+// values are always sent: 0 means no limit to Nexus, not unchanged. Nexus
+// answers 409 while the VM runs, and refuses sizes over its policy limits or
+// quota. Needs vm:launch.
+func (c *Client) ResizeVM(ctx context.Context, id string, cores, memoryGiB int) error {
+	return c.do(ctx, "resize VM", http.MethodPut, vmPath(id, "/resources"), false, map[string]int{"cores": cores, "memory_gib": memoryGiB}, nil)
 }
 
 // SetImage recreates the stopped VM's container from image, keeping its drives.

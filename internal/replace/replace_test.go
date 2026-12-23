@@ -234,6 +234,18 @@ func (f *fakeVMs) PatchEnv(_ context.Context, id string, set map[string]string, 
 	return err
 }
 
+func (f *fakeVMs) ResizeVM(_ context.Context, id string, cores, memoryGiB int) error {
+	done, err := f.call(fmt.Sprintf("resize %d %d", cores, memoryGiB), id)
+	defer done()
+	if err == nil && f.vm.State == "running" {
+		return errState
+	}
+	if err == nil {
+		f.vm.Cores, f.vm.MemoryGiB, f.vm.MemoryMiB = cores, memoryGiB, memoryGiB*1024
+	}
+	return err
+}
+
 func (f *fakeVMs) PatchShares(_ context.Context, id string, add, remove []string) error {
 	done, err := f.call("shares", id)
 	defer done()
