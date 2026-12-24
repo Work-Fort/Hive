@@ -3,9 +3,7 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 
 	policyv1 "github.com/Work-Fort/Proto/gen/go/workfort/policy/v1"
 
@@ -52,19 +50,6 @@ func (b *bundleAPI) rights(ctx context.Context) (bundleRights, error) {
 	return bundleRights{write: true, admin: b.authz.HasCapability(ctx, "policy:admin")}, nil
 }
 
-// bundleView is a workfort.policy.v1 Bundle with the caller's can_replace,
-// in the JSON form the management API has always served (protobuf-go field
-// names, empty values left out). Like ProtoJSON, a false can_replace is
-// left out.
-type bundleView struct {
-	Name        string            `json:"name,omitempty"`
-	Label       string            `json:"label,omitempty"`
-	Description string            `json:"description,omitempty"`
-	Grants      []*policyv1.Grant `json:"grants,omitempty"`
-	Privileged  bool              `json:"privileged,omitempty"`
-	CanReplace  bool              `json:"can_replace,omitempty" doc:"Whether the caller may save (replace or delete) this bundle, worked out with the check the writes use; absent means false"`
-}
-
 // createBundleBody and updateBundleBody read a bundle create or replace as
 // workfort.policy.v1 CreateBundleRequest and UpdateBundleRequest. The
 // read-only fields of a get (privileged, can_replace, revision) are unknown
@@ -109,46 +94,11 @@ func (b *bundleAPI) oneView(bundle *domain.PolicyBundle, r bundleRights, rev int
 	}
 }
 
-func (b *bundleAPI) view(bundle *domain.PolicyBundle, r bundleRights) *bundleView {
+// view is a workfort.policy.v1 Bundle with the caller's can_replace. The
+// management API serves it with encoding/json, whose protobuf-go field
+// names and omitempty leave a false can_replace out, as ProtoJSON does.
+func (b *bundleAPI) view(bundle *domain.PolicyBundle, r bundleRights) *policyv1.Bundle {
 	p := b.toProto(bundle)
-	return &bundleView{
-		Name: p.Name, Label: p.Label, Description: p.Description, Grants: p.Grants,
-		Privileged: p.Privileged, CanReplace: r.canReplace(p.Privileged),
-	}
-}
-
-// withCallerRights adds the caller's can_replace to every bundle and
-// can_create to the response of a ProtoJSON ListBundlesResponse, as
-// workfort.policy.v1 names them. False values are left out, as ProtoJSON
-// does. The response's version doesn't cover them: it stays the same for
-// every caller.
-func withCallerRights(raw []byte, resp *policyv1.ListBundlesResponse, r bundleRights) ([]byte, error) {
-	if !r.write {
-		return raw, nil
-	}
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &top); err != nil {
-		return nil, fmt.Errorf("decode bundles response: %w", err)
-	}
-	top["can_create"] = json.RawMessage("true")
-	if len(resp.Bundles) > 0 {
-		var bundles []map[string]json.RawMessage
-		if err := json.Unmarshal(top["bundles"], &bundles); err != nil {
-			return nil, fmt.Errorf("decode bundles: %w", err)
-		}
-		if len(bundles) != len(resp.Bundles) {
-			return nil, fmt.Errorf("decode bundles: got %d, want %d", len(bundles), len(resp.Bundles))
-		}
-		for i, bundle := range bundles {
-			if r.canReplace(resp.Bundles[i].Privileged) {
-				bundle["can_replace"] = json.RawMessage("true")
-			}
-		}
-		enc, err := json.Marshal(bundles)
-		if err != nil {
-			return nil, err
-		}
-		top["bundles"] = enc
-	}
-	return json.Marshal(top)
+	p.CanReplace = r.canReplace(p.Privileged)
+	return p
 }

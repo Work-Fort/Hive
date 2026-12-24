@@ -25,18 +25,12 @@ const DefaultBundlesMaxAge = 15 * time.Minute
 
 // sharedBundlesBody encodes a ListBundlesResponse as snake_case ProtoJSON
 // (max_age as a "900s" duration string), as workfort.policy.v1 requires.
-// It adds the caller's can_replace and can_create (see withCallerRights).
 type sharedBundlesBody struct {
 	*policyv1.ListBundlesResponse
-	rights bundleRights
 }
 
 func (b sharedBundlesBody) MarshalJSON() ([]byte, error) {
-	raw, err := wire.Marshal(b.ListBundlesResponse)
-	if err != nil {
-		return nil, err
-	}
-	return withCallerRights(raw, b.ListBundlesResponse, b.rights)
+	return wire.Marshal(b.ListBundlesResponse)
 }
 
 func (sharedBundlesBody) Schema(huma.Registry) *huma.Schema {
@@ -108,7 +102,9 @@ func (b *bundleAPI) sharedBundles(ctx context.Context, maxAge time.Duration) (*p
 	slices.SortFunc(resp.Assignments, func(x, y *policyv1.BundleAssignment) int { return strings.Compare(x.Id, y.Id) })
 
 	// The version hashes the content itself, so it changes with anything
-	// served (a role's holders included) and with nothing else.
+	// served (a role's holders included) and with nothing else. The
+	// caller's can_create and can_replace are set after this, by the
+	// handler: the version doesn't cover them.
 	canon, err := proto.MarshalOptions{Deterministic: true}.Marshal(resp)
 	if err != nil {
 		return nil, fmt.Errorf("serialize bundles: %w", err)
@@ -142,6 +138,12 @@ func registerSharedBundleRoutes(api huma.API, authz *AuthzService, b *bundleAPI,
 		if err != nil {
 			return nil, err
 		}
-		return &SharedBundlesOutput{Body: sharedBundlesBody{resp, rights}}, nil
+		// Set after sharedBundles hashed the version, so the version stays
+		// the same for every caller.
+		resp.CanCreate = rights.canCreate()
+		for _, bundle := range resp.Bundles {
+			bundle.CanReplace = rights.canReplace(bundle.Privileged)
+		}
+		return &SharedBundlesOutput{Body: sharedBundlesBody{resp}}, nil
 	})
 }
