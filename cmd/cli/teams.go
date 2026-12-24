@@ -16,6 +16,9 @@ func printTeam(cmd *cobra.Command, t *client.Team) {
 	if t.RolesLocked {
 		locked = "\troles locked"
 	}
+	if t.Memory == "disabled" {
+		locked += "\tmemory disabled"
+	}
 	fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s%s\n", t.ID, t.Name, t.Slug, locked)
 }
 
@@ -40,7 +43,7 @@ func newTeamsCmd() *cobra.Command {
 	bindClientFlags(cmd, &opts, &jsonOut)
 
 	var createIn client.CreateTeamInput
-	var updateName, updateDisplay, updateHandle string
+	var updateName, updateDisplay, updateHandle, updateMemory string
 	var updateLockRoles bool
 
 	listCmd := &cobra.Command{
@@ -131,8 +134,11 @@ func newTeamsCmd() *cobra.Command {
 			if cmd.Flags().Changed("lock-roles") {
 				in.RolesLocked = &updateLockRoles
 			}
+			if cmd.Flags().Changed("memory") {
+				in.Memory = &updateMemory
+			}
 			if in == (client.UpdateTeamInput{}) {
-				return fmt.Errorf("at least one of --name, --display-name, --sharkfin-handle or --lock-roles is required")
+				return fmt.Errorf("at least one of --name, --display-name, --sharkfin-handle, --lock-roles or --memory is required")
 			}
 			c, err := newClient(cmd, &opts)
 			if err != nil {
@@ -153,6 +159,7 @@ func newTeamsCmd() *cobra.Command {
 	updateCmd.Flags().StringVar(&updateDisplay, "display-name", "", "New display name")
 	updateCmd.Flags().BoolVar(&updateLockRoles, "lock-roles", false, "Lock (true) or unlock (false) the roles of the team; needs role:lock for the team")
 	updateCmd.Flags().StringVar(&updateHandle, "sharkfin-handle", "", "New Sharkfin mention handle (empty to clear)")
+	updateCmd.Flags().StringVar(&updateMemory, "memory", "", "Memory switch: enabled, or disabled to give the team's agents no memory and refuse memory writes; needs team:manage")
 
 	deleteCmd := &cobra.Command{
 		Use:   "delete <id>",

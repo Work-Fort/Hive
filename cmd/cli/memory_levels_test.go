@@ -192,7 +192,7 @@ func TestProjectUpdateCommand(t *testing.T) {
 			if team == "" {
 				team = "tm_old"
 			}
-			_, _ = io.WriteString(w, `{"ID":"prj_1","Name":"`+name+`","TeamID":"`+team+`"}`)
+			_, _ = io.WriteString(w, `{"ID":"prj_1","Name":"`+name+`","TeamID":"`+team+`","memory":"`+body["memory"]+`"}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -208,7 +208,7 @@ func TestProjectUpdateCommand(t *testing.T) {
 		return out.String(), err
 	}
 
-	if _, err := run("tangled"); err == nil || !strings.Contains(err.Error(), "--name or --team") {
+	if _, err := run("tangled"); err == nil || !strings.Contains(err.Error(), "--name, --team or --memory") {
 		t.Errorf("update without flags error = %v; want a hint", err)
 	}
 
@@ -228,5 +228,16 @@ func TestProjectUpdateCommand(t *testing.T) {
 	}
 	if len(body) != 2 || body["team_id"] != "tm_own" || body["name"] != "tangled3" {
 		t.Errorf("update --team me --name sent %v", body)
+	}
+
+	out, err = run("tangled", "--memory", "disabled")
+	if err != nil {
+		t.Fatalf("update --memory: %v", err)
+	}
+	if len(body) != 1 || body["memory"] != "disabled" {
+		t.Errorf("update --memory sent %v", body)
+	}
+	if out != "prj_1\ttangled\tteam=tm_old\tmemory disabled\n" {
+		t.Errorf("update --memory output %q", out)
 	}
 }

@@ -531,6 +531,30 @@ tells the agent how many reference documents each level holds beyond what it
 received, so runtimes can mention them in the prompt. Clients that ignore the
 field see the same response as before, minus the reference documents.
 
+### Memory switch
+
+Teams and projects carry a memory switch, `memory`: `enabled` (the default) or
+`disabled` (migration 057; stored in the database, decision 0047). It is for teams
+whose rules forbid an agent memory system, where everything lives in the repo.
+When an agent's primary team, its project or the project of its current
+assignment has memory disabled:
+
+- provisioning returns no memory at any level (org, team, project, agent), all
+  `reference_counts` are zero, and `memory_disabled` is `true`, so the runtime
+  leaves memory guidance out of the prompt. Role documents and base prompts are
+  instructions, not memory, and are unchanged;
+- memory writes (create, update, restore, delete) from that agent, by REST or
+  MCP, are refused with 409;
+- writes into that team's memory, that project's memory (also when its team has
+  memory disabled) or the memory of an agent of that team or project are refused
+  with 409, whoever makes them. Turn memory back on to clean up old documents.
+
+Every REST and MCP route writes through one guard in the store, so no path skips
+the switch. Only `team:manage` on the team changes it: `PATCH /v1/teams/{id}` or
+`PATCH /v1/projects/{id}` with `{"memory":"disabled"}` (CLI: `hive teams update
+<id> --memory disabled`, `hive project update <name> --memory disabled`). Changes
+are audited as `team.memory` and `project.memory`.
+
 `wakeable` (always present) is true only when `POST /v1/agents/{id}/wake` could bring
 the agent back after its VM stops; `wake_blocker` (always present, empty when
 wakeable) says why not. An agent's runner sleeps only when `wakeable` is true

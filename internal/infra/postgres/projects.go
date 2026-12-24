@@ -14,11 +14,11 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
-const projectCols = "id, name, team_id, created_at, updated_at"
+const projectCols = "id, name, team_id, memory, created_at, updated_at"
 
 func scanProject(row interface{ Scan(dest ...any) error }) (*domain.Project, error) {
 	var p domain.Project
-	if err := row.Scan(&p.ID, &p.Name, &p.TeamID, &p.CreatedAt, &p.UpdatedAt); err != nil {
+	if err := row.Scan(&p.ID, &p.Name, &p.TeamID, &p.Memory, &p.CreatedAt, &p.UpdatedAt); err != nil {
 		return nil, err
 	}
 	return &p, nil
@@ -35,8 +35,8 @@ func (s *Store) CreateProject(ctx context.Context, p *domain.Project) error {
 		if err := bumpDirectory(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, policySQL("INSERT INTO projects ("+projectCols+") VALUES (?, ?, ?, ?, ?)"),
-			p.ID, p.Name, p.TeamID, now, now)
+		_, err := tx.ExecContext(ctx, policySQL("INSERT INTO projects ("+projectCols+") VALUES (?, ?, ?, ?, ?, ?)"),
+			p.ID, p.Name, p.TeamID, string(p.Memory.Effective()), now, now)
 		if isUniqueViolation(err) {
 			return fmt.Errorf("%w: project %q", domain.ErrAlreadyExists, p.Name)
 		}
@@ -181,4 +181,20 @@ func (s *Store) UpdateProject(ctx context.Context, id, name, teamID string) (*do
 		return nil, fmt.Errorf("commit tx: %w", err)
 	}
 	return p, nil
+}
+
+// SetProjectMemory sets the project's memory switch.
+func (s *Store) SetProjectMemory(ctx context.Context, id string, mode domain.MemoryMode) (*domain.Project, error) {
+	if _, err := domain.ParseMemoryMode(string(mode)); err != nil {
+		return nil, err
+	}
+	res, err := s.db.ExecContext(ctx, policySQL("UPDATE projects SET memory = ?, updated_at = ? WHERE id = ?"),
+		string(mode), time.Now().UTC(), id)
+	if err != nil {
+		return nil, fmt.Errorf("update project memory: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, fmt.Errorf("%w: project %q", domain.ErrNotFound, id)
+	}
+	return s.GetProject(ctx, id)
 }

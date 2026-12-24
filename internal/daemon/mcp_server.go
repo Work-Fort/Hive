@@ -52,6 +52,7 @@ var permissionMap = map[string][]string{
 // NewMCPHandler creates the mcp-go StreamableHTTPServer and returns it as
 // an http.Handler ready to be mounted on /mcp.
 func NewMCPHandler(deps MCPDeps) http.Handler {
+	deps.Store = guardMemoryWrites(deps.Store)
 	mcpServer := server.NewMCPServer(
 		"hive",
 		"1.0",

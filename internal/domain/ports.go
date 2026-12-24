@@ -198,6 +198,9 @@ type ProjectStore interface {
 	// keeps the current value. ErrHasDependencies when renaming a project that
 	// agents belong to, ErrAlreadyExists when the name is taken.
 	UpdateProject(ctx context.Context, id, name, teamID string) (*Project, error)
+	// SetProjectMemory sets the project's memory switch. ErrNotFound when
+	// the project does not exist.
+	SetProjectMemory(ctx context.Context, id string, mode MemoryMode) (*Project, error)
 }
 
 // TaskStore persists tasks scoped to teams.

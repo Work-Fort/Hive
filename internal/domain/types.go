@@ -98,9 +98,11 @@ func ValidateDocumentLoad(kind DocumentKind, load DocumentLoad) error {
 // Project is an application or service that some agents of a team work on,
 // such as "sharkfin". Its name is unique and never changes.
 type Project struct {
-	ID        string
-	Name      string
-	TeamID    string
+	ID     string
+	Name   string
+	TeamID string
+	// Memory is the project's memory switch; empty reads as MemoryEnabled.
+	Memory    MemoryMode
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -346,6 +348,10 @@ type ProvisioningResponse struct {
 	// reference that the levels above leave out, so the agent knows they
 	// exist and can search or fetch them on demand.
 	ReferenceCounts ProvisioningReferenceCounts `json:"reference_counts"`
+	// MemoryDisabled is true when the agent's team or project has its memory
+	// switch off: every memory level and reference count is empty, and the
+	// runtime leaves memory guidance out of the prompt.
+	MemoryDisabled bool `json:"memory_disabled,omitempty"`
 	// Model is the model the memory was selected for: the one the caller
 	// reported, else the profile's, else the agent's configured model.
 	Model string `json:"model,omitempty"`
