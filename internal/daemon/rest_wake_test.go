@@ -311,3 +311,38 @@ func TestWakeErrorOut_Holds(t *testing.T) {
 		t.Errorf("unavailable = %d %+v", out.Status, out.Body)
 	}
 }
+
+func TestREST_WakeSpecAllowRoot(t *testing.T) {
+	e, _ := newWakeRESTEnv(t)
+	base := "/v1/agents/" + e.agentA.ID
+
+	for _, bad := range []map[string]any{
+		{"cores": 1, "memory_gib": 1, "allow_root": true},
+		{"cores": 1, "memory_gib": 1, "allow_root_reason": "why"},
+		{"cores": 1, "memory_gib": 1, "allow_root": true, "allow_root_reason": "one\ntwo"},
+		{"cores": 1, "memory_gib": 1, "allow_root": true, "allow_root_reason": strings.Repeat("x", domain.MaxAllowRootReason+1)},
+		{"cores": 1, "memory_gib": 1, "allow_root": "yes", "allow_root_reason": "why"},
+	} {
+		e.expect(http.StatusUnprocessableEntity, http.MethodPut, base+"/wake-spec", "carol-tok", bad)
+	}
+
+	// Without allow_root the answer leaves both out.
+	raw := string(e.expect(http.StatusOK, http.MethodPut, base+"/wake-spec", "carol-tok", map[string]any{"cores": 1, "memory_gib": 1}))
+	if strings.Contains(raw, "allow_root") {
+		t.Errorf("answer without allow_root = %s", raw)
+	}
+
+	for name, body := range map[string]map[string]any{
+		"snake_case": {"cores": 1, "memory_gib": 1, "allow_root": true, "allow_root_reason": " adjutant starts as root "},
+		"camelCase":  {"cores": 1, "memory_gib": 1, "allowRoot": true, "allowRootReason": "adjutant starts as root"},
+	} {
+		got := decodeJSON[wakeSpecResponse](t, e.expect(http.StatusOK, http.MethodPut, base+"/wake-spec", "carol-tok", body))
+		if !got.AllowRoot || got.AllowRootReason != "adjutant starts as root" {
+			t.Errorf("%s: put = %+v", name, got)
+		}
+		got = decodeJSON[wakeSpecResponse](t, e.expect(http.StatusOK, http.MethodGet, base+"/wake-spec", "carol-tok", nil))
+		if !got.AllowRoot || got.AllowRootReason != "adjutant starts as root" {
+			t.Errorf("%s: get = %+v", name, got)
+		}
+	}
+}

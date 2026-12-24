@@ -469,12 +469,16 @@ func (s *Service) switchUpdate(ctx context.Context, w *switchWork) (time.Duratio
 		if !ok {
 			return 0, s.giveUp(ctx, w, fmt.Sprintf("image %s is not on node %q", image, w.vm.NodeID))
 		}
-		if err := s.mut().SetImage(ctx, w.vm.ID, image); err != nil {
+		opts, err := s.targetImageOptions(ctx, w.ID)
+		if err != nil {
+			return s.retryOrGiveUp(ctx, w, "its wake spec could not be read", err)
+		}
+		if err := s.mut().SetImage(ctx, w.vm.ID, image, opts); err != nil {
 			var ae *nexus.APIError
 			if w.failures >= maxAttempts-1 && errors.As(err, &ae) {
 				// Nexus deletes the old container first, so without this the VM
 				// could not even start on its old image.
-				if err := s.mut().SetImage(ctx, w.vm.ID, w.vm.Image); err != nil {
+				if err := s.mut().SetImage(ctx, w.vm.ID, w.vm.Image, nexus.SetImageOptions{}); err != nil {
 					s.log().Warn("switch: restore image", "agent_id", w.ID, "err", s.scrubSwitch(w, err.Error()))
 				}
 			}

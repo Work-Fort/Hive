@@ -3,10 +3,12 @@ package flowruntime
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Work-Fort/Hive/internal/domain"
@@ -112,5 +114,20 @@ func TestClient_ReadsWireAnswers(t *testing.T) {
 		if a.Status != c.status || a.RetryAfterSeconds != c.retryAfter || a.Detail != c.detail {
 			t.Errorf("%s: answer = %+v", c.body, a)
 		}
+	}
+}
+
+func TestSpecFromAllowRoot(t *testing.T) {
+	b, err := json.Marshal(SpecFrom(&domain.AgentWakeSpec{}))
+	if err != nil || strings.Contains(string(b), "allow_root") {
+		t.Errorf("spec without allow_root = %s, %v", b, err)
+	}
+	s := SpecFrom(&domain.AgentWakeSpec{AllowRoot: true, AllowRootReason: "starts as root"})
+	if !s.AllowRoot || s.AllowRootReason != "starts as root" {
+		t.Errorf("spec = %+v", s)
+	}
+	b, err = json.Marshal(s)
+	if err != nil || !strings.Contains(string(b), `"allow_root":true,"allow_root_reason":"starts as root"`) {
+		t.Errorf("spec with allow_root = %s, %v", b, err)
 	}
 }

@@ -123,7 +123,7 @@ func TestMountedCache_ForgetOnHiveChange(t *testing.T) {
 		"start":        func(v VMs) error { return v.Start(ctx, "vm1") },
 		"drain":        func(v VMs) error { return v.Drain(ctx, "vm1") },
 		"cancel drain": func(v VMs) error { return v.CancelDrain(ctx, "vm1") },
-		"image":        func(v VMs) error { return v.SetImage(ctx, "vm1", acpImage) },
+		"image":        func(v VMs) error { return v.SetImage(ctx, "vm1", acpImage, nexus.SetImageOptions{}) },
 		"env":          func(v VMs) error { return v.PatchEnv(ctx, "vm1", nil, nil) },
 		"shares":       func(v VMs) error { return v.PatchShares(ctx, "vm1", nil, nil) },
 	} {

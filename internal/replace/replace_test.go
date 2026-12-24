@@ -35,8 +35,15 @@ const (
 )
 
 // fakeVMs behaves like Nexus with one VM that runs Adjutant.
+// imageCall is one SetImage call of a fakeVMs.
+type imageCall struct {
+	image string
+	opts  nexus.SetImageOptions
+}
+
 type fakeVMs struct {
 	mu        sync.Mutex
+	imageOpts []imageCall
 	vm        nexus.VM
 	gone      bool
 	container bool // PUT /image deletes it before creating the new one
@@ -202,8 +209,9 @@ func (f *fakeVMs) Start(_ context.Context, id string) error {
 	return nil
 }
 
-func (f *fakeVMs) SetImage(_ context.Context, id, image string) error {
+func (f *fakeVMs) SetImage(_ context.Context, id, image string, opts nexus.SetImageOptions) error {
 	f.mu.Lock()
+	f.imageOpts = append(f.imageOpts, imageCall{image, opts})
 	if f.vm.State == "running" {
 		f.calls = append(f.calls, "image while running")
 		f.mu.Unlock()
@@ -1367,4 +1375,51 @@ func TestReplace_FlowHoldTarget(t *testing.T) {
 			e.calls("drain", "stop", "start")
 		})
 	})
+}
+
+// putAllowRootSpec gives agent dev a wake spec that allows a root image.
+func putAllowRootSpec(t *testing.T, store Store) {
+	t.Helper()
+	w := &domain.AgentWakeSpec{AgentID: "dev", Tags: []string{"agent"}, AllowRoot: true, AllowRootReason: "adjutant starts as root"}
+	if err := store.PutAgentWakeSpec(context.Background(), w); err != nil {
+		t.Fatal(err)
+	}
+}
+
+var allowRootOpts = nexus.SetImageOptions{AllowRoot: true, AllowRootReason: "adjutant starts as root"}
+
+// A replacement sends the wake spec's allow_root with the target image, and
+// nothing with the previous image on a rollback, so Nexus keeps the VM's
+// setting.
+func TestReplace_SendsAllowRootWithTargetImageOnly(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		spec   bool
+		broken bool
+		want   []imageCall
+	}{
+		"applied":            {spec: true, want: []imageCall{{openaiImage, allowRootOpts}}},
+		"rolled back":        {spec: true, broken: true, want: []imageCall{{openaiImage, allowRootOpts}, {acpImage, nexus.SetImageOptions{}}}},
+		"without allow_root": {want: []imageCall{{openaiImage, nexus.SetImageOptions{}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t)
+				if tc.spec {
+					putAllowRootSpec(t, e.store)
+				}
+				e.vms.brokenBoot[openaiImage] = tc.broken
+				e.request(domain.ReplacementSourceManual)
+				if tc.broken {
+					e.finished(domain.ReplacementFailed, "credential folder is not mounted")
+				} else {
+					e.finished(domain.ReplacementApplied, "")
+				}
+				if !slices.Equal(e.vms.imageOpts, tc.want) {
+					t.Errorf("image calls = %+v, want %+v", e.vms.imageOpts, tc.want)
+				}
+			})
+		})
+	}
 }

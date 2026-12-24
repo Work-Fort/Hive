@@ -75,7 +75,7 @@ type VMs interface {
 	DrainStatus(ctx context.Context, id string) (*nexus.DrainStatus, error)
 	Stop(ctx context.Context, id string, graceSec int) error
 	Start(ctx context.Context, id string) error
-	SetImage(ctx context.Context, id, image string) error
+	SetImage(ctx context.Context, id, image string, opts nexus.SetImageOptions) error
 	PatchEnv(ctx context.Context, id string, set map[string]string, unset []string) error
 	// ResizeVM sets the stopped VM's cores and memory for its next start.
 	ResizeVM(ctx context.Context, id string, cores, memoryGiB int) error
@@ -744,7 +744,11 @@ func (s *Service) updateVM(ctx context.Context, r *domain.AgentReplacement) (cha
 			if !ok {
 				return fmt.Errorf("%w: %s, node %q", errImageGone, r.TargetImage, r.NodeID)
 			}
-			err = s.mut().SetImage(ctx, r.NexusVMID, r.TargetImage)
+			opts, err := s.targetImageOptions(ctx, r.AgentID)
+			if err != nil {
+				return err
+			}
+			err = s.mut().SetImage(ctx, r.NexusVMID, r.TargetImage, opts)
 			var ae *nexus.APIError
 			changed = changed || err == nil || errors.As(err, &ae)
 			if err != nil {
@@ -1105,7 +1109,7 @@ func (s *Service) restore(ctx context.Context, r *domain.AgentReplacement) error
 // Nexus deletes the old container before it creates the new one, so after a
 // failed change it reports the previous image without having a container.
 func (s *Service) restoreImage(ctx context.Context, r *domain.AgentReplacement) error {
-	if err := s.mut().SetImage(ctx, r.NexusVMID, r.PrevImage); err != nil {
+	if err := s.mut().SetImage(ctx, r.NexusVMID, r.PrevImage, nexus.SetImageOptions{}); err != nil {
 		return err
 	}
 	s.recordManagedImage(ctx, r.AgentID, r.PrevImage)

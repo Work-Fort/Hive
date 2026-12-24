@@ -343,7 +343,7 @@ func (s *Service) wakeExisting(ctx context.Context, vms VMs, agent *domain.Agent
 		}
 	}
 	if image != "" {
-		if err := vms.SetImage(ctx, vm.ID, image); err != nil {
+		if err := vms.SetImage(ctx, vm.ID, image, setImageOptions(spec)); err != nil {
 			return nil, nexusWakeErr("change the VM's image", err)
 		}
 		s.recordManagedImage(ctx, agent.ID, image)
@@ -480,6 +480,9 @@ func (s *Service) recreate(ctx context.Context, node WakeVMs, agent *domain.Agen
 		Cores: spec.Cores, MemoryGiB: spec.MemoryGiB, IdleTimeoutSec: spec.MaxIdleMinutes * 60,
 		MaxDurationSec: spec.MaxDurationMinutes * 60, StoppedTTLSec: spec.StoppedTTLSec, RunsAs: spec.RunsAs,
 		RestartPolicy: spec.RestartPolicy, Env: env, Shares: spec.Shares,
+	}
+	if spec.AllowRoot {
+		req.AllowRoot, req.AllowRootReason = true, spec.AllowRootReason
 	}
 	if req.StoppedTTLSec <= 0 {
 		req.StoppedTTLSec = domain.DefaultWakeStoppedTTLSec

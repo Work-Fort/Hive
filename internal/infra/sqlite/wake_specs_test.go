@@ -28,6 +28,7 @@ func TestAgentWakeSpecStore(t *testing.T) {
 		SecretsDriveReadOnly: true, Drives: []domain.WakeDrive{{ID: "a1-workspace"}, {ID: "cache", ReadOnly: true}},
 		Shares: []string{"models"}, Cores: 2, MemoryGiB: 4, RootSize: "10G", Tags: []string{"agent", "dev"},
 		Env: map[string]string{"LOG_LEVEL": "info"}, RestartPolicy: "always", MaxIdleMinutes: 30, StoppedTTLSec: 600, UpdatedBy: "kim",
+		AllowRoot: true, AllowRootReason: "starts as root",
 	}
 	if err := s.PutAgentWakeSpec(ctx, w); err != nil {
 		t.Fatal(err)
@@ -42,7 +43,8 @@ func TestAgentWakeSpecStore(t *testing.T) {
 	if got.NodeURL != w.NodeURL || got.NodeID != "node-1" || got.StateDrive != "a1-state" || got.SecretsDrive != "a1-secrets" ||
 		!got.SecretsDriveReadOnly || !slices.Equal(got.Drives, w.Drives) || !slices.Equal(got.Shares, []string{"models"}) || got.Cores != 2 || got.MemoryGiB != 4 ||
 		got.RootSize != "10G" || !slices.Equal(got.Tags, []string{"agent", "dev"}) || !maps.Equal(got.Env, w.Env) ||
-		got.RestartPolicy != "always" || got.MaxIdleMinutes != 30 || got.StoppedTTLSec != 600 || got.UpdatedBy != "kim" {
+		got.RestartPolicy != "always" || got.MaxIdleMinutes != 30 || got.StoppedTTLSec != 600 || got.UpdatedBy != "kim" ||
+		!got.AllowRoot || got.AllowRootReason != "starts as root" {
 		t.Fatalf("spec = %+v", got)
 	}
 
@@ -52,7 +54,7 @@ func TestAgentWakeSpecStore(t *testing.T) {
 	}
 	got, _ = s.GetAgentWakeSpec(ctx, "a1")
 	if !slices.Equal(got.Shares, []string{"models", "workfort-auth/work"}) || got.UpdatedBy != "lee" || got.NodeURL != w.NodeURL ||
-		!slices.Equal(got.Drives, w.Drives) ||
+		!slices.Equal(got.Drives, w.Drives) || !got.AllowRoot || got.AllowRootReason != "starts as root" ||
 		!maps.Equal(got.Env, w.Env) || !got.CreatedAt.Equal(w.CreatedAt) {
 		t.Fatalf("spec after a share change = %+v", got)
 	}
@@ -67,7 +69,7 @@ func TestAgentWakeSpecStore(t *testing.T) {
 	}
 	got, _ = s.GetAgentWakeSpec(ctx, "a1")
 	if got.NodeURL != "https://node-2:8377" || got.SecretsDriveReadOnly || got.StateDrive != "" || len(got.Shares) != 0 ||
-		got.Drives == nil || len(got.Drives) != 0 ||
+		got.Drives == nil || len(got.Drives) != 0 || got.AllowRoot || got.AllowRootReason != "" ||
 		len(got.Env) != 0 || !got.CreatedAt.Equal(w.CreatedAt) {
 		t.Fatalf("replaced spec = %+v (created %v, was %v)", got, got.CreatedAt, w.CreatedAt)
 	}

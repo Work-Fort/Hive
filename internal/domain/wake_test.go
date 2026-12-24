@@ -125,3 +125,35 @@ func TestAccountShare(t *testing.T) {
 		}
 	}
 }
+
+func TestWakeSpecAllowRoot(t *testing.T) {
+	s := validWakeSpec()
+	s.AllowRoot, s.AllowRootReason = true, "  adjutant starts as root, drops to the agent user  "
+	if err := s.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if s.AllowRootReason != "adjutant starts as root, drops to the agent user" {
+		t.Errorf("reason = %q", s.AllowRootReason)
+	}
+	for name, change := range map[string]func(*AgentWakeSpec){
+		"allow_root without reason": func(s *AgentWakeSpec) { s.AllowRoot, s.AllowRootReason = true, "   " },
+		"reason without allow_root": func(s *AgentWakeSpec) { s.AllowRootReason = "why" },
+		"reason too long": func(s *AgentWakeSpec) {
+			s.AllowRoot, s.AllowRootReason = true, strings.Repeat("x", MaxAllowRootReason+1)
+		},
+		"reason with newline":      func(s *AgentWakeSpec) { s.AllowRoot, s.AllowRootReason = true, "one\ntwo" },
+		"reason with control char": func(s *AgentWakeSpec) { s.AllowRoot, s.AllowRootReason = true, "bell\a" },
+		"reason with invalid utf8": func(s *AgentWakeSpec) { s.AllowRoot, s.AllowRootReason = true, "bad\xff" },
+	} {
+		s := validWakeSpec()
+		change(s)
+		if err := s.Normalize(); !errors.Is(err, ErrInvalidWakeSpec) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	ok := validWakeSpec()
+	ok.AllowRoot, ok.AllowRootReason = true, strings.Repeat("x", MaxAllowRootReason)
+	if err := ok.Normalize(); err != nil {
+		t.Errorf("reason of max length: %v", err)
+	}
+}

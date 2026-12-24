@@ -105,9 +105,13 @@ type AgentWakeSpec struct {
 	MaxIdleMinutes     int               `json:"max_idle_minutes,omitempty"`
 	MaxDurationMinutes int               `json:"max_duration_minutes,omitempty"`
 	StoppedTTLSec      int               `json:"stopped_ttl_sec,omitempty"`
-	UpdatedBy          string            `json:"updated_by,omitempty"`
-	CreatedAt          *time.Time        `json:"created_at,omitempty"`
-	UpdatedAt          *time.Time        `json:"updated_at,omitempty"`
+	// AllowRoot lets Nexus run the VM from a root (USER 0) image; it needs
+	// AllowRootReason.
+	AllowRoot       bool       `json:"allow_root,omitempty"`
+	AllowRootReason string     `json:"allow_root_reason,omitempty"`
+	UpdatedBy       string     `json:"updated_by,omitempty"`
+	CreatedAt       *time.Time `json:"created_at,omitempty"`
+	UpdatedAt       *time.Time `json:"updated_at,omitempty"`
 }
 
 // WakeDrive is a further drive of a wake spec, attached writable unless

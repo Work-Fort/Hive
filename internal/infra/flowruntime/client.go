@@ -68,6 +68,8 @@ type WakeSpec struct {
 	MaxIdleMinutes       int                `json:"max_idle_minutes,omitempty"`
 	MaxDurationMinutes   int                `json:"max_duration_minutes,omitempty"`
 	StoppedTTLSec        int                `json:"stopped_ttl_sec"`
+	AllowRoot            bool               `json:"allow_root,omitempty"`
+	AllowRootReason      string             `json:"allow_root_reason,omitempty"`
 }
 
 // SpecFrom converts a stored wake spec; nil stays nil.
@@ -84,7 +86,7 @@ func SpecFrom(w *domain.AgentWakeSpec) *WakeSpec {
 		SecretsDriveReadOnly: w.SecretsDriveReadOnly, Drives: drives, Shares: w.Shares, NetworkID: w.NetworkID, Cores: w.Cores,
 		MemoryGiB: w.MemoryGiB, RootSize: w.RootSize, Tags: w.Tags, RunsAs: w.RunsAs, Env: w.Env,
 		RestartPolicy: w.RestartPolicy, MaxIdleMinutes: w.MaxIdleMinutes, MaxDurationMinutes: w.MaxDurationMinutes,
-		StoppedTTLSec: w.StoppedTTLSec,
+		StoppedTTLSec: w.StoppedTTLSec, AllowRoot: w.AllowRoot, AllowRootReason: w.AllowRootReason,
 	}
 }
 
