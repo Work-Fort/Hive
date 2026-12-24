@@ -83,6 +83,8 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 // every registered operation.
 func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	mux := http.NewServeMux()
+	// Every route writes memory through the memory switch.
+	cfg.Store = guardMemoryWrites(cfg.Store)
 
 	// Huma API — registers /openapi and /docs automatically on the mux.
 	humaCfg := huma.DefaultConfig("Hive API", "1.0.0")

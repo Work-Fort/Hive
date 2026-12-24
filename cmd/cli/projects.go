@@ -116,7 +116,7 @@ func newProjectsCmd() *cobra.Command {
 		},
 	}
 
-	var updateName, updateTeam string
+	var updateName, updateTeam, updateMemory string
 	updateCmd := &cobra.Command{
 		Use:   "update <name-or-id>",
 		Short: "Rename a project or move it to another team",
@@ -129,8 +129,8 @@ func newProjectsCmd() *cobra.Command {
 			"  hive project update old-name --name new-name",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if updateName == "" && updateTeam == "" {
-				return fmt.Errorf("nothing to update: set --name or --team")
+			if updateName == "" && updateTeam == "" && updateMemory == "" {
+				return fmt.Errorf("nothing to update: set --name, --team or --memory")
 			}
 			c, err := newClient(cmd, &opts)
 			if err != nil {
@@ -142,9 +142,19 @@ func newProjectsCmd() *cobra.Command {
 					return err
 				}
 			}
-			p, err := c.UpdateProject(cmd.Context(), args[0], updateName, teamID)
-			if err != nil {
-				return err
+			var p *client.Project
+			if updateName != "" || teamID != "" {
+				if p, err = c.UpdateProject(cmd.Context(), args[0], updateName, teamID); err != nil {
+					return err
+				}
+				if updateName != "" {
+					args[0] = p.ID
+				}
+			}
+			if updateMemory != "" {
+				if p, err = c.SetProjectMemory(cmd.Context(), args[0], updateMemory); err != nil {
+					return err
+				}
 			}
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), p)
@@ -155,6 +165,7 @@ func newProjectsCmd() *cobra.Command {
 	}
 	updateCmd.Flags().StringVar(&updateName, "name", "", "New project name")
 	updateCmd.Flags().StringVar(&updateTeam, "team", "", "Team to move the project to (\"me\" = your own team)")
+	updateCmd.Flags().StringVar(&updateMemory, "memory", "", "Memory switch: enabled, or disabled to give the project's agents no memory and refuse memory writes; needs team:manage on the project's team")
 
 	deleteCmd := &cobra.Command{
 		Use:   "delete <name-or-id>",
@@ -228,7 +239,11 @@ func newProjectsCmd() *cobra.Command {
 }
 
 func printProject(w io.Writer, p client.Project) {
-	fmt.Fprintf(w, "%s\t%s\tteam=%s\n", p.ID, p.Name, p.TeamID)
+	memory := ""
+	if p.Memory == "disabled" {
+		memory = "\tmemory disabled"
+	}
+	fmt.Fprintf(w, "%s\t%s\tteam=%s%s\n", p.ID, p.Name, p.TeamID, memory)
 }
 
 // projectSuggestion is a group of agents without a project whose names start

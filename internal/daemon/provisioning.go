@@ -320,6 +320,18 @@ func (ps *ProvisioningService) resolve(ctx context.Context, agentID string, opt 
 		return nil, err
 	}
 
+	// The memory switch of the agent's team or project removes memory at
+	// every level; role documents and base prompts are instructions and stay.
+	memoryOff, err := agentMemoryOff(ctx, ps.store, agent)
+	if err != nil {
+		return nil, err
+	}
+	if memoryOff != "" {
+		memory, teamMemory, orgMemory, projectMemory = nil, nil, nil, nil
+		refs = domain.ProvisioningReferenceCounts{}
+		sel.tokens, sel.dropped = 0, nil
+	}
+
 	return &domain.ProvisioningResponse{
 		Profile: profile,
 		Agent: domain.AgentIdentity{
@@ -340,6 +352,7 @@ func (ps *ProvisioningService) resolve(ctx context.Context, agentID string, opt 
 		ProjectMemory:     projectMemory,
 		Memory:            memory,
 		ReferenceCounts:   refs,
+		MemoryDisabled:    memoryOff != "",
 
 		Model:              sel.model,
 		Tier:               sel.tier,

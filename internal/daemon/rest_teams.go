@@ -44,6 +44,7 @@ type PatchTeamInput struct {
 		DisplayName    *string `json:"display_name,omitempty" doc:"Display name; omit to leave unchanged"`
 		SharkfinHandle *string `json:"sharkfin_handle,omitempty" doc:"Sharkfin mention handle; omit to leave unchanged, empty string to clear"`
 		RolesLocked    *bool   `json:"roles_locked,omitempty" doc:"Lock the team's roles (those that follow the team); changing it needs role:lock for the team as well; omit to leave unchanged"`
+		Memory         *string `json:"memory,omitempty" enum:"enabled,disabled" doc:"The team's memory switch: disabled gives its agents no memory at any level and refuses memory writes from them or into the team's memory; needs team:manage; omit to leave unchanged"`
 	}
 }
 
@@ -62,6 +63,7 @@ type teamResponse struct {
 	DisplayName    string    `json:"DisplayName" doc:"Display name"`
 	SharkfinHandle string    `json:"SharkfinHandle" doc:"Sharkfin mention handle (empty if none)"`
 	RolesLocked    bool      `json:"roles_locked" doc:"True when the team's roles are locked: writes to them need role:lock as well as role:write"`
+	Memory         string    `json:"memory" enum:"enabled,disabled" doc:"The team's memory switch: enabled (default) or disabled"`
 	CreatedAt      time.Time `json:"CreatedAt" doc:"Creation timestamp"`
 	UpdatedAt      time.Time `json:"UpdatedAt" doc:"Last update timestamp"`
 }
@@ -136,6 +138,7 @@ type TeamDirectoryOutput struct {
 func teamToResponse(t *domain.Team) teamResponse {
 	return teamResponse{
 		ID: t.ID, Name: t.Name, Slug: t.Slug, DisplayName: t.DisplayName, SharkfinHandle: t.SharkfinHandle, RolesLocked: t.RolesLocked,
+		Memory:    string(t.Memory.Effective()),
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 	}
 }
@@ -312,12 +315,23 @@ func registerTeamRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 					domain.ErrPermissionDenied, err))
 			}
 		}
+		var oldMemory domain.MemoryMode
+		if u.Memory != nil {
+			old, err := store.GetTeam(ctx, id)
+			if err != nil {
+				return nil, mapDomainErr(err)
+			}
+			oldMemory = old.Memory.Effective()
+		}
 		if err := store.UpdateTeam(ctx, id, u); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		updated, err := store.GetTeam(ctx, id)
 		if err != nil {
 			return nil, mapDomainErr(err)
+		}
+		if u.Memory != nil && oldMemory != updated.Memory.Effective() {
+			auditTeam(ctx, "team.memory", id, "", "memory", string(updated.Memory.Effective()), "old_memory", string(oldMemory))
 		}
 		auditTeam(ctx, "team.update", id, "", "name", updated.Name, "display_name", updated.DisplayName,
 			"sharkfin_handle", updated.SharkfinHandle, "roles_locked", updated.RolesLocked)
@@ -344,7 +358,7 @@ func registerTeamRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		Description: "The slug is immutable and is rejected here.",
 		Tags:        tags,
 	}, func(ctx context.Context, input *PatchTeamInput) (*TeamOutput, error) {
-		return update(ctx, input.ID, domain.TeamUpdate{Name: input.Body.Name, DisplayName: input.Body.DisplayName, SharkfinHandle: input.Body.SharkfinHandle, RolesLocked: input.Body.RolesLocked})
+		return update(ctx, input.ID, domain.TeamUpdate{Name: input.Body.Name, DisplayName: input.Body.DisplayName, SharkfinHandle: input.Body.SharkfinHandle, RolesLocked: input.Body.RolesLocked, Memory: (*domain.MemoryMode)(input.Body.Memory)})
 	})
 
 	huma.Register(api, huma.Operation{
