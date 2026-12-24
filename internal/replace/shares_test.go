@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 
@@ -357,7 +358,10 @@ func TestPreflightCredentials_ShareFirst(t *testing.T) {
 					want = append(want, e.svc.PreflightCredential(ctx, e.agent, p))
 				}
 				var status, probes, gets int
+				var mu sync.Mutex // the share checks run at the same time
 				e.vms.hook = func(op string) {
+					mu.Lock()
+					defer mu.Unlock()
 					switch op {
 					case "status":
 						status++
