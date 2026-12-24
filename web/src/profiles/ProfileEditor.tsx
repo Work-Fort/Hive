@@ -346,7 +346,29 @@ export function ProfileEditor(props: {
       : 'Values set here override the team default.';
   };
 
+  // An agent Hive cannot replace with a new image (no VM of its own) runs
+  // only the runtimes its image serves: accounts on other runtimes are greyed
+  // out, and the reason is shown as text (tooltips fail on touch).
+  const servedRuntimes = (): string[] | undefined => {
+    if (target.type !== 'agent') return undefined;
+    const p = target.row.profile;
+    if (!p || p.runtime_switchable !== false || !p.served_runtimes?.length) return undefined;
+    return p.served_runtimes;
+  };
+  const runtimeBlocked = (runtime: string | undefined) => {
+    const served = servedRuntimes();
+    return !!served && !!runtime && !served.includes(runtime);
+  };
+  const runtimeLimit = () => {
+    const served = servedRuntimes();
+    if (!served || target.type !== 'agent') return undefined;
+    const blocked = store.state.accounts.filter((a) => runtimeBlocked(a.runtime));
+    if (blocked.length === 0) return undefined;
+    return `${target.row.agent.Name} has no VM Hive can replace, and its image runs only ${served.join(', ')}. Accounts on other runtimes are unavailable: ${blocked.map((a) => `${a.name} (${a.runtime})`).join(', ')}.`;
+  };
+
   const accountField = () => (
+    <>
     <Choice
       label={props.inline ? 'Provider account' : 'Account'}
       required
@@ -357,7 +379,11 @@ export function ProfileEditor(props: {
         { options: [{ value: '', label: team?.account ? `Team default (${team.account})` : 'Choose an account' }] },
         {
           label: 'Provider accounts',
-          options: store.state.accounts.map((a) => ({ value: a.name, label: `${a.name} (${a.kind})` })),
+          options: store.state.accounts.map((a) =>
+            runtimeBlocked(a.runtime)
+              ? { value: a.name, label: `${a.name} (${a.kind}, ${a.runtime}: not available on this agent)`, disabled: true }
+              : { value: a.name, label: `${a.name} (${a.kind})` },
+          ),
         },
       ]}
       onChange={(v) =>
@@ -366,6 +392,14 @@ export function ProfileEditor(props: {
         })
       }
     />
+    <Show when={runtimeLimit()}>
+      {(text) => (
+        <p class="runtime-limit" role="note">
+          {text()}
+        </p>
+      )}
+    </Show>
+    </>
   );
   const presetField = () => (
     <Choice
