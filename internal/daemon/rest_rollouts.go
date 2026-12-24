@@ -33,7 +33,7 @@ type autoSwitchTargetResponse struct {
 	Account string `json:"account"`
 	Model   string `json:"model" doc:"The model listed for the account; empty when none is listed"`
 	Usable  bool   `json:"usable" doc:"Whether a switch to this account can work now (the profile resolves and its credential is mounted or Hive can attach it)"`
-	Reason  string `json:"reason,omitempty" doc:"Present only when the account is not usable: why"`
+	Reason  string `json:"reason,omitempty" doc:"A note for people: when usable is false, why; when true, it may say something about the account (such as the agent already being on it)"`
 }
 
 type autoSwitchAgentResponse struct {

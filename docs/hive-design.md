@@ -1762,7 +1762,9 @@ and only cover agents whose profile has `auto_switch.enabled`.
   current effective ones, `switching` says an unfinished rollout includes the agent, `accounts` is the agent's list,
   best first (`model` empty when none is listed). `usable` is false when the profile does not resolve on that account,
   the account is unknown, or the credential preflight (`replace.Service.PreflightCredential`) refuses: the
-  credential_ref is not mounted in the agent's running VM and Hive cannot attach it; `reason` is present only then
+  credential_ref is not mounted in the agent's running VM and Hive cannot attach it. `reason` is a note for people:
+  when `usable` is false it says why; when true it may say something about the account (such as `already on <account>
+  with <model>` for the one the agent is on)
 - `POST /v1/auto-switch {account, model?, agents: [id|name]}` — starts ONE account rollout with exactly those agents
   (no confirmation flag): drain, replace the VM, verify, give the old profile back on failure. Agents without a VM of
   their own get the profile and wait as `pending` until their applied-profile report verifies it (see Account
