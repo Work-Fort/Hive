@@ -279,7 +279,7 @@ func (f *bootFailVM) ResizeVM(_ context.Context, _ string, cores, memoryGiB int)
 	return nil
 }
 
-func (f *bootFailVM) SetImage(_ context.Context, _, image string) error {
+func (f *bootFailVM) SetImage(_ context.Context, _, image string, _ nexus.SetImageOptions) error {
 	f.calls = append(f.calls, "image "+image)
 	f.vm.Image = image
 	return nil

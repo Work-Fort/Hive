@@ -82,6 +82,9 @@ func newWakeCmds(opts *cliclient.Options, jsonOut *bool) []*cobra.Command {
 			}
 			fmt.Fprintf(w, "\tdrives=%s", strings.Join(ds, ","))
 		}
+		if s.AllowRoot {
+			fmt.Fprintf(w, "\tallow_root=true\tallow_root_reason=%q", s.AllowRootReason)
+		}
 		keys := make([]string, 0, len(s.Env))
 		for k := range s.Env {
 			keys = append(keys, k)
@@ -182,6 +185,15 @@ func newWakeCmds(opts *cliclient.Options, jsonOut *bool) []*cobra.Command {
 			if f.Changed("tag") {
 				s.Tags = spec.Tags
 			}
+			if f.Changed("allow-root") {
+				s.AllowRoot = spec.AllowRoot
+				if !s.AllowRoot && !f.Changed("allow-root-reason") {
+					s.AllowRootReason = ""
+				}
+			}
+			if f.Changed("allow-root-reason") {
+				s.AllowRootReason = spec.AllowRootReason
+			}
 			if f.Changed("secrets-drive-writable") {
 				ro := !secretsWritable
 				s.SecretsDriveReadOnly = &ro
@@ -229,6 +241,8 @@ func newWakeCmds(opts *cliclient.Options, jsonOut *bool) []*cobra.Command {
 	fl.IntVar(&spec.MaxIdleMinutes, "max-idle-minutes", 0, "Nexus reaps the VM after this long idle")
 	fl.IntVar(&spec.MaxDurationMinutes, "max-duration-minutes", 0, "Nexus reaps the VM after this long")
 	fl.IntVar(&spec.StoppedTTLSec, "stopped-ttl-sec", 0, "Nexus deletes the VM this long after it stopped (default 600)")
+	fl.BoolVar(&spec.AllowRoot, "allow-root", false, "Let Nexus run the VM from a root (USER 0) image (needs --allow-root-reason)")
+	fl.StringVar(&spec.AllowRootReason, "allow-root-reason", "", "Why the VM may run as root; one line, sent to Nexus")
 
 	deleteCmd := &cobra.Command{
 		Use:   "delete <id>",

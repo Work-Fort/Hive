@@ -180,10 +180,10 @@ func (v forgettingVMs) ResizeVM(ctx context.Context, id string, cores, memoryGiB
 	return v.VMs.ResizeVM(ctx, id, cores, memoryGiB)
 }
 
-func (v forgettingVMs) SetImage(ctx context.Context, id, image string) error {
+func (v forgettingVMs) SetImage(ctx context.Context, id, image string, opts nexus.SetImageOptions) error {
 	v.c.forget(id)
 	defer v.c.forget(id)
-	return v.VMs.SetImage(ctx, id, image)
+	return v.VMs.SetImage(ctx, id, image, opts)
 }
 
 func (v forgettingVMs) PatchEnv(ctx context.Context, id string, set map[string]string, unset []string) error {

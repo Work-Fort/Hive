@@ -36,8 +36,8 @@ func (c cluster) DrainStatus(ctx context.Context, id string) (*nexus.DrainStatus
 }
 func (c cluster) Stop(ctx context.Context, id string, g int) error { return c.at(id).Stop(ctx, id, g) }
 func (c cluster) Start(ctx context.Context, id string) error       { return c.at(id).Start(ctx, id) }
-func (c cluster) SetImage(ctx context.Context, id, image string) error {
-	return c.at(id).SetImage(ctx, id, image)
+func (c cluster) SetImage(ctx context.Context, id, image string, opts nexus.SetImageOptions) error {
+	return c.at(id).SetImage(ctx, id, image, opts)
 }
 func (c cluster) PatchEnv(ctx context.Context, id string, set map[string]string, unset []string) error {
 	return c.at(id).PatchEnv(ctx, id, set, unset)
@@ -757,5 +757,56 @@ func TestSwitch_NoImageForNextStart(t *testing.T) {
 		e.request(domain.ReplacementSourceManual)
 		e.finished(domain.ReplacementFailed, `of runtime "custom"`)
 		e.calls()
+	})
+}
+
+// Switching on sends the wake spec's allow_root with the target image; the
+// restore of the old image after failed attempts sends nothing.
+func TestSwitch_SendsAllowRootWithTargetImageOnly(t *testing.T) {
+	t.Parallel()
+	t.Run("on", func(t *testing.T) {
+		t.Parallel()
+		switchTest(t, func(t *testing.T, e *env) {
+			putAllowRootSpec(t, e.store)
+			e.switchTo(false, true)
+			e.await(time.Hour, domain.SwitchOff, "")
+			e.switchTo(true, false)
+			e.await(time.Hour, domain.SwitchOn, "")
+			e.vms.mu.Lock()
+			defer e.vms.mu.Unlock()
+			if want := []imageCall{{openaiImage, allowRootOpts}}; !slices.Equal(e.vms.imageOpts, want) {
+				t.Errorf("image calls = %+v, want %+v", e.vms.imageOpts, want)
+			}
+		})
+	})
+	t.Run("restore after failures", func(t *testing.T) {
+		t.Parallel()
+		switchTest(t, func(t *testing.T, e *env) {
+			putAllowRootSpec(t, e.store)
+			e.switchTo(false, true)
+			e.await(time.Hour, domain.SwitchOff, "")
+			e.set(func(f *fakeVMs) { f.fail["image "+openaiImage] = errState })
+			e.switchTo(true, false)
+			e.await(time.Hour, domain.SwitchFailed, "image could not be changed")
+			e.vms.mu.Lock()
+			defer e.vms.mu.Unlock()
+			restored := false
+			for _, c := range e.vms.imageOpts {
+				switch c.image {
+				case openaiImage:
+					if c.opts != allowRootOpts {
+						t.Errorf("target image sent %+v", c.opts)
+					}
+				case acpImage:
+					restored = true
+					if c.opts != (nexus.SetImageOptions{}) {
+						t.Errorf("restore sent %+v", c.opts)
+					}
+				}
+			}
+			if !restored {
+				t.Errorf("old image was not restored: %+v", e.vms.imageOpts)
+			}
+		})
 	})
 }

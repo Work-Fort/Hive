@@ -22,11 +22,11 @@ func (s *Store) GetAgentWakeSpec(ctx context.Context, agentID string) (*domain.A
 	err := s.db.QueryRowContext(ctx, profileQ(
 		`SELECT node_url, node_id, vm_name, state_drive, secrets_drive, secrets_drive_read_only, shares, drives, network_id,
 		   cores, memory_gib, root_size, tags, runs_as, env, restart_policy, max_idle_minutes, max_duration_minutes,
-		   stopped_ttl_sec, updated_by, created_at, updated_at
+		   stopped_ttl_sec, allow_root, allow_root_reason, updated_by, created_at, updated_at
 		 FROM agent_wake_specs WHERE agent_id = ?`), agentID).
 		Scan(&w.NodeURL, &w.NodeID, &w.VMName, &w.StateDrive, &w.SecretsDrive, &w.SecretsDriveReadOnly, &shares, &drives, &w.NetworkID,
 			&w.Cores, &w.MemoryGiB, &w.RootSize, &tags, &w.RunsAs, &env, &w.RestartPolicy, &w.MaxIdleMinutes, &w.MaxDurationMinutes,
-			&w.StoppedTTLSec, &w.UpdatedBy, profileTime{&w.CreatedAt}, profileTime{&w.UpdatedAt})
+			&w.StoppedTTLSec, &w.AllowRoot, &w.AllowRootReason, &w.UpdatedBy, profileTime{&w.CreatedAt}, profileTime{&w.UpdatedAt})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: wake spec of agent %q", domain.ErrNotFound, agentID)
 	}
@@ -83,8 +83,8 @@ func (s *Store) PutAgentWakeSpec(ctx context.Context, w *domain.AgentWakeSpec) e
 	_, err = s.db.ExecContext(ctx, profileQ(
 		`INSERT INTO agent_wake_specs (agent_id, node_url, node_id, vm_name, state_drive, secrets_drive, secrets_drive_read_only,
 		   shares, drives, network_id, cores, memory_gib, root_size, tags, runs_as, env, restart_policy, max_idle_minutes,
-		   max_duration_minutes, stopped_ttl_sec, updated_by, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		   max_duration_minutes, stopped_ttl_sec, allow_root, allow_root_reason, updated_by, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (agent_id) DO UPDATE SET node_url = excluded.node_url, node_id = excluded.node_id,
 		   vm_name = excluded.vm_name, state_drive = excluded.state_drive, secrets_drive = excluded.secrets_drive,
 		   secrets_drive_read_only = excluded.secrets_drive_read_only, shares = excluded.shares, drives = excluded.drives,
@@ -92,10 +92,11 @@ func (s *Store) PutAgentWakeSpec(ctx context.Context, w *domain.AgentWakeSpec) e
 		   root_size = excluded.root_size, tags = excluded.tags, runs_as = excluded.runs_as, env = excluded.env,
 		   restart_policy = excluded.restart_policy, max_idle_minutes = excluded.max_idle_minutes,
 		   max_duration_minutes = excluded.max_duration_minutes, stopped_ttl_sec = excluded.stopped_ttl_sec,
+		   allow_root = excluded.allow_root, allow_root_reason = excluded.allow_root_reason,
 		   updated_by = excluded.updated_by, updated_at = excluded.updated_at`),
 		w.AgentID, w.NodeURL, w.NodeID, w.VMName, w.StateDrive, w.SecretsDrive, w.SecretsDriveReadOnly,
 		shares, drives, w.NetworkID, w.Cores, w.MemoryGiB, w.RootSize, tags, w.RunsAs, env, w.RestartPolicy, w.MaxIdleMinutes,
-		w.MaxDurationMinutes, w.StoppedTTLSec, w.UpdatedBy, profileTS(now), profileTS(now))
+		w.MaxDurationMinutes, w.StoppedTTLSec, w.AllowRoot, w.AllowRootReason, w.UpdatedBy, profileTS(now), profileTS(now))
 	if err != nil {
 		if isForeignKeyViolation(err) {
 			return fmt.Errorf("%w: agent %q", domain.ErrNotFound, w.AgentID)

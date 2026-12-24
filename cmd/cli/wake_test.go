@@ -107,3 +107,49 @@ func TestAgentsWakeSpec(t *testing.T) {
 		t.Errorf("requests =\n%s", strings.Join(got, "\n"))
 	}
 }
+
+func TestAgentsWakeSpecAllowRoot(t *testing.T) {
+	var got []string
+	answer := `{"agent_id":"dev","cores":1,"memory_gib":2,"tags":["agent"],"stopped_ttl_sec":600}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = append(got, strings.TrimSpace(r.Method+" "+r.URL.Path+" "+string(b)))
+		_, _ = io.WriteString(w, answer)
+	}))
+	defer srv.Close()
+
+	out, err := runAgents(t, srv.URL, "wake-spec", "get", "dev")
+	if err != nil || strings.Contains(out, "allow_root") {
+		t.Errorf("get without allow_root = %q, %v", out, err)
+	}
+	answer = `{"agent_id":"dev","cores":1,"memory_gib":2,"tags":["agent"],"stopped_ttl_sec":600,"allow_root":true,"allow_root_reason":"starts as root"}`
+	out, err = runAgents(t, srv.URL, "wake-spec", "get", "dev")
+	if err != nil || !strings.Contains(out, "allow_root=true") || !strings.Contains(out, `allow_root_reason="starts as root"`) {
+		t.Errorf("get with allow_root = %q, %v", out, err)
+	}
+
+	file := filepath.Join(t.TempDir(), "spec.json")
+	if err := os.WriteFile(file, []byte(`{"cores":1,"memory_gib":2,"allow_root":true,"allow_root_reason":"old"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runAgents(t, srv.URL, "wake-spec", "set", "dev", "--cores", "1", "--memory", "2",
+		"--allow-root", "--allow-root-reason", "starts as root"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runAgents(t, srv.URL, "wake-spec", "set", "dev", "--file", file, "--allow-root=false"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runAgents(t, srv.URL, "wake-spec", "set", "dev", "--file", file, "--allow-root-reason", "new"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"GET /v1/agents/dev/wake-spec",
+		"GET /v1/agents/dev/wake-spec",
+		`PUT /v1/agents/dev/wake-spec {"cores":1,"memory_gib":2,"allow_root":true,"allow_root_reason":"starts as root"}`,
+		`PUT /v1/agents/dev/wake-spec {"cores":1,"memory_gib":2}`,
+		`PUT /v1/agents/dev/wake-spec {"cores":1,"memory_gib":2,"allow_root":true,"allow_root_reason":"new"}`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("requests =\n%s", strings.Join(got, "\n"))
+	}
+}

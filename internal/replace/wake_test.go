@@ -29,7 +29,9 @@ type fakeNode struct {
 	calls   []string
 	fail    map[string]error // by operation
 	created []nexus.CreateVMRequest
-	onCall  func(op string) // runs before each change
+	// imageOpts are the options of each SetImage call.
+	imageOpts []nexus.SetImageOptions
+	onCall    func(op string) // runs before each change
 }
 
 func (f *fakeNode) failed(op string) error {
@@ -71,7 +73,8 @@ func (f *fakeNode) Stop(_ context.Context, id string, _ int) error {
 	return nil
 }
 
-func (f *fakeNode) SetImage(_ context.Context, id, image string) error {
+func (f *fakeNode) SetImage(_ context.Context, id, image string, opts nexus.SetImageOptions) error {
+	f.imageOpts = append(f.imageOpts, opts)
 	if err := f.failed("image " + id + " " + image); err != nil {
 		return err
 	}
@@ -605,6 +608,55 @@ func TestWake_ExistingVMForgetsMountedCache(t *testing.T) {
 			defer c.mu.Unlock()
 			if _, ok := c.entries["vm1"]; ok {
 				t.Error("the cached drain status of vm1 survived the wake")
+			}
+		})
+	}
+}
+
+func withAllowRoot(w *domain.AgentWakeSpec) {
+	w.AllowRoot, w.AllowRootReason = true, "adjutant starts as root"
+}
+
+func TestWake_RecreateSendsAllowRoot(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*domain.AgentWakeSpec)
+		want   bool
+	}{"set": {withAllowRoot, true}, "unset": {func(*domain.AgentWakeSpec) {}, false}} {
+		t.Run(name, func(t *testing.T) {
+			e := newWakeEnv(t)
+			delete(e.node.vms, "vm1")
+			e.spec(tc.change)
+			e.verified(acpImage)
+			if _, err := e.wake(); err != nil {
+				t.Fatal(err)
+			}
+			req := e.node.created[0]
+			if tc.want && (!req.AllowRoot || req.AllowRootReason != "adjutant starts as root") ||
+				!tc.want && (req.AllowRoot || req.AllowRootReason != "") {
+				t.Errorf("create = %+v", req)
+			}
+		})
+	}
+}
+
+func TestWake_ExistingVMImageSendsAllowRoot(t *testing.T) {
+	for name, tc := range map[string]struct {
+		spec func(*wakeEnv)
+		want nexus.SetImageOptions
+	}{
+		"allow_root":      {func(e *wakeEnv) { e.spec(withAllowRoot) }, nexus.SetImageOptions{AllowRoot: true, AllowRootReason: "adjutant starts as root"}},
+		"spec without it": {func(e *wakeEnv) { e.spec() }, nexus.SetImageOptions{}},
+		"no spec":         {func(*wakeEnv) {}, nexus.SetImageOptions{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newWakeEnv(t)
+			e.node.vms["vm1"].State, e.node.vms["vm1"].ExitReason = "stopped", "crashed"
+			tc.spec(e)
+			if _, err := e.wake(); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(e.node.imageOpts, []nexus.SetImageOptions{tc.want}) {
+				t.Errorf("image options = %+v, want %+v", e.node.imageOpts, tc.want)
 			}
 		})
 	}

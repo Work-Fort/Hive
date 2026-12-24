@@ -3,6 +3,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -124,6 +125,8 @@ type wakeSpecResponse struct {
 	MaxIdleMinutes       int                `json:"max_idle_minutes,omitempty"`
 	MaxDurationMinutes   int                `json:"max_duration_minutes,omitempty"`
 	StoppedTTLSec        int                `json:"stopped_ttl_sec"`
+	AllowRoot            bool               `json:"allow_root,omitempty"`
+	AllowRootReason      string             `json:"allow_root_reason,omitempty"`
 	UpdatedBy            string             `json:"updated_by,omitempty"`
 	CreatedAt            time.Time          `json:"created_at"`
 	UpdatedAt            time.Time          `json:"updated_at"`
@@ -135,7 +138,8 @@ func wakeSpecToResponse(w *domain.AgentWakeSpec) wakeSpecResponse {
 		SecretsDrive: w.SecretsDrive, SecretsDriveReadOnly: w.SecretsDriveReadOnly, Drives: wakeDrives(w.Drives), Shares: w.Shares,
 		NetworkID: w.NetworkID, Cores: w.Cores, MemoryGiB: w.MemoryGiB, RootSize: w.RootSize, Tags: w.Tags, RunsAs: w.RunsAs, Env: w.Env,
 		RestartPolicy: w.RestartPolicy, MaxIdleMinutes: w.MaxIdleMinutes, MaxDurationMinutes: w.MaxDurationMinutes,
-		StoppedTTLSec: w.StoppedTTLSec, UpdatedBy: w.UpdatedBy, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
+		StoppedTTLSec: w.StoppedTTLSec, AllowRoot: w.AllowRoot, AllowRootReason: w.AllowRootReason,
+		UpdatedBy: w.UpdatedBy, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
 	}
 }
 
@@ -159,6 +163,38 @@ type PutWakeSpecInput struct {
 
 type putWakeSpecBody struct {
 	protoBody[hivev1.PutWakeSpecRequest, *hivev1.PutWakeSpecRequest]
+	// allowRoot and allowRootReason are not in workfort.hive.v1
+	// PutWakeSpecRequest yet, so Hive reads them beside it, by their
+	// snake_case or camelCase key.
+	allowRoot       bool
+	allowRootReason string
+}
+
+func (b *putWakeSpecBody) UnmarshalJSON(data []byte) error {
+	if err := b.protoBody.UnmarshalJSON(data); err != nil {
+		return err
+	}
+	var extra struct {
+		AllowRoot      *bool   `json:"allow_root"`
+		AllowRootCamel *bool   `json:"allowRoot"`
+		Reason         *string `json:"allow_root_reason"`
+		ReasonCamel    *string `json:"allowRootReason"`
+	}
+	// Never wrap the decoder's error: it can quote the input.
+	if json.Unmarshal(data, &extra) != nil {
+		return errors.New("allow_root must be a boolean and allow_root_reason a string")
+	}
+	if extra.AllowRoot == nil {
+		extra.AllowRoot = extra.AllowRootCamel
+	}
+	if extra.Reason == nil {
+		extra.Reason = extra.ReasonCamel
+	}
+	b.allowRoot = extra.AllowRoot != nil && *extra.AllowRoot
+	if extra.Reason != nil {
+		b.allowRootReason = *extra.Reason
+	}
+	return nil
 }
 
 func (putWakeSpecBody) Schema(huma.Registry) *huma.Schema {
@@ -167,6 +203,9 @@ func (putWakeSpecBody) Schema(huma.Registry) *huma.Schema {
 		"network_id": 128, "root_size": 32, "runs_as": 128,
 	})
 	s.Required = []string{"cores", "memory_gib"}
+	maxReason := domain.MaxAllowRootReason
+	s.Properties["allow_root"] = &huma.Schema{Type: huma.TypeBoolean}
+	s.Properties["allow_root_reason"] = &huma.Schema{Type: huma.TypeString, MaxLength: &maxReason}
 	maxItems := func(p string, n int) { s.Properties[p].MaxItems = &n }
 	maxItems("drives", domain.MaxWakeDrives)
 	maxItems("shares", 32)
@@ -189,6 +228,8 @@ func (putWakeSpecBody) Schema(huma.Registry) *huma.Schema {
 		"max_idle_minutes":        "Nexus reaps the VM after this long idle (0: Nexus policy)",
 		"max_duration_minutes":    "Nexus reaps the VM after this long (0: Nexus policy)",
 		"stopped_ttl_sec":         "Nexus deletes the VM this long after it stopped (default 600)",
+		"allow_root":              "Let Nexus run the VM from a root (USER 0) image; Nexus refuses one without it under vm-root-check=enforce. Needs allow_root_reason",
+		"allow_root_reason":       "Why the VM may run as root; one line, sent to Nexus. Only with allow_root",
 	} {
 		s.Properties[p].Description = d
 	}
@@ -308,7 +349,8 @@ func registerWakeRoutes(api huma.API, store domain.Store, svc *replace.Service, 
 			Cores: int(b.GetCores()), MemoryGiB: int(b.GetMemoryGib()), RootSize: b.GetRootSize(),
 			Tags: b.GetTags(), RunsAs: b.GetRunsAs(), Env: b.GetEnv(), RestartPolicy: b.GetRestartPolicy(),
 			MaxIdleMinutes: int(b.GetMaxIdleMinutes()), MaxDurationMinutes: int(b.GetMaxDurationMinutes()),
-			StoppedTTLSec: int(b.GetStoppedTtlSec()), UpdatedBy: callerName(ctx),
+			StoppedTTLSec: int(b.GetStoppedTtlSec()), AllowRoot: input.Body.allowRoot, AllowRootReason: input.Body.allowRootReason,
+			UpdatedBy: callerName(ctx),
 		}
 		if len(w.Tags) == 0 {
 			w.Tags = []string{domain.WakeSpecAgentTag}
@@ -329,7 +371,7 @@ func registerWakeRoutes(api huma.API, store domain.Store, svc *replace.Service, 
 		slices.Sort(keys)
 		log.Info("audit", "actor", callerName(ctx), "action", "agent.wake_spec.set", "agent_id", agent.ID, "node_id", w.NodeID,
 			"cores", w.Cores, "memory_gib", w.MemoryGiB, "state_drive", w.StateDrive, "secrets_drive", w.SecretsDrive,
-			"drives", w.Drives,
+			"drives", w.Drives, "allow_root", w.AllowRoot, "allow_root_reason", w.AllowRootReason,
 			"env_keys", keys, "timestamp", time.Now().UTC().Format(time.RFC3339Nano))
 		return &WakeSpecOutput{Body: wakeSpecToResponse(w)}, nil
 	})

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // ErrInvalidWakeSpec is returned for a wake spec that cannot be used.
@@ -53,9 +55,14 @@ type AgentWakeSpec struct {
 	MaxIdleMinutes     int
 	MaxDurationMinutes int
 	StoppedTTLSec      int
-	UpdatedBy          string
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	// AllowRoot asks Nexus to run the VM from a root (USER 0) image; Nexus
+	// refuses one without it under vm-root-check=enforce. AllowRootReason is
+	// required with it and sent to Nexus.
+	AllowRoot       bool
+	AllowRootReason string
+	UpdatedBy       string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 // WakeDrive is a further drive of a wake spec. ID is a Nexus drive name or
@@ -91,6 +98,9 @@ var (
 
 // reservedWakeEnv are environment variables Hive sets itself.
 var reservedWakeEnv = []string{"ADJUTANT_AGENT_NAME"}
+
+// MaxAllowRootReason is the longest allow_root_reason in bytes.
+const MaxAllowRootReason = 512
 
 const (
 	maxWakeRef     = 128
@@ -246,6 +256,23 @@ func (s *AgentWakeSpec) Normalize() error {
 	}
 	if s.StoppedTTLSec == 0 {
 		s.StoppedTTLSec = DefaultWakeStoppedTTLSec
+	}
+	return s.normalizeAllowRoot()
+}
+
+// normalizeAllowRoot checks that allow_root and allow_root_reason come
+// together, and that the reason is one short line.
+func (s *AgentWakeSpec) normalizeAllowRoot() error {
+	s.AllowRootReason = strings.TrimSpace(s.AllowRootReason)
+	switch {
+	case s.AllowRoot && s.AllowRootReason == "":
+		return fmt.Errorf("%w: allow_root needs an allow_root_reason", ErrInvalidWakeSpec)
+	case !s.AllowRoot && s.AllowRootReason != "":
+		return fmt.Errorf("%w: allow_root_reason is only allowed with allow_root", ErrInvalidWakeSpec)
+	case len(s.AllowRootReason) > MaxAllowRootReason:
+		return fmt.Errorf("%w: allow_root_reason must be at most %d bytes", ErrInvalidWakeSpec, MaxAllowRootReason)
+	case !utf8.ValidString(s.AllowRootReason) || strings.ContainsFunc(s.AllowRootReason, unicode.IsControl):
+		return fmt.Errorf("%w: allow_root_reason must be one line of text without control characters", ErrInvalidWakeSpec)
 	}
 	return nil
 }

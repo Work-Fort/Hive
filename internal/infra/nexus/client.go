@@ -437,9 +437,37 @@ func (c *Client) ResizeVM(ctx context.Context, id string, cores, memoryGiB int) 
 	return c.do(ctx, "resize VM", http.MethodPut, vmPath(id, "/resources"), false, map[string]int{"cores": cores, "memory_gib": memoryGiB}, nil)
 }
 
+// SetImageOptions are the optional parts of a workfort.nexus.v1
+// SetVmImageRequest.
+type SetImageOptions struct {
+	// AllowRoot lets the VM run from a root (USER 0) image, which Nexus
+	// refuses without it under vm-root-check=enforce; AllowRootReason must
+	// be set with it. When false, neither is sent and Nexus keeps the VM's
+	// setting.
+	AllowRoot       bool
+	AllowRootReason string
+}
+
+// setImageRequest is the body of PUT /v1/vms/{id}/image. allow_root is
+// left out unless set, so that Nexus keeps the VM's setting.
+type setImageRequest struct {
+	Image           string `json:"image"`
+	AllowRoot       bool   `json:"allow_root,omitempty"`
+	AllowRootReason string `json:"allow_root_reason,omitempty"`
+}
+
+// newSetImageRequest builds the body that SetImage sends.
+func newSetImageRequest(image string, opts SetImageOptions) setImageRequest {
+	req := setImageRequest{Image: image}
+	if opts.AllowRoot {
+		req.AllowRoot, req.AllowRootReason = true, opts.AllowRootReason
+	}
+	return req
+}
+
 // SetImage recreates the stopped VM's container from image, keeping its drives.
-func (c *Client) SetImage(ctx context.Context, id, image string) error {
-	return c.do(ctx, "set image", http.MethodPut, vmPath(id, "/image"), false, map[string]string{"image": image}, nil)
+func (c *Client) SetImage(ctx context.Context, id, image string, opts SetImageOptions) error {
+	return c.do(ctx, "set image", http.MethodPut, vmPath(id, "/image"), false, newSetImageRequest(image, opts), nil)
 }
 
 // PatchEnv changes single environment variables and keeps the others.
@@ -506,6 +534,10 @@ type CreateVMRequest struct {
 	RestartPolicy  string            `json:"restart_policy,omitempty"`
 	Env            map[string]string `json:"env,omitempty"`
 	Shares         []string          `json:"shares,omitempty"`
+	// AllowRoot lets the VM run from a root (USER 0) image; AllowRootReason
+	// must be set with it. Both are left out when AllowRoot is false.
+	AllowRoot       bool   `json:"allow_root,omitempty"`
+	AllowRootReason string `json:"allow_root_reason,omitempty"`
 }
 
 // CreateVM creates a stopped VM and returns it.
