@@ -59,18 +59,18 @@ func (r FlowRuntime) Start(ctx context.Context, agent *domain.Agent, spec *domai
 }
 
 // Stop implements AgentRuntime.
-func (r FlowRuntime) Stop(ctx context.Context, agent *domain.Agent) error {
+func (r FlowRuntime) Stop(ctx context.Context, agent *domain.Agent) (*StopResult, error) {
 	if r.Client == nil {
-		return &WakeError{Status: WakeRuntimeUnavailable, Err: errFlowNotConfigured}
+		return nil, &WakeError{Status: WakeRuntimeUnavailable, Err: errFlowNotConfigured}
 	}
 	a, err := r.Client.Stop(ctx, flowruntime.StopRequest{AgentID: agent.ID})
 	if err != nil {
-		return &WakeError{Status: WakeRuntimeUnavailable, Err: fmt.Errorf("Flow's agent runtime cannot be reached: %w", err)}
+		return nil, &WakeError{Status: WakeRuntimeUnavailable, Err: fmt.Errorf("Flow's agent runtime cannot be reached: %w", err)}
 	}
 	if !a.OK() {
-		return &WakeError{Status: WakeRuntimeUnavailable, Err: unexpectedFlowAnswer("stop", a)}
+		return nil, &WakeError{Status: WakeRuntimeUnavailable, Err: unexpectedFlowAnswer("stop", a)}
 	}
-	return nil
+	return &StopResult{WasRunning: a.WasRunning}, nil
 }
 
 func flowAnswerErr(msg string, a *flowruntime.Answer) error {

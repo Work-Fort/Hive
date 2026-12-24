@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/charmbracelet/log"
 
@@ -28,6 +30,10 @@ type ProfileService struct {
 	// restartHold, if set, is asked before a team profile change restarts
 	// each of the team's agents.
 	restartHold RestartHoldHook
+	// flowRestart, if set, restarts agents that Flow's local runtime runs,
+	// and flowHold is their restartHold (see OnFlowRestart).
+	flowRestart FlowRestartHook
+	flowHold    RestartHoldHook
 	// preflight, if set, checks a profile before a change with
 	// apply_immediately saves it.
 	preflight PreflightHook
@@ -127,6 +133,71 @@ type RestartHoldHook func(ctx context.Context, agent *domain.Agent) *domain.Hold
 // restarts an agent. Call it before the service is used.
 func (s *ProfileService) OnRestartHold(hook RestartHoldHook) {
 	s.restartHold = hook
+}
+
+// FlowRestartHook restarts an agent through Flow's local agent runtime. An
+// empty note means that the agent runs, or will run at its next wake, the
+// saved profile; otherwise the note says why it does not yet. An error says
+// what state a failed restart left the agent in.
+type FlowRestartHook func(ctx context.Context, agentID string) (note string, err error)
+
+// OnFlowRestart sets the hooks of local mode, where Flow runs the agents:
+// restart carries out requested restarts and hold is asked before each. They
+// are used for every agent that Nexus does not run (see viaFlow). Call it
+// before the service is used.
+func (s *ProfileService) OnFlowRestart(restart FlowRestartHook, hold RestartHoldHook) {
+	s.flowRestart, s.flowHold = restart, hold
+}
+
+// viaNexus says whether Hive can replace the agent's VM through Nexus.
+func (s *ProfileService) viaNexus(agent *domain.Agent) bool {
+	return s.onRestart != nil && agent.NexusVMID != ""
+}
+
+// viaFlow says whether Hive restarts the agent through Flow's local runtime.
+func (s *ProfileService) viaFlow(agent *domain.Agent) bool {
+	return s.flowRestart != nil && !s.viaNexus(agent)
+}
+
+// holdSkip asks the hold hook of the agent's route.
+func (s *ProfileService) holdSkip(ctx context.Context, agent *domain.Agent) *domain.HoldSkip {
+	hook := s.restartHold
+	if s.viaFlow(agent) {
+		hook = s.flowHold
+	}
+	if hook == nil {
+		return nil
+	}
+	return hook(ctx, agent)
+}
+
+// syncApplied saves the revision of a change made with apply_immediately and
+// restarts the agent. A replacement through Nexus is queued; a restart through
+// Flow happens right away, and the ImageChange says why it did not, if so. A
+// held agent is not restarted, and no restart is requested for it.
+func (s *ProfileService) syncApplied(ctx context.Context, agent *domain.Agent, r *domain.ResolvedProfile, prev PrevProfile) (*domain.ResolvedProfile, *ImageChange, error) {
+	if !s.viaFlow(agent) {
+		r, err := s.syncHook(ctx, agent.ID, r, true, true, true, prev)
+		return r, nil, err
+	}
+	skip := s.holdSkip(ctx, agent)
+	r, err := s.syncHook(ctx, agent.ID, r, true, skip == nil, false, prev)
+	if err != nil {
+		return nil, nil, err
+	}
+	if skip != nil {
+		return r, &ImageChange{NotRestarted: HeldNote(skip)}, nil
+	}
+	note, err := s.flowRestart(ctx, agent.ID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("profile saved, but the agent was not restarted: %w", err)
+	}
+	return r, &ImageChange{NotRestarted: note}, nil
+}
+
+// HeldNote says that a hold kept Hive from restarting an agent.
+func HeldNote(skip *domain.HoldSkip) string {
+	return fmt.Sprintf("agent %s was not restarted (%s): %s; it gets the change at its next restart or wake", skip.AgentName, skip.Label(), skip.Detail)
 }
 
 // ownProfile returns the agent's own profile, nil without one.
@@ -479,7 +550,10 @@ func (s *ProfileService) saveAgentProfile(ctx context.Context, agent *domain.Age
 		r, err := s.Resolve(ctx, agent)
 		return r, nil, err
 	}
-	if applyImmediately || !hook {
+	if applyImmediately && hook {
+		return s.syncApplied(ctx, agent, r, prev)
+	}
+	if !hook {
 		r, err := s.syncHook(ctx, agent.ID, r, true, applyImmediately, hook, prev)
 		return r, nil, err
 	}
@@ -539,57 +613,70 @@ func (s *ProfileService) DeleteAgentProfileStaged(ctx context.Context, agent *do
 	if err != nil {
 		r = nil
 	}
-	if applyImmediately || r == nil {
-		r, err := s.syncHook(ctx, agent.ID, r, true, applyImmediately, true, prev)
+	if applyImmediately {
+		return s.syncApplied(ctx, agent, r, prev)
+	}
+	if r == nil {
+		r, err := s.syncHook(ctx, agent.ID, r, true, false, true, prev)
 		return r, nil, err
 	}
 	return s.syncStaged(ctx, agent, before, r)
+}
+
+// TeamRestarts is what a team profile change with apply_immediately could not
+// do for the team's agents.
+type TeamRestarts struct {
+	// Held lists the agents not restarted because of a hold.
+	Held []domain.HoldSkip
+	// Warnings say, per agent, why a restart through Flow failed or could not
+	// be confirmed.
+	Warnings []string
 }
 
 // SaveTeamProfile stores the team default profile and re-syncs the
 // revisions of every agent in the team whose resolved profile changed. With
 // applyImmediately it returns the agents it did not restart because of a hold
 // (see resyncTeam).
-func (s *ProfileService) SaveTeamProfile(ctx context.Context, teamID string, spec domain.ProfileSpec, applyImmediately bool) ([]domain.HoldSkip, error) {
+func (s *ProfileService) SaveTeamProfile(ctx context.Context, teamID string, spec domain.ProfileSpec, applyImmediately bool) (TeamRestarts, error) {
 	if err := s.validateRefs(ctx, &spec); err != nil {
-		return nil, err
+		return TeamRestarts{}, err
 	}
 	if spec.Account == "" || spec.Model == "" {
-		return nil, fmt.Errorf("%w: team default profile requires account and model", domain.ErrInvalidProfile)
+		return TeamRestarts{}, fmt.Errorf("%w: team default profile requires account and model", domain.ErrInvalidProfile)
 	}
 	if spec.Routing.AutoSwitch != nil {
-		return nil, fmt.Errorf("%w: auto_switch is a setting of agent profiles only, not of a team default", domain.ErrInvalidProfile)
+		return TeamRestarts{}, fmt.Errorf("%w: auto_switch is a setting of agent profiles only, not of a team default", domain.ErrInvalidProfile)
 	}
 	var teamBefore *domain.ProfileSpec
 	if tp, err := s.store.GetTeamProfile(ctx, teamID); err == nil {
 		teamBefore = &tp.ProfileSpec
 	} else if !errors.Is(err, domain.ErrNotFound) {
-		return nil, err
+		return TeamRestarts{}, err
 	}
 	if err := s.refuseNewUnavailable(ctx, nil, teamBefore, nil, &spec); err != nil {
-		return nil, err
+		return TeamRestarts{}, err
 	}
 	if r, err := s.computeLayers(ctx, nil, &spec); err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return nil, fmt.Errorf("%w: %v", domain.ErrInvalidProfile, err)
+			return TeamRestarts{}, fmt.Errorf("%w: %v", domain.ErrInvalidProfile, err)
 		}
-		return nil, err
+		return TeamRestarts{}, err
 	} else if r == nil {
-		return nil, fmt.Errorf("%w: team default profile does not resolve", domain.ErrInvalidProfile)
+		return TeamRestarts{}, fmt.Errorf("%w: team default profile does not resolve", domain.ErrInvalidProfile)
 	} else if err := domain.ValidateOwnSettings(r.AccountKind, spec.Settings); err != nil {
-		return nil, err
+		return TeamRestarts{}, err
 	}
 	if err := s.store.PutTeamProfile(ctx, &domain.TeamProfile{TeamID: teamID, ProfileSpec: spec}); err != nil {
-		return nil, err
+		return TeamRestarts{}, err
 	}
 	return s.resyncTeam(ctx, teamID, applyImmediately)
 }
 
 // DeleteTeamProfile removes the team default profile and re-syncs revisions;
 // it returns what SaveTeamProfile does.
-func (s *ProfileService) DeleteTeamProfile(ctx context.Context, teamID string, applyImmediately bool) ([]domain.HoldSkip, error) {
+func (s *ProfileService) DeleteTeamProfile(ctx context.Context, teamID string, applyImmediately bool) (TeamRestarts, error) {
 	if err := s.store.DeleteTeamProfile(ctx, teamID); err != nil {
-		return nil, err
+		return TeamRestarts{}, err
 	}
 	return s.resyncTeam(ctx, teamID, applyImmediately)
 }
@@ -600,42 +687,75 @@ func (s *ProfileService) DeleteTeamProfile(ctx context.Context, teamID string, a
 // team default changed for it too), but no restart is requested and nothing
 // is queued for it, and it is returned. It is picked up by a later change or
 // its next start; Hive never restarts it by itself once the hold is released.
-// One agent's hold never affects the others.
-func (s *ProfileService) resyncTeam(ctx context.Context, teamID string, restart bool) ([]domain.HoldSkip, error) {
+// One agent's hold never affects the others, and neither does a failed restart
+// through Flow. Those restarts run after all revisions moved, a few at a time,
+// so that one slow stop does not hold up the team.
+func (s *ProfileService) resyncTeam(ctx context.Context, teamID string, restart bool) (TeamRestarts, error) {
 	agents, err := s.store.ListAgents(ctx, teamID)
 	if err != nil {
-		return nil, err
+		return TeamRestarts{}, err
 	}
-	var skips []domain.HoldSkip
+	var out TeamRestarts
+	var viaFlow []*domain.Agent
 	for _, a := range agents {
 		r, err := s.Compute(ctx, a)
 		if err != nil {
 			if !errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrInvalidProfile) {
-				return skips, err
+				return out, err
 			}
 			r = nil
 		}
 		restartA := restart
-		if restart && s.restartHold != nil {
+		if restart {
 			cur, err := s.store.GetProfileRevision(ctx, a.ID)
 			if err != nil {
-				return skips, err
+				return out, err
 			}
 			// Asked only when the agent would be restarted, right before.
 			if cur.ResolvedHash != r.Hash() {
-				if skip := s.restartHold(ctx, a); skip != nil {
+				if skip := s.holdSkip(ctx, a); skip != nil {
 					restartA = false
-					skips = append(skips, *skip)
+					out.Held = append(out.Held, *skip)
 					log.Info("audit", "actor", callerName(ctx), "action", "agent.profile_restart.held", "agent_id", a.ID,
 						"team_id", teamID, "hold_check", skip.Check, "hold_id", skip.HoldID)
+				} else if s.viaFlow(a) {
+					viaFlow = append(viaFlow, a)
 				}
 			}
 		}
 		if _, err := s.sync(ctx, a.ID, r, false, restartA); err != nil {
-			return skips, err
+			return out, err
 		}
 	}
-	return skips, nil
+	out.Warnings = s.restartAll(ctx, viaFlow)
+	return out, nil
+}
+
+// flowRestartsAtOnce bounds how many agents a team change restarts through
+// Flow at the same time.
+const flowRestartsAtOnce = 4
+
+// restartAll restarts agents through Flow and returns why some were not, in
+// the order of agents.
+func (s *ProfileService) restartAll(ctx context.Context, agents []*domain.Agent) []string {
+	notes := make([]string, len(agents))
+	slots := make(chan struct{}, flowRestartsAtOnce)
+	// A caller that goes away must not leave half of the team unrestarted.
+	ctx = context.WithoutCancel(ctx)
+	var wg sync.WaitGroup
+	for i, a := range agents {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			note, err := s.flowRestart(ctx, a.ID)
+			if err != nil {
+				note = fmt.Sprintf("agent %s was not restarted: %v", a.Name, err)
+			}
+			notes[i] = note
+		})
+	}
+	wg.Wait()
+	return slices.DeleteFunc(notes, func(n string) bool { return n == "" })
 }
 
 // ResolveCandidates returns the policy-filtered, deterministically ordered
@@ -811,6 +931,10 @@ type ImageChange struct {
 	// route, and its image does not serve the new runtime): Reasons then
 	// name the host limit and Pending is empty.
 	Blocked bool
+	// NotRestarted says why a restart through Flow that apply_immediately
+	// asked for did not happen or could not be confirmed. The other fields
+	// are then unset.
+	NotRestarted string
 }
 
 // imageChange is one difference that needs a new image.
@@ -822,10 +946,20 @@ type imageChange struct {
 
 // imageChanges lists what in after needs a new image compared with the
 // previously resolved profile before and with what the agent last reported
-// running.
+// running. An ACP harness change is left out for an agent that Hive cannot
+// replace when its running image serves adjutant-acp: it switches in place.
 func (s *ProfileService) imageChanges(ctx context.Context, agent *domain.Agent, before, after *domain.ResolvedProfile) []string {
+	inPlace := false
+	if after != nil && !s.HasReplacementRoute(agent) {
+		if a, err := s.store.GetAppliedProfile(ctx, agent.ID); err == nil {
+			inPlace = servesRuntime(ServedRuntimes(a), after.Runtime)
+		}
+	}
 	var out []string
 	for _, c := range s.imageChangeList(ctx, agent, before, after) {
+		if c.harness && inPlace {
+			continue
+		}
 		out = append(out, c.text)
 	}
 	return out
@@ -864,10 +998,10 @@ func (s *ProfileService) imageChangeList(ctx context.Context, agent *domain.Agen
 }
 
 // HasReplacementRoute says whether Hive can replace the agent with a new
-// image: it has a VM of its own (nexus_vm_id) and Nexus is configured. Such
-// an agent can switch to any runtime.
+// image: it has a VM of its own (nexus_vm_id) and Nexus is configured, or
+// Flow's local runtime runs it. Such an agent can switch to any runtime.
 func (s *ProfileService) HasReplacementRoute(agent *domain.Agent) bool {
-	return s.onRestart != nil && agent.NexusVMID != ""
+	return s.viaNexus(agent) || s.viaFlow(agent)
 }
 
 // ServedRuntimes returns the runtimes the agent's running image serves, from
@@ -905,8 +1039,8 @@ func (s *ProfileService) hostLimit(agent *domain.Agent) string {
 
 // switchBlockers lists the changes in after (compared with before and with
 // what the agent last reported running) that the agent cannot take: it has no
-// replacement route, and its running image does not serve the new runtime
-// (or, for an ACP harness change, a new image is needed anyway). Each entry
+// replacement route, and its running image does not serve the new runtime. An
+// image that serves adjutant-acp switches ACP harnesses in place. Each entry
 // names the change and the agent's host limit. Empty when the agent can
 // switch, or when it never reported what it runs.
 func (s *ProfileService) switchBlockers(ctx context.Context, agent *domain.Agent, before, after *domain.ResolvedProfile) []string {
@@ -921,32 +1055,22 @@ func (s *ProfileService) switchBlockers(ctx context.Context, agent *domain.Agent
 	if a, err := s.store.GetAppliedProfile(ctx, agent.ID); err == nil {
 		served = ServedRuntimes(a)
 	}
-	if len(served) == 0 {
-		// The agent never reported what it runs (it has not started yet):
+	if len(served) == 0 || servesRuntime(served, after.Runtime) {
+		// An agent that never reported what it runs has not started yet:
 		// Hive cannot tell, and its first start picks the profile up.
 		return nil
 	}
 	var out []string
 	for _, c := range changes {
-		if !c.harness && servesRuntime(served, after.Runtime) {
-			continue
-		}
-		out = append(out, c.text+"; "+s.switchLimit(agent, after.Runtime, served, c.harness))
+		out = append(out, c.text+"; "+s.switchLimit(agent, after.Runtime, served))
 	}
 	return out
 }
 
 // switchLimit explains why the agent cannot switch to runtime.
-func (s *ProfileService) switchLimit(agent *domain.Agent, runtime string, served []string, harness bool) string {
-	var image string
-	switch {
-	case harness:
-		image = "a different ACP harness needs a new image"
-	default:
-		image = fmt.Sprintf("its running image serves only %s, not %s", strings.Join(served, ", "), runtime)
-	}
-	return s.hostLimit(agent) + ", and " + image +
-		": change the image on the agent's host, or keep a runtime it serves"
+func (s *ProfileService) switchLimit(agent *domain.Agent, runtime string, served []string) string {
+	return fmt.Sprintf("%s, and its running image serves only %s, not %s: change the image on the agent's host, or keep a runtime it serves",
+		s.hostLimit(agent), strings.Join(served, ", "), runtime)
 }
 
 // refuseUnswitchable refuses a change applied immediately that changes the
@@ -966,7 +1090,8 @@ func (s *ProfileService) refuseUnswitchable(ctx context.Context, agent *domain.A
 // but without the preflight refusal: the replacement checks the image, the
 // credential and holds itself, and a failed one leaves the saved profile in
 // place, pending with the replacement's reason, so it can be retried. Agents
-// without a VM of their own, or switched off, get it at their next start.
+// without a VM of their own, or switched off, get it at their next start, and
+// agents that Flow's local runtime runs at their next restart or wake.
 func (s *ProfileService) syncStaged(ctx context.Context, agent *domain.Agent, before, r *domain.ResolvedProfile) (*domain.ResolvedProfile, *ImageChange, error) {
 	change := &ImageChange{Reasons: s.imageChanges(ctx, agent, before, r)}
 	if len(change.Reasons) == 0 {
@@ -974,7 +1099,7 @@ func (s *ProfileService) syncStaged(ctx context.Context, agent *domain.Agent, be
 			change.Reasons = []string{reason}
 		}
 	}
-	replace := len(change.Reasons) > 0 && s.onRestart != nil && agent.NexusVMID != "" && agent.Switch.Enabled
+	replace := len(change.Reasons) > 0 && s.viaNexus(agent) && agent.Switch.Enabled
 	r, err := s.syncHook(ctx, agent.ID, r, true, replace, false, PrevProfile{})
 	if err != nil {
 		return nil, nil, err
@@ -989,6 +1114,8 @@ func (s *ProfileService) syncStaged(ctx context.Context, agent *domain.Agent, be
 		return r, change, nil
 	}
 	switch {
+	case s.viaFlow(agent):
+		change.Pending = "the agent switches at its next restart or wake (Apply immediately restarts it now)"
 	case s.onRestart == nil:
 		change.Pending = "Hive cannot restart agents (no Nexus); the agent gets the new image at its next start"
 	case agent.NexusVMID == "":

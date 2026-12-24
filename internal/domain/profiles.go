@@ -291,10 +291,15 @@ var ErrCredentialNotMounted = errors.New("credential not mounted")
 
 // ErrRuntimeNotSwitchable is returned when a profile change applied
 // immediately changes the runtime or the ACP harness of an agent that cannot
-// switch: Hive cannot replace it with a new image (no nexus_vm_id, or no
-// Nexus) and its running image does not serve the new runtime (mapped to HTTP
-// 422).
+// switch: Hive cannot replace it with a new image (no nexus_vm_id or no Nexus,
+// and no local runtime of Flow) and its running image does not serve the new
+// runtime (mapped to HTTP 422).
 var ErrRuntimeNotSwitchable = errors.New("runtime cannot be switched")
+
+// ErrAgentRestartFailed is returned when a profile change was saved, but
+// Flow's local agent runtime did not carry out the restart it asked for
+// (mapped to HTTP 502). The message says what state the agent is in.
+var ErrAgentRestartFailed = errors.New("agent restart failed")
 
 // AccountKindCopilotToken is a GitHub Copilot personal access token, a secret
 // file resolved by the adjutant-acp runtime.

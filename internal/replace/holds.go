@@ -134,12 +134,15 @@ func (s *Service) deferReplacement(ctx context.Context, r *domain.AgentReplaceme
 
 // RestartHoldSkip asks Flow whether a change that fans out to many agents (a team
 // profile change) may restart agent now. It returns nil when the agent may
-// be restarted, or when Hive would not replace it anyway (no VM of its own,
-// switched off, or replacements or hold checks off), and otherwise the skip
-// to report. Each agent is checked on its own: one agent's hold or failed
+// be restarted, or when Hive would not restart it anyway (no VM of its own
+// where Nexus runs the agents, switched off, or replacements or hold checks
+// off), and otherwise the skip to report. Each agent is checked on its own: one agent's hold or failed
 // lookup never affects another.
 func (s *Service) RestartHoldSkip(ctx context.Context, agent *domain.Agent) *domain.HoldSkip {
-	if s == nil || s.Holds == nil || agent.NexusVMID == "" || !agent.Switch.Enabled {
+	if s == nil || s.Holds == nil || !agent.Switch.Enabled {
+		return nil
+	}
+	if agent.NexusVMID == "" && !s.RestartsThroughFlow() {
 		return nil
 	}
 	b, ok := asHoldBlock(s.checkHold(ctx, agent.ID, "profile change"))

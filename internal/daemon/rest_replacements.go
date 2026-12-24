@@ -4,6 +4,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -366,6 +367,25 @@ func ReplaceOnRestart(store domain.Store, svc *replace.Service) RestartHook {
 			return nil
 		}
 		return err
+	}
+}
+
+// RestartThroughFlow returns a ProfileService hook that restarts agents
+// through Flow's local agent runtime when a profile change asks for it.
+func RestartThroughFlow(svc *replace.Service) FlowRestartHook {
+	return func(ctx context.Context, agentID string) (string, error) {
+		res, err := svc.RestartThroughFlow(ctx, agentID, callerName(ctx))
+		if err != nil {
+			return "", err
+		}
+		switch res.Outcome {
+		case replace.RestartHeld:
+			return HeldNote(res.Hold), nil
+		case replace.RestartUnconfirmed:
+			return fmt.Sprintf("the restart of agent %s could not be confirmed: Flow stopped it without reporting was_running, so Hive did not start it again; "+
+				"wake the agent if it should run, and update Flow", res.AgentName), nil
+		}
+		return "", nil
 	}
 }
 

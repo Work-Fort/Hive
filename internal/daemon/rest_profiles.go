@@ -266,8 +266,8 @@ type agentProfileResponse struct {
 	AutoSwitchOffList bool                      `json:"auto_switch_off_list,omitempty" doc:"Auto switch is on, but the effective account is not in auto_switch.accounts: a switch would move the agent back to a listed account. Turn auto switch off or add the account"`
 	// ReplacementQueued and PendingReason answer saves only.
 	ReplacementQueued bool     `json:"replacement_queued,omitempty" doc:"Save answers only: the change needs a new image (runtime or ACP harness change) and Hive queued a graceful replacement by itself. An awake agent restarts on the new image after its current turn; a sleeping one is switched without waking and starts on it at its next wake (not verified until it reports). Follow it in GET /v1/agents/{id}/replacements"`
-	PendingReason     string   `json:"pending_reason,omitempty" doc:"Save answers only: the change needs a new image, but Hive did not queue a replacement; why it waits (no VM of its own, switched off, no Nexus, or the queueing failed). Absent when the agent cannot switch at all: warnings then name its host limit"`
-	RuntimeSwitchable bool     `json:"runtime_switchable" doc:"Hive can replace the agent with a new image (it has a nexus_vm_id and Nexus is configured), so it can switch to any runtime. When false, only the runtimes in served_runtimes can take effect; a change to another runtime or ACP harness is refused with apply_immediately (422) and warned about otherwise. An agent that never reported what it runs (no served_runtimes) is not refused: its first start picks the profile up"`
+	PendingReason     string   `json:"pending_reason,omitempty" doc:"Save answers only: the change needs a new image, but Hive did not queue a replacement; why it waits (no VM of its own, switched off, no Nexus, run by Flow's local runtime, or the queueing failed). With apply_immediately, for an agent that Flow's local runtime runs: why it was not restarted, or why the restart could not be confirmed. Absent when the agent cannot switch at all: warnings then name its host limit"`
+	RuntimeSwitchable bool     `json:"runtime_switchable" doc:"Hive can replace the agent with a new image (it has a nexus_vm_id and Nexus is configured, or Flow's local runtime runs it), so it can switch to any runtime. When false, only the runtimes in served_runtimes can take effect; a change to another runtime is refused with apply_immediately (422) and warned about otherwise. An agent that never reported what it runs (no served_runtimes) is not refused: its first start picks the profile up"`
 	ServedRuntimes    []string `json:"served_runtimes,omitempty" doc:"Runtimes the agent's running image serves, from its last applied-profile report (runtimes, or only its runtime for older runners); absent when unknown"`
 }
 
@@ -294,7 +294,7 @@ type teamProfileResponse struct {
 	// ModelUnavailable is set when the default profile's model is no longer
 	// offered on its account (a complete report left it out, or it is hidden).
 	ModelUnavailable bool     `json:"model_unavailable,omitempty" doc:"The default profile's model is no longer offered on its account: choose another"`
-	Warnings         []string `json:"warnings,omitempty" doc:"Advisory warnings of the save"`
+	Warnings         []string `json:"warnings,omitempty" doc:"Advisory warnings of the save; with apply_immediately also the agents that Flow's local runtime could not restart, and why"`
 	// HeldAgents lists the agents that a change with apply_immediately did
 	// not restart because of a hold.
 	HeldAgents []heldAgentResponse `json:"held_agents,omitempty" doc:"With apply_immediately: team agents that were not restarted because Flow or Nexus holds them, or because the Flow hold lookup failed. Their profile revision moved, but nothing was queued for them; a later change or their next start picks the profile up"`
@@ -1255,6 +1255,11 @@ func withImageChange(ctx context.Context, profiles *ProfileService, agent *domai
 	if change == nil {
 		return
 	}
+	if change.NotRestarted != "" {
+		out.Body.PendingReason = change.NotRestarted
+		out.Body.Warnings = append(out.Body.Warnings, change.NotRestarted)
+		return
+	}
 	if change.Queued {
 		out.Body.ReplacementQueued = true
 		return
@@ -1469,7 +1474,7 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		Path:        "/v1/agents/{id}/profile",
 		Summary:     "Set an agent's worker profile",
 		Description: "Replaces the agent's own profile. Allowed for agent:manage, or agent:configure when the agent's lead_id is the caller (the profile of a `<project>-dev` agent is the project's default worker profile). " +
-			"Only existing accounts and presets can be selected. Every save bumps profile_revision; apply_immediately also sets restart_requested_revision and queues a replacement. " +
+			"Only existing accounts and presets can be selected. Every save bumps profile_revision; apply_immediately also sets restart_requested_revision and queues a replacement, or in local mode restarts a running agent through Flow before it answers (502 when that failed; the profile stays saved). " +
 			"Without apply_immediately the change is staged: running agents pick up compatible same-runtime model, settings and mounted-credential changes at their next turn. " +
 			"A runtime change or a different ACP harness needs a new image: Hive then queues a graceful replacement by itself for an agent with a VM of its own (replacement_queued: an awake agent restarts after its current turn, a sleeping one is switched without waking), or says why the change waits (pending_reason). " +
 			"A failed replacement leaves the saved profile pending; saving again retries. A credential_ref the running VM does not mount still returns warnings.",
@@ -1633,7 +1638,7 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		if _, err := store.GetTeam(ctx, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		held, err := profiles.SaveTeamProfile(ctx, input.ID, specFromInput(input.Body, callerName(ctx)), input.Body.ApplyImmediately)
+		restarts, err := profiles.SaveTeamProfile(ctx, input.ID, specFromInput(input.Body, callerName(ctx)), input.Body.ApplyImmediately)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -1641,7 +1646,8 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		if err != nil {
 			return nil, err
 		}
-		out.Body.HeldAgents = heldAgentsToResponse(held)
+		out.Body.HeldAgents = heldAgentsToResponse(restarts.Held)
+		out.Body.Warnings = append(out.Body.Warnings, restarts.Warnings...)
 		if out.Body.ModelUnavailable {
 			out.Body.Warnings = append(out.Body.Warnings, profiles.SpecUnavailableWarnings(ctx, &domain.ProfileSpec{Account: out.Body.Profile.Account, Model: out.Body.Profile.Model})...)
 		}
@@ -1658,7 +1664,7 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		if err := authz.AuthorizeREST(ctx, "agent:manage", input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		held, err := profiles.DeleteTeamProfile(ctx, input.ID, input.ApplyImmediately)
+		restarts, err := profiles.DeleteTeamProfile(ctx, input.ID, input.ApplyImmediately)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -1666,7 +1672,8 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		if err != nil {
 			return nil, err
 		}
-		out.Body.HeldAgents = heldAgentsToResponse(held)
+		out.Body.HeldAgents = heldAgentsToResponse(restarts.Held)
+		out.Body.Warnings = append(out.Body.Warnings, restarts.Warnings...)
 		return out, nil
 	})
 

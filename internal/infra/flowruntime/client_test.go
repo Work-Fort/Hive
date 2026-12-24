@@ -131,3 +131,23 @@ func TestSpecFromAllowRoot(t *testing.T) {
 		t.Errorf("spec with allow_root = %s, %v", b, err)
 	}
 }
+
+func TestStopWasRunning(t *testing.T) {
+	yes, no := true, false
+	for body, want := range map[string]*bool{
+		`{"status":"stopped","was_running":true}`:  &yes,
+		`{"status":"stopped","was_running":false}`: &no,
+		`{"status":"stopped"}`:                     nil,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))
+		c, err := New(Config{URL: srv.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := c.Stop(context.Background(), StopRequest{AgentID: "a"})
+		srv.Close()
+		if err != nil || (a.WasRunning == nil) != (want == nil) || (want != nil && *a.WasRunning != *want) {
+			t.Errorf("%s: answer = %+v, %v", body, a, err)
+		}
+	}
+}
