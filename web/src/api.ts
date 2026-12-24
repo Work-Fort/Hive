@@ -487,6 +487,10 @@ export interface AgentProfile {
   replacement_queued?: boolean;
   /** Save answers only: why a change that needs a new image waits instead (no VM, switched off, ...). */
   pending_reason?: string;
+  /** Hive can replace the agent with a new image, so every runtime works. False: only served_runtimes can take effect. */
+  runtime_switchable?: boolean;
+  /** Runtimes the agent's running image serves, from its last report; absent when unknown. */
+  served_runtimes?: string[];
 }
 
 export interface TeamProfile {

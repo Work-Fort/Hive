@@ -289,6 +289,13 @@ const (
 // not mounted in the agent's running VM (mapped to HTTP 422).
 var ErrCredentialNotMounted = errors.New("credential not mounted")
 
+// ErrRuntimeNotSwitchable is returned when a profile change applied
+// immediately changes the runtime or the ACP harness of an agent that cannot
+// switch: Hive cannot replace it with a new image (no nexus_vm_id, or no
+// Nexus) and its running image does not serve the new runtime (mapped to HTTP
+// 422).
+var ErrRuntimeNotSwitchable = errors.New("runtime cannot be switched")
+
 // AccountKindCopilotToken is a GitHub Copilot personal access token, a secret
 // file resolved by the adjutant-acp runtime.
 const AccountKindCopilotToken = "copilot-token"
@@ -374,11 +381,15 @@ type ProfileRevision struct {
 // verified) it runs with: the profile revision and the effective runtime,
 // harness and model.
 type AppliedProfile struct {
-	AgentID   string
-	Revision  int64
-	Runtime   string
-	Harness   string
-	Model     string
+	AgentID  string
+	Revision int64
+	Runtime  string
+	Harness  string
+	Model    string
+	// Runtimes are the runtimes the agent's running image serves, as it
+	// reported them; nil when not reported (older runners), when the agent
+	// serves only Runtime.
+	Runtimes  []string
 	AppliedAt time.Time
 }
 

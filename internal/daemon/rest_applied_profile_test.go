@@ -192,3 +192,31 @@ func TestREST_StagedProfileWarnings(t *testing.T) {
 		t.Errorf("delete to nothing: %+v", v)
 	}
 }
+
+// The optional runtimes list is stored with the report and shown on the
+// profile; reports without it (older runners) serve only their runtime.
+func TestREST_AppliedProfileReportRuntimes(t *testing.T) {
+	e, _ := newPreflightEnv(t)
+	own := "/v1/agents/" + e.agentA.ID + "/profile"
+	e.expect(http.StatusOK, http.MethodPut, own, "root-tok", map[string]any{"account": "agy", "model": "m"})
+	const me = "/v1/agents/me/applied-profile"
+	e.grant(e.agentA.ID, "self", "role:read")
+	served := func() []string {
+		return decodeJSON[struct {
+			ServedRuntimes []string `json:"served_runtimes"`
+		}](t, e.expect(http.StatusOK, http.MethodGet, own, "root-tok", nil)).ServedRuntimes
+	}
+	body := map[string]any{"applied_profile_revision": 1, "runtime": "adjutant-acp", "harness": "agy", "model": "m",
+		"runtimes": []string{"adjutant-acp", "adjutant-native", "adjutant-acp"}}
+	e.expect(http.StatusOK, http.MethodPut, me, "agent-tok", body)
+	if got := served(); strings.Join(got, ",") != "adjutant-acp,adjutant-native" {
+		t.Errorf("served = %v", got)
+	}
+	e.expect(http.StatusUnprocessableEntity, http.MethodPut, me, "agent-tok",
+		map[string]any{"applied_profile_revision": 1, "runtimes": []string{"Bad Name"}})
+	delete(body, "runtimes")
+	e.expect(http.StatusOK, http.MethodPut, me, "agent-tok", body)
+	if got := served(); strings.Join(got, ",") != "adjutant-acp" {
+		t.Errorf("served without runtimes = %v", got)
+	}
+}
