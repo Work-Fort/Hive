@@ -3,10 +3,12 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
+	"regexp"
 	"strings"
 	"time"
 
@@ -263,8 +265,10 @@ type agentProfileResponse struct {
 	Warnings          []string                  `json:"warnings,omitempty" doc:"Advisory notes on a change saved without apply_immediately that the running agent cannot pick up at its next turn (runtime or ACP harness change Hive could not replace by itself, unmounted credential_ref)"`
 	AutoSwitchOffList bool                      `json:"auto_switch_off_list,omitempty" doc:"Auto switch is on, but the effective account is not in auto_switch.accounts: a switch would move the agent back to a listed account. Turn auto switch off or add the account"`
 	// ReplacementQueued and PendingReason answer saves only.
-	ReplacementQueued bool   `json:"replacement_queued,omitempty" doc:"Save answers only: the change needs a new image (runtime or ACP harness change) and Hive queued a graceful replacement by itself. An awake agent restarts on the new image after its current turn; a sleeping one is switched without waking and starts on it at its next wake (not verified until it reports). Follow it in GET /v1/agents/{id}/replacements"`
-	PendingReason     string `json:"pending_reason,omitempty" doc:"Save answers only: the change needs a new image, but Hive did not queue a replacement; why it waits (no VM of its own, switched off, no Nexus, or the queueing failed)"`
+	ReplacementQueued bool     `json:"replacement_queued,omitempty" doc:"Save answers only: the change needs a new image (runtime or ACP harness change) and Hive queued a graceful replacement by itself. An awake agent restarts on the new image after its current turn; a sleeping one is switched without waking and starts on it at its next wake (not verified until it reports). Follow it in GET /v1/agents/{id}/replacements"`
+	PendingReason     string   `json:"pending_reason,omitempty" doc:"Save answers only: the change needs a new image, but Hive did not queue a replacement; why it waits (no VM of its own, switched off, no Nexus, or the queueing failed). Absent when the agent cannot switch at all: warnings then name its host limit"`
+	RuntimeSwitchable bool     `json:"runtime_switchable" doc:"Hive can replace the agent with a new image (it has a nexus_vm_id and Nexus is configured), so it can switch to any runtime. When false, only the runtimes in served_runtimes can take effect; a change to another runtime or ACP harness is refused with apply_immediately (422) and warned about otherwise. An agent that never reported what it runs (no served_runtimes) is not refused: its first start picks the profile up"`
+	ServedRuntimes    []string `json:"served_runtimes,omitempty" doc:"Runtimes the agent's running image serves, from its last applied-profile report (runtimes, or only its runtime for older runners); absent when unknown"`
 }
 
 type AgentProfileOutput struct {
@@ -360,7 +364,48 @@ type PutAppliedProfileInput struct {
 
 type appliedProfileBody struct {
 	protoBody[hivev1.ReportAppliedProfileRequest, *hivev1.ReportAppliedProfileRequest]
+	// Runtimes is the optional runtimes list (#infrastructure#6728), read
+	// beside the Proto message until workfort.hive.v1 carries it.
+	Runtimes []string
 }
+
+// MaxReportedRuntimes bounds the runtimes an applied-profile report lists.
+const MaxReportedRuntimes = 16
+
+func (b *appliedProfileBody) UnmarshalJSON(data []byte) error {
+	if err := b.protoBody.UnmarshalJSON(data); err != nil {
+		return err
+	}
+	var extra struct {
+		Runtimes []string `json:"runtimes"`
+	}
+	if err := json.Unmarshal(data, &extra); err != nil {
+		return fmt.Errorf("runtimes: %w", err)
+	}
+	b.Runtimes = extra.Runtimes
+	return nil
+}
+
+// validRuntimes checks the reported runtimes and drops duplicates.
+func validRuntimes(in []string) ([]string, error) {
+	if len(in) > MaxReportedRuntimes {
+		return nil, fmt.Errorf("at most %d runtimes", MaxReportedRuntimes)
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, r := range in {
+		if !runtimeNameRe.MatchString(r) {
+			return nil, fmt.Errorf("runtime names are 1 to 128 lowercase letters, digits, '.', '_' and '-'")
+		}
+		if !seen[r] {
+			seen[r] = true
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+var runtimeNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
 
 func (appliedProfileBody) Schema(huma.Registry) *huma.Schema {
 	s := maxLengths(protoSchema(&hivev1.ReportAppliedProfileRequest{}), map[string]int{"runtime": 128, "harness": 128, "model": 256})
@@ -369,6 +414,11 @@ func (appliedProfileBody) Schema(huma.Registry) *huma.Schema {
 	s.Properties["runtime"].Description = "Runtime the runner actually runs"
 	s.Properties["harness"].Description = "ACP harness the runner actually runs"
 	s.Properties["model"].Description = "Model the runner actually uses"
+	maxName, maxItems := 128, MaxReportedRuntimes
+	s.Properties["runtimes"] = &huma.Schema{
+		Type: huma.TypeArray, Items: &huma.Schema{Type: huma.TypeString, MaxLength: &maxName}, MaxItems: &maxItems,
+		Description: "Optional: every runtime the runner's image serves (adjutant-acp, adjutant-native). Missing: it serves only runtime. Hive lets an agent without a replacement route switch only to these",
+	}
 	return s
 }
 
@@ -1210,6 +1260,11 @@ func withImageChange(ctx context.Context, profiles *ProfileService, agent *domai
 		return
 	}
 	out.Body.Warnings = profiles.CredentialWarnings(ctx, agent, r)
+	if change.Blocked {
+		// Each reason already names the agent's host limit.
+		out.Body.Warnings = append(out.Body.Warnings, change.Reasons...)
+		return
+	}
 	if len(change.Reasons) > 0 {
 		out.Body.PendingReason = change.Pending
 		for _, reason := range change.Reasons {
@@ -1279,7 +1334,11 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 				return nil, mapDomainErr(err)
 			}
 			withApplied(resp.Effective, applied)
+			resp.ServedRuntimes = ServedRuntimes(applied)
+		} else if applied, err := store.GetAppliedProfile(ctx, agent.ID); err == nil {
+			resp.ServedRuntimes = ServedRuntimes(applied)
 		}
+		resp.RuntimeSwitchable = profiles.HasReplacementRoute(agent)
 		return &AgentProfileOutput{Body: resp}, nil
 	}
 
@@ -1493,10 +1552,14 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 			return nil, mapDomainErr(err)
 		}
 		b := input.Body.Message()
+		runtimes, err := validRuntimes(input.Body.Runtimes)
+		if err != nil {
+			return nil, huma.Error422UnprocessableEntity("runtimes: " + err.Error())
+		}
 		a := &domain.AppliedProfile{
 			AgentID: agent.ID, Revision: int64(b.GetAppliedProfileRevision()),
 			Runtime: b.GetRuntime(), Harness: b.GetHarness(), Model: b.GetModel(),
-			AppliedAt: time.Now().UTC(),
+			Runtimes: runtimes, AppliedAt: time.Now().UTC(),
 		}
 		if err := store.RecordAppliedProfile(ctx, a); err != nil {
 			return nil, mapDomainErr(err)

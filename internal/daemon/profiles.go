@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"github.com/charmbracelet/log"
 
@@ -444,6 +445,12 @@ func (s *ProfileService) saveAgentProfile(ctx context.Context, agent *domain.Age
 	if err := domain.ValidateOwnSettings(r.AccountKind, spec.Settings); err != nil {
 		return nil, nil, err
 	}
+	if applyImmediately && hook {
+		prior, _ := s.computeLayers(ctx, ownBefore, teamP)
+		if err := s.refuseUnswitchable(ctx, agent, prior, r); err != nil {
+			return nil, nil, err
+		}
+	}
 	if applyImmediately && hook && s.preflight != nil {
 		if err := s.preflight(ctx, agent, r); err != nil {
 			return nil, nil, err
@@ -495,25 +502,28 @@ func (s *ProfileService) DeleteAgentProfileStaged(ctx context.Context, agent *do
 	}
 	var prev PrevProfile
 	if applyImmediately {
+		_, teamP, err := s.loadLayers(ctx, agent)
+		if err != nil {
+			return nil, nil, err
+		}
+		// The profile the agent restarts with; one that does not resolve
+		// is treated as none, as below.
+		next, err := s.computeLayers(ctx, nil, teamP)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrInvalidProfile) {
+			return nil, nil, err
+		}
+		if err != nil {
+			next = nil
+		}
+		prior, _ := s.Compute(ctx, agent)
+		if err := s.refuseUnswitchable(ctx, agent, prior, next); err != nil {
+			return nil, nil, err
+		}
 		if s.preflight != nil {
-			_, teamP, err := s.loadLayers(ctx, agent)
-			if err != nil {
-				return nil, nil, err
-			}
-			// The profile the agent restarts with; one that does not resolve
-			// is treated as none, as below.
-			next, err := s.computeLayers(ctx, nil, teamP)
-			if err != nil && !errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrInvalidProfile) {
-				return nil, nil, err
-			}
-			if err != nil {
-				next = nil
-			}
 			if err := s.preflight(ctx, agent, next); err != nil {
 				return nil, nil, err
 			}
 		}
-		var err error
 		if prev.Spec, err = s.ownProfile(ctx, agent.ID); err != nil {
 			return nil, nil, err
 		}
@@ -797,12 +807,31 @@ type ImageChange struct {
 	Queued bool
 	// Pending says why the change waits instead, when it was not queued.
 	Pending string
+	// Blocked is set when the agent cannot switch at all (no replacement
+	// route, and its image does not serve the new runtime): Reasons then
+	// name the host limit and Pending is empty.
+	Blocked bool
+}
+
+// imageChange is one difference that needs a new image.
+type imageChange struct {
+	// harness is set for an ACP harness change, unset for a runtime change.
+	harness bool
+	text    string
 }
 
 // imageChanges lists what in after needs a new image compared with the
 // previously resolved profile before and with what the agent last reported
 // running.
 func (s *ProfileService) imageChanges(ctx context.Context, agent *domain.Agent, before, after *domain.ResolvedProfile) []string {
+	var out []string
+	for _, c := range s.imageChangeList(ctx, agent, before, after) {
+		out = append(out, c.text)
+	}
+	return out
+}
+
+func (s *ProfileService) imageChangeList(ctx context.Context, agent *domain.Agent, before, after *domain.ResolvedProfile) []imageChange {
 	if after == nil {
 		return nil
 	}
@@ -814,24 +843,121 @@ func (s *ProfileService) imageChanges(ctx context.Context, agent *domain.Agent, 
 	if a, err := s.store.GetAppliedProfile(ctx, agent.ID); err == nil && a != nil && a.Runtime != "" {
 		refs = append(refs, ref{a.Runtime, a.Harness})
 	}
-	var out []string
+	var out []imageChange
 	runtimeSeen, harnessSeen := false, false
 	for _, r := range refs {
 		switch {
 		case !domain.RuntimesEquivalent(r.runtime, after.Runtime):
 			if !runtimeSeen {
-				out = append(out, fmt.Sprintf("runtime changes from %s to %s", r.runtime, after.Runtime))
+				out = append(out, imageChange{text: fmt.Sprintf("runtime changes from %s to %s", r.runtime, after.Runtime)})
 				runtimeSeen = true
 			}
 		// An unreported harness ("") is unknown, not a change.
 		case r.harness != "" && r.harness != after.Harness && domain.RuntimesEquivalent(after.Runtime, runtimeACP):
 			if !harnessSeen {
-				out = append(out, fmt.Sprintf("ACP harness changes from %s to %s", r.harness, orNone(after.Harness)))
+				out = append(out, imageChange{harness: true, text: fmt.Sprintf("ACP harness changes from %s to %s", r.harness, orNone(after.Harness))})
 				harnessSeen = true
 			}
 		}
 	}
 	return out
+}
+
+// HasReplacementRoute says whether Hive can replace the agent with a new
+// image: it has a VM of its own (nexus_vm_id) and Nexus is configured. Such
+// an agent can switch to any runtime.
+func (s *ProfileService) HasReplacementRoute(agent *domain.Agent) bool {
+	return s.onRestart != nil && agent.NexusVMID != ""
+}
+
+// ServedRuntimes returns the runtimes the agent's running image serves, from
+// its last applied-profile report: the runtimes it listed or, for older
+// runners that list none, only the runtime it reported. nil when unknown.
+func ServedRuntimes(a *domain.AppliedProfile) []string {
+	if a == nil {
+		return nil
+	}
+	if len(a.Runtimes) > 0 {
+		return a.Runtimes
+	}
+	if a.Runtime != "" {
+		return []string{a.Runtime}
+	}
+	return nil
+}
+
+func servesRuntime(served []string, runtime string) bool {
+	for _, r := range served {
+		if domain.RuntimesEquivalent(r, runtime) {
+			return true
+		}
+	}
+	return false
+}
+
+// hostLimit says why Hive cannot replace the agent with a new image.
+func (s *ProfileService) hostLimit(agent *domain.Agent) string {
+	if s.onRestart == nil {
+		return fmt.Sprintf("Hive cannot replace agent %s with a new image (no Nexus configured)", agent.Name)
+	}
+	return fmt.Sprintf("agent %s has no VM of its own (no nexus_vm_id), so Hive cannot replace it with a new image", agent.Name)
+}
+
+// switchBlockers lists the changes in after (compared with before and with
+// what the agent last reported running) that the agent cannot take: it has no
+// replacement route, and its running image does not serve the new runtime
+// (or, for an ACP harness change, a new image is needed anyway). Each entry
+// names the change and the agent's host limit. Empty when the agent can
+// switch, or when it never reported what it runs.
+func (s *ProfileService) switchBlockers(ctx context.Context, agent *domain.Agent, before, after *domain.ResolvedProfile) []string {
+	if after == nil || s.HasReplacementRoute(agent) {
+		return nil
+	}
+	changes := s.imageChangeList(ctx, agent, before, after)
+	if len(changes) == 0 {
+		return nil
+	}
+	var served []string
+	if a, err := s.store.GetAppliedProfile(ctx, agent.ID); err == nil {
+		served = ServedRuntimes(a)
+	}
+	if len(served) == 0 {
+		// The agent never reported what it runs (it has not started yet):
+		// Hive cannot tell, and its first start picks the profile up.
+		return nil
+	}
+	var out []string
+	for _, c := range changes {
+		if !c.harness && servesRuntime(served, after.Runtime) {
+			continue
+		}
+		out = append(out, c.text+"; "+s.switchLimit(agent, after.Runtime, served, c.harness))
+	}
+	return out
+}
+
+// switchLimit explains why the agent cannot switch to runtime.
+func (s *ProfileService) switchLimit(agent *domain.Agent, runtime string, served []string, harness bool) string {
+	var image string
+	switch {
+	case harness:
+		image = "a different ACP harness needs a new image"
+	default:
+		image = fmt.Sprintf("its running image serves only %s, not %s", strings.Join(served, ", "), runtime)
+	}
+	return s.hostLimit(agent) + ", and " + image +
+		": change the image on the agent's host, or keep a runtime it serves"
+}
+
+// refuseUnswitchable refuses a change applied immediately that changes the
+// runtime or the ACP harness of an agent that cannot switch (see
+// switchBlockers): restarting it would not run the new profile.
+func (s *ProfileService) refuseUnswitchable(ctx context.Context, agent *domain.Agent, before, after *domain.ResolvedProfile) error {
+	if blockers := s.switchBlockers(ctx, agent, before, after); len(blockers) > 0 {
+		return fmt.Errorf("%w: %s; nothing was saved (saving without apply_immediately keeps the change pending)",
+			domain.ErrRuntimeNotSwitchable, strings.Join(blockers, "; "))
+	}
+	return nil
 }
 
 // syncStaged saves the revision of a change made without apply_immediately.
@@ -854,6 +980,12 @@ func (s *ProfileService) syncStaged(ctx context.Context, agent *domain.Agent, be
 		return nil, nil, err
 	}
 	if len(change.Reasons) == 0 {
+		return r, change, nil
+	}
+	if blockers := s.switchBlockers(ctx, agent, before, r); len(blockers) > 0 {
+		// Waiting for a restart would not help: say why it cannot switch.
+		change.Reasons = blockers
+		change.Blocked = true
 		return r, change, nil
 	}
 	switch {
@@ -905,8 +1037,13 @@ func (s *ProfileService) StagingWarnings(ctx context.Context, agent *domain.Agen
 		return nil
 	}
 	var warnings []string
-	for _, w := range s.imageChanges(ctx, agent, before, after) {
-		warnings = append(warnings, w+stagingTail)
+	if !s.HasReplacementRoute(agent) {
+		warnings = s.switchBlockers(ctx, agent, before, after)
+	}
+	if len(warnings) == 0 {
+		for _, w := range s.imageChanges(ctx, agent, before, after) {
+			warnings = append(warnings, w+stagingTail)
+		}
 	}
 	return append(warnings, s.CredentialWarnings(ctx, agent, after)...)
 }

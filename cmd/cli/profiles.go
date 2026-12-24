@@ -480,6 +480,9 @@ func newProfileCmd() *cobra.Command {
 		printSpec(w, "profile", p.Profile)
 		printSpec(w, "team_default", p.TeamDefault)
 		printEffective(w, p.Effective)
+		if !p.RuntimeSwitchable && len(p.ServedRuntimes) > 0 {
+			fmt.Fprintf(w, "runtimes: only %s (no VM Hive can replace)\n", strings.Join(p.ServedRuntimes, ", "))
+		}
 		if p.ReplacementQueued {
 			fmt.Fprintln(w, "replacement: queued (new image: an awake agent restarts after its current turn, a sleeping one switches at its next wake)")
 		}
