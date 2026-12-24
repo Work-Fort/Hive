@@ -4,6 +4,7 @@ package replace
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -567,6 +568,20 @@ func TestRecover_ConcurrentCallsQueueOnce(t *testing.T) {
 		}
 		if vs := e.verified(); vs.LastRecoveryReplacementID != first.Replacement.ID {
 			t.Errorf("last recovery = %q, want %s", vs.LastRecoveryReplacementID, first.Replacement.ID)
+		}
+	})
+}
+
+// A recovery that reverts the image sends the wake spec's allow_root with
+// the verified image.
+func TestRecover_SendsAllowRoot(t *testing.T) {
+	recoveryTest(t, openaiImage, func(t *testing.T, e *recEnv) {
+		putAllowRootSpec(t, e.store)
+		e.baseline(acpImage, openaiImage, brokenOwn)
+		e.expect(e.recover(), RecoveryQueued, "")
+		e.finished(domain.ReplacementApplied, "")
+		if want := []imageCall{{acpImage, allowRootOpts}}; !slices.Equal(e.vms.imageOpts, want) {
+			t.Errorf("image calls = %+v, want %+v", e.vms.imageOpts, want)
 		}
 	})
 }
