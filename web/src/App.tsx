@@ -655,6 +655,7 @@ export function App(props: HiveAppProps) {
                 agentsProblem={agentsProblem()}
                 roles={roles()}
                 onRolesChanged={() => void refreshAll()}
+                onTeamsChanged={() => void refreshAll()}
                 refresh={refreshCount()}
                 onShowAgents={(teamID) => {
                   setTeamFilter(teamID);
