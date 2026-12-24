@@ -305,6 +305,11 @@ export function sortRows(rows: AgentRow[]): AgentRow[] {
   );
 }
 
+/** The model an agent runs: its effective profile's, else the one it reports; empty when neither is known. */
+export function rowModel(row: AgentRow): string {
+  return row.profile?.effective?.model || row.agent.Model || '';
+}
+
 /** The provider an agent runs on, from its effective profile or its account's kind. */
 export function rowProvider(row: AgentRow): string | undefined {
   const eff = row.profile?.effective;
@@ -390,6 +395,8 @@ export interface AgentFilters {
   category: Lifecycle;
   team: string;
   account: string;
+  /** The agent's effective model (see rowModel), or empty. */
+  model: string;
   provider: string;
   credential: string;
   switchState: SwitchFilter;
@@ -403,6 +410,7 @@ export const NO_FILTERS: AgentFilters = {
   category: 'all',
   team: '',
   account: '',
+  model: '',
   provider: '',
   credential: '',
   switchState: '',
@@ -418,7 +426,7 @@ export const popoverFilterCount = (f: AgentFilters): number => POPOVER_FILTERS.f
 export const hasFilters = (f: AgentFilters): boolean =>
   f.search.trim() !== '' ||
   f.category !== 'all' ||
-  !!(f.team || f.account || f.provider || f.credential || f.switchState || f.source || f.persistence);
+  !!(f.team || f.account || f.model || f.provider || f.credential || f.switchState || f.source || f.persistence);
 
 /** The words a search matches for a row. */
 function searchText(r: AgentRow, provider: string | undefined, credential: string | undefined): string {
@@ -438,6 +446,7 @@ export function filterRows(rows: AgentRow[], accounts: ProviderAccount[], f: Age
     if (!matchesLifecycle(r, f.category)) return false;
     if (f.team && r.agent.TeamID !== f.team) return false;
     if (f.account && eff?.account !== f.account) return false;
+    if (f.model && rowModel(r) !== f.model) return false;
     const provider = rowProvider(r);
     if (f.provider && provider !== f.provider) return false;
     const credential = rowCredential(r, accounts);
@@ -510,6 +519,37 @@ export function filterChoices(rows: AgentRow[], accounts: ProviderAccount[]): Fi
   return {
     providers: distinct([...accounts.map((a) => a.provider), ...rows.map(rowProvider)]),
     credentials: distinct([...accounts.map((a) => a.credential_ref), ...rows.map((r) => rowCredential(r, accounts))]),
+  };
+}
+
+export interface ModelFilterChoices {
+  /** Models the Model filter offers: those used on the chosen account, else every model in use. */
+  models: string[];
+  /** Accounts the Account filter offers: those serving an agent on the chosen model, else every account. */
+  accounts: string[];
+}
+
+/**
+ * The Model and Account filter options, each narrowed by the other's choice
+ * so that the two never combine into a filter no agent matches.
+ */
+export function modelFilterChoices(
+  rows: AgentRow[],
+  accounts: ProviderAccount[],
+  chosen: { model: string; account: string },
+): ModelFilterChoices {
+  const models = new Set<string>();
+  const serving = new Set<string>();
+  for (const r of rows) {
+    const m = rowModel(r);
+    const a = r.profile?.effective?.account;
+    if (m && (!chosen.account || a === chosen.account)) models.add(m);
+    if (chosen.model && a && m === chosen.model) serving.add(a);
+  }
+  const sort = (v: Iterable<string>) => [...v].sort((x, y) => x.localeCompare(y));
+  return {
+    models: sort(models),
+    accounts: chosen.model ? sort(serving) : accounts.map((a) => a.name),
   };
 }
 

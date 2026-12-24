@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flush } from 'solid-js';
 import { mount, unmount } from '../index';
 
-const effective = (account: string, provider: string) => ({
-  account, account_kind: 'k', runtime: 'r', harness: 'h', provider, model: 'm', settings: {},
+const effective = (account: string, provider: string, model = 'm') => ({
+  account, account_kind: 'k', runtime: 'r', harness: 'h', provider, model, settings: {},
   profile_revision: 1, restart_requested_revision: 0,
 });
 const acct = (name: string, provider: string, credential_ref?: string) => ({
@@ -82,6 +82,98 @@ describe('agent filters', () => {
     expect(table()!.textContent).not.toContain('key-a');
     choose('All providers', 'google');
     expect(names()).toEqual(['Two']);
+  });
+});
+
+describe('agent model filter', () => {
+  let el: HTMLElement;
+
+  async function open() {
+    const responses: Record<string, unknown> = {
+      '/v1/health': { status: 'healthy', checks: [] },
+      '/v1/agents': [
+        { ID: 'a1', Name: 'One', TeamID: 't1' },
+        { ID: 'a2', Name: 'Two', TeamID: 't1' },
+        { ID: 'a3', Name: 'Three', TeamID: 't1' },
+      ],
+      '/v1/agents/a1/profile': { agent_id: 'a1', team_id: 't1', effective: effective('work', 'anthropic', 'opus-5-5') },
+      '/v1/agents/a2/profile': { agent_id: 'a2', team_id: 't1', effective: effective('work', 'anthropic', 'opus-5-6') },
+      '/v1/agents/a3/profile': { agent_id: 'a3', team_id: 't1', effective: effective('api', 'anthropic', 'opus-5-5') },
+      '/v1/catalog/accounts': [acct('work', 'anthropic'), acct('api', 'anthropic'), acct('idle', 'google')],
+    };
+    vi.stubGlobal('fetch', async (url: string) => new Response(JSON.stringify(responses[url] ?? [])));
+    el = document.createElement('div');
+    document.body.append(el);
+    mount(el, { apiBase: '', route: '/hive/profiles' });
+    await vi.waitFor(() => expect(status()).toBe('Showing 1–3 of 3 agents'));
+  }
+
+  afterEach(() => {
+    unmount(el);
+    el.remove();
+  });
+
+  const table = () => el.querySelector('void-table[aria-label="Agent profiles"]');
+  const status = () => el.querySelector('void-page[data-domain="agents"] p[role="status"]')?.textContent?.trim();
+  const names = () => [...(table()?.querySelectorAll('tbody strong') ?? [])].map((n) => n.textContent);
+  const select = (first: string) =>
+    [...el.querySelectorAll('void-select')].find((s) => s.querySelector('option')?.textContent === first);
+  const options = (first: string) => [...select(first)!.querySelectorAll('option')].slice(1).map((o) => o.textContent);
+  const choose = (label: string, value: string) => {
+    select(label)!.dispatchEvent(new CustomEvent('void-change', { detail: { value } }));
+    flush();
+  };
+  const chip = (text: string) => [...el.querySelectorAll('void-tag')].find((c) => c.textContent?.includes(text));
+  const button = (text: string) => [...el.querySelectorAll('void-button')].find((b) => b.textContent?.trim() === text);
+
+  it('filters by model and narrows the accounts to those serving it', async () => {
+    await open();
+    expect(options('All models')).toEqual(['opus-5-5', 'opus-5-6']);
+    expect(options('All accounts')).toEqual(['work', 'api', 'idle']);
+
+    choose('All models', 'opus-5-5');
+    expect(names()).toEqual(['One', 'Three']);
+    expect(options('All accounts')).toEqual(['api', 'work']);
+    expect(chip('Model: opus-5-5')).toBeDefined();
+
+    choose('All accounts', 'api');
+    expect(names()).toEqual(['Three']);
+
+    // The api account serves no agent on opus-5-6, so it is dropped.
+    choose('All models', 'opus-5-6');
+    expect(names()).toEqual(['Two']);
+    expect(chip('Account:')).toBeUndefined();
+
+    button('Clear all')!.dispatchEvent(new CustomEvent('void-click'));
+    flush();
+    expect(names()).toEqual(['One', 'Three', 'Two']);
+    expect(chip('Model:')).toBeUndefined();
+  });
+
+  it('narrows the models to the chosen account and drops one it does not run', async () => {
+    await open();
+    choose('All models', 'opus-5-6');
+    choose('All accounts', 'api');
+    expect(chip('Model:')).toBeUndefined();
+    expect(options('All models')).toEqual(['opus-5-5']);
+    expect(names()).toEqual(['Three']);
+  });
+
+  it('removes the model chip and selects every matching agent', async () => {
+    await open();
+    choose('All models', 'opus-5-5');
+    const remove = chip('Model: opus-5-5')!;
+    expect(remove).toBeDefined();
+    table()!.dispatchEvent(new CustomEvent('void-change', { detail: { value: ['a1'] } }));
+    flush();
+    button('Select all 2 matching')!.dispatchEvent(new CustomEvent('void-click'));
+    flush();
+    const bar = el.querySelector('void-toolbar[aria-label="Selected agents"]')!;
+    await vi.waitFor(() => expect(bar.querySelector('strong')?.textContent).toBe('2'));
+
+    remove.dispatchEvent(new CustomEvent('void-remove'));
+    flush();
+    expect(names()).toEqual(['One', 'Three', 'Two']);
   });
 });
 
