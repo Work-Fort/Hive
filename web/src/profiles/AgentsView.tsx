@@ -17,6 +17,7 @@ import {
   SwitchFilter,
   agentState,
   filterChoices,
+  modelFilterChoices,
   filterRows,
   hasFilters,
   isLeased,
@@ -78,6 +79,7 @@ export function AgentsView(props: {
   const { store } = props;
   const [search, setSearch] = createSignal('');
   const [lifecycle, setLifecycle] = createSignal<Lifecycle>('all');
+  const [model, setModel] = createSignal('');
   const [provider, setProvider] = createSignal('');
   const [credential, setCredential] = createSignal('');
   const [switchState, setSwitchState] = createSignal<SwitchFilter>('');
@@ -107,12 +109,30 @@ export function AgentsView(props: {
   });
   // A reload can drop the chosen value; a filter that is no longer offered must not apply.
   const offered = (value: string, list: string[]) => (list.includes(value) ? value : '');
+  // Models used on the chosen account; a model no agent there runs does not apply.
+  const modelOptions = createMemo(() => modelFilterChoices(rows(), store.state.accounts, { model: '', account: props.accountFilter }).models);
+  const modelFilter = createMemo(() => offered(model(), modelOptions()));
+  // Accounts serving an agent on the chosen model, or every account.
+  const accountOptions = createMemo(() => modelFilterChoices(rows(), store.state.accounts, { model: modelFilter(), account: '' }).accounts);
+  /** Picks a model, dropping an account that serves no agent on it. */
+  const pickModel = (value: string) => {
+    setModel(value);
+    if (value && props.accountFilter && !modelFilterChoices(rows(), store.state.accounts, { model: value, account: '' }).accounts.includes(props.accountFilter)) {
+      props.onAccountFilter('');
+    }
+  };
+  /** Picks an account, dropping a model no agent on it runs. */
+  const pickAccount = (value: string) => {
+    if (value && model() && !modelFilterChoices(rows(), store.state.accounts, { model: '', account: value }).models.includes(model())) setModel('');
+    props.onAccountFilter(value);
+  };
   const filters = createMemo(
     (): AgentFilters => ({
       search: search(),
       category: lifecycle(),
       team: props.teamFilter,
       account: props.accountFilter,
+      model: modelFilter(),
       provider: offered(provider(), choices().providers),
       credential: offered(credential(), choices().credentials),
       switchState: switchState(),
@@ -124,6 +144,7 @@ export function AgentsView(props: {
     setSearch(NO_FILTERS.search);
     setLifecycle(NO_FILTERS.category);
     props.onTeamFilter(NO_FILTERS.team);
+    setModel(NO_FILTERS.model);
     setProvider(NO_FILTERS.provider);
     setCredential(NO_FILTERS.credential);
     setSwitchState(NO_FILTERS.switchState);
@@ -248,6 +269,7 @@ export function AgentsView(props: {
     }
     if (f.team) list.push({ key: 'team', label: `Team: ${teamOptions().find((t) => t.ID === f.team)?.Name ?? f.team}`, clear: () => props.onTeamFilter('') });
     if (f.account) list.push({ key: 'account', label: `Account: ${f.account}`, clear: () => props.onAccountFilter('') });
+    if (f.model) list.push({ key: 'model', label: `Model: ${f.model}`, clear: () => setModel('') });
     if (f.provider) list.push({ key: 'provider', label: `Provider: ${f.provider}`, clear: () => setProvider('') });
     if (f.credential) list.push({ key: 'credential', label: `Credential: ${f.credential}`, clear: () => setCredential('') });
     if (f.switchState) {
@@ -287,11 +309,17 @@ export function AgentsView(props: {
           <void-select
             aria-label="Account"
             value={props.accountFilter}
-            ref={on('void-select', { 'void-change': (ev) => props.onAccountFilter(ev.detail.value) })}
+            ref={on('void-select', { 'void-change': (ev) => pickAccount(ev.detail.value) })}
           >
             <select>
               <option value="">All accounts</option>
-              <For each={store.state.accounts}>{(a) => <option value={a.name}>{a.name}</option>}</For>
+              <For each={accountOptions()}>{(a) => <option value={a}>{a}</option>}</For>
+            </select>
+          </void-select>
+          <void-select aria-label="Model" value={modelFilter()} ref={on('void-select', { 'void-change': (ev) => pickModel(ev.detail.value) })}>
+            <select>
+              <option value="">All models</option>
+              <For each={modelOptions()}>{(m) => <option value={m}>{m}</option>}</For>
             </select>
           </void-select>
           <void-segmented-control
