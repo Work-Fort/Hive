@@ -1164,8 +1164,12 @@ its wake spec (`PUT /v1/agents/{id}/wake-spec`; env holds only non-secret values
 
 **Wake spec fields.** `node_url`, `node_id` (the node with the drives), `vm_name` (default the agent ID), the drives,
 `shares`, `network_id`, `cores`, `memory_gib`, `root_size`, `tags` (must include `agent`, never `do-not-reap`),
-`runs_as`, `env` (non-secret only), `restart_policy`, `max_idle_minutes`, `max_duration_minutes` and `stopped_ttl_sec`
-(default 600). An agent's VM can carry three kinds of persistent drive:
+`runs_as`, `env` (non-secret only), `restart_policy`, `max_idle_minutes`, `max_duration_minutes`, `stopped_ttl_sec`
+(default 600), and `allow_root` with `allow_root_reason`. Nexus refuses a root (`USER 0`) image under
+`vm-root-check=enforce` unless both are sent. They come together (the reason is one line, at most 512 bytes; 422
+otherwise). With `allow_root`, Hive sends both when it creates the VM (`POST /v1/vms`) and when it moves the VM to a new
+image (`PUT /v1/vms/{id}/image`: wake, replacement, recovery, switch). It sends neither without `allow_root`, nor when it
+rolls back to the previous image, so Nexus keeps the VM's setting. An agent's VM can carry three kinds of persistent drive:
 
 | Field | Attached | Notes |
 |---|---|---|
