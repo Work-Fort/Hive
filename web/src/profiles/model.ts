@@ -18,6 +18,7 @@ import type {
   Settings,
   SwitchStep,
 } from '../api';
+import { routingOf } from './autoswitchform';
 
 export interface AccountKind {
   kind: string;
@@ -978,13 +979,147 @@ export function bulkInput(
   current: ProfileSpec | undefined,
   target: { account: ProviderAccount; model: string; preset: string; keepSettings: boolean; applyImmediately: boolean },
 ): ProfileInput {
-  const settings: Settings = target.keepSettings ? { ...current?.settings } : {};
-  unsupportedSettings(target.account).forEach((k) => delete settings[k]);
   return {
+    ...routingOf(current),
     account: target.account.name,
     model: target.model,
     ...(target.preset ? { preset: target.preset } : {}),
-    settings,
+    settings: keptSettings(current, target.account, target.keepSettings),
+    apply_immediately: target.applyImmediately,
+  };
+}
+
+/** What a bulk edit changes on every selected agent. */
+export type BulkMode = 'model' | 'account' | 'both';
+
+export const BULK_MODES: { value: BulkMode; label: string }[] = [
+  { value: 'model', label: 'Model' },
+  { value: 'account', label: 'Account' },
+  { value: 'both', label: 'Account & model' },
+];
+
+/** Whether the selected agents can change only their model or only their account. */
+export interface BulkCompatibility {
+  /** True when every agent runs on an account of one kind and provider. */
+  compatible: boolean;
+  /** The shared kind and provider, when compatible. */
+  kind?: string;
+  provider?: string;
+  /** The distinct effective accounts, in order of first use. */
+  accounts: string[];
+  /** The distinct effective models, in order of first use. */
+  models: string[];
+  /** Why only Account & model is possible; empty when compatible. */
+  reason: string;
+}
+
+/**
+ * Checks a bulk selection: changing only the model, or only the account, is
+ * safe only when every agent already runs on an account of the same kind and
+ * provider (a Claude model never lands on a Gemini account).
+ */
+export function bulkCompatibility(rows: AgentRow[], accounts: ProviderAccount[]): BulkCompatibility {
+  const used: string[] = [];
+  const models: string[] = [];
+  const unresolved: string[] = [];
+  const noModel: string[] = [];
+  const providers: string[] = [];
+  const kinds: string[] = [];
+  const add = (list: string[], v: string) => {
+    if (!list.includes(v)) list.push(v);
+  };
+  for (const row of rows) {
+    const e = row.profile?.effective;
+    const a = e?.account ? accounts.find((x) => x.name === e.account) : undefined;
+    if (!e || !a) {
+      unresolved.push(row.agent.Name);
+      continue;
+    }
+    add(used, a.name);
+    add(providers, a.provider);
+    add(kinds, a.kind);
+    if (e.model) add(models, e.model);
+    else noModel.push(row.agent.Name);
+  }
+  const base = { accounts: used, models };
+  if (unresolved.length > 0) {
+    return {
+      ...base,
+      compatible: false,
+      reason: `No account is resolved for ${unresolved.join(', ')}. Change model or account alone only on agents with a known account, or use Account & model.`,
+    };
+  }
+  if (providers.length > 1 || kinds.length > 1) {
+    const what = providers.length > 1 ? `providers (${providers.join(', ')})` : `account kinds (${kinds.join(', ')})`;
+    return {
+      ...base,
+      compatible: false,
+      reason: `Selected agents span multiple ${what}. Filter to one provider/model to change model or account alone, or use Account & model.`,
+    };
+  }
+  if (noModel.length > 0) {
+    return {
+      ...base,
+      compatible: false,
+      reason: `No model is resolved for ${noModel.join(', ')}. Use Account & model.`,
+    };
+  }
+  return { ...base, compatible: rows.length > 0, kind: kinds[0], provider: providers[0], reason: '' };
+}
+
+/**
+ * Models offered on every one of several accounts: the discovered models that
+ * all accounts with a catalog share. Accounts without a catalog do not narrow
+ * the list; when none has one, the list is empty and presets or models in use
+ * fill the choice.
+ */
+export function sharedModels(catalogs: DiscoveredModel[][]): DiscoveredModel[] {
+  const known = catalogs.filter((c) => c.length > 0);
+  if (known.length === 0) return [];
+  const [first, ...rest] = known;
+  return first.filter((m) => rest.every((c) => c.some((o) => o.id === m.id)));
+}
+
+/** Settings kept for an account, when asked to keep them. */
+function keptSettings(current: ProfileSpec | undefined, account: ProviderAccount | undefined, keep: boolean): Settings {
+  const settings: Settings = keep ? { ...current?.settings } : {};
+  unsupportedSettings(account).forEach((k) => delete settings[k]);
+  return settings;
+}
+
+/**
+ * A bulk change of model alone: the agent keeps its own account (or keeps
+ * inheriting the team's) and its routing; auto switch is not sent, so it stays.
+ */
+export function bulkModelInput(
+  current: ProfileSpec | undefined,
+  target: { account: ProviderAccount | undefined; model: string; preset: string; keepSettings: boolean; applyImmediately: boolean },
+): ProfileInput {
+  return {
+    ...routingOf(current),
+    ...(current?.account ? { account: current.account } : {}),
+    model: target.model,
+    ...(target.preset ? { preset: target.preset } : {}),
+    settings: keptSettings(current, target.account, target.keepSettings),
+    apply_immediately: target.applyImmediately,
+  };
+}
+
+/**
+ * A bulk change of account alone: the agent keeps its own model and preset
+ * (or keeps inheriting the team's; the account is of the same kind and
+ * provider, so the model still runs) and its routing.
+ */
+export function bulkAccountInput(
+  current: ProfileSpec | undefined,
+  target: { account: ProviderAccount; keepSettings: boolean; applyImmediately: boolean },
+): ProfileInput {
+  return {
+    ...routingOf(current),
+    account: target.account.name,
+    ...(current?.model ? { model: current.model } : {}),
+    ...(current?.preset ? { preset: current.preset } : {}),
+    settings: keptSettings(current, target.account, target.keepSettings),
     apply_immediately: target.applyImmediately,
   };
 }
@@ -999,7 +1134,14 @@ const MODEL_LIMITS = ['context_window', 'max_output_tokens'];
  */
 export function teamInput(current: ProfileSpec | undefined, account: ProviderAccount, model: string): ProfileInput {
   const same = current?.account === account.name && current.model === model;
-  const input = bulkInput(current, { account, model, preset: (same && current.preset) || '', keepSettings: true, applyImmediately: false });
+  // A team default is chosen afresh here: its routing fields are not carried over.
+  const input = bulkInput(current && { settings: current.settings }, {
+    account,
+    model,
+    preset: (same && current.preset) || '',
+    keepSettings: true,
+    applyImmediately: false,
+  });
   if (!same) MODEL_LIMITS.forEach((k) => delete input.settings[k]);
   return input;
 }
