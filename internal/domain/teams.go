@@ -23,8 +23,10 @@ type Team struct {
 	// RolesLocked locks the roles of the team that follow it: writes to them
 	// need role:lock as well as role:write.
 	RolesLocked bool
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// Memory is the team's memory switch; empty reads as MemoryEnabled.
+	Memory    MemoryMode
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // TeamUpdate holds the mutable team fields; nil leaves a field unchanged. The
@@ -36,6 +38,8 @@ type TeamUpdate struct {
 	SharkfinHandle *string
 	// RolesLocked changes whether the team's roles are locked.
 	RolesLocked *bool
+	// Memory changes the team's memory switch.
+	Memory *MemoryMode
 }
 
 // MemberKind says what a TeamMember principal refers to.
@@ -132,6 +136,11 @@ func (u TeamUpdate) Validate() error {
 	}
 	if h := u.SharkfinHandle; h != nil && *h != "" && !teamHandleRe.MatchString(*h) {
 		return fmt.Errorf("%w: sharkfin handle %q must match %s", ErrInvalidTeam, *h, teamHandleRe)
+	}
+	if u.Memory != nil {
+		if _, err := ParseMemoryMode(string(*u.Memory)); err != nil {
+			return err
+		}
 	}
 	return nil
 }

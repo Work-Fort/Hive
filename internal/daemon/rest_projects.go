@@ -17,12 +17,13 @@ type projectResponse struct {
 	ID        string    `json:"ID" doc:"Project ID"`
 	Name      string    `json:"Name" doc:"Unique project name, such as sharkfin"`
 	TeamID    string    `json:"TeamID" doc:"Team the project belongs to"`
+	Memory    string    `json:"memory" enum:"enabled,disabled" doc:"The project's memory switch: enabled (default) or disabled"`
 	CreatedAt time.Time `json:"CreatedAt" doc:"Creation timestamp"`
 	UpdatedAt time.Time `json:"UpdatedAt" doc:"Last update timestamp"`
 }
 
 func projectToResponse(p *domain.Project) projectResponse {
-	return projectResponse{ID: p.ID, Name: p.Name, TeamID: p.TeamID, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+	return projectResponse{ID: p.ID, Name: p.Name, TeamID: p.TeamID, Memory: string(p.Memory.Effective()), CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
 }
 
 type ProjectOutput struct {
@@ -49,6 +50,7 @@ type UpdateProjectInput struct {
 	Body struct {
 		Name   string `json:"name,omitempty" doc:"New unique project name; omit to keep it. Refused with 409 while agents belong to the project" maxLength:"64"`
 		TeamID string `json:"team_id,omitempty" doc:"Team to move the project to; omit to keep it"`
+		Memory string `json:"memory,omitempty" enum:"enabled,disabled" doc:"The project's memory switch: disabled gives its agents no memory at any level and refuses memory writes from them or into the project's memory; needs team:manage on the project's team; omit to keep it"`
 	}
 }
 
@@ -264,12 +266,23 @@ func registerProjectRoutes(api huma.API, store domain.Store, authz *AuthzService
 		OperationID: "update-project",
 		Method:      http.MethodPatch,
 		Path:        "/v1/projects/{id}",
-		Summary:     "Rename a project or move it to another team",
+		Summary:     "Rename a project, move it to another team or set its memory switch",
 		Description: "Needs agent:manage on the project's team, and on the new team when moving it. " +
-			"A rename is refused with 409 while agents belong to the project.",
+			"A rename is refused with 409 while agents belong to the project. " +
+			"Setting memory needs team:manage on the project's team.",
 		Tags: tags,
 	}, func(ctx context.Context, input *UpdateProjectInput) (*ProjectOutput, error) {
+		changesProject := input.Body.Name != "" || input.Body.TeamID != "" || input.Body.Memory == ""
 		p, err := authorizedProject(ctx, store, authz, input.ID, func(ctx context.Context, p *domain.Project) error {
+			if input.Body.Memory != "" {
+				// Only team:manage on the project's team flips the switch.
+				if err := authz.AuthorizeREST(ctx, "team:manage", p.TeamID); err != nil {
+					return err
+				}
+			}
+			if !changesProject {
+				return nil
+			}
 			return authz.AuthorizeREST(ctx, "agent:manage", p.TeamID)
 		})
 		if err != nil {
@@ -280,12 +293,27 @@ func registerProjectRoutes(api huma.API, store domain.Store, authz *AuthzService
 				return nil, mapDomainErr(err)
 			}
 		}
-		updated, err := store.UpdateProject(ctx, p.ID, input.Body.Name, input.Body.TeamID)
-		if err != nil {
-			return nil, mapDomainErr(err)
+		updated := p
+		if changesProject {
+			if updated, err = store.UpdateProject(ctx, p.ID, input.Body.Name, input.Body.TeamID); err != nil {
+				return nil, mapDomainErr(err)
+			}
+			auditTeam(ctx, "project.update", updated.TeamID, "", "project_id", p.ID, "project", updated.Name,
+				"old_project", p.Name, "old_team_id", p.TeamID)
 		}
-		auditTeam(ctx, "project.update", updated.TeamID, "", "project_id", p.ID, "project", updated.Name,
-			"old_project", p.Name, "old_team_id", p.TeamID)
+		if input.Body.Memory != "" {
+			mode, err := domain.ParseMemoryMode(input.Body.Memory)
+			if err != nil {
+				return nil, mapDomainErr(err)
+			}
+			if updated, err = store.SetProjectMemory(ctx, p.ID, mode); err != nil {
+				return nil, mapDomainErr(err)
+			}
+			if old := p.Memory.Effective(); old != mode {
+				auditTeam(ctx, "project.memory", updated.TeamID, "", "project_id", p.ID, "project", updated.Name,
+					"memory", string(mode), "old_memory", string(old))
+			}
+		}
 		return &ProjectOutput{Body: projectToResponse(updated)}, nil
 	})
 

@@ -57,7 +57,10 @@ func (r *restDataSource) CreateTeam(ctx context.Context, t *domain.Team) error {
 }
 
 func (r *restDataSource) UpdateTeam(ctx context.Context, id string, u domain.TeamUpdate) error {
-	_, err := r.c.UpdateTeamWithInput(ctx, id, client.UpdateTeamInput(u))
+	_, err := r.c.UpdateTeamWithInput(ctx, id, client.UpdateTeamInput{
+		Name: u.Name, DisplayName: u.DisplayName, SharkfinHandle: u.SharkfinHandle, RolesLocked: u.RolesLocked,
+		Memory: (*string)(u.Memory),
+	})
 	return err
 }
 
