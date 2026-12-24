@@ -970,3 +970,64 @@ func TestProtoContract_PolicyBundleRevisions(t *testing.T) {
 		t.Fatalf("list bundles = %v", &lb)
 	}
 }
+
+// GET /v1/auto-switch/agents decodes as a ListAutoSwitchAgentsResponse.
+// usable is an optional bool there: Flow reads a missing usable as usable (an
+// older Hive), so Hive must send "usable":false for an account a switch cannot
+// use, and off_list must come through for an agent moved off its list by hand.
+func TestProtoContract_AutoSwitchAgents(t *testing.T) {
+	e, _ := newPreflightEnv(t)
+	ctx := context.Background()
+	if _, err := e.store.AddDiscoveredModels(ctx, "agy", []domain.DiscoveredModel{{ModelID: "gemini-pro"}}, 100); err != nil {
+		t.Fatal(err)
+	}
+	e.grant(e.opsName, e.teamA.Name, "agent:auto-switch")
+	const list = "/v1/auto-switch/agents"
+	put := func(id string, accounts []map[string]any) {
+		e.expect(http.StatusOK, http.MethodPut, "/v1/agents/"+id+"/profile", "root-tok", map[string]any{
+			"account": "agy", "model": "gemini-pro",
+			"auto_switch": map[string]any{"enabled": true, "accounts": accounts},
+		})
+	}
+	// agentA has a VM without the claude login mounted: claude is not usable.
+	put(e.agentA.ID, []map[string]any{{"account": "claude", "model": "m"}, {"account": "agy"}})
+	// hive-lead is on agy, which its list leaves out: off_list.
+	put("hive-lead", []map[string]any{{"account": "claude", "model": "m"}})
+
+	raw := e.expect(http.StatusOK, http.MethodGet, list, "ops-tok", nil)
+	for _, want := range []string{`"usable":false`, `"usable":true`, `"off_list":true`, `"off_list":false`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("wire lacks %s: %s", want, raw)
+		}
+	}
+	var resp hivev1.ListAutoSwitchAgentsResponse
+	assertWireDecodes(t, raw, &resp)
+
+	byID := map[string]*hivev1.AutoSwitchAgent{}
+	for _, a := range resp.GetAgents() {
+		byID[a.GetId()] = a
+	}
+	a := byID[e.agentA.ID]
+	if a == nil || a.GetOffList() || a.GetAccount() != "agy" || a.GetModel() != "gemini-pro" || len(a.GetAccounts()) != 2 {
+		t.Fatalf("agentA = %v", a)
+	}
+	claude, agy := a.GetAccounts()[0], a.GetAccounts()[1]
+	if claude.GetAccount() != "claude" || claude.GetModel() != "m" || claude.Usable == nil || claude.GetUsable() || claude.GetReason() == "" {
+		t.Errorf("unusable account = %v (usable set: %v)", claude, claude.Usable != nil)
+	}
+	if agy.GetAccount() != "agy" || agy.Usable == nil || !agy.GetUsable() {
+		t.Errorf("usable account = %v", agy)
+	}
+	if h := byID["hive-lead"]; h == nil || !h.GetOffList() {
+		t.Errorf("hive-lead = %v", h)
+	}
+
+	// A consumer re-marshalling the decoded list keeps "usable":false.
+	again, err := wire.Marshal(&resp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.ReplaceAll(string(again), " ", ""), `"usable":false`) {
+		t.Errorf("round trip lost usable=false: %s", again)
+	}
+}
