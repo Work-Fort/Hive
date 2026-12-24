@@ -124,3 +124,34 @@ func TestREST_RuntimeChangeOnServedRuntime(t *testing.T) {
 		t.Errorf("save = %s", raw)
 	}
 }
+
+// GET /v1/agent-profiles, which Hive's own profile editor reads, carries the
+// same runtime_switchable and served_runtimes as GET /v1/agents/{id}/profile.
+func TestREST_AgentProfileListRuntimeSwitch(t *testing.T) {
+	e := newAccountSharesEnv(t)
+	list := func() map[string]runtimeSwitchView {
+		var rows []struct {
+			AgentID string `json:"agent_id"`
+			runtimeSwitchView
+		}
+		if err := json.Unmarshal(e.expect(http.StatusOK, http.MethodGet, "/v1/agent-profiles", "root-tok", nil), &rows); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]runtimeSwitchView{}
+		for _, r := range rows {
+			out[r.AgentID] = r.runtimeSwitchView
+		}
+		return out
+	}
+	if v, ok := list()["w1"]; !ok || !v.RuntimeSwitchable {
+		t.Errorf("w1 with a VM = %+v (listed %v)", v, ok)
+	}
+	e.hostDeployed([]string{"adjutant-acp", "adjutant-native"})
+	v := list()["w1"]
+	if v.RuntimeSwitchable || !slices.Equal(v.ServedRuntimes, []string{"adjutant-acp", "adjutant-native"}) {
+		t.Errorf("w1 on a host = %+v", v)
+	}
+	if one := e.runtimeView("w1"); one.RuntimeSwitchable != v.RuntimeSwitchable || !slices.Equal(one.ServedRuntimes, v.ServedRuntimes) {
+		t.Errorf("list %+v differs from get %+v", v, one)
+	}
+}

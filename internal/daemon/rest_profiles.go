@@ -1445,7 +1445,13 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 					return nil, mapDomainErr(err)
 				}
 				withApplied(resp.Effective, applied)
+				resp.ServedRuntimes = ServedRuntimes(applied)
+			} else if applied, err := store.GetAppliedProfile(ctx, agent.ID); err == nil {
+				resp.ServedRuntimes = ServedRuntimes(applied)
+			} else if !errors.Is(err, domain.ErrNotFound) {
+				return nil, mapDomainErr(err)
 			}
+			resp.RuntimeSwitchable = profiles.HasReplacementRoute(agent)
 			out = append(out, resp)
 		}
 		// A caller who may read no team's agents is refused, as by GET /v1/agents.

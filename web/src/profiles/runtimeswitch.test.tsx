@@ -54,6 +54,12 @@ describe('runtimes an agent cannot switch to', () => {
     expect(note?.textContent).toContain('native (adjutant-native)');
   });
 
+  it('treats runtime aliases as the runtime they name, as Hive does', async () => {
+    await open({ runtime_switchable: false, served_runtimes: ['Adjutant-OpenAI'] });
+    expect(option('native')!.disabled).toBe(false);
+    expect(option('acp')!.disabled).toBe(true);
+  });
+
   it('offers every account when the agent can switch', async () => {
     await open({ runtime_switchable: true });
     expect(option('native')!.disabled).toBe(false);

@@ -23,6 +23,7 @@ import {
   modelFromText,
   modelOptionGroups,
   needsReplacement,
+  runtimesEquivalent,
   specToForm,
 } from './model';
 import { ApplyImmediately, Choice, ErrorAlert, FormDrawer, SettingsFields } from './shared';
@@ -357,7 +358,7 @@ export function ProfileEditor(props: {
   };
   const runtimeBlocked = (runtime: string | undefined) => {
     const served = servedRuntimes();
-    return !!served && !!runtime && !served.includes(runtime);
+    return !!served && !!runtime && !served.some((r) => runtimesEquivalent(r, runtime));
   };
   const runtimeLimit = () => {
     const served = servedRuntimes();

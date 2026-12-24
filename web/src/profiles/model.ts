@@ -156,6 +156,20 @@ const RUNTIME_ALIASES: Record<string, string> = {
   openai: 'native',
 };
 
+/** Runtime names that all mean Adjutant's OpenAI-compatible runtime. */
+const OPENAI_RUNTIMES = new Set(['adjutant-openai', 'adjutant-native', 'openai', 'native']);
+
+/**
+ * Whether a and b name the same runtime, by Hive's rule
+ * (domain.RuntimesEquivalent): equal apart from case, or both one of
+ * adjutant-openai, adjutant-native, openai and native.
+ */
+export function runtimesEquivalent(a: string, b: string): boolean {
+  const la = a.trim().toLowerCase();
+  const lb = b.trim().toLowerCase();
+  return la === lb || (OPENAI_RUNTIMES.has(la) && OPENAI_RUNTIMES.has(lb));
+}
+
 function sameRuntime(a: string, b: string): boolean {
   const norm = (r: string) => {
     const l = r.trim().toLowerCase();
