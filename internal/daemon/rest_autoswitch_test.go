@@ -183,7 +183,13 @@ func TestREST_AutoSwitchCalls(t *testing.T) {
 		t.Fatalf("%s not listed in %+v", id, l)
 		return autoSwitchAgentResponse{}
 	}
-	l = decodeJSON[autoSwitchListResp](t, e.expect(http.StatusOK, http.MethodGet, list, flow, nil))
+	raw := e.expect(http.StatusOK, http.MethodGet, list, flow, nil)
+	// The wire carries usable even when false: Flow reads a missing usable
+	// as usable (Proto AutoSwitchTarget.usable is optional).
+	if !strings.Contains(string(raw), `"usable":false`) {
+		t.Errorf("usable false missing: %s", raw)
+	}
+	l = decodeJSON[autoSwitchListResp](t, raw)
 	a := find(l, e.agentA.ID)
 	if a.Account != "agy" || a.Model != "gemini-pro" || a.Accounts[0].Usable || !strings.Contains(a.Accounts[0].Reason, "/run/workfort-auth/work") || !a.Accounts[1].Usable {
 		t.Errorf("unmounted credential: %+v", a)
