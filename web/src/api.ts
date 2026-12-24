@@ -12,10 +12,23 @@ export interface HealthReport {
 export interface Team {
   ID: string;
   Name: string;
+  /** Immutable cross-service identifier. Older servers omit it. */
+  Slug?: string;
+  /** Label shown in Sharkfin and Scope; empty falls back to Name. */
+  DisplayName?: string;
+  /** Sharkfin mention handle, without the @; empty when unset. */
+  SharkfinHandle?: string;
   /** True when the team's roles are locked. Older servers omit it. */
   roles_locked?: boolean;
   CreatedAt: string;
   UpdatedAt: string;
+}
+
+/** The team details PATCH /v1/teams/{id} changes; a missing field stays as it is. */
+export interface TeamUpdate {
+  name?: string;
+  display_name?: string;
+  sharkfin_handle?: string;
 }
 
 /** How a role is locked: follow its team, or override it. */
@@ -474,6 +487,10 @@ export interface AgentProfile {
   replacement_queued?: boolean;
   /** Save answers only: why a change that needs a new image waits instead (no VM, switched off, ...). */
   pending_reason?: string;
+  /** Hive can replace the agent with a new image, so every runtime works. False: only served_runtimes can take effect. */
+  runtime_switchable?: boolean;
+  /** Runtimes the agent's running image serves, from its last report; absent when unknown. */
+  served_runtimes?: string[];
 }
 
 export interface TeamProfile {
@@ -796,6 +813,11 @@ export class HiveClient {
 
   setRoleLock(roleID: string, lock: RoleLock): Promise<Role> {
     return this.request<Role>('PUT', `/v1/roles/${encodeURIComponent(roleID)}/lock`, { lock });
+  }
+
+  /** Changes the given team details; the slug never changes. An empty sharkfin_handle clears it. */
+  updateTeam(teamID: string, input: TeamUpdate): Promise<Team> {
+    return this.request<Team>('PATCH', `/v1/teams/${encodeURIComponent(teamID)}`, input);
   }
 
   setTeamRolesLocked(teamID: string, locked: boolean): Promise<Team> {

@@ -957,7 +957,7 @@ func TestProtoContract_PolicyBundleRevisions(t *testing.T) {
 	}
 
 	// The editor's bundle list is a ListBundlesResponse with bundles and
-	// revision; can_create (Hive's own) is the only extra key.
+	// revision; can_create says whether the caller may create bundles.
 	code, raw = s.bundleWire(http.MethodGet, "/v1/policy/bundles", nil)
 	if code != http.StatusOK {
 		t.Fatalf("list bundles = %d: %s", code, raw)

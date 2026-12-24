@@ -31,6 +31,8 @@ import {
   modelFromText,
   modelOptionGroups,
   modelChoices,
+  modelFilterChoices,
+  rowModel,
   profileState,
   rowCredential,
   rowProvider,
@@ -171,6 +173,36 @@ describe('agent filters', () => {
       providers: ['anthropic', 'google', 'openai-compatible'],
       credentials: ['api-key', 'shared-key', 'unused-key'],
     });
+  });
+
+  it('reads the effective model, else the reported one', () => {
+    expect(rowModel(rows[0])).toBe('opus');
+    expect(rowModel(rows[4])).toBe('');
+    expect(rowModel({ ...rows[4], agent: { ...agent('bare'), Model: 'haiku' } })).toBe('haiku');
+    expect(rowModel({ ...rows[0], agent: { ...agent('hive-lead'), Model: 'haiku' } })).toBe('opus');
+  });
+
+  it('filters by model, alone and with other filters', () => {
+    expect(ids({ model: 'opus' })).toEqual(['hive-lead', 'hive-dev']);
+    expect(ids({ model: 'opus', account: 'claude-api' })).toEqual(['hive-dev']);
+    expect(ids({ model: 'kimi', team: 't' })).toEqual(['flow-dev']);
+    expect(ids({ model: 'kimi', team: 'other' })).toEqual([]);
+    expect(ids({ model: 'opus', search: 'lead' })).toEqual(['hive-lead']);
+    expect(ids({ model: 'gone' })).toEqual([]);
+    expect(hasFilters({ ...NO_FILTERS, model: 'opus' })).toBe(true);
+    expect(popoverFilterCount({ ...NO_FILTERS, model: 'opus' })).toBe(0);
+  });
+
+  it('narrows model and account choices by each other', () => {
+    const all = { model: '', account: '' };
+    expect(modelFilterChoices(rows, accounts, all)).toEqual({
+      models: ['gemini-pro', 'kimi', 'opus'],
+      accounts: ['claude-work', 'claude-api', 'local', 'gemini', 'agy'],
+    });
+    expect(modelFilterChoices(rows, accounts, { ...all, model: 'opus' }).accounts).toEqual(['claude-api', 'claude-work']);
+    expect(modelFilterChoices(rows, accounts, { ...all, account: 'local' }).models).toEqual(['kimi']);
+    expect(modelFilterChoices(rows, accounts, { ...all, account: 'gemini' }).models).toEqual([]);
+    expect(modelFilterChoices(rows, [], all).accounts).toEqual([]);
   });
 
   it('offers no credentials when they are redacted, and still filters by provider', () => {

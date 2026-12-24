@@ -282,6 +282,13 @@ type AgentProfile struct {
 	// PendingReason (save answers only) says why a change that needs a new
 	// image waits instead.
 	PendingReason string `json:"pending_reason,omitempty"`
+	// RuntimeSwitchable is set when Hive can replace the agent with a new
+	// image (it has a nexus_vm_id and Nexus is configured), so it can switch
+	// to any runtime. Otherwise only ServedRuntimes can take effect.
+	RuntimeSwitchable bool `json:"runtime_switchable"`
+	// ServedRuntimes are the runtimes the agent's running image serves, from
+	// its last applied-profile report; empty when unknown.
+	ServedRuntimes []string `json:"served_runtimes,omitempty"`
 }
 
 // AppliedProfileReport is what a runner reports it booted or reloaded with.
@@ -290,6 +297,9 @@ type AppliedProfileReport struct {
 	Runtime                string `json:"runtime,omitempty"`
 	Harness                string `json:"harness,omitempty"`
 	Model                  string `json:"model,omitempty"`
+	// Runtimes optionally lists every runtime the runner's image serves;
+	// missing means it serves only Runtime.
+	Runtimes []string `json:"runtimes,omitempty"`
 }
 
 // AppliedProfile is the recorded applied state of the calling agent.

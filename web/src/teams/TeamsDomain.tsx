@@ -11,6 +11,7 @@ import type { ProfilesStore, TeamRow } from '../profiles/store';
 import { SettingsSummary } from '../profiles/TeamsView';
 import { createReload } from '../reactive';
 import { RowMenu, plural } from '../ui';
+import { TeamDetailsDialog, teamLabel } from './TeamDetailsDialog';
 
 /** Teams with their default profile and their projects, in one place. */
 export function TeamsDomain(props: {
@@ -27,6 +28,8 @@ export function TeamsDomain(props: {
   roles?: Role[];
   /** Called after a lock changed, to reload teams and roles. */
   onRolesChanged?: () => void;
+  /** Called after a team's details changed, to reload the team list. */
+  onTeamsChanged?: () => void;
   refresh: number;
   onShowAgents: (teamID: string) => void;
 }) {
@@ -34,6 +37,22 @@ export function TeamsDomain(props: {
   const [focus, setFocus] = createSignal('');
   const [editing, setEditing] = createSignal<EditorTarget>();
   const [removing, setRemoving] = createSignal<TeamRow>();
+  const [renaming, setRenaming] = createSignal<Team>();
+  /** The listed teams the signed-in user may manage (rename and edit). */
+  const manageable = createReload(
+    () => [props.client, props.teams, props.refresh],
+    async () => {
+      const out = new Set<string>();
+      await Promise.all(
+        props.teams.map(async (t) => {
+          if (await props.client.can('team:manage', t.ID).catch(() => false)) out.add(t.ID);
+        }),
+      );
+      return out;
+    },
+    new Set<string>(),
+  );
+  const listedTeam = (id: string) => props.teams.find((t) => t.ID === id);
 
   /** Every team known: listed ones, and those the profile store derived from agents. */
   const rows = () => {
@@ -111,6 +130,8 @@ export function TeamsDomain(props: {
                 <For each={rows()}>
                   {(row) => {
                     const spec = () => row.profile?.profile;
+                    /** The listed team has the details; a team only known from its agents has a name. */
+                    const team = (): Pick<Team, 'Name' | 'DisplayName' | 'Slug' | 'SharkfinHandle'> => listedTeam(row.team.ID) ?? row.team;
                     return (
                       <tr
                         data-inspectable=""
@@ -121,9 +142,17 @@ export function TeamsDomain(props: {
                         }}
                       >
                         <td>
-                          <strong>{row.team.Name}</strong>
-                          <div data-void-type="caption">
-                            <span data-void-type="code">{row.team.ID}</span>
+                          <strong>{teamLabel(team())}</strong>
+                          <div data-void-type="caption" data-team-details="">
+                            <Show when={teamLabel(team()) !== team().Name}>
+                              <span>{team().Name} · </span>
+                            </Show>
+                            <span data-void-type="code" title={team().Slug ? 'Slug' : 'ID'}>
+                              {team().Slug || row.team.ID}
+                            </span>
+                            <Show when={team().SharkfinHandle}>
+                              <span> · @{team().SharkfinHandle}</span>
+                            </Show>
                           </div>
                         </td>
                         <td data-align="end">{props.agentsProblem ? '—' : members(row.team.ID).length}</td>
@@ -157,9 +186,16 @@ export function TeamsDomain(props: {
                               label={`More actions for ${row.team.Name}`}
                               items={[
                                 { value: 'agents', label: 'View agents' },
+                                ...(manageable.value().has(row.team.ID) && listedTeam(row.team.ID)
+                                  ? [{ value: 'details', label: 'Edit team details' }]
+                                  : []),
                                 ...(row.editable && spec() ? [{ value: 'remove', label: 'Remove default', destructive: true, separated: true }] : []),
                               ]}
-                              onSelect={(v) => (v === 'agents' ? props.onShowAgents(row.team.ID) : setRemoving(row))}
+                              onSelect={(v) => {
+                                if (v === 'agents') props.onShowAgents(row.team.ID);
+                                else if (v === 'details') setRenaming(listedTeam(row.team.ID));
+                                else setRemoving(row);
+                              }}
                             />
                           </void-actions>
                         </td>
@@ -186,6 +222,16 @@ export function TeamsDomain(props: {
 
       <Show when={editing()} keyed>
         {(target) => <ProfileEditor store={store} target={target} onClose={() => setEditing(undefined)} />}
+      </Show>
+      <Show when={renaming()} keyed>
+        {(team) => (
+          <TeamDetailsDialog
+            client={props.client}
+            team={team}
+            onSaved={() => props.onTeamsChanged?.()}
+            onClose={() => setRenaming(undefined)}
+          />
+        )}
       </Show>
       <Show when={removing()} keyed>
         {(row) => (

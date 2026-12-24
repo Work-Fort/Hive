@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
@@ -654,14 +655,15 @@ func (s *Store) AdvanceProfileRevision(ctx context.Context, agentID, hash string
 
 func (s *Store) GetAppliedProfile(ctx context.Context, agentID string) (*domain.AppliedProfile, error) {
 	var (
-		rev     sql.NullInt64
-		at      string
-		applied = &domain.AppliedProfile{AgentID: agentID}
+		rev      sql.NullInt64
+		at       string
+		runtimes string
+		applied  = &domain.AppliedProfile{AgentID: agentID}
 	)
 	err := s.db.QueryRowContext(ctx, profileQ(
-		`SELECT applied_profile_revision, applied_runtime, applied_harness, applied_model, applied_at
+		`SELECT applied_profile_revision, applied_runtime, applied_harness, applied_model, applied_at, applied_runtimes
 		 FROM agent_profile_revisions WHERE agent_id = ?`), agentID).
-		Scan(&rev, &applied.Runtime, &applied.Harness, &applied.Model, &at)
+		Scan(&rev, &applied.Runtime, &applied.Harness, &applied.Model, &at, &runtimes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -672,6 +674,9 @@ func (s *Store) GetAppliedProfile(ctx context.Context, agentID string) (*domain.
 		return nil, nil
 	}
 	applied.Revision = rev.Int64
+	if runtimes != "" {
+		applied.Runtimes = strings.Split(runtimes, ",")
+	}
 	if at != "" {
 		if t, err := time.Parse(time.RFC3339Nano, at); err == nil {
 			applied.AppliedAt = t.UTC()
@@ -686,13 +691,14 @@ func (s *Store) RecordAppliedProfile(ctx context.Context, a *domain.AppliedProfi
 	}
 	_, err := s.db.ExecContext(ctx, profileQ(
 		`INSERT INTO agent_profile_revisions
-		   (agent_id, applied_profile_revision, applied_runtime, applied_harness, applied_model, applied_at)
-		 VALUES (?, ?, ?, ?, ?, ?)
+		   (agent_id, applied_profile_revision, applied_runtime, applied_harness, applied_model, applied_at, applied_runtimes)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (agent_id) DO UPDATE SET
 		   applied_profile_revision = excluded.applied_profile_revision,
 		   applied_runtime = excluded.applied_runtime, applied_harness = excluded.applied_harness,
-		   applied_model = excluded.applied_model, applied_at = excluded.applied_at`),
-		a.AgentID, a.Revision, a.Runtime, a.Harness, a.Model, a.AppliedAt.UTC().Format(time.RFC3339Nano))
+		   applied_model = excluded.applied_model, applied_at = excluded.applied_at,
+		   applied_runtimes = excluded.applied_runtimes`),
+		a.AgentID, a.Revision, a.Runtime, a.Harness, a.Model, a.AppliedAt.UTC().Format(time.RFC3339Nano), strings.Join(a.Runtimes, ","))
 	if err != nil {
 		if isForeignKeyViolation(err) {
 			return fmt.Errorf("%w: agent %q", domain.ErrNotFound, a.AgentID)

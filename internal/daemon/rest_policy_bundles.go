@@ -40,9 +40,9 @@ var (
 type BundleListOutput struct {
 	ETag string `header:"ETag" doc:"Bundles revision as an entity tag; send it back in If-Match to save without overwriting a newer change"`
 	Body struct {
-		Revision  int64         `json:"revision" doc:"Bundles revision; increases on every bundle or assignment change"`
-		CanCreate bool          `json:"can_create,omitempty" doc:"Whether the caller may create bundles, worked out with the check the writes use; absent means false"`
-		Bundles   []*bundleView `json:"bundles"`
+		Revision  int64              `json:"revision" doc:"Bundles revision; increases on every bundle or assignment change"`
+		CanCreate bool               `json:"can_create,omitempty" doc:"Whether the caller may create bundles, worked out with the check the writes use; absent means false"`
+		Bundles   []*policyv1.Bundle `json:"bundles"`
 	}
 }
 
@@ -448,7 +448,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		out := &BundleListOutput{ETag: bundlesETag(rev)}
 		out.Body.Revision = rev
 		out.Body.CanCreate = rights.canCreate()
-		out.Body.Bundles = make([]*bundleView, len(list))
+		out.Body.Bundles = make([]*policyv1.Bundle, len(list))
 		for i := range list {
 			out.Body.Bundles[i] = b.view(&list[i], rights)
 		}

@@ -21,6 +21,8 @@ import { errorText } from './store';
 export interface ChoiceOption {
   value: string;
   label: string;
+  /** Shown but not selectable. */
+  disabled?: boolean;
 }
 
 export interface ChoiceGroup {
@@ -59,7 +61,7 @@ export function Choice(props: {
 }
 
 function Options(props: { options: ChoiceOption[] }) {
-  return <For each={props.options}>{(o) => <option value={o.value}>{o.label}</option>}</For>;
+  return <For each={props.options}>{(o) => <option value={o.value} disabled={!!o.disabled}>{o.label}</option>}</For>;
 }
 
 /** A labelled text input. */
