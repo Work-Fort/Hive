@@ -12,7 +12,10 @@ type AutoSwitchTarget struct {
 	Account string `json:"account"`
 	Model   string `json:"model"`
 	Usable  bool   `json:"usable"`
-	Reason  string `json:"reason,omitempty"`
+	// Reason is a note for people: when Usable is false it says why; when
+	// true it may say something about the account (such as the agent
+	// already being on it).
+	Reason string `json:"reason,omitempty"`
 }
 
 // AutoSwitchAgent is an agent with auto switch on.

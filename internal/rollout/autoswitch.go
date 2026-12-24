@@ -24,6 +24,9 @@ type AutoSwitchTarget struct {
 	// Model is the listed model, empty when the list names none.
 	Model  string
 	Usable bool
+	// Reason is a note for people: when Usable is false it says why; when
+	// true it may say something about the account (such as the agent
+	// already being on it with that model).
 	Reason string
 }
 
