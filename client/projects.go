@@ -10,9 +10,11 @@ import (
 
 // Project is an application or service that some agents of a team work on.
 type Project struct {
-	ID        string    `json:"ID"`
-	Name      string    `json:"Name"`
-	TeamID    string    `json:"TeamID"`
+	ID     string `json:"ID"`
+	Name   string `json:"Name"`
+	TeamID string `json:"TeamID"`
+	// Memory is the project's memory switch: "enabled" or "disabled".
+	Memory    string    `json:"memory,omitempty"`
 	CreatedAt time.Time `json:"CreatedAt"`
 	UpdatedAt time.Time `json:"UpdatedAt"`
 }
@@ -55,6 +57,13 @@ func (c *Client) UpdateProject(ctx context.Context, ref, name, teamID string) (*
 	}
 	var out Project
 	return &out, c.do(ctx, http.MethodPatch, "/v1/projects/"+url.PathEscape(ref), body, &out)
+}
+
+// SetProjectMemory sets the memory switch of project ref (ID or name) to
+// "enabled" or "disabled". It needs team:manage on the project's team.
+func (c *Client) SetProjectMemory(ctx context.Context, ref, mode string) (*Project, error) {
+	var out Project
+	return &out, c.do(ctx, http.MethodPatch, "/v1/projects/"+url.PathEscape(ref), map[string]string{"memory": mode}, &out)
 }
 
 // DeleteProject deletes a project (ID or name) and its memory. It fails while

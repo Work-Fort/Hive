@@ -12,9 +12,11 @@ type Team struct {
 	DisplayName    string `json:"DisplayName"`
 	SharkfinHandle string `json:"SharkfinHandle"`
 	// RolesLocked is true when the team's roles are locked.
-	RolesLocked bool      `json:"roles_locked"`
-	CreatedAt   time.Time `json:"CreatedAt"`
-	UpdatedAt   time.Time `json:"UpdatedAt"`
+	RolesLocked bool `json:"roles_locked"`
+	// Memory is the team's memory switch: "enabled" or "disabled".
+	Memory    string    `json:"memory,omitempty"`
+	CreatedAt time.Time `json:"CreatedAt"`
+	UpdatedAt time.Time `json:"UpdatedAt"`
 }
 
 // CreateTeamInput holds the fields of a new team. An empty Slug or DisplayName
@@ -33,6 +35,8 @@ type UpdateTeamInput struct {
 	DisplayName    *string `json:"display_name,omitempty"`
 	SharkfinHandle *string `json:"sharkfin_handle,omitempty"`
 	RolesLocked    *bool   `json:"roles_locked,omitempty"`
+	// Memory sets the team's memory switch: "enabled" or "disabled".
+	Memory *string `json:"memory,omitempty"`
 }
 
 // DirectoryMember is an effective team member. Kind is "agent" (Principal is
@@ -436,6 +440,10 @@ type ProvisioningResponse struct {
 	// ReferenceCounts counts the reference memory documents left out of the
 	// levels above; search or fetch them on demand.
 	ReferenceCounts ProvisioningReferenceCounts `json:"reference_counts"`
+	// MemoryDisabled is true when the agent's team or project has its memory
+	// switch off: no memory at any level and no reference counts. Leave
+	// memory guidance out of the prompt.
+	MemoryDisabled bool `json:"memory_disabled,omitempty"`
 	// Model, Tier, ContextWindow, MemoryBudgetTokens, MemoryTokens and
 	// ScaffoldDropped say how memory was selected: for this model (the
 	// reported one, else the profile's), of this tier (frontier, standard or

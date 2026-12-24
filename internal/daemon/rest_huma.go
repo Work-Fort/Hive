@@ -30,7 +30,7 @@ func mapDomainErr(err error) error {
 		return huma.NewError(http.StatusNotFound, err.Error())
 	case errors.Is(err, domain.ErrAlreadyExists), errors.Is(err, domain.ErrRestoreConflict), errors.Is(err, domain.ErrRevisionConflict):
 		return huma.NewError(http.StatusConflict, err.Error())
-	case errors.Is(err, domain.ErrBuiltinReadOnly):
+	case errors.Is(err, domain.ErrBuiltinReadOnly), errors.Is(err, domain.ErrMemoryDisabled):
 		return huma.NewError(http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrHasDependencies):
 		return huma.NewError(http.StatusConflict, err.Error())
