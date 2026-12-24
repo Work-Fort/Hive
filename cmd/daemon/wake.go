@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 
+	hiveDaemon "github.com/Work-Fort/Hive/internal/daemon"
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/flowruntime"
 	"github.com/Work-Fort/Hive/internal/localseed"
@@ -56,15 +57,15 @@ func wakeBackend(localMode bool) (backend string, explicit bool, err error) {
 
 // newWake returns the service that wakes persistent agents. With the nexus
 // backend that is the replacement service (nil without --nexus-url); with
-// the flow backend a service that only wakes agents through Flow's local
-// agent runtime.
+// the flow backend a service that wakes agents through Flow's local agent
+// runtime, and restarts them through it when a profile change asks for that.
 //
 // --flow-runtime-url says where that is, or else, in local mode, the file
 // that the seed import saved at flowPeerPath. --wake-backend flow requires one
 // of them; when only --local-mode chose flow, Hive starts without (so that
 // existing local forts keep starting) and answers every wake with
 // runtime_unavailable. It does the same if the saved file is unusable.
-func newWake(store domain.Store, replacements *replace.Service, localMode bool, flowPeerPath string) (*replace.Service, error) {
+func newWake(store domain.Store, profiles *hiveDaemon.ProfileService, replacements *replace.Service, localMode bool, flowPeerPath string) (*replace.Service, error) {
 	backend, explicit, err := wakeBackend(localMode)
 	if err != nil {
 		return nil, err
@@ -106,8 +107,13 @@ func newWake(store domain.Store, replacements *replace.Service, localMode bool, 
 	if err != nil {
 		return nil, fmt.Errorf("init flow runtime client: %w", err)
 	}
-	log.Info("persistent agents wake through Flow's local agent runtime")
-	return replace.New(replace.Config{
+	log.Info("persistent agents wake and restart through Flow's local agent runtime")
+	svc := replace.New(replace.Config{
 		Store: store, Runtime: replace.FlowRuntime{Client: client}, Timing: replace.DefaultTiming(),
-	}), nil
+	})
+	if profiles != nil {
+		// svc.Holds is set later, before anything runs.
+		profiles.OnFlowRestart(hiveDaemon.RestartThroughFlow(svc), svc.RestartHoldSkip)
+	}
+	return svc, nil
 }

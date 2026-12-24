@@ -841,9 +841,11 @@ Enforced in two places:
   `apply_immediately` also sets `restart_requested_revision` to it. Any other change of the resolved
   profile (team default, account or preset edits) bumps `profile_revision` (lazily, via a stored hash).
   With Nexus configured, `apply_immediately` also queues a replacement of every affected agent that has a
-  `nexus_vm_id`.
+  `nexus_vm_id`. In local mode Hive instead restarts the agent through Flow before it answers (see
+  *Profile changes* in `local-mode.md`).
 - **Staged changes** (no `apply_immediately`): running agents re-fetch provisioning at each turn boundary and
-  reload compatible same-runtime model, settings and mounted-credential changes in place. A runtime change, a
+  reload compatible same-runtime model, settings and mounted-credential changes in place. An agent without a
+  `nexus_vm_id` whose image serves `adjutant-acp` also switches ACP harnesses in place. Otherwise a runtime change, a
   different ACP harness or a `credential_ref` the running VM does not mount needs `apply_immediately` or a
   replacement (which can [attach the login folder](#attaching-an-accounts-login-folder-migration-037)); `PUT`/`DELETE /v1/agents/{id}/profile` still save such a change but return advisory `warnings`.
 - **Applied revision** (migration 029): Adjutant reports what it runs with

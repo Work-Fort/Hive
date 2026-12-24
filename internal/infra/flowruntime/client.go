@@ -113,6 +113,9 @@ type Answer struct {
 	RetryAfterSeconds int
 	// Detail is Flow's error or detail message, clipped.
 	Detail string
+	// WasRunning is set by a stop only: whether the agent ran when the stop
+	// was requested. Nil when Flow did not say (an older Flow).
+	WasRunning *bool
 }
 
 // OK reports whether Flow answered 2xx.
@@ -232,6 +235,7 @@ func (c *Client) post(ctx context.Context, op, agentID string, body any) (*Answe
 			a.Status = strings.TrimSpace(out.GetStatus())
 			a.RetryAfterSeconds = max(int(out.GetRetryAfterSeconds()), 0)
 			a.Detail = out.GetError()
+			a.WasRunning = out.WasRunning
 		}
 		if a.Detail == "" {
 			var problem commonv1.Problem

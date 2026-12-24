@@ -208,7 +208,7 @@ func TestFlowRuntime_Stop(t *testing.T) {
 		f := &fakeFlow{code: c.code, body: `{"status":"stopped"}`}
 		e := flowEnv(t, f)
 		a, _ := e.store.GetAgent(context.Background(), "dev")
-		err := e.svc.Runtime.Stop(context.Background(), a)
+		_, err := e.svc.Runtime.Stop(context.Background(), a)
 		if (err == nil) != c.ok {
 			t.Errorf("HTTP %d: stop = %v", c.code, err)
 		}

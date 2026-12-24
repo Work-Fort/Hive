@@ -65,7 +65,14 @@ type AgentRuntime interface {
 	// failures.
 	Start(ctx context.Context, agent *domain.Agent, spec *domain.AgentWakeSpec) (*WakeResult, string, error)
 	// Stop stops the agent. An agent that does not run is stopped.
-	Stop(ctx context.Context, agent *domain.Agent) error
+	Stop(ctx context.Context, agent *domain.Agent) (*StopResult, error)
+}
+
+// StopResult is a stop that the agent runtime carried out.
+type StopResult struct {
+	// WasRunning says whether the agent ran when the stop was requested. Nil
+	// when the runtime does not tell.
+	WasRunning *bool
 }
 
 // WakeRequest says who asked to wake an agent and why. It is only logged.
@@ -284,18 +291,18 @@ func (r nexusRuntime) Start(ctx context.Context, agent *domain.Agent, spec *doma
 
 // Stop implements AgentRuntime: it stops the agent's VM. An agent without a
 // VM, or whose VM Nexus already reaped, is stopped.
-func (r nexusRuntime) Stop(ctx context.Context, agent *domain.Agent) error {
+func (r nexusRuntime) Stop(ctx context.Context, agent *domain.Agent) (*StopResult, error) {
 	if agent.NexusVMID == "" {
-		return nil
+		return &StopResult{}, nil
 	}
 	err := r.s.mut().Stop(ctx, agent.NexusVMID, stopGraceSec)
 	if errors.Is(err, nexus.ErrVMNotFound) {
-		return nil
+		return &StopResult{}, nil
 	}
 	if err != nil {
-		return nexusWakeErr("stop the agent's VM", err)
+		return nil, nexusWakeErr("stop the agent's VM", err)
 	}
-	return nil
+	return &StopResult{}, nil
 }
 
 // wakeExisting starts the agent's stopped VM after applying what changed

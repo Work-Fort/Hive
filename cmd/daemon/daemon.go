@@ -328,7 +328,7 @@ func run(version string) error {
 	if err != nil {
 		return err
 	}
-	wake, err := newWake(store, replacements, localMode, flowPeerPath)
+	wake, err := newWake(store, provisioning.Profiles(), replacements, localMode, flowPeerPath)
 	if err != nil {
 		return err
 	}

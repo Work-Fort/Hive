@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/log"
 	"github.com/spf13/viper"
 
+	hiveDaemon "github.com/Work-Fort/Hive/internal/daemon"
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/replace"
 )
@@ -62,22 +63,22 @@ func TestNewWake(t *testing.T) {
 	noFile := filepath.Join(t.TempDir(), "none.json")
 
 	viper.Reset()
-	if got, err := newWake(nil, nexusSvc, false, noFile); err != nil || got != nexusSvc {
+	if got, err := newWake(nil, nil, nexusSvc, false, noFile); err != nil || got != nexusSvc {
 		t.Errorf("nexus backend = %p, %v; want the replacement service", got, err)
 	}
-	if got, err := newWake(nil, nil, false, noFile); err != nil || got != nil {
+	if got, err := newWake(nil, nil, nil, false, noFile); err != nil || got != nil {
 		t.Errorf("nexus backend without --nexus-url = %v, %v; want nil", got, err)
 	}
 
 	// --wake-backend flow needs Flow's URL.
 	viper.Reset()
 	viper.Set("wake-backend", "flow")
-	if _, err := newWake(nil, nil, false, noFile); err == nil || !strings.Contains(err.Error(), "flow-runtime-url") {
+	if _, err := newWake(nil, nil, nil, false, noFile); err == nil || !strings.Contains(err.Error(), "flow-runtime-url") {
 		t.Errorf("explicit flow backend without URL: %v", err)
 	}
 	// Local mode alone still starts, and every wake is runtime_unavailable.
 	viper.Reset()
-	got, err := newWake(nil, nil, true, noFile)
+	got, err := newWake(nil, nil, nil, true, noFile)
 	if err != nil || got == nil {
 		t.Fatalf("local mode without URL = %v, %v", got, err)
 	}
@@ -90,21 +91,43 @@ func TestNewWake(t *testing.T) {
 		t.Errorf("wake without URL = %v", err)
 	}
 	viper.Set("flow-runtime-url", "not a url")
-	if _, err := newWake(nil, nil, true, noFile); err == nil {
+	if _, err := newWake(nil, nil, nil, true, noFile); err == nil {
 		t.Error("flow backend with a bad URL: no error")
 	}
 	viper.Set("flow-runtime-url", "https://flow.example:17200")
 	viper.Set("flow-runtime-client-cert", "/only/the/cert.pem")
-	if _, err := newWake(nil, nil, true, noFile); err == nil {
+	if _, err := newWake(nil, nil, nil, true, noFile); err == nil {
 		t.Error("flow backend with a certificate but no key: no error")
 	}
 	viper.Set("flow-runtime-client-cert", "")
-	got, err = newWake(nil, nexusSvc, true, noFile)
+	got, err = newWake(nil, nil, nexusSvc, true, noFile)
 	if err != nil || got == nil || got == nexusSvc {
 		t.Fatalf("flow backend = %v, %v; want its own service", got, err)
 	}
 	if _, ok := got.Runtime.(replace.FlowRuntime); !ok {
 		t.Errorf("flow backend runtime = %T", got.Runtime)
+	}
+}
+
+// Only a configured flow backend lets Hive restart agents without a VM.
+func TestNewWake_RestartRoute(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	noFile := filepath.Join(t.TempDir(), "none.json")
+	agent := &domain.Agent{ID: "a"}
+	for _, c := range []struct {
+		backend, url string
+		want         bool
+	}{{"flow", "https://flow.example:17200", true}, {"", "", false}, {"nexus", "https://flow.example:17200", false}} {
+		viper.Reset()
+		viper.Set("wake-backend", c.backend)
+		viper.Set("flow-runtime-url", c.url)
+		profiles := hiveDaemon.NewProfileService(nil)
+		if _, err := newWake(nil, profiles, nil, true, noFile); err != nil {
+			t.Fatal(err)
+		}
+		if got := profiles.HasReplacementRoute(agent); got != c.want {
+			t.Errorf("backend %q, url %q: replacement route = %t, want %t", c.backend, c.url, got, c.want)
+		}
 	}
 }
 
@@ -171,7 +194,7 @@ func TestNewWake_SavedPeer(t *testing.T) {
 			if err := os.Chmod(path, c.mode); err != nil {
 				t.Fatal(err)
 			}
-			svc, err := newWake(nil, nil, !c.cluster, path)
+			svc, err := newWake(nil, nil, nil, !c.cluster, path)
 			if (err != nil) != c.startErr {
 				t.Fatalf("newWake: %v", err)
 			}

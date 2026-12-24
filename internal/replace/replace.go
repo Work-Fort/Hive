@@ -114,6 +114,7 @@ type Timing struct {
 	VerifyTimeout time.Duration
 	Retry         time.Duration // pause after a failed Nexus call
 	LockTTL       time.Duration // must outlast a Hive restart
+	StartRetry    time.Duration // pause before Flow is asked again to start an agent it stopped
 }
 
 // DefaultTiming returns the production intervals.
@@ -126,6 +127,7 @@ func DefaultTiming() Timing {
 		VerifyTimeout: 10 * time.Minute,
 		Retry:         5 * time.Second,
 		LockTTL:       10 * time.Minute,
+		StartRetry:    2 * time.Second,
 	}
 }
 

@@ -26,6 +26,26 @@ starts, logs a warning and answers every wake `runtime_unavailable`; with an
 explicit `--wake-backend flow` it refuses to start. A wake spec needs no
 `node_url` in local mode: there is no Nexus node, and Flow ignores the field.
 
+### Profile changes
+
+With Flow's runtime configured, every local agent has `runtime_switchable: true`.
+A profile change with `apply_immediately` restarts the agent through Flow before
+Hive answers:
+
+1. Hive checks the agent's hold. A held agent is not stopped; the answer says so
+   (`pending_reason` and `warnings`, or `held_agents` for a team default).
+2. Hive asks Flow to stop the agent and reads `was_running` from the answer.
+   - `true`: Hive asks Flow to start it again, up to three times. It never
+     repeats the stop. If every start fails, the answer is 502 and says that the
+     agent is stopped and why; the profile stays saved.
+   - `false`: the agent stays asleep and gets the change at its next wake.
+   - absent (an older Flow): Hive does not start the agent, and warns that the
+     restart could not be confirmed.
+
+A team default restarts up to four agents at a time and lists failed restarts in
+`warnings`. Without `apply_immediately`, a runtime or ACP harness change waits
+for the agent's next restart or wake.
+
 `--local-mode` cannot be combined with `--policy-file` or `--bootstrap-admin`,
 which would override the seeded policy.
 
