@@ -8,7 +8,11 @@ import {
   NO_FILTERS,
   INHERIT_OPTION,
   NO_MODEL,
+  bulkAccountInput,
+  bulkCompatibility,
   bulkInput,
+  bulkModelInput,
+  sharedModels,
   agentState,
   categorize,
   isOnDemand,
@@ -540,5 +544,107 @@ describe('teamInput', () => {
     // Another account's model of the same name may have other limits.
     expect(teamInput({ ...current, account: 'old', settings: { context_window: 5, max_output_tokens: 6 } }, { ...account, kind: 'openai-compatible' }, 'a').settings).toEqual({});
     expect(teamInput(undefined, account, 'b')).toEqual({ account: 'gpt', model: 'b', settings: {}, apply_immediately: false });
+  });
+});
+
+describe('bulk edit modes', () => {
+  const max1 = account('claude-max-1', 'claude-acp', 'anthropic', 'adjutant-acp');
+  const max2 = account('claude-max-2', 'claude-acp', 'anthropic', 'adjutant-acp');
+  const gemini = account('gemini', 'google-api', 'google');
+  const accounts = [claude, max1, max2, gemini, chatgpt];
+  const row = (id: string, acct?: string, model = 'claude-opus-5-5'): AgentRow => ({
+    agent: agent(id),
+    teamName: 'Core',
+    category: 'other',
+    editable: true,
+    profile: {
+      agent_id: id,
+      team_id: 't',
+      ...(acct
+        ? { effective: { account: acct, account_kind: '', runtime: '', harness: '', provider: '', model, settings: {}, profile_revision: 1, restart_requested_revision: 0 } }
+        : {}),
+    },
+  });
+
+  it('allows model or account alone on one provider and kind across accounts', () => {
+    const c = bulkCompatibility([row('a', 'claude-work'), row('b', 'claude-max-1'), row('c', 'claude-work', 'claude-sonnet-5-5')], accounts);
+    expect(c).toMatchObject({ compatible: true, kind: 'claude-acp', provider: 'anthropic', reason: '' });
+    expect(c.accounts).toEqual(['claude-work', 'claude-max-1']);
+    expect(c.models).toEqual(['claude-opus-5-5', 'claude-sonnet-5-5']);
+  });
+
+  it('refuses mixed providers and names them', () => {
+    const c = bulkCompatibility([row('a', 'claude-work'), row('b', 'gemini', 'gemini-3')], accounts);
+    expect(c.compatible).toBe(false);
+    expect(c.reason).toMatch(/multiple providers \(anthropic, google\)/);
+    expect(c.reason).toMatch(/Account & model/);
+  });
+
+  it('refuses mixed kinds of one provider', () => {
+    const api = account('claude-api', 'anthropic-api', 'anthropic');
+    const c = bulkCompatibility([row('a', 'claude-work'), row('b', 'claude-api')], [...accounts, api]);
+    expect(c.compatible).toBe(false);
+    expect(c.reason).toMatch(/account kinds \(claude-acp, anthropic-api\)/);
+  });
+
+  it('refuses agents without a resolved account or model', () => {
+    const none = bulkCompatibility([row('a', 'claude-work'), row('lost')], accounts);
+    expect(none.compatible).toBe(false);
+    expect(none.reason).toMatch(/No account is resolved for lost/);
+    expect(bulkCompatibility([row('a', 'claude-work'), row('gone', 'deleted')], accounts).compatible).toBe(false);
+    const noModel = bulkCompatibility([row('a', 'claude-work'), row('b', 'claude-work', '')], accounts);
+    expect(noModel.compatible).toBe(false);
+    expect(noModel.reason).toMatch(/No model is resolved for b/);
+  });
+
+  it('offers the models all accounts with a catalog share', () => {
+    const m = (...ids: string[]) => ids.map((id) => ({ id, settings: {}, discovered_at: '', last_seen_at: '' }));
+    expect(sharedModels([m('a', 'b', 'c'), m('b', 'c', 'd'), []]).map((x) => x.id)).toEqual(['b', 'c']);
+    expect(sharedModels([[], []])).toEqual([]);
+  });
+
+  const routing = { canonical_model: 'claude-opus-5-5', strategy: 'cheapest', allowed_accounts: ['claude-work'] };
+  const target = { keepSettings: true, applyImmediately: false };
+
+  it('changes the model alone, keeping an explicit or inherited account and the routing', () => {
+    const own = { account: 'claude-work', model: 'claude-opus-5-5', settings: { temperature: 1, context_window: 9 }, ...routing, auto_switch: { enabled: true } };
+    expect(bulkModelInput(own, { ...target, account: claude, model: 'claude-opus-5-6', preset: '' })).toEqual({
+      ...routing,
+      account: 'claude-work',
+      model: 'claude-opus-5-6',
+      settings: { context_window: 9 },
+      apply_immediately: false,
+    });
+    const inherited = bulkModelInput(undefined, { ...target, account: claude, model: 'claude-opus-5-6', preset: 'opus', applyImmediately: true });
+    expect(inherited).toEqual({ model: 'claude-opus-5-6', preset: 'opus', settings: {}, apply_immediately: true });
+    expect('account' in inherited).toBe(false);
+  });
+
+  it('changes the account alone, keeping an explicit or inherited model and preset', () => {
+    const own = { account: 'claude-work', model: 'claude-opus-5-5', preset: 'opus', settings: { context_window: 9 }, ...routing };
+    expect(bulkAccountInput(own, { ...target, account: max2 })).toEqual({
+      ...routing,
+      account: 'claude-max-2',
+      model: 'claude-opus-5-5',
+      preset: 'opus',
+      settings: { context_window: 9 },
+      apply_immediately: false,
+    });
+    const inherited = bulkAccountInput({ settings: { context_window: 9 } }, { account: max2, keepSettings: false, applyImmediately: false });
+    expect(inherited).toEqual({ account: 'claude-max-2', settings: {}, apply_immediately: false });
+  });
+
+  it('keeps the routing when changing both', () => {
+    const own = { account: 'claude-work', model: 'claude-opus-5-5', settings: {}, ...routing };
+    expect(bulkInput(own, { ...target, account: max2, model: 'claude-opus-5-6', preset: '' })).toEqual({
+      ...routing,
+      account: 'claude-max-2',
+      model: 'claude-opus-5-6',
+      settings: {},
+      apply_immediately: false,
+    });
+    expect(bulkInput(undefined, { ...target, account: max2, model: 'x', preset: '' })).toEqual({
+      account: 'claude-max-2', model: 'x', settings: {}, apply_immediately: false,
+    });
   });
 });

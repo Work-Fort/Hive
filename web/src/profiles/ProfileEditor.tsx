@@ -4,13 +4,18 @@ import { on } from '../events';
 import type { DiscoveredModel, ProfileSpec, Settings } from '../api';
 import {
   AgentRow,
+  BULK_MODES,
+  BulkMode,
   CATEGORY_LABEL,
   Errors,
   ModelOption,
   ModelOptionGroup,
   NO_MODEL,
   ProfileForm,
+  bulkAccountInput,
+  bulkCompatibility,
   bulkInput,
+  bulkModelInput,
   formToInput,
   hasModel,
   isACP,
@@ -24,7 +29,9 @@ import {
   modelOptionGroups,
   needsReplacement,
   runtimesEquivalent,
+  sharedModels,
   specToForm,
+  validateModelID,
 } from './model';
 import { ApplyImmediately, Choice, ErrorAlert, FormDrawer, SettingsFields } from './shared';
 import { AutoSwitchSection } from './AutoSwitch';
@@ -83,8 +90,27 @@ export function ProfileEditor(props: {
   const autoChanged = () => autoEditable && !sameAutoSwitch(autoForm(), autoInitial);
   const autoResult = createMemo(() => autoSwitchInput(autoForm()));
 
-  const accountName = () => form.account || team?.account || '';
-  const account = createMemo(() => store.account(accountName()));
+  // A bulk edit changes the model alone, the account alone, or both. Alone
+  // works only when every agent runs on an account of one kind and provider.
+  const compat = createMemo(() => bulkCompatibility(pending(), store.state.accounts));
+  const [chosenMode, setChosenMode] = createSignal<BulkMode>(
+    target.type === 'bulk' && bulkCompatibility(target.rows, store.state.accounts).compatible ? 'model' : 'both',
+  );
+  const mode = (): BulkMode => (!bulk || !compat().compatible ? 'both' : chosenMode());
+
+  // In Model mode each agent keeps its account: there is no account to pick.
+  const accountName = () => (mode() === 'model' ? '' : form.account || team?.account || '');
+  /** The account the form is about; in Model mode one of the agents' accounts (all of one provider). */
+  const account = createMemo(() =>
+    mode() === 'model' ? store.account(compat().accounts[0]) : store.account(accountName()),
+  );
+
+  /** The accounts the Account field offers: in Account mode only those of the agents' kind and provider. */
+  const accountOptions = createMemo(() => {
+    if (mode() !== 'account') return store.state.accounts;
+    const c = compat();
+    return store.state.accounts.filter((a) => a.kind === c.kind && a.provider === c.provider);
+  });
 
   // The models discovered on the account; the last answer stays while the
   // next account's models load.
@@ -114,13 +140,46 @@ export function ProfileEditor(props: {
       };
     },
   );
+  // Model mode: the models discovered on each of the agents' accounts.
+  const [catalogs, setCatalogs] = createSignal<{ key: string; models: DiscoveredModel[][]; error: string }>();
+  const catalogsKey = () => (mode() === 'model' ? compat().accounts.join('\n') : '');
+  createEffect(
+    () => catalogsKey(),
+    (key) => {
+      if (!key) return;
+      let current = true;
+      void Promise.all(
+        key.split('\n').map((name) =>
+          store
+            .client()
+            .listModels(name)
+            .then((r) => ({ models: r?.models ?? [], error: '' }))
+            .catch((err: unknown) => ({ models: [] as DiscoveredModel[], error: `${name}: ${errorText(err)}` })),
+        ),
+      ).then((all) => {
+        if (!current) return;
+        setCatalogs({ key, models: all.map((a) => a.models), error: all.map((a) => a.error).filter(Boolean).join('; ') });
+      });
+      return () => {
+        current = false;
+      };
+    },
+  );
+  const currentCatalogs = () => {
+    const c = catalogs();
+    return c && c.key === catalogsKey() ? c : undefined;
+  };
+
   const discovered = () => {
+    if (mode() === 'model') return sharedModels(currentCatalogs()?.models ?? []);
     const c = catalog();
     return c && c.name === accountName() ? c.models : [];
   };
-  const choices = createMemo(() =>
-    modelChoices(account(), store.state.presets, discovered(), store.modelsInUse(accountName())),
-  );
+  const inUse = () =>
+    mode() === 'model'
+      ? [...new Set(compat().accounts.flatMap((name) => store.modelsInUse(name)))]
+      : store.modelsInUse(accountName());
+  const choices = createMemo(() => modelChoices(account(), store.state.presets, discovered(), inUse()));
 
   const optionGroups = createMemo(() => modelOptionGroups(choices(), team?.model));
   const options = () => optionGroups().flatMap((g) => g.options);
@@ -225,12 +284,24 @@ export function ProfileEditor(props: {
     const input = { ...routingOf(own), ...r.input, ...(autoChanged() ? { auto_switch: autoResult().value } : {}) };
     return { input, errors: r.errors };
   });
-  const errors = (): Errors => (submitted() ? result().errors : {});
+  /** The errors of a bulk Model or Account edit, which leaves the other field alone. */
+  const bulkErrors = createMemo((): Errors | undefined => {
+    if (mode() === 'model') {
+      const message = modelID() ? validateModelID(modelID()) : 'Choose a model.';
+      return message ? { model: message } : {};
+    }
+    if (mode() === 'account') {
+      return accountOptions().some((a) => a.name === form.account) ? {} : { account: 'Choose an account.' };
+    }
+    return undefined;
+  });
+  const allErrors = (): Errors => bulkErrors() ?? result().errors;
+  const errors = (): Errors => (submitted() ? allErrors() : {});
 
   const save = async (): Promise<boolean> => {
     setSubmitted(true);
     setFailure('');
-    if (!isEmpty(result().errors) || (autoChanged() && autoResult().error)) return false;
+    if (!isEmpty(allErrors()) || (autoChanged() && autoResult().error)) return false;
     const onlyAutoSwitch = autoChanged() && !profileDirty();
     setBusy(true);
     try {
@@ -296,22 +367,29 @@ export function ProfileEditor(props: {
 
   /** Saves each agent on its own; failed ones stay selected for another try. */
   const saveBulk = async (): Promise<boolean> => {
+    const how = mode();
     const to = account()!;
+    const id = modelID();
     const rows = pending();
+    const inputFor = (row: AgentRow) => {
+      const current = row.profile?.profile;
+      if (how === 'model') {
+        return bulkModelInput(current, {
+          account: store.account(row.profile?.effective?.account),
+          model: id,
+          preset: form.preset,
+          keepSettings: keepSettings(),
+          applyImmediately: apply(),
+        });
+      }
+      if (how === 'account') {
+        return bulkAccountInput(current, { account: to, keepSettings: keepSettings(), applyImmediately: apply() });
+      }
+      return bulkInput(current, { account: to, model: id, preset: form.preset, keepSettings: keepSettings(), applyImmediately: apply() });
+    };
     const outcomes = await mapLimit(rows, 4, async (row) => {
       try {
-        store.applyAgentProfile(
-          await store.client().putAgentProfile(
-            row.agent.ID,
-            bulkInput(row.profile?.profile, {
-              account: to,
-              model: modelID(),
-              preset: form.preset,
-              keepSettings: keepSettings(),
-              applyImmediately: apply(),
-            }),
-          ),
-        );
+        store.applyAgentProfile(await store.client().putAgentProfile(row.agent.ID, inputFor(row)));
         return undefined;
       } catch (err) {
         return { row, message: `${row.agent.Name}: ${errorText(err)}` };
@@ -322,7 +400,12 @@ export function ProfileEditor(props: {
     if (done > 0) {
       toast({
         color: 'success',
-        title: `${plural(done, 'agent')} switched to ${to.name}`,
+        title:
+          how === 'model'
+            ? `${plural(done, 'agent')} switched to ${id}`
+            : how === 'account'
+              ? `${plural(done, 'agent')} moved to ${to.name}`
+              : `${plural(done, 'agent')} switched to ${to.name} (${id})`,
         description: apply() ? 'Restarts were requested.' : 'They switch at their next turn.',
       });
     }
@@ -379,8 +462,8 @@ export function ProfileEditor(props: {
       groups={[
         { options: [{ value: '', label: team?.account ? `Team default (${team.account})` : 'Choose an account' }] },
         {
-          label: 'Provider accounts',
-          options: store.state.accounts.map((a) =>
+          label: mode() === 'account' ? `${compat().provider} accounts (${compat().kind})` : 'Provider accounts',
+          options: accountOptions().map((a) =>
             runtimeBlocked(a.runtime)
               ? { value: a.name, label: `${a.name} (${a.kind}, ${a.runtime}: not available on this agent)`, disabled: true }
               : { value: a.name, label: `${a.name} (${a.kind})` },
@@ -431,8 +514,8 @@ export function ProfileEditor(props: {
       groups={optionGroups()}
       error={errors().model}
       inheritedModel={team?.model}
-      loading={catalogLoading()}
-      catalogError={catalog()?.error}
+      loading={mode() === 'model' ? !currentCatalogs() : catalogLoading()}
+      catalogError={mode() === 'model' ? currentCatalogs()?.error || undefined : catalog()?.error}
       refreshedAt={choices().refreshedAt}
       retired={choices().retired.includes(modelID()) ? modelID() : undefined}
       onDraft={setDraft}
@@ -513,9 +596,45 @@ export function ProfileEditor(props: {
     >
       <ErrorAlert title={bulk ? 'Some agents were not switched' : 'Not saved'} message={failure()} />
       <StagingWarning notice={stagingWarning()} />
-      {accountField()}
-      {modelField()}
-      {presetField()}
+      <Show when={bulk}>
+        <void-field label="Change">
+          <void-segmented-control
+            aria-label="What to change"
+            value={mode()}
+            ref={on('void-segmented-control', { 'void-change': (ev) => setChosenMode(ev.detail.value as BulkMode) })}
+          >
+            <For each={BULK_MODES}>
+              {(m) => (
+                <void-segmented-control-item value={m.value} disabled={m.value !== 'both' && !compat().compatible}>
+                  {m.label}
+                </void-segmented-control-item>
+              )}
+            </For>
+          </void-segmented-control>
+        </void-field>
+        <Show when={compat().reason}>
+          {(reason) => (
+            <p class="bulk-mode-limit" role="note" data-bulk-mode-limit="">
+              {reason()}
+            </p>
+          )}
+        </Show>
+      </Show>
+      <Show when={mode() !== 'model'}>{accountField()}</Show>
+      <Show when={mode() === 'model'}>
+        <p data-void-type="caption" data-bulk-keeps="">
+          Keeping each agent's account: {compat().accounts.join(', ')}
+        </p>
+      </Show>
+      <Show when={mode() !== 'account'}>
+        {modelField()}
+        {presetField()}
+      </Show>
+      <Show when={mode() === 'account'}>
+        <p data-void-type="caption" data-bulk-keeps="">
+          Keeping each agent's model: {compat().models.join(', ')}
+        </p>
+      </Show>
       <Show
         when={!bulk}
         fallback={
