@@ -261,7 +261,8 @@ func TestDBPolicy_TwoTierAdminBoundary(t *testing.T) {
 	// (c) remove super-admin from any group.
 	e.expect(http.StatusForbidden, http.MethodDelete, "/v1/policy/groups/humans/members/root-admin", ops, nil)
 	e.expect(http.StatusForbidden, http.MethodDelete, "/v1/policy/groups/humans", ops, nil)
-	e.expect(http.StatusNoContent, http.MethodDelete, "/v1/policy/groups/humans/members/rita", ops, nil)
+	// ... nor anyone else from a group that lists one.
+	e.expect(http.StatusForbidden, http.MethodDelete, "/v1/policy/groups/humans/members/rita", ops, nil)
 	// (d) privileged rules / protected principals / protected groups.
 	for _, caps := range [][]string{{"*"}, {"policy:admin"}, {"policy:manage"}} {
 		e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/rules", ops,
@@ -283,19 +284,23 @@ func TestDBPolicy_TwoTierAdminBoundary(t *testing.T) {
 	// (e) bulk import.
 	e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/import", ops, map[string]any{"document": `{"hive": []}`, "replace": true})
 
+	fresh := &domain.Agent{ID: "fresh-bot", Name: "fresh-bot", TeamID: e.teamA.ID}
+	if err := e.store.CreateAgent(ctx, fresh); err != nil {
+		t.Fatal(err)
+	}
 	// (f) API keys: no keys for root-admin, non-agents, or privileged principals; no privileged scopes.
 	e.expect(http.StatusForbidden, http.MethodPost, "/v1/api-keys", ops, map[string]any{"name": "k", "principal": "root-admin"})
 	e.expect(http.StatusForbidden, http.MethodPost, "/v1/api-keys", ops, map[string]any{"name": "k", "principal": "someone-human"})
 	e.expect(http.StatusForbidden, http.MethodPost, "/v1/api-keys", ops, map[string]any{"name": "k", "principal": e.opsName})
 	e.expect(http.StatusForbidden, http.MethodPost, "/v1/api-keys", ops,
-		map[string]any{"name": "k", "principal": e.agentA.ID, "scopes": []string{"policy:manage"}})
+		map[string]any{"name": "k", "principal": fresh.ID, "scopes": []string{"policy:manage"}})
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/api-keys", ops,
-		map[string]any{"name": "k", "principal": e.agentA.ID, "scopes": []string{"task:read"}})
+		map[string]any{"name": "k", "principal": fresh.ID, "scopes": []string{"task:read"}})
 	// Unscoped keys from non-admins are rejected outright (see test (g)).
 	e.expect(http.StatusForbidden, http.MethodPost, "/v1/api-keys", ops,
-		map[string]any{"name": "k", "principal": e.agentA.ID})
+		map[string]any{"name": "k", "principal": fresh.ID})
 	e.expect(http.StatusForbidden, http.MethodPost, "/v1/api-keys", ops,
-		map[string]any{"name": "k", "principal": e.agentA.ID, "scopes": []string{" "}})
+		map[string]any{"name": "k", "principal": fresh.ID, "scopes": []string{" "}})
 	rootKey := &domain.APIKey{ID: "ak_root", Name: "root", Principal: "root-admin", KeyPrefix: "hvk_x", KeyHash: "h1"}
 	if err := e.store.CreateAPIKey(ctx, rootKey); err != nil {
 		t.Fatal(err)
@@ -306,7 +311,7 @@ func TestDBPolicy_TwoTierAdminBoundary(t *testing.T) {
 	var keys []apiKeyResponse
 	_ = json.Unmarshal(e.expect(http.StatusOK, http.MethodGet, "/v1/api-keys", ops, nil), &keys)
 	for _, k := range keys {
-		if k.Principal != e.agentA.ID {
+		if k.Principal != fresh.ID {
 			t.Errorf("delegated admin listed key for %s", k.Principal)
 		}
 	}
@@ -344,8 +349,6 @@ func TestDBPolicy_DelegatedKeyDoesNotInheritPromotion(t *testing.T) {
 	  ],
 	}`
 	e.expect(http.StatusOK, http.MethodPost, "/v1/policy/import", "root-tok", map[string]any{"document": doc, "replace": true})
-	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/groups", "root-tok",
-		map[string]any{"name": "workers", "members": []string{e.agentA.ID}})
 
 	// agent:manage alone (no policy:manage/admin) cannot mint an unscoped key.
 	code, out := e.do(http.MethodPost, "/v1/api-keys", "ops-tok", map[string]any{"name": "u", "principal": e.agentA.ID})
@@ -358,6 +361,8 @@ func TestDBPolicy_DelegatedKeyDoesNotInheritPromotion(t *testing.T) {
 	if created.Key == "" {
 		t.Fatal("no plaintext key returned")
 	}
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/groups", "root-tok",
+		map[string]any{"name": "workers", "members": []string{e.agentA.ID}})
 	e.expect(http.StatusOK, http.MethodGet, "/v1/teams/"+e.teamA.ID+"/tasks", created.Key, nil)
 	e.expect(http.StatusForbidden, http.MethodGet, "/v1/policy", created.Key, nil)
 

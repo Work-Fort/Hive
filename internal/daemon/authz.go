@@ -40,6 +40,8 @@ type AuthzService struct {
 	// bundles caches the shared bundles and Hive's central assignments,
 	// which add to the policy's rules.
 	bundles *bundleCache
+	// bundleRules says which bundles are privileged.
+	bundleRules *policy.BundleRules
 }
 
 // AuthzOptions configures NewAuthzServiceWithOptions.
@@ -54,11 +56,13 @@ type AuthzOptions struct {
 	// ReservedHumans are human names (OIDC subs or usernames) that agents
 	// and API keys may never take, such as the local-mode user.
 	ReservedHumans []string
+	// BundleRules marks shared bundles privileged (nil = Hive's defaults).
+	BundleRules *policy.BundleRules
 }
 
 // NewAuthzService creates an AuthzService in legacy mode (no policy provider).
 func NewAuthzService(store domain.Store) *AuthzService {
-	return &AuthzService{store: store}
+	return &AuthzService{store: store, bundleRules: bundleRulesOrDefault(nil)}
 }
 
 // NewAuthzServiceWithPolicy creates an AuthzService using pol as the sole
@@ -76,6 +80,7 @@ func NewAuthzServiceWithOptions(store domain.Store, opts AuthzOptions) *AuthzSer
 		localWorkers:    opts.LocalWorkers,
 		reservedHumans:  opts.ReservedHumans,
 		bundles:         newBundleCache(store),
+		bundleRules:     bundleRulesOrDefault(opts.BundleRules),
 	}
 }
 

@@ -115,6 +115,7 @@ func TestGuard_TwoTierBoundary(t *testing.T) {
 			snap.Groups[i].Members = append(snap.Groups[i].Members, "root-admin")
 		}
 	}
+	snap.Groups = append(snap.Groups, domain.PolicyGroup{Name: "helpers", Members: []string{"agent-beta-claude"}})
 	g := NewGuard(snap, map[string]struct{}{"boot": {}})
 
 	for _, name := range []string{"admin", "oidc-root", "agent-operations", "admin"} {
@@ -122,8 +123,11 @@ func TestGuard_TwoTierBoundary(t *testing.T) {
 			t.Errorf("%s should be protected", name)
 		}
 	}
-	if g.IsProtectedGroup("workers") {
-		t.Error("workers should not be protected")
+	if !g.IsProtectedGroup("workers") {
+		t.Error("workers lists root-admin, so it should be protected")
+	}
+	if g.IsProtectedGroup("helpers") {
+		t.Error("helpers should not be protected")
 	}
 	// Protection by reference alone (no DB row / flag).
 	snap2 := &domain.PolicySnapshot{Rules: []domain.PolicyRule{{Team: "*", Principals: []string{"group:ghost"}, Capabilities: []string{"*"}}}}
@@ -148,8 +152,14 @@ func TestGuard_TwoTierBoundary(t *testing.T) {
 		principals, caps []string
 		admin            bool
 	}{
-		{[]string{"group:workers"}, []string{"task:read"}, false},
-		{[]string{"*"}, []string{"task:read"}, false},
+		{[]string{"group:helpers"}, []string{"task:read"}, false},
+		{[]string{"agent-beta-claude"}, []string{"task:read"}, false},
+		{[]string{"group:workers"}, []string{"task:read"}, true}, // lists root-admin
+		{[]string{"agent-infrastructure-antigravity"}, []string{"task:read"}, true},
+		{[]string{"agent-infra*"}, []string{"task:read"}, true},
+		{[]string{"*"}, []string{"task:read"}, true},
+		{[]string{"agent:*"}, []string{"task:read"}, true},
+		{[]string{"user:*"}, []string{"task:read"}, true},
 		{[]string{"group:workers"}, []string{"*"}, true},
 		{[]string{"group:workers"}, []string{"policy:manage"}, true},
 		{[]string{"root-admin"}, []string{"task:read"}, true},
@@ -157,7 +167,7 @@ func TestGuard_TwoTierBoundary(t *testing.T) {
 		{[]string{"group:agent-operations"}, []string{"task:read"}, true},
 	}
 	for _, c := range cases {
-		if got, _ := g.RuleRequiresAdmin(c.principals, c.caps); got != c.admin {
+		if got, _ := g.RuleRequiresAdmin("*", c.principals, c.caps); got != c.admin {
 			t.Errorf("RuleRequiresAdmin(%v, %v) = %v, want %v", c.principals, c.caps, got, c.admin)
 		}
 	}

@@ -166,7 +166,7 @@ func TestLocalWorkers_OnlyInLocalMode(t *testing.T) {
 	e := newLocalWorkersEnv(t, false)
 	e.expect(http.StatusForbidden, http.MethodPost, "/v1/api-keys", "flow-tok", keyFor("local-worker-wi-1", "task:read"))
 	e.expect(http.StatusForbidden, http.MethodGet, "/v1/api-keys?principal=local-worker-wi-1", "flow-tok", nil)
-	e.expectRuntimeRefused("local-worker-wi-1")
+	e.expectRuntimeRefused("worker-wi-1")
 }
 
 // TestLocalHuman_NameIsReserved covers an agent that is named like the human's

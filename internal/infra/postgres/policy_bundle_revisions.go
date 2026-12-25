@@ -397,7 +397,7 @@ func applyBundlesSnapshot(ctx context.Context, tx *sql.Tx, cur, target *domain.B
 			if _, ok := tgtB[t.Bundle]; !ok {
 				return fmt.Errorf("%w: assignment %q names bundle %q, which the revision doesn't have", domain.ErrNotFound, id, t.Bundle)
 			}
-			if !domain.IsUnscoped(t.Scope) && privileged(tgtB, t.Bundle) {
+			if !domain.IsUnscoped(t.Scope) && guard.IsUnscopedOnly(tgtB[t.Bundle].Grants) {
 				return fmt.Errorf("%w: privileged bundle %q has scoped assignment %q", domain.ErrPrivilegedScoped, t.Bundle, id)
 			}
 		}
@@ -406,6 +406,14 @@ func applyBundlesSnapshot(ctx context.Context, tx *sql.Tx, cur, target *domain.B
 		}
 		if guard.AllowPrivileged {
 			continue
+		}
+		for _, a := range []*domain.BundleAssignment{c, t} {
+			if a == nil {
+				continue
+			}
+			if err := guard.CheckTarget(a.Target); err != nil {
+				return err
+			}
 		}
 		if (c != nil && privileged(curB, c.Bundle)) || (t != nil && privileged(tgtB, t.Bundle)) {
 			return fmt.Errorf("%w: the rollback changes assignment %q of a privileged bundle", domain.ErrPrivilegedBundle, id)

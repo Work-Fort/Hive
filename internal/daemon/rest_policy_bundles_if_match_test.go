@@ -105,17 +105,17 @@ func TestPolicyBundles_IfMatch(t *testing.T) {
 			map[string]any{"id": "a1", "bundle": "reader", "principals": []string{"team:core"}}},
 		{"stale rollback", http.MethodPost, "/v1/policy/bundles/rollback", map[string]any{"revision": base}},
 	} {
-		code, out, h := s.doIfMatch(w.method, w.path, "mia", etagOf(base), w.body)
+		code, out, h := s.doIfMatch(w.method, w.path, "alice", etagOf(base), w.body)
 		wantConflict(t, w.what, code, out, h, cur)
 	}
-	code, out, h = s.do(http.MethodPost, "/v1/policy/bundles/rollback", "mia", map[string]any{"revision": base, "base_revision": base})
+	code, out, h = s.do(http.MethodPost, "/v1/policy/bundles/rollback", "alice", map[string]any{"revision": base, "base_revision": base})
 	wantConflict(t, "stale rollback (base_revision)", code, out, h, cur)
 	if loc := out["errors"].([]any)[0].(map[string]any)["location"]; loc != "body.base_revision" {
 		t.Errorf("rollback conflict location = %v", loc)
 	}
 	// A base_revision below 1 is never current: 409, not "no check".
 	for _, low := range []int64{0, -1} {
-		code, out, h = s.do(http.MethodPost, "/v1/policy/bundles/rollback", "mia", map[string]any{"revision": base, "base_revision": low})
+		code, out, h = s.do(http.MethodPost, "/v1/policy/bundles/rollback", "alice", map[string]any{"revision": base, "base_revision": low})
 		wantConflict(t, fmt.Sprintf("rollback with base_revision %d", low), code, out, h, cur)
 		if loc := out["errors"].([]any)[0].(map[string]any)["location"]; loc != "body.base_revision" {
 			t.Errorf("rollback base_revision %d: conflict location = %v", low, loc)
@@ -155,11 +155,11 @@ func TestPolicyBundles_IfMatch(t *testing.T) {
 
 	// Rollback: If-Match and base_revision must agree; matching saves.
 	now := s.currentRevision()
-	if code, out, _ := s.doIfMatch(http.MethodPost, "/v1/policy/bundles/rollback", "mia", etagOf(now),
+	if code, out, _ := s.doIfMatch(http.MethodPost, "/v1/policy/bundles/rollback", "alice", etagOf(now),
 		map[string]any{"revision": base, "base_revision": now - 1}); code != http.StatusUnprocessableEntity {
 		t.Fatalf("disagreeing rollback = %d: %v", code, out)
 	}
-	if code, out, h := s.doIfMatch(http.MethodPost, "/v1/policy/bundles/rollback", "mia", etagOf(now),
+	if code, out, h := s.doIfMatch(http.MethodPost, "/v1/policy/bundles/rollback", "alice", etagOf(now),
 		map[string]any{"revision": base}); code != http.StatusOK || h.Get("ETag") != etagOf(now+1) {
 		t.Fatalf("matching rollback = %d, ETag %q: %v", code, h.Get("ETag"), out)
 	}

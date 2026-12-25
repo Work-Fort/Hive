@@ -142,7 +142,7 @@ func registerSharedBundleRoutes(api huma.API, authz *AuthzService, b *bundleAPI,
 		// the same for every caller.
 		resp.CanCreate = rights.canCreate()
 		for _, bundle := range resp.Bundles {
-			bundle.CanReplace = rights.canReplace(bundle.Privileged)
+			bundle.CanReplace = rights.canReplace(bundle.Name, bundle.Privileged)
 		}
 		return &SharedBundlesOutput{Body: sharedBundlesBody{resp}}, nil
 	})

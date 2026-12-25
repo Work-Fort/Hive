@@ -238,3 +238,82 @@ func TestBundleGuard_StarScopeCountsAsUnscoped(t *testing.T) {
 		t.Fatalf("privileged update with only a team=* assignment: %v", err)
 	}
 }
+
+// Without AllowPrivileged, an assignment of an ordinary bundle can't be
+// created for, moved to or from, or deleted from a protected target.
+func TestBundleGuard_ProtectedTarget(t *testing.T) {
+	s := openPolicyTestStore(t)
+	ctx := context.Background()
+	admin, manager := guardTestRules(true), guardTestRules(false)
+	for _, g := range []*domain.BundleGuard{&admin, &manager} {
+		g.ProtectedTarget = func(target string) bool { return target == "team:board" }
+	}
+	if _, err := s.CreatePolicyBundle(ctx, &domain.PolicyBundle{Name: "reader", Grants: ordinaryGrants()}, manager); err != nil {
+		t.Fatal(err)
+	}
+	board := func(id string) *domain.BundleAssignment {
+		return &domain.BundleAssignment{ID: id, Bundle: "reader", Target: "team:board"}
+	}
+	core := func(id string) *domain.BundleAssignment {
+		return &domain.BundleAssignment{ID: id, Bundle: "reader", Target: "team:core"}
+	}
+	if _, err := s.CreateBundleAssignment(ctx, board("ba_board"), admin); err != nil {
+		t.Fatalf("admin: %v", err)
+	}
+	if _, err := s.CreateBundleAssignment(ctx, core("ba_core"), manager); err != nil {
+		t.Fatalf("ordinary target: %v", err)
+	}
+	_, create := s.CreateBundleAssignment(ctx, board("ba_new"), manager)
+	_, moveTo := s.UpdateBundleAssignment(ctx, board("ba_core"), manager)
+	_, moveFrom := s.UpdateBundleAssignment(ctx, core("ba_board"), manager)
+	_, del := s.DeleteBundleAssignment(ctx, "ba_board", manager)
+	for name, err := range map[string]error{"create": create, "move to": moveTo, "move from": moveFrom, "delete": del} {
+		if !errors.Is(err, domain.ErrPrivilegedBundle) {
+			t.Errorf("%s err = %v, want ErrPrivilegedBundle", name, err)
+		}
+	}
+	if _, err := s.DeleteBundleAssignment(ctx, "ba_core", manager); err != nil {
+		t.Errorf("delete an ordinary assignment: %v", err)
+	}
+	// Nor can the bundle itself change while a protected target has it.
+	reader := func() *domain.PolicyBundle {
+		return &domain.PolicyBundle{Name: "reader", Label: "x", Grants: ordinaryGrants()}
+	}
+	if _, err := s.UpdatePolicyBundle(ctx, reader(), manager); !errors.Is(err, domain.ErrPrivilegedBundle) {
+		t.Errorf("update a bundle of a protected target err = %v, want ErrPrivilegedBundle", err)
+	}
+	if got, _ := s.GetPolicyBundle(ctx, "reader"); got.Label != "" {
+		t.Errorf("refused update changed the bundle: %+v", got)
+	}
+	if _, err := s.UpdatePolicyBundle(ctx, reader(), admin); err != nil {
+		t.Errorf("admin update: %v", err)
+	}
+	if _, err := s.DeleteBundleAssignment(ctx, "ba_board", admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdatePolicyBundle(ctx, reader(), manager); err != nil {
+		t.Errorf("update after the protected assignment is gone: %v", err)
+	}
+}
+
+// A privileged bundle that isn't unscoped-only may have scoped assignments.
+func TestBundleGuard_ScopablePrivileged(t *testing.T) {
+	s := openPolicyTestStore(t)
+	ctx := context.Background()
+	admin, manager := guardTestRules(true), guardTestRules(false)
+	never := func([]domain.BundleGrant) bool { return false }
+	admin.UnscopedOnly, manager.UnscopedOnly = never, never
+	if _, err := s.CreatePolicyBundle(ctx, &domain.PolicyBundle{Name: "ops", Grants: privilegedGrants()}, admin); err != nil {
+		t.Fatal(err)
+	}
+	a := &domain.BundleAssignment{ID: "ba_1", Bundle: "ops", Target: "team:core", Scope: map[string]string{"team": "self"}}
+	if _, err := s.CreateBundleAssignment(ctx, a, manager); !errors.Is(err, domain.ErrPrivilegedBundle) {
+		t.Errorf("manager err = %v, want ErrPrivilegedBundle", err)
+	}
+	if _, err := s.CreateBundleAssignment(ctx, a, admin); err != nil {
+		t.Errorf("admin: %v", err)
+	}
+	if _, err := s.UpdatePolicyBundle(ctx, &domain.PolicyBundle{Name: "ops", Grants: privilegedGrants()}, admin); err != nil {
+		t.Errorf("update with a scoped assignment: %v", err)
+	}
+}

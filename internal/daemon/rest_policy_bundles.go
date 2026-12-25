@@ -162,23 +162,33 @@ func invalidBundle(code, path, format string, args ...any) error {
 	})
 }
 
-func (b *bundleAPI) privilegedGrants(grants []domain.BundleGrant) bool {
-	for _, g := range grants {
-		if b.rules.IsPrivileged(g.Permission) {
-			return true
-		}
-	}
-	return false
-}
-
 func (b *bundleAPI) privileged(bundle *domain.PolicyBundle) bool {
-	return b.privilegedGrants(bundle.Grants)
+	return b.rules.AnyPrivileged(bundle.Grants)
 }
 
 // guard returns the privileged rules and the base revision the store
 // checks in the write's transaction.
 func (b *bundleAPI) guard(ctx context.Context, admin bool, base int64) domain.BundleGuard {
-	return domain.BundleGuard{Privileged: b.privilegedGrants, AllowPrivileged: admin, Author: callerName(ctx), BaseRevision: base}
+	return domain.BundleGuard{
+		Privileged: b.rules.AnyPrivileged, UnscopedOnly: b.rules.AnyUnscopedOnly,
+		AllowPrivileged: admin, Author: callerName(ctx), BaseRevision: base,
+	}
+}
+
+// targetGuard is guard for writes that change what assignments give: without
+// policy:admin they may not touch assignments that apply to an admin, nor the
+// bundles of such assignments.
+func (b *bundleAPI) targetGuard(ctx context.Context, admin bool, base int64) (domain.BundleGuard, error) {
+	out := b.guard(ctx, admin, base)
+	if admin {
+		return out, nil
+	}
+	pg, err := b.authz.CurrentGuard(ctx)
+	if err != nil {
+		return out, mapDomainErr(err)
+	}
+	out.ProtectedTarget = pg.TargetCoversAdmin
+	return out, nil
 }
 
 // bundlesETag is the entity tag of a bundles revision.
@@ -345,7 +355,7 @@ func (b *bundleAPI) normalizeBundle(name string, body *policyv1.Bundle) (*domain
 		if err != nil {
 			return nil, err
 		}
-		if !domain.IsUnscoped(scope) && b.rules.IsPrivileged(perm) {
+		if !domain.IsUnscoped(scope) && b.rules.IsUnscopedOnly(perm) {
 			return nil, invalidBundle("privileged_scoped", path+".scope", "privileged permission %q must be unscoped", perm)
 		}
 		key := perm + "\x00" + fmt.Sprint(scope)
@@ -511,7 +521,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 
 	huma.Register(api, huma.Operation{
 		OperationID: "update-policy-bundle", Method: http.MethodPut, Path: "/v1/policy/bundles/{name}",
-		Summary: "Replace a shared permission bundle (privileged bundles need policy:admin)", Tags: tags,
+		Summary: "Replace a shared permission bundle (privileged bundles and bundles assigned to an admin need policy:admin)", Tags: tags,
 	}, func(ctx context.Context, in *UpdateBundleInput) (*BundleOutput, error) {
 		admin, err := b.authorizeWrite(ctx)
 		if err != nil {
@@ -529,8 +539,12 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		// The store checks the privileged rules in the update's transaction.
-		rev, err := store.UpdatePolicyBundle(ctx, bundle, b.guard(ctx, admin, base))
+		// The store checks the guard in the update's transaction.
+		guard, err := b.targetGuard(ctx, admin, base)
+		if err != nil {
+			return nil, err
+		}
+		rev, err := store.UpdatePolicyBundle(ctx, bundle, guard)
 		if err != nil {
 			return nil, mapBundleErr(err, "grants", baseAt)
 		}
@@ -606,7 +620,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 
 	huma.Register(api, huma.Operation{
 		OperationID: "create-policy-bundle-assignment", Method: http.MethodPost, Path: "/v1/policy/assignments",
-		Summary: "Assign a bundle to a team (team:<slug>), role (role:<name>) or agent; privileged bundles need policy:admin", Tags: tags,
+		Summary: "Assign a bundle to a team (team:<slug>), role (role:<name>) or agent; privileged bundles and targets that include an admin need policy:admin", Tags: tags,
 		DefaultStatus: http.StatusCreated,
 	}, func(ctx context.Context, in *CreateBundleAssignmentInput) (*BundleAssignmentOutput, error) {
 		admin, err := b.authorizeWrite(ctx)
@@ -626,7 +640,11 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		rev, err := store.CreateBundleAssignment(ctx, a, b.guard(ctx, admin, base))
+		guard, err := b.targetGuard(ctx, admin, base)
+		if err != nil {
+			return nil, err
+		}
+		rev, err := store.CreateBundleAssignment(ctx, a, guard)
 		if err != nil {
 			return nil, mapBundleErr(err, "scope", baseAt)
 		}
@@ -636,7 +654,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 
 	huma.Register(api, huma.Operation{
 		OperationID: "update-policy-bundle-assignment", Method: http.MethodPut, Path: "/v1/policy/assignments/{id}",
-		Summary: "Replace a central bundle assignment; privileged bundles need policy:admin", Tags: tags,
+		Summary: "Replace a central bundle assignment; privileged bundles and targets that include an admin need policy:admin", Tags: tags,
 	}, func(ctx context.Context, in *UpdateBundleAssignmentInput) (*BundleAssignmentOutput, error) {
 		admin, err := b.authorizeWrite(ctx)
 		if err != nil {
@@ -654,7 +672,11 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		rev, err := store.UpdateBundleAssignment(ctx, a, b.guard(ctx, admin, base))
+		guard, err := b.targetGuard(ctx, admin, base)
+		if err != nil {
+			return nil, err
+		}
+		rev, err := store.UpdateBundleAssignment(ctx, a, guard)
 		if err != nil {
 			return nil, mapBundleErr(err, "scope", baseAt)
 		}
@@ -664,7 +686,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 
 	huma.Register(api, huma.Operation{
 		OperationID: "delete-policy-bundle-assignment", Method: http.MethodDelete, Path: "/v1/policy/assignments/{id}",
-		Summary: "Delete a central bundle assignment; privileged bundles need policy:admin", Tags: tags,
+		Summary: "Delete a central bundle assignment; privileged bundles and targets that include an admin need policy:admin", Tags: tags,
 		DefaultStatus: http.StatusNoContent,
 	}, func(ctx context.Context, in *DeleteBundleAssignmentInput) (*BundleDeleteOutput, error) {
 		admin, err := b.authorizeWrite(ctx)
@@ -675,7 +697,11 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		rev, err := store.DeleteBundleAssignment(ctx, in.ID, b.guard(ctx, admin, base))
+		guard, err := b.targetGuard(ctx, admin, base)
+		if err != nil {
+			return nil, err
+		}
+		rev, err := store.DeleteBundleAssignment(ctx, in.ID, guard)
 		if err != nil {
 			return nil, mapBundleErr(err, "", ifMatchLocation)
 		}

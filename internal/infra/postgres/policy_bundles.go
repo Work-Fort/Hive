@@ -127,7 +127,10 @@ func (s *Store) UpdatePolicyBundle(ctx context.Context, b *domain.PolicyBundle, 
 		if !guard.AllowPrivileged && (privileged || guard.IsPrivileged(cur.Grants)) {
 			return fmt.Errorf("%w: bundle %q is or would become privileged", domain.ErrPrivilegedBundle, b.Name)
 		}
-		if privileged {
+		if err := checkBundleTargets(ctx, tx, b.Name, guard); err != nil {
+			return err
+		}
+		if guard.IsUnscopedOnly(b.Grants) {
 			id, err := firstScopedAssignment(ctx, tx, b.Name)
 			if err != nil {
 				return err
@@ -238,6 +241,33 @@ func firstScopedAssignment(ctx context.Context, tx *sql.Tx, bundle string) (stri
 	return "", nil
 }
 
+// checkBundleTargets enforces the guard on changing what the assignments of
+// bundle give: AllowPrivileged when one of them has a protected target.
+func checkBundleTargets(ctx context.Context, tx *sql.Tx, bundle string, guard domain.BundleGuard) error {
+	if guard.AllowPrivileged || guard.ProtectedTarget == nil {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, policySQL(
+		"SELECT DISTINCT target FROM policy_bundle_assignments WHERE bundle = ? ORDER BY target"), bundle)
+	if err != nil {
+		return fmt.Errorf("list bundle targets: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var target string
+		if err := rows.Scan(&target); err != nil {
+			return fmt.Errorf("list bundle targets: %w", err)
+		}
+		if err := guard.CheckTarget(target); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("list bundle targets: %w", err)
+	}
+	return nil
+}
+
 // lockPolicyBundle reads a bundle inside tx and locks its row (lock is
 // policyForUpdate or policyForShare; SQLite serializes writes instead).
 func lockPolicyBundle(ctx context.Context, tx *sql.Tx, name, lock string) (*domain.PolicyBundle, error) {
@@ -267,19 +297,20 @@ func lockBundleAssignment(ctx context.Context, tx *sql.Tx, id string) (*domain.B
 
 // checkAssignable re-reads the bundle of a in tx, holding a share lock on
 // it until the transaction ends, and enforces the guard: AllowPrivileged
-// to assign a privileged bundle and no assignment scope.
+// to assign a privileged bundle or to a protected target, and no assignment
+// scope for an unscoped-only bundle.
 func checkAssignable(ctx context.Context, tx *sql.Tx, a *domain.BundleAssignment, guard domain.BundleGuard) error {
 	b, err := lockPolicyBundle(ctx, tx, a.Bundle, policyForShare)
 	if err != nil {
 		return err
 	}
-	if !guard.IsPrivileged(b.Grants) {
-		return nil
+	if err := guard.CheckTarget(a.Target); err != nil {
+		return err
 	}
-	if !guard.AllowPrivileged {
+	if !guard.AllowPrivileged && guard.IsPrivileged(b.Grants) {
 		return fmt.Errorf("%w: bundle %q is privileged", domain.ErrPrivilegedBundle, b.Name)
 	}
-	if !domain.IsUnscoped(a.Scope) {
+	if guard.IsUnscopedOnly(b.Grants) && !domain.IsUnscoped(a.Scope) {
 		return fmt.Errorf("%w: privileged bundle %q can't be assigned with a scope", domain.ErrPrivilegedScoped, b.Name)
 	}
 	return nil
@@ -372,6 +403,9 @@ func (s *Store) UpdateBundleAssignment(ctx context.Context, a *domain.BundleAssi
 		if err != nil {
 			return err
 		}
+		if err := guard.CheckTarget(cur.Target); err != nil {
+			return err
+		}
 		if cur.Bundle != a.Bundle {
 			// Moving away from a privileged bundle changes who holds it.
 			if err := checkUnassignable(ctx, tx, cur.Bundle, guard); err != nil {
@@ -399,6 +433,9 @@ func (s *Store) DeleteBundleAssignment(ctx context.Context, id string, guard dom
 	return s.withBundlesTx(ctx, guardRecord(guard), func(tx *sql.Tx) error {
 		cur, err := lockBundleAssignment(ctx, tx, id)
 		if err != nil {
+			return err
+		}
+		if err := guard.CheckTarget(cur.Target); err != nil {
 			return err
 		}
 		if err := checkUnassignable(ctx, tx, cur.Bundle, guard); err != nil {

@@ -67,11 +67,22 @@ func (c *bundleCache) load(ctx context.Context) (*policy.BundleSnapshot, error) 
 	if c.snap != nil && c.snap.Revision == rev {
 		return c.snap, nil
 	}
-	bundles, err := c.store.ListPolicyBundles(ctx)
+	return loadBundleSnapshot(ctx, c.store)
+}
+
+// loadBundleSnapshot reads the bundles and central assignments. The revision
+// is read first, so a write in between leaves an older one, which the cache
+// then reloads.
+func loadBundleSnapshot(ctx context.Context, store domain.BundleStore) (*policy.BundleSnapshot, error) {
+	rev, err := store.GetBundlesRevision(ctx)
 	if err != nil {
 		return nil, err
 	}
-	assignments, err := c.store.ListBundleAssignments(ctx)
+	bundles, err := store.ListPolicyBundles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	assignments, err := store.ListBundleAssignments(ctx)
 	if err != nil {
 		return nil, err
 	}
