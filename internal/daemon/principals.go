@@ -91,43 +91,88 @@ func (o *oidcObserver) Observe(ctx context.Context, id hiveauth.Identity) {
 	}
 }
 
-// humanContext loads what a policy.Guard needs to know about humans: the
-// observed OIDC principals and the reserved human names (the local-mode user
-// and every user member of a team, by sub and username).
-func (a *AuthzService) humanContext(ctx context.Context) ([]domain.OIDCPrincipal, []string, error) {
+// PolicyGuard builds the two-tier boundary guard over snap. It knows the
+// observed OIDC principals, the reserved human names (the local-mode user and
+// every user member of a team, by sub and username) and Hive's central bundle
+// assignments with the agents and humans they reach. It reads the store, not
+// the bundle cache, so a store error refuses the request instead of hiding
+// admins.
+func (a *AuthzService) PolicyGuard(ctx context.Context, snap *domain.PolicySnapshot) (*policy.Guard, error) {
 	principals, err := a.store.ListOIDCPrincipals(ctx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list oidc principals: %w", err)
+		return nil, fmt.Errorf("list oidc principals: %w", err)
+	}
+	dir, err := a.store.GetTeamDirectory(ctx)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return nil, fmt.Errorf("load team directory: %w", err)
+	}
+	if dir == nil {
+		dir = &domain.TeamDirectory{}
 	}
 	reserved := append([]string{}, a.reservedHumans...)
 	if a.localWorkers != nil && a.localWorkers.HumanSub != "" {
 		reserved = append(reserved, a.localWorkers.HumanSub)
 	}
-	dir, err := a.store.GetTeamDirectory(ctx)
-	if err != nil && !errors.Is(err, domain.ErrNotFound) {
-		return nil, nil, fmt.Errorf("load team directory: %w", err)
-	}
-	if dir != nil {
-		for _, t := range dir.Teams {
-			for _, m := range t.Members {
-				if m.Kind != domain.MemberKindUser {
-					continue
-				}
+	for _, t := range dir.Teams {
+		for _, m := range t.Members {
+			if m.Kind == domain.MemberKindUser {
 				reserved = append(reserved, m.Principal, m.Username)
 			}
 		}
 	}
-	return principals, reserved, nil
-}
+	guard := policy.NewGuardWithContext(snap, a.bootstrapAdmins, principals, reserved)
 
-// PolicyGuard builds the two-tier boundary guard over snap, aware of the
-// observed OIDC principals and reserved human names.
-func (a *AuthzService) PolicyGuard(ctx context.Context, snap *domain.PolicySnapshot) (*policy.Guard, error) {
-	principals, reserved, err := a.humanContext(ctx)
+	bundles, err := loadBundleSnapshot(ctx, a.store)
+	if err != nil {
+		return nil, fmt.Errorf("load policy bundles: %w", err)
+	}
+	subjects, err := a.guardSubjects(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	return policy.NewGuardWithContext(snap, a.bootstrapAdmins, principals, reserved), nil
+	return guard.WithBundles(bundles, a.bundleRules, subjects), nil
+}
+
+// guardSubjects lists every agent, and every human who is a member of a team
+// in dir, with the teams and roles that central assignments may target.
+func (a *AuthzService) guardSubjects(ctx context.Context, dir *domain.TeamDirectory) ([]policy.GuardSubject, error) {
+	agents, err := a.store.ListAgents(ctx, "")
+	if err != nil {
+		return nil, fmt.Errorf("list agents: %w", err)
+	}
+	holders, err := a.store.ListRoleHolders(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list role holders: %w", err)
+	}
+	roles := map[string][]string{} // by agent name, which is unique
+	for role, names := range holders {
+		for _, name := range names {
+			roles[name] = append(roles[name], role)
+		}
+	}
+	teams := map[string][]string{} // by member kind and principal
+	usernames := map[string]string{}
+	for _, t := range dir.Teams {
+		for _, m := range t.Members {
+			key := string(m.Kind) + ":" + m.Principal
+			teams[key] = append(teams[key], t.Slug)
+			if m.Kind == domain.MemberKindUser {
+				usernames[m.Principal] = m.Username
+			}
+		}
+	}
+	out := make([]policy.GuardSubject, 0, len(agents)+len(usernames))
+	for _, ag := range agents {
+		out = append(out, policy.GuardSubject{
+			ID: ag.ID, Name: ag.Name, Roles: roles[ag.Name], TeamSlugs: teams[string(domain.MemberKindAgent)+":"+ag.ID],
+		})
+	}
+	for sub, username := range usernames {
+		out = append(out, policy.GuardSubject{
+			Human: true, ID: sub, Name: username, TeamSlugs: teams[string(domain.MemberKindUser)+":"+sub],
+		})
+	}
+	return out, nil
 }
 
 // currentPolicySnapshot returns the snapshot of the active policy: the DB
@@ -159,7 +204,8 @@ func (a *AuthzService) CurrentGuard(ctx context.Context) (*policy.Guard, error) 
 //     rejected (400);
 //   - bootstrap admins and known humans are rejected for every caller (403);
 //   - without policy:admin, privileged principals and principals named
-//     directly by a policy rule or group are rejected (403).
+//     directly by a policy rule, a group or a central bundle assignment are
+//     rejected (403).
 //
 // agentIDFormat is what new agent IDs must match: Flow and Sharkfin use the
 // ID in hold targets ("agent:<id>"), which allow only these characters.

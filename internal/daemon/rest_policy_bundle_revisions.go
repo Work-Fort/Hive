@@ -104,7 +104,7 @@ func (b *bundleAPI) validateSnapshot(snap *domain.BundlesSnapshot) error {
 		if !ok {
 			return fmt.Errorf("assignment %q: bundle %q is not in the revision", a.ID, a.Bundle)
 		}
-		if !domain.IsUnscoped(a.Scope) && b.privileged(bundle) {
+		if !domain.IsUnscoped(a.Scope) && b.rules.AnyUnscopedOnly(bundle.Grants) {
 			return fmt.Errorf("assignment %q: privileged bundle %q can't be assigned with a scope", a.ID, a.Bundle)
 		}
 	}
@@ -174,14 +174,12 @@ func registerBundleRevisionRoutes(api huma.API, b *bundleAPI) {
 
 	huma.Register(api, huma.Operation{
 		OperationID: "rollback-policy-bundles", Method: http.MethodPost, Path: "/v1/policy/bundles/rollback",
-		Summary: "Restore the bundles and assignments of a saved revision as a new revision",
-		Description: "The snapshot is validated again (422 if it no longer validates). " +
-			"Changing a privileged bundle or its assignments needs policy:admin.",
-		Tags: tags,
+		Summary:     "Restore the bundles and assignments of a saved revision as a new revision (policy:admin)",
+		Description: "Needs policy:admin. The snapshot is validated again (422 if it no longer validates).",
+		Tags:        tags,
 	}, func(ctx context.Context, in *RollbackBundlesInput) (*RollbackBundlesOutput, error) {
-		admin, err := b.authorizeWrite(ctx)
-		if err != nil {
-			return nil, err
+		if err := b.authz.AuthorizeREST(ctx, "policy:admin", ""); err != nil {
+			return nil, mapDomainErr(err)
 		}
 		base, err := parseIfMatch(in.IfMatch)
 		if err != nil {
@@ -205,7 +203,7 @@ func registerBundleRevisionRoutes(api huma.API, b *bundleAPI) {
 			}
 			return nil
 		}
-		rev, err := b.store.RollbackBundles(ctx, in.Body.Revision, base, in.Body.Note, validate, b.guard(ctx, admin, 0))
+		rev, err := b.store.RollbackBundles(ctx, in.Body.Revision, base, in.Body.Note, validate, b.guard(ctx, true, 0))
 		var invalid errSnapshotInvalid
 		var conflict *domain.RevisionConflictError
 		switch {

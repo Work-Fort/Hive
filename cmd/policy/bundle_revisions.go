@@ -105,7 +105,7 @@ func newBundleRollbackCmd(opts *cliclient.Options) *cobra.Command {
 		Use:   "rollback <revision>",
 		Short: "Restore the bundles and assignments of a saved revision as a new revision",
 		Long: "Restore the bundles and assignments of a saved revision. The daemon validates the old\n" +
-			"snapshot again and saves it as a new revision; changing a privileged bundle needs policy:admin.",
+			"snapshot again and saves it as a new revision. Needs policy:admin.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			rev, err := parseRevision(args[0])

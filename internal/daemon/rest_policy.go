@@ -370,10 +370,53 @@ func requireExplicitKeyScopes(ctx context.Context, authz *AuthzService, scopes [
 	return forbiddenAdmin("unscoped key")
 }
 
+// authorizeAPIKeyIssue decides who may issue a key for principal. Only
+// policy:admin may in general; other callers (with agent:manage) may in two
+// cases, both only with explicit, unprivileged scopes and for a principal that
+// authorizeAPIKeyPrincipal accepts:
+//   - a local worker, in local mode;
+//   - the first key ever (revoked keys count) of an agent without any rights.
+func authorizeAPIKeyIssue(ctx context.Context, store domain.Store, authz *AuthzService, principal string, scopes []string) error {
+	if authz.HasCapability(ctx, "policy:admin") {
+		return nil
+	}
+	if err := requireExplicitKeyScopes(ctx, authz, scopes); err != nil {
+		return err
+	}
+	for _, s := range scopes {
+		// A scope names no team, so role:write counts as for all teams.
+		if policy.IsPrivilegedCapabilityOn(s, "*") {
+			return forbiddenAdmin("scope " + s + " is privileged")
+		}
+	}
+	guard, err := authz.CurrentGuard(ctx)
+	if err != nil {
+		return mapDomainErr(err)
+	}
+	if err := authorizeAPIKeyPrincipal(ctx, store, authz, guard, principal, scopes); err != nil {
+		return err
+	}
+	if authz.isLocalWorker(principal) {
+		return nil
+	}
+	keys, err := store.ListAPIKeys(ctx, principal)
+	if err != nil {
+		return mapDomainErr(err)
+	}
+	if len(keys) > 0 {
+		return forbiddenAdmin(fmt.Sprintf("principal %q already has or had an API key", principal))
+	}
+	if source, ok := guard.AgentRights(principal); ok {
+		return forbiddenAdmin(fmt.Sprintf("principal %q already has rights (%s)", principal, source))
+	}
+	return nil
+}
+
 // authorizeAPIKeyPrincipal enforces the API key no-escalation rule: callers
 // without policy:admin may only manage keys for registered, non-privileged
-// agent principals with non-privileged scopes. Known humans (observed OIDC
-// subjects and usernames, reserved human names) are never such principals,
+// agent principals, and none with a policy administration scope. Known humans
+// (observed OIDC subjects and usernames, reserved human names) are never such
+// principals,
 // and OIDC-group-only admins count as privileged. Local workers need not be
 // registered yet: creating their first key registers them.
 //
@@ -382,12 +425,9 @@ func requireExplicitKeyScopes(ctx context.Context, authz *AuthzService, scopes [
 // principal can race it (TOCTOU). That is acceptable because non-admin keys
 // must carry explicit non-privileged scopes (requireExplicitKeyScopes), which
 // caps what such a key can ever do regardless of later promotions.
-func authorizeAPIKeyPrincipal(ctx context.Context, store domain.Store, authz *AuthzService, principal string, scopes []string) error {
-	if authz.HasCapability(ctx, "policy:admin") {
-		return nil
-	}
+func authorizeAPIKeyPrincipal(ctx context.Context, store domain.Store, authz *AuthzService, guard *policy.Guard, principal string, scopes []string) error {
 	for _, s := range scopes {
-		if policy.IsPrivilegedCapability(s) {
+		if policy.IsGlobalOnlyCapability(s) {
 			return forbiddenAdmin("scope " + s + " is privileged")
 		}
 	}
@@ -397,10 +437,6 @@ func authorizeAPIKeyPrincipal(ctx context.Context, store domain.Store, authz *Au
 		}
 		return mapDomainErr(err)
 	}
-	guard, err := authz.CurrentGuard(ctx)
-	if err != nil {
-		return mapDomainErr(err)
-	}
 	if guard.IsKnownHuman(principal) {
 		return huma.Error403Forbidden(fmt.Sprintf("principal %q is a human; API keys are for agents", principal))
 	}
@@ -408,6 +444,18 @@ func authorizeAPIKeyPrincipal(ctx context.Context, store domain.Store, authz *Au
 		return forbiddenAdmin(fmt.Sprintf("principal %q is privileged", principal))
 	}
 	return nil
+}
+
+// authorizeAPIKeyAccess guards reading or revoking key.
+func authorizeAPIKeyAccess(ctx context.Context, store domain.Store, authz *AuthzService, key *domain.APIKey) error {
+	if authz.HasCapability(ctx, "policy:admin") {
+		return nil
+	}
+	guard, err := authz.CurrentGuard(ctx)
+	if err != nil {
+		return mapDomainErr(err)
+	}
+	return authorizeAPIKeyPrincipal(ctx, store, authz, guard, key.Principal, key.Scopes)
 }
 
 // --- routes ---
@@ -577,7 +625,7 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			if err := policy.ValidateGroupMember(m); err != nil {
 				return nil, huma.Error400BadRequest(err.Error())
 			}
-			if !isAdmin && guard.IsProtectedPrincipal(m) {
+			if !isAdmin && guard.IsPrivilegedPrincipal(m) {
 				return nil, forbiddenAdmin("principal " + m + " is protected")
 			}
 		}
@@ -645,15 +693,6 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			if guard.IsProtectedGroup(in.Name) {
 				return nil, forbiddenAdmin("group " + in.Name + " is protected")
 			}
-			existing, err := store.GetPolicyGroup(ctx, in.Name)
-			if err != nil {
-				return nil, mapDomainErr(err)
-			}
-			for _, m := range existing.Members {
-				if guard.IsProtectedPrincipal(m) {
-					return nil, forbiddenAdmin("group contains protected principal " + m)
-				}
-			}
 		}
 		if err := store.DeletePolicyGroup(ctx, in.Name); err != nil {
 			return nil, mapDomainErr(err)
@@ -680,7 +719,7 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if !isAdmin && guard.IsProtectedGroup(in.Name) {
 			return nil, forbiddenAdmin("group " + in.Name + " is protected")
 		}
-		if !isAdmin && guard.IsProtectedPrincipal(principal) {
+		if !isAdmin && guard.IsPrivilegedPrincipal(principal) {
 			return nil, forbiddenAdmin("principal " + principal + " is protected")
 		}
 		if err := store.AddPolicyGroupMember(ctx, in.Name, principal); err != nil {
@@ -716,7 +755,7 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			if guard.IsProtectedGroup(in.Name) {
 				return nil, forbiddenAdmin("group " + in.Name + " is protected")
 			}
-			if guard.IsProtectedPrincipal(principal) {
+			if guard.IsPrivilegedPrincipal(principal) {
 				return nil, forbiddenAdmin("principal " + principal + " is protected")
 			}
 		}
@@ -780,7 +819,7 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			if err != nil {
 				return nil, err
 			}
-			if needs, why := guard.RuleRequiresAdmin(rule.Principals, rule.Capabilities); needs {
+			if needs, why := guard.RuleRequiresAdmin(rule.Team, rule.Principals, rule.Capabilities); needs {
 				return nil, forbiddenAdmin(why)
 			}
 		}
@@ -815,10 +854,10 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			if err != nil {
 				return nil, err
 			}
-			if needs, why := guard.RuleRequiresAdmin(existing.Principals, existing.Capabilities); needs {
+			if needs, why := guard.RuleRequiresAdmin(existing.Team, existing.Principals, existing.Capabilities); needs {
 				return nil, forbiddenAdmin("existing " + why)
 			}
-			if needs, why := guard.RuleRequiresAdmin(rule.Principals, rule.Capabilities); needs {
+			if needs, why := guard.RuleRequiresAdmin(rule.Team, rule.Principals, rule.Capabilities); needs {
 				return nil, forbiddenAdmin(why)
 			}
 		}
@@ -850,7 +889,7 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			if err != nil {
 				return nil, err
 			}
-			if needs, why := guard.RuleRequiresAdmin(existing.Principals, existing.Capabilities); needs {
+			if needs, why := guard.RuleRequiresAdmin(existing.Team, existing.Principals, existing.Capabilities); needs {
 				return nil, forbiddenAdmin(why)
 			}
 		}

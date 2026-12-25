@@ -83,7 +83,7 @@ func BuildImportSnapshot(doc *Policy, current *domain.PolicySnapshot, opts Impor
 		protect(SuperAdminGroup)
 	}
 	for _, r := range out.Rules {
-		if !RuleIsPrivilegedGrant(r.Capabilities) {
+		if !RuleIsPrivilegedGrant(r.Team, r.Capabilities) {
 			continue
 		}
 		for _, p := range r.Principals {

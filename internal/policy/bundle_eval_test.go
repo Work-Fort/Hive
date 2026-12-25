@@ -127,12 +127,12 @@ func TestMatchBundlesWildcardsAndPrivileged(t *testing.T) {
 		domain.BundleAssignment{ID: "c1", Bundle: "admin", Target: "combine-only"},
 	)
 	wild := BundleCaller{Names: []string{"wild"}}
-	for _, c := range []string{"policy:admin", "policy:manage"} {
+	for _, c := range []string{"policy:admin", "policy:manage", "agent:manage"} {
 		if src := MatchBundles(snap, wild, c, nil); src != nil {
 			t.Fatalf("resource wildcard must never grant privileged %s (got %+v)", c, src)
 		}
 	}
-	if MatchBundles(snap, wild, "team:manage", teamA) == nil || MatchBundles(snap, wild, "agent:manage", nil) == nil {
+	if MatchBundles(snap, wild, "team:manage", teamA) == nil {
 		t.Fatal("hive:*:manage should grant ordinary manage capabilities")
 	}
 	if MatchBundles(snap, wild, "policy:read", nil) == nil || MatchBundles(snap, wild, "memory:read", nil) == nil {

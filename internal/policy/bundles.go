@@ -3,8 +3,11 @@ package policy
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/Work-Fort/Hive/internal/domain"
 )
 
 // DefaultPrivilegedPermissions seeds the privileged permission names of
@@ -16,6 +19,7 @@ var DefaultPrivilegedPermissions = []string{
 	"combine:repo:forge_admin",
 	"combine:agent-key:manage",
 	"*:policy:admin",
+	"*:policy:manage",
 }
 
 // BundleIssue is one validation problem of a bundle or an assignment, with
@@ -35,7 +39,17 @@ func (i BundleIssue) Error() string {
 
 // BundleRules validates shared bundle grants and computes Bundle.privileged.
 type BundleRules struct {
-	privileged [][3]string
+	privileged []privilegedPermission
+}
+
+// privilegedPermission is one privileged <service>:<resource>:<action>.
+type privilegedPermission struct {
+	name [3]string
+	// scopable: the permission also works limited to a team. Otherwise it
+	// must be granted and assigned unscoped.
+	scopable bool
+	// unlessNamedTeam: a grant limited to a named team is not privileged.
+	unlessNamedTeam bool
 }
 
 // NewBundleRules returns rules using Hive's PrivilegedCapabilities plus the
@@ -47,9 +61,14 @@ func NewBundleRules(external []string) (*BundleRules, error) {
 	r := &BundleRules{}
 	for capName := range PrivilegedCapabilities {
 		if parts := strings.Split(capName, ":"); len(parts) == 2 {
-			r.privileged = append(r.privileged, [3]string{"hive", parts[0], parts[1]})
+			r.privileged = append(r.privileged, privilegedPermission{
+				name: [3]string{HiveService, parts[0], parts[1]}, scopable: !IsGlobalOnlyCapability(capName),
+			})
 		}
 	}
+	r.privileged = append(r.privileged, privilegedPermission{
+		name: [3]string{HiveService, "role", "write"}, scopable: true, unlessNamedTeam: true,
+	})
 	for _, name := range external {
 		name = strings.TrimSpace(name)
 		if name == "" {
@@ -59,10 +78,10 @@ func NewBundleRules(external []string) (*BundleRules, error) {
 		if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
 			return nil, fmt.Errorf("privileged permission %q: want <service>:<resource>:<action>", name)
 		}
-		r.privileged = append(r.privileged, [3]string{parts[0], parts[1], parts[2]})
+		r.privileged = append(r.privileged, privilegedPermission{name: [3]string{parts[0], parts[1], parts[2]}})
 	}
 	sort.Slice(r.privileged, func(i, j int) bool {
-		return strings.Join(r.privileged[i][:], ":") < strings.Join(r.privileged[j][:], ":")
+		return strings.Join(r.privileged[i].name[:], ":") < strings.Join(r.privileged[j].name[:], ":")
 	})
 	return r, nil
 }
@@ -124,25 +143,61 @@ func hiveHasAction(action string) bool {
 	return false
 }
 
-// IsPrivileged reports whether the canonical permission perm names a
+// IsPrivileged reports whether grant (with a canonical permission) gives a
 // privileged permission. A wildcard resource never does; a wildcard service
 // does when the resource and the action match a privileged permission of
-// some service ("*:policy:admin").
-func (r *BundleRules) IsPrivileged(perm string) bool {
+// some service ("*:policy:admin"). hive:role:write is privileged unless the
+// grant's scope limits it to a named team.
+func (r *BundleRules) IsPrivileged(grant domain.BundleGrant) bool {
+	return r.matches(grant.Permission, func(p privilegedPermission) bool {
+		return !p.unlessNamedTeam || !isNamedTeamScope(grant.Scope)
+	})
+}
+
+// AnyPrivileged reports whether any of grants is privileged, which makes
+// their bundle privileged.
+func (r *BundleRules) AnyPrivileged(grants []domain.BundleGrant) bool {
+	return slices.ContainsFunc(grants, r.IsPrivileged)
+}
+
+// IsUnscopedOnly reports whether the canonical permission perm is a
+// privileged one that must be granted and assigned unscoped: Hive's
+// GlobalOnlyCapabilities and the privileged permissions of other services.
+func (r *BundleRules) IsUnscopedOnly(perm string) bool {
+	return r.matches(perm, func(p privilegedPermission) bool { return !p.scopable })
+}
+
+// AnyUnscopedOnly reports whether a bundle with grants can't have scoped
+// assignments.
+func (r *BundleRules) AnyUnscopedOnly(grants []domain.BundleGrant) bool {
+	return slices.ContainsFunc(grants, func(g domain.BundleGrant) bool { return r.IsUnscopedOnly(g.Permission) })
+}
+
+// matches reports whether perm names a privileged permission that keep
+// accepts.
+func (r *BundleRules) matches(perm string, keep func(privilegedPermission) bool) bool {
 	parts := strings.Split(perm, ":")
 	if len(parts) != 3 || parts[1] == "*" {
 		return false
 	}
 	for _, p := range r.privileged {
-		if p[0] != "*" && parts[0] != "*" && p[0] != parts[0] {
+		if p.name[0] != "*" && parts[0] != "*" && p.name[0] != parts[0] {
 			continue
 		}
-		if p[1] != parts[1] {
-			continue
-		}
-		if p[2] == "*" || p[2] == parts[2] {
+		if p.name[1] == parts[1] && (p.name[2] == "*" || p.name[2] == parts[2]) && keep(p) {
 			return true
 		}
 	}
 	return false
+}
+
+// isNamedTeamScope reports whether a grant or assignment scope limits Hive
+// to one named team: "self" or "team:<id or slug>" without globs.
+func isNamedTeamScope(scope map[string]string) bool {
+	v := scope[TeamScopeKey]
+	if v == "self" {
+		return true
+	}
+	name, ok := strings.CutPrefix(v, "team:")
+	return ok && isNamedTeam(name)
 }

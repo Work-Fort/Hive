@@ -86,11 +86,13 @@ type BundleSource struct {
 //
 //   - A grant applies to Hive when its service part is "hive" or "*".
 //   - A wildcard resource ("*:*:read", "hive:*:read") never matches a
-//     privileged capability; a wildcard service with exact resource and
-//     action ("*:policy:admin") may.
+//     protected capability (role:write counts as protected unless the grant
+//     or the assignment is limited to a named team); a wildcard service with
+//     exact resource and action ("*:policy:admin") may.
 //   - The assignment scope and the grant scope both apply. Hive's only scope
 //     key is "team"; a grant with any other key doesn't apply to Hive.
-//   - Privileged capabilities come only from unscoped assignments and grants;
+//   - Global-only capabilities (GlobalOnlyCapabilities) come only from
+//     unscoped assignments and grants; other protected ones may be scoped;
 //     a scope whose every value is "*" counts as unscoped (domain.IsUnscoped).
 func MatchBundles(snap *BundleSnapshot, caller BundleCaller, capability string, target *TeamRef) *BundleSource {
 	if snap == nil {
@@ -100,12 +102,12 @@ func MatchBundles(snap *BundleSnapshot, caller BundleCaller, capability string, 
 	if _, ok := KnownCapabilities[capability]; !ok {
 		return nil
 	}
-	privileged := IsPrivilegedCapability(capability)
+	globalOnly := IsGlobalOnlyCapability(capability)
 	for _, a := range snap.Assignments {
 		if !callerMatchesTarget(caller, a.Target) {
 			continue
 		}
-		if privileged && !domain.IsUnscoped(a.Scope) {
+		if globalOnly && !domain.IsUnscoped(a.Scope) {
 			continue
 		}
 		if !scopeAllows(a.Scope, caller.Team, target) {
@@ -116,10 +118,12 @@ func MatchBundles(snap *BundleSnapshot, caller BundleCaller, capability string, 
 			continue
 		}
 		for _, g := range bundle.Grants {
-			if privileged && !domain.IsUnscoped(g.Scope) {
+			if globalOnly && !domain.IsUnscoped(g.Scope) {
 				continue
 			}
-			if !hiveGrantMatches(g.Permission, capability, privileged) {
+			protected := IsPrivilegedCapability(capability) ||
+				(capability == roleWriteCapability && !isNamedTeamScope(a.Scope) && !isNamedTeamScope(g.Scope))
+			if !hiveGrantMatches(g.Permission, capability, protected) {
 				continue
 			}
 			if !scopeAllows(g.Scope, caller.Team, target) {
@@ -157,8 +161,9 @@ func containsString(list []string, s string) bool {
 }
 
 // hiveGrantMatches reports whether the canonical bundle permission perm
-// grants Hive capability (in Hive's own form).
-func hiveGrantMatches(perm, capability string, privileged bool) bool {
+// grants Hive capability (in Hive's own form). A wildcard resource doesn't
+// match a protected one.
+func hiveGrantMatches(perm, capability string, protected bool) bool {
 	if SameCapability(perm, capability) {
 		return true
 	}
@@ -170,7 +175,7 @@ func hiveGrantMatches(perm, capability string, privileged bool) bool {
 		return true
 	}
 	res, act, ok := strings.Cut(rest, ":")
-	if !ok || res != "*" || privileged {
+	if !ok || res != "*" || protected {
 		return false
 	}
 	return act == capability[strings.LastIndex(capability, ":")+1:]

@@ -130,10 +130,11 @@ func TestBundleRevisions_RollbackRestoresContent(t *testing.T) {
 	}
 
 	s.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/bundles/rollback", "rita", map[string]any{"revision": target})
-	s.expect(http.StatusNotFound, http.MethodPost, "/v1/policy/bundles/rollback", "mia", map[string]any{"revision": 9999})
-	s.expect(http.StatusConflict, http.MethodPost, "/v1/policy/bundles/rollback", "mia", map[string]any{"revision": target, "base_revision": before - 1})
+	s.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/bundles/rollback", "mia", map[string]any{"revision": target})
+	s.expect(http.StatusNotFound, http.MethodPost, "/v1/policy/bundles/rollback", "alice", map[string]any{"revision": 9999})
+	s.expect(http.StatusConflict, http.MethodPost, "/v1/policy/bundles/rollback", "alice", map[string]any{"revision": target, "base_revision": before - 1})
 
-	code, out, h := s.do(http.MethodPost, "/v1/policy/bundles/rollback", "mia", map[string]any{
+	code, out, h := s.do(http.MethodPost, "/v1/policy/bundles/rollback", "alice", map[string]any{
 		"revision": target, "base_revision": before, "note": "undo the writer",
 	})
 	if code != http.StatusOK {
@@ -141,7 +142,7 @@ func TestBundleRevisions_RollbackRestoresContent(t *testing.T) {
 	}
 	rev := out["revision"].(map[string]any)
 	if out["saved"] != true || revNum(rev) != before+1 || rev["rolled_back_from"].(float64) != float64(target) ||
-		rev["note"] != "undo the writer" || rev["created_by"] != "mia" {
+		rev["note"] != "undo the writer" || rev["created_by"] != "alice" {
 		t.Errorf("rollback = %v", out)
 	}
 	if h.Get("X-Bundles-Revision") != strconv.FormatInt(before+1, 10) {
@@ -212,7 +213,7 @@ func TestBundleRevisions_RollbackRevalidates(t *testing.T) {
 	}
 }
 
-func TestBundleRevisions_PrivilegedRollbackNeedsPolicyAdmin(t *testing.T) {
+func TestBundleRevisions_RollbackNeedsPolicyAdmin(t *testing.T) {
 	s := newBundleTestServer(t)
 	s.expect(http.StatusCreated, http.MethodPost, "/v1/policy/bundles", "alice", grantsBody("padmin", "hive:policy:admin"))
 	revs := revisionsOf(t, s.expect(http.StatusOK, http.MethodGet, "/v1/policy/bundles/revisions", "rita", nil))
@@ -222,13 +223,13 @@ func TestBundleRevisions_PrivilegedRollbackNeedsPolicyAdmin(t *testing.T) {
 	ordinary := s.currentRevision()
 	s.expect(http.StatusOK, http.MethodPut, "/v1/policy/bundles/reader", "mia", grantsBody("reader", "*:*:read", "*:*:write"))
 
-	// Rolling back changes that don't touch the privileged bundle is fine.
-	s.expect(http.StatusOK, http.MethodPost, "/v1/policy/bundles/rollback", "mia", map[string]any{"revision": ordinary})
+	// policy:manage can't roll back, not even changes to ordinary bundles.
+	s.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/bundles/rollback", "mia", map[string]any{"revision": ordinary})
 
 	// Rolling back to before the privileged bundle existed removes it.
 	before := s.currentRevision()
 	out := s.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/bundles/rollback", "mia", map[string]any{"revision": baseline})
-	if detail, _ := out["detail"].(string); !strings.Contains(detail, "policy:admin") || !strings.Contains(detail, "padmin") {
+	if detail, _ := out["detail"].(string); !strings.Contains(detail, "policy:admin") {
 		t.Errorf("detail = %v", out["detail"])
 	}
 	if got := s.currentRevision(); got != before {

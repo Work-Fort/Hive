@@ -127,7 +127,7 @@ func (s *Store) UpdatePolicyBundle(ctx context.Context, b *domain.PolicyBundle, 
 		if !guard.AllowPrivileged && (privileged || guard.IsPrivileged(cur.Grants)) {
 			return fmt.Errorf("%w: bundle %q is or would become privileged", domain.ErrPrivilegedBundle, b.Name)
 		}
-		if privileged {
+		if guard.IsUnscopedOnly(b.Grants) {
 			id, err := firstScopedAssignment(ctx, tx, b.Name)
 			if err != nil {
 				return err
@@ -267,19 +267,20 @@ func lockBundleAssignment(ctx context.Context, tx *sql.Tx, id string) (*domain.B
 
 // checkAssignable re-reads the bundle of a in tx, holding a share lock on
 // it until the transaction ends, and enforces the guard: AllowPrivileged
-// to assign a privileged bundle and no assignment scope.
+// to assign a privileged bundle or to a protected target, and no assignment
+// scope for an unscoped-only bundle.
 func checkAssignable(ctx context.Context, tx *sql.Tx, a *domain.BundleAssignment, guard domain.BundleGuard) error {
 	b, err := lockPolicyBundle(ctx, tx, a.Bundle, policyForShare)
 	if err != nil {
 		return err
 	}
-	if !guard.IsPrivileged(b.Grants) {
-		return nil
+	if err := guard.CheckTarget(a.Target); err != nil {
+		return err
 	}
-	if !guard.AllowPrivileged {
+	if !guard.AllowPrivileged && guard.IsPrivileged(b.Grants) {
 		return fmt.Errorf("%w: bundle %q is privileged", domain.ErrPrivilegedBundle, b.Name)
 	}
-	if !domain.IsUnscoped(a.Scope) {
+	if guard.IsUnscopedOnly(b.Grants) && !domain.IsUnscoped(a.Scope) {
 		return fmt.Errorf("%w: privileged bundle %q can't be assigned with a scope", domain.ErrPrivilegedScoped, b.Name)
 	}
 	return nil
@@ -372,6 +373,9 @@ func (s *Store) UpdateBundleAssignment(ctx context.Context, a *domain.BundleAssi
 		if err != nil {
 			return err
 		}
+		if err := guard.CheckTarget(cur.Target); err != nil {
+			return err
+		}
 		if cur.Bundle != a.Bundle {
 			// Moving away from a privileged bundle changes who holds it.
 			if err := checkUnassignable(ctx, tx, cur.Bundle, guard); err != nil {
@@ -399,6 +403,9 @@ func (s *Store) DeleteBundleAssignment(ctx context.Context, id string, guard dom
 	return s.withBundlesTx(ctx, guardRecord(guard), func(tx *sql.Tx) error {
 		cur, err := lockBundleAssignment(ctx, tx, id)
 		if err != nil {
+			return err
+		}
+		if err := guard.CheckTarget(cur.Target); err != nil {
 			return err
 		}
 		if err := checkUnassignable(ctx, tx, cur.Bundle, guard); err != nil {

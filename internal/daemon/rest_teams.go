@@ -373,6 +373,9 @@ func registerTeamRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		if err := authz.AuthorizeREST(ctx, "team:manage", input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
+		if err := authorizeTeamDelete(ctx, store, authz, input.ID); err != nil {
+			return nil, err
+		}
 		if err := store.DeleteTeam(ctx, input.ID, callerActor(ctx)); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -415,6 +418,9 @@ func registerTeamRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 			TeamID: input.ID, Kind: domain.MemberKind(input.Body.Kind), Principal: input.Body.Principal,
 			Username: input.Body.Username, CanHoldHandle: input.Body.CanHoldHandle,
 		}
+		if err := authorizeMemberUpsert(ctx, store, authz, m); err != nil {
+			return nil, err
+		}
 		if err := store.UpsertTeamMember(ctx, m); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -434,6 +440,9 @@ func registerTeamRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 	}, func(ctx context.Context, input *RemoveTeamMemberInput) (*struct{}, error) {
 		if err := authz.AuthorizeREST(ctx, "team:manage", input.ID); err != nil {
 			return nil, mapDomainErr(err)
+		}
+		if err := authorizeMemberRemove(ctx, authz, domain.MemberKind(input.Kind), input.Principal); err != nil {
+			return nil, err
 		}
 		if err := store.RemoveTeamMember(ctx, input.ID, domain.MemberKind(input.Kind), input.Principal); err != nil {
 			return nil, mapDomainErr(err)

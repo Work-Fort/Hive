@@ -103,7 +103,7 @@ and nothing else from the seed, in plaintext in a file with mode `0600`:
 | Who | Access |
 |---|---|
 | `human`, by token `sub` | Everything, on every team. Only `policy:admin` holders can change their rights |
-| `identities` with the role `admin` (Flow) | `agent:manage`: agents and their API keys, but nobody privileged |
+| `identities` with the role `admin` (Flow) | `agent:manage`: agents, the API keys of local workers, and the first key of an agent without any rights |
 | `identities` with the role `auth-keeper` (the ChatGPT keeper) | `account:keep`: the sign-ins and models of the accounts whose `keeper` it is, and nothing else. Set `--default-keeper` to the same username |
 | `<principal_prefix>*`, and `identities` with the role `local-worker` | `role:read`, `memory:read`, `memory:write`, `task:read`, `task:write` on their own team |
 
@@ -155,7 +155,7 @@ hive policy rule create --team self --principal 'local-worker-*' --cap task:read
 
 It covers every subject or username that starts with the text before `*`. A `*`
 anywhere else is rejected, as are group members that contain one. A rule whose
-prefix covers a protected principal needs `policy:admin`.
+prefix covers an admin (`policy:admin` or `policy:manage`) needs `policy:admin`.
 
 Before this, a principal such as `agent-*` was accepted but matched only that
 literal name. Such a rule takes effect as a prefix after the upgrade, so check

@@ -26,8 +26,16 @@ type BundleGuard struct {
 	// Privileged reports whether grants make a bundle privileged. Nil means
 	// no bundle is privileged.
 	Privileged func(grants []BundleGrant) bool
+	// UnscopedOnly reports whether grants make a bundle one that can't have
+	// scoped assignments. Nil means every privileged bundle.
+	UnscopedOnly func(grants []BundleGrant) bool
+	// ProtectedTarget reports whether an assignment target applies to an
+	// admin, so that only AllowPrivileged writes may assign to it or change
+	// its assignments. Nil means no target is.
+	ProtectedTarget func(target string) bool
 	// AllowPrivileged lets the write create, change or remove privileged
-	// bundles and their assignments (the caller holds policy:admin).
+	// bundles, their assignments and assignments to protected targets (the
+	// caller holds policy:admin).
 	AllowPrivileged bool
 	// Author is the principal recorded on the revision the write saves.
 	Author string
@@ -41,6 +49,24 @@ type BundleGuard struct {
 // IsPrivileged reports whether grants are privileged under g.
 func (g BundleGuard) IsPrivileged(grants []BundleGrant) bool {
 	return g.Privileged != nil && g.Privileged(grants)
+}
+
+// IsUnscopedOnly reports whether a bundle with grants can't have scoped
+// assignments under g.
+func (g BundleGuard) IsUnscopedOnly(grants []BundleGrant) bool {
+	if g.UnscopedOnly == nil {
+		return g.IsPrivileged(grants)
+	}
+	return g.UnscopedOnly(grants)
+}
+
+// CheckTarget returns ErrPrivilegedBundle when g doesn't allow assignments to
+// target to be created, changed or removed.
+func (g BundleGuard) CheckTarget(target string) error {
+	if g.AllowPrivileged || g.ProtectedTarget == nil || !g.ProtectedTarget(target) {
+		return nil
+	}
+	return fmt.Errorf("%w: assignment target %q applies to an admin", ErrPrivilegedBundle, target)
 }
 
 // IsUnscoped reports whether scope counts as unscoped for privileged
@@ -91,8 +117,9 @@ type BundleAssignment struct {
 // mutating method runs in a single transaction, increments the bundles
 // revision and saves an immutable BundlesRevision of the result. Methods taking a BundleGuard enforce it in that transaction:
 // ErrPrivilegedBundle when a privileged bundle (before or after the write)
-// is touched without AllowPrivileged, ErrPrivilegedScoped when a privileged
-// bundle would end up with a scoped assignment, and ErrRevisionConflict when
+// or an assignment to a protected target is touched without AllowPrivileged,
+// ErrPrivilegedScoped when an unscoped-only bundle would end up with a scoped
+// assignment, and ErrRevisionConflict when
 // a non-zero BaseRevision is not the current revision.
 type BundleStore interface {
 	GetBundlesRevision(ctx context.Context) (int64, error)

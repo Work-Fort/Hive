@@ -82,19 +82,59 @@ var KnownCapabilities = map[string]struct{}{
 	"policy:admin":  {},
 }
 
-// PrivilegedCapabilities are capabilities that only policy:admin callers may
-// grant, revoke, or attach to API keys.
+// PrivilegedCapabilities are the protected capabilities: only policy:admin
+// callers may grant, change or revoke them in rules and bundles, or attach
+// them to API keys. role:write is protected too unless it is limited to named
+// teams; use IsPrivilegedCapabilityOn where the team is known.
 var PrivilegedCapabilities = map[string]struct{}{
-	"*":             {},
+	"*":               {},
+	"policy:admin":    {},
+	"policy:manage":   {},
+	"agent:manage":    {},
+	"agent:wake":      {},
+	"role:lock":       {},
+	"profile:resolve": {},
+	"history:purge":   {},
+	"device:use":      {},
+}
+
+// GlobalOnlyCapabilities are the protected capabilities that belong to no
+// team: a bundle gives them only through unscoped grants and assignments.
+// The other protected capabilities also work limited to a team.
+var GlobalOnlyCapabilities = map[string]struct{}{
 	"policy:admin":  {},
 	"policy:manage": {},
 }
 
+// roleWriteCapability is protected unless it is limited to named teams.
+const roleWriteCapability = "role:write"
+
 // IsPrivilegedCapability reports whether capability (or its "hive:" alias)
-// is in PrivilegedCapabilities.
+// is in PrivilegedCapabilities, whatever team it is granted on.
 func IsPrivilegedCapability(capability string) bool {
 	_, ok := PrivilegedCapabilities[CanonicalCapability(capability)]
 	return ok
+}
+
+// IsPrivilegedCapabilityOn reports whether capability is protected when a
+// rule grants it on team (Rule.Team): "*" for every team.
+func IsPrivilegedCapabilityOn(capability, team string) bool {
+	return IsPrivilegedCapability(capability) ||
+		(CanonicalCapability(capability) == roleWriteCapability && !isNamedTeam(team))
+}
+
+// IsGlobalOnlyCapability reports whether capability (or its "hive:" alias)
+// is in GlobalOnlyCapabilities.
+func IsGlobalOnlyCapability(capability string) bool {
+	_, ok := GlobalOnlyCapabilities[CanonicalCapability(capability)]
+	return ok
+}
+
+// isNamedTeam reports whether a team pattern names one team: "self" or a
+// name without glob characters. Every glob counts as unnamed, since whether
+// it matches all teams ("?*", "[a-z]*") can't be told from its form.
+func isNamedTeam(team string) bool {
+	return team != "" && !strings.ContainsAny(team, `*?[\`)
 }
 
 // HiveService is the service part of Hive's three-part permission names.

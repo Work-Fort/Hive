@@ -91,6 +91,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	api := humago.New(mux, humaCfg)
 
 	authz := NewAuthzServiceWithOptions(cfg.Store, AuthzOptions{
+		BundleRules:     cfg.BundleRules,
 		Provider:        cfg.Policy,
 		BootstrapAdmins: cfg.BootstrapAdmins,
 		LocalWorkers:    cfg.LocalWorkers,
@@ -119,7 +120,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	registerPermissionEntityRoutes(api, cfg.Store, authz)
 	registerAPIKeyRoutes(api, cfg.Store, authz)
 	registerPolicyRoutes(api, cfg.Store, authz)
-	registerPolicyBundleRoutes(api, cfg.Store, authz, cfg.bundleRules(), cfg.BundlesMaxAge)
+	registerPolicyBundleRoutes(api, cfg.Store, authz, authz.bundleRules, cfg.BundlesMaxAge)
 	registerCatalogRoutes(api, cfg.Store, authz, cfg.DefaultKeeper)
 	registerSignInRoutes(api, cfg.Store, authz, cfg.DefaultKeeper, cfg.DefaultLoginKeeper)
 	profiles := NewProfileService(cfg.Store)
@@ -277,9 +278,10 @@ func nonEmpty(s ...string) []string {
 	return out
 }
 
-func (cfg ServerConfig) bundleRules() *policy.BundleRules {
-	if cfg.BundleRules != nil {
-		return cfg.BundleRules
+// bundleRulesOrDefault returns rules, or Hive's defaults for nil.
+func bundleRulesOrDefault(rules *policy.BundleRules) *policy.BundleRules {
+	if rules != nil {
+		return rules
 	}
 	r, err := policy.NewBundleRules(nil)
 	if err != nil {

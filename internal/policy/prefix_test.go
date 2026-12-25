@@ -82,7 +82,7 @@ func TestGuard_PrefixCoversProtected(t *testing.T) {
 		{"literal under a privileged prefix", admin("root-*"), nil, "", "root-1", true},
 	} {
 		g := NewGuard(&domain.PolicySnapshot{Rules: []domain.PolicyRule{c.rule}, Groups: c.groups}, map[string]struct{}{c.bootstrap: {}})
-		if got, why := g.RuleRequiresAdmin([]string{c.principal}, []string{"task:read"}); got != c.want {
+		if got, why := g.RuleRequiresAdmin("*", []string{c.principal}, []string{"task:read"}); got != c.want {
 			t.Errorf("%s: RuleRequiresAdmin = %v (%s), want %v", c.name, got, why, c.want)
 		}
 	}

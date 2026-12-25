@@ -130,24 +130,24 @@ func TestGuard_OIDCGroupOnlyAdmin(t *testing.T) {
 	if g.IsProtectedPrincipal("pat") || !g.IsPrivilegedPrincipal("pat") {
 		t.Error("pat: want privileged, not protected")
 	}
-	if needs, _ := g.RuleRequiresAdmin([]string{"carol"}, []string{"task:read"}); !needs {
+	if needs, _ := g.RuleRequiresAdmin("*", []string{"carol"}, []string{"task:read"}); !needs {
 		t.Error("rule naming carol does not require admin")
 	}
-	if needs, _ := g.RuleRequiresAdmin([]string{"sub-carol"}, []string{"task:read"}); !needs {
+	if needs, _ := g.RuleRequiresAdmin("*", []string{"sub-carol"}, []string{"task:read"}); !needs {
 		t.Error("rule naming carol's sub does not require admin")
 	}
-	if needs, _ := g.RuleRequiresAdmin([]string{"user:carol"}, []string{"task:read"}); !needs {
+	if needs, _ := g.RuleRequiresAdmin("*", []string{"user:carol"}, []string{"task:read"}); !needs {
 		t.Error("rule naming user:carol does not require admin")
 	}
 	for _, prefix := range []string{"ca*", "c*", "sub-c*", "user:ca*"} {
-		if needs, _ := g.RuleRequiresAdmin([]string{prefix}, []string{"task:read"}); !needs {
+		if needs, _ := g.RuleRequiresAdmin("*", []string{prefix}, []string{"task:read"}); !needs {
 			t.Errorf("prefix rule %q does not require admin", prefix)
 		}
 	}
-	if needs, why := g.RuleRequiresAdmin([]string{"agent:ca*"}, []string{"task:read"}); needs {
+	if needs, why := g.RuleRequiresAdmin("*", []string{"agent:ca*"}, []string{"task:read"}); needs {
 		t.Errorf("agent:ca* requires admin: %s", why)
 	}
-	if needs, why := g.RuleRequiresAdmin([]string{"worker-*"}, []string{"task:read"}); needs {
+	if needs, why := g.RuleRequiresAdmin("*", []string{"worker-*"}, []string{"task:read"}); needs {
 		t.Errorf("unrelated prefix requires admin: %s", why)
 	}
 
@@ -193,10 +193,10 @@ func TestGuard_TypedPolicyAdminRules(t *testing.T) {
 	if !g.IsProtectedPrincipal("ops-1") || !g.IsProtectedPrincipal("agent:ops-1") || g.IsProtectedPrincipal("user:ops-1") {
 		t.Error("agent:ops-* protection wrong")
 	}
-	if needs, _ := g.RuleRequiresAdmin([]string{"o*"}, []string{"task:read"}); !needs {
+	if needs, _ := g.RuleRequiresAdmin("*", []string{"o*"}, []string{"task:read"}); !needs {
 		t.Error("o* overlaps agent:ops-* but does not require admin")
 	}
-	if needs, _ := g.RuleRequiresAdmin([]string{"user:o*"}, []string{"task:read"}); needs {
+	if needs, _ := g.RuleRequiresAdmin("*", []string{"user:o*"}, []string{"task:read"}); needs {
 		t.Error("user:o* cannot match agent:ops-* but requires admin")
 	}
 }
