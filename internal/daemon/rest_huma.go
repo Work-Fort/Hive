@@ -320,6 +320,9 @@ func registerRoleRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		if err := refuseBuiltinRole(ctx, store, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
+		if err := authorizeRoleDelete(ctx, authz, role); err != nil {
+			return nil, err
+		}
 		if err := store.DeleteRole(ctx, input.ID, callerActor(ctx)); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -1010,6 +1013,9 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if err := authz.AuthorizeREST(ctx, "agent:manage", existing.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
+		if err := authorizeAgentDelete(ctx, authz, existing); err != nil {
+			return nil, err
+		}
 		if err := store.DeleteAgent(ctx, input.ID, callerActor(ctx)); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -1562,7 +1568,7 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 					ok = authorizeAPIKeyPrincipal(ctx, store, authz, guard, k.Principal, nil) == nil
 					allowed[k.Principal] = ok
 				}
-				if !ok {
+				if !ok || refusePrivilegedScopes(k.Scopes) != nil {
 					continue
 				}
 			}

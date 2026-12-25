@@ -383,12 +383,6 @@ func authorizeAPIKeyIssue(ctx context.Context, store domain.Store, authz *AuthzS
 	if err := requireExplicitKeyScopes(ctx, authz, scopes); err != nil {
 		return err
 	}
-	for _, s := range scopes {
-		// A scope names no team, so role:write counts as for all teams.
-		if policy.IsPrivilegedCapabilityOn(s, "*") {
-			return forbiddenAdmin("scope " + s + " is privileged")
-		}
-	}
 	guard, err := authz.CurrentGuard(ctx)
 	if err != nil {
 		return mapDomainErr(err)
@@ -414,7 +408,7 @@ func authorizeAPIKeyIssue(ctx context.Context, store domain.Store, authz *AuthzS
 
 // authorizeAPIKeyPrincipal enforces the API key no-escalation rule: callers
 // without policy:admin may only manage keys for registered, non-privileged
-// agent principals, and none with a policy administration scope. Known humans
+// agent principals, and none with a protected scope. Known humans
 // (observed OIDC subjects and usernames, reserved human names) are never such
 // principals,
 // and OIDC-group-only admins count as privileged. Local workers need not be
@@ -426,10 +420,8 @@ func authorizeAPIKeyIssue(ctx context.Context, store domain.Store, authz *AuthzS
 // must carry explicit non-privileged scopes (requireExplicitKeyScopes), which
 // caps what such a key can ever do regardless of later promotions.
 func authorizeAPIKeyPrincipal(ctx context.Context, store domain.Store, authz *AuthzService, guard *policy.Guard, principal string, scopes []string) error {
-	for _, s := range scopes {
-		if policy.IsGlobalOnlyCapability(s) {
-			return forbiddenAdmin("scope " + s + " is privileged")
-		}
+	if err := refusePrivilegedScopes(scopes); err != nil {
+		return err
 	}
 	if _, err := store.GetAgent(ctx, principal); err != nil && !(errors.Is(err, domain.ErrNotFound) && authz.isLocalWorker(principal)) {
 		if errors.Is(err, domain.ErrNotFound) {
@@ -442,6 +434,17 @@ func authorizeAPIKeyPrincipal(ctx context.Context, store domain.Store, authz *Au
 	}
 	if guard.IsPrivilegedPrincipal(principal) {
 		return forbiddenAdmin(fmt.Sprintf("principal %q is privileged", principal))
+	}
+	return nil
+}
+
+// refusePrivilegedScopes refuses key scopes with a protected capability. A
+// scope names no team, so role:write counts as for all teams.
+func refusePrivilegedScopes(scopes []string) error {
+	for _, s := range scopes {
+		if policy.IsPrivilegedCapabilityOn(s, "*") {
+			return forbiddenAdmin("scope " + s + " is privileged")
+		}
 	}
 	return nil
 }

@@ -127,6 +127,9 @@ func (s *Store) UpdatePolicyBundle(ctx context.Context, b *domain.PolicyBundle, 
 		if !guard.AllowPrivileged && (privileged || guard.IsPrivileged(cur.Grants)) {
 			return fmt.Errorf("%w: bundle %q is or would become privileged", domain.ErrPrivilegedBundle, b.Name)
 		}
+		if err := checkBundleTargets(ctx, tx, b.Name, guard); err != nil {
+			return err
+		}
 		if guard.IsUnscopedOnly(b.Grants) {
 			id, err := firstScopedAssignment(ctx, tx, b.Name)
 			if err != nil {
@@ -236,6 +239,33 @@ func firstScopedAssignment(ctx context.Context, tx *sql.Tx, bundle string) (stri
 		return "", fmt.Errorf("find scoped bundle assignments: %w", err)
 	}
 	return "", nil
+}
+
+// checkBundleTargets enforces the guard on changing what the assignments of
+// bundle give: AllowPrivileged when one of them has a protected target.
+func checkBundleTargets(ctx context.Context, tx *sql.Tx, bundle string, guard domain.BundleGuard) error {
+	if guard.AllowPrivileged || guard.ProtectedTarget == nil {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, policySQL(
+		"SELECT DISTINCT target FROM policy_bundle_assignments WHERE bundle = ? ORDER BY target"), bundle)
+	if err != nil {
+		return fmt.Errorf("list bundle targets: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var target string
+		if err := rows.Scan(&target); err != nil {
+			return fmt.Errorf("list bundle targets: %w", err)
+		}
+		if err := guard.CheckTarget(target); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("list bundle targets: %w", err)
+	}
+	return nil
 }
 
 // lockPolicyBundle reads a bundle inside tx and locks its row (lock is

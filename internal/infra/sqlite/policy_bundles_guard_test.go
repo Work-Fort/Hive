@@ -275,6 +275,25 @@ func TestBundleGuard_ProtectedTarget(t *testing.T) {
 	if _, err := s.DeleteBundleAssignment(ctx, "ba_core", manager); err != nil {
 		t.Errorf("delete an ordinary assignment: %v", err)
 	}
+	// Nor can the bundle itself change while a protected target has it.
+	reader := func() *domain.PolicyBundle {
+		return &domain.PolicyBundle{Name: "reader", Label: "x", Grants: ordinaryGrants()}
+	}
+	if _, err := s.UpdatePolicyBundle(ctx, reader(), manager); !errors.Is(err, domain.ErrPrivilegedBundle) {
+		t.Errorf("update a bundle of a protected target err = %v, want ErrPrivilegedBundle", err)
+	}
+	if got, _ := s.GetPolicyBundle(ctx, "reader"); got.Label != "" {
+		t.Errorf("refused update changed the bundle: %+v", got)
+	}
+	if _, err := s.UpdatePolicyBundle(ctx, reader(), admin); err != nil {
+		t.Errorf("admin update: %v", err)
+	}
+	if _, err := s.DeleteBundleAssignment(ctx, "ba_board", admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdatePolicyBundle(ctx, reader(), manager); err != nil {
+		t.Errorf("update after the protected assignment is gone: %v", err)
+	}
 }
 
 // A privileged bundle that isn't unscoped-only may have scoped assignments.

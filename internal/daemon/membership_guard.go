@@ -11,9 +11,10 @@ import (
 )
 
 // Joining a team or a role gives everything that central bundle assignments
-// give to it, so without policy:admin nobody may join one that carries a
-// protected capability, and nobody may change the teams, roles or assignment
-// names of an admin of either tier. Like the other guard checks, these are not
+// give to it, and leaving it takes that away. So without policy:admin nobody
+// may join, leave or delete one that carries a protected capability, and
+// nobody may change the teams, roles or assignment names of an admin of either
+// tier, or delete an admin's agent record. Like the other guard checks, these are not
 // in one transaction with the write (see policyAPI.guard).
 
 // delegatedGuard returns the guard that a membership change must pass, or nil
@@ -36,6 +37,15 @@ func refusePrivilegedTarget(guard *policy.Guard, target string) error {
 		return forbiddenAdmin(fmt.Sprintf("%q carries a privileged permission", target))
 	}
 	return nil
+}
+
+// refusePrivilegedTeam is refusePrivilegedTarget for the team with ID teamID.
+func refusePrivilegedTeam(ctx context.Context, store domain.Store, guard *policy.Guard, teamID string) error {
+	team, err := store.GetTeam(ctx, teamID)
+	if err != nil {
+		return mapDomainErr(err)
+	}
+	return refusePrivilegedTarget(guard, "team:"+team.Slug)
 }
 
 // memberPrincipal is the typed policy principal of a team member.
@@ -90,11 +100,21 @@ func authorizeAgentChange(ctx context.Context, store domain.Store, authz *AuthzS
 	if guard.HasPrivilegedSelfScope(agent.ID) {
 		return forbiddenAdmin(fmt.Sprintf("agent %q has a privileged permission on its own team", agent.ID))
 	}
-	team, err := store.GetTeam(ctx, teamID)
-	if err != nil {
-		return mapDomainErr(err)
+	for _, id := range []string{agent.TeamID, teamID} {
+		if err := refusePrivilegedTeam(ctx, store, guard, id); err != nil {
+			return err
+		}
 	}
-	return refusePrivilegedTarget(guard, "team:"+team.Slug)
+	return nil
+}
+
+// authorizeAgentDelete guards deleting an agent.
+func authorizeAgentDelete(ctx context.Context, authz *AuthzService, agent *domain.Agent) error {
+	guard, err := authz.delegatedGuard(ctx)
+	if guard == nil || err != nil {
+		return err
+	}
+	return refuseAdminMember(guard, domain.MemberKindAgent, agent.ID)
 }
 
 // authorizeAgentRoles guards replacing the roles of an agent.
@@ -107,24 +127,29 @@ func authorizeAgentRoles(ctx context.Context, store domain.Store, authz *AuthzSe
 	if err != nil {
 		return mapDomainErr(err)
 	}
-	had := map[string]bool{}
+	had, keeps := map[string]bool{}, map[string]bool{}
 	for _, r := range current {
 		had[r.RoleID] = true
 	}
-	keeps, added := map[string]bool{}, []string{}
+	changed := []string{} // roles added or removed
 	for _, r := range roles {
-		if had[r.RoleID] {
-			keeps[r.RoleID] = true
-		} else {
-			added = append(added, r.RoleID)
+		keeps[r.RoleID] = true
+		if !had[r.RoleID] {
+			changed = append(changed, r.RoleID)
 		}
 	}
-	if len(added) > 0 || len(keeps) < len(had) {
-		if err := refuseAdminMember(guard, domain.MemberKindAgent, agent.ID); err != nil {
-			return err
+	for _, r := range current {
+		if !keeps[r.RoleID] {
+			changed = append(changed, r.RoleID)
 		}
 	}
-	for _, id := range added {
+	if len(changed) == 0 {
+		return nil
+	}
+	if err := refuseAdminMember(guard, domain.MemberKindAgent, agent.ID); err != nil {
+		return err
+	}
+	for _, id := range changed {
 		role, err := store.GetRole(ctx, id)
 		if errors.Is(err, domain.ErrNotFound) {
 			continue // the store reports it
@@ -157,6 +182,15 @@ func authorizeRoleRename(ctx context.Context, authz *AuthzService, role *domain.
 	return nil
 }
 
+// authorizeRoleDelete guards deleting a role, which takes it from its holders.
+func authorizeRoleDelete(ctx context.Context, authz *AuthzService, role *domain.Role) error {
+	guard, err := authz.delegatedGuard(ctx)
+	if guard == nil || err != nil {
+		return err
+	}
+	return refusePrivilegedTarget(guard, "role:"+role.Name)
+}
+
 // authorizeMemberUpsert guards adding or replacing the explicit member m. A
 // change that leaves an explicit member's username alone changes no rights.
 func authorizeMemberUpsert(ctx context.Context, store domain.Store, authz *AuthzService, m *domain.TeamMember) error {
@@ -185,18 +219,24 @@ func authorizeMemberUpsert(ctx context.Context, store domain.Store, authz *Authz
 }
 
 // authorizeMemberRemove guards removing an explicit member.
-func authorizeMemberRemove(ctx context.Context, authz *AuthzService, kind domain.MemberKind, principal string) error {
+func authorizeMemberRemove(ctx context.Context, store domain.Store, authz *AuthzService, teamID string, kind domain.MemberKind, principal string) error {
 	guard, err := authz.delegatedGuard(ctx)
 	if guard == nil || err != nil {
 		return err
 	}
-	return refuseAdminMember(guard, kind, principal)
+	if err := refuseAdminMember(guard, kind, principal); err != nil {
+		return err
+	}
+	return refusePrivilegedTeam(ctx, store, guard, teamID)
 }
 
 // authorizeTeamDelete guards deleting a team, which removes its members.
 func authorizeTeamDelete(ctx context.Context, store domain.Store, authz *AuthzService, teamID string) error {
 	guard, err := authz.delegatedGuard(ctx)
 	if guard == nil || err != nil {
+		return err
+	}
+	if err := refusePrivilegedTeam(ctx, store, guard, teamID); err != nil {
 		return err
 	}
 	members, err := store.ListTeamMembers(ctx, teamID)

@@ -441,7 +441,7 @@ func registerTeamRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		if err := authz.AuthorizeREST(ctx, "team:manage", input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := authorizeMemberRemove(ctx, authz, domain.MemberKind(input.Kind), input.Principal); err != nil {
+		if err := authorizeMemberRemove(ctx, store, authz, input.ID, domain.MemberKind(input.Kind), input.Principal); err != nil {
 			return nil, err
 		}
 		if err := store.RemoveTeamMember(ctx, input.ID, domain.MemberKind(input.Kind), input.Principal); err != nil {

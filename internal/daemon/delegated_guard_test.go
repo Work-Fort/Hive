@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -200,6 +201,109 @@ func TestDelegated_CannotTouchAdmins(t *testing.T) {
 	e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/bundles/rollback", ops, map[string]any{"revision": 1})
 }
 
+// An ordinary bundle that applies to an admin, through any kind of target, is
+// for policy:admin to change, and can_replace says so.
+func TestDelegated_BundleAssignedToAdmin(t *testing.T) {
+	e, _ := newDelegatedEnv(t)
+	const ops, root = "ops-tok", "root-tok"
+	body := map[string]any{"name": "reader", "grants": []map[string]any{{"permission": "*:*:read"}}}
+	canReplace := func(tok string) []bool {
+		t.Helper()
+		type item struct {
+			Name       string `json:"name"`
+			CanReplace bool   `json:"can_replace"`
+		}
+		var out []bool
+		for _, path := range []string{"/v1/policy/bundles", "/v1/policy/shared/bundles"} {
+			var list struct {
+				Bundles []item `json:"bundles"`
+			}
+			if err := json.Unmarshal(e.expect(http.StatusOK, http.MethodGet, path, tok, nil), &list); err != nil {
+				t.Fatal(err)
+			}
+			for _, b := range list.Bundles {
+				if b.Name == "reader" {
+					out = append(out, b.CanReplace)
+				}
+			}
+		}
+		var one item
+		if err := json.Unmarshal(e.expect(http.StatusOK, http.MethodGet, "/v1/policy/bundles/reader", tok, nil), &one); err != nil {
+			t.Fatal(err)
+		}
+		return append(out, one.CanReplace)
+	}
+	check := func(tok string, want bool) {
+		t.Helper()
+		if got := canReplace(tok); !slices.Equal(got, []bool{want, want, want}) {
+			t.Errorf("%s can_replace (list, shared, get) = %v, want all %v", tok, got, want)
+		}
+		code := http.StatusForbidden
+		if want {
+			code = http.StatusOK
+		}
+		e.expect(code, http.MethodPut, "/v1/policy/bundles/reader", tok, body)
+	}
+	check(ops, false) // a-boss names bundle-mgr
+	check(root, true)
+	e.expect(http.StatusNoContent, http.MethodDelete, "/v1/policy/assignments/a-boss", root, nil)
+	check(ops, true)
+	for _, target := range []string{"team:mgrs", "role:policy", "bundle-admin"} {
+		e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/assignments", root,
+			map[string]any{"id": "tmp", "bundle": "reader", "principals": []string{target}})
+		check(ops, false)
+		e.expect(http.StatusNoContent, http.MethodDelete, "/v1/policy/assignments/tmp", root, nil)
+	}
+	check(ops, true)
+}
+
+// Without policy:admin, nobody can take a protected capability away by
+// removing members or roles, or by deleting the team, role or agent.
+func TestDelegated_RemovalsAndDeletes(t *testing.T) {
+	e, teams := newDelegatedEnv(t)
+	const ops, root = "ops-tok", "root-tok"
+	ctx := context.Background()
+	roles := func(ids ...string) map[string]any {
+		out := []map[string]any{}
+		for i, id := range ids {
+			out = append(out, map[string]any{"role_id": id, "priority": i})
+		}
+		return map[string]any{"roles": out}
+	}
+	// Roles.
+	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/plain/roles", root, roles("rl-writer", "rl-locker"))
+	e.expect(http.StatusForbidden, http.MethodPut, "/v1/agents/plain/roles", ops, roles("rl-writer"))
+	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/plain/roles", ops, roles("rl-locker"))
+	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/plain/roles", root, roles())
+	e.expect(http.StatusForbidden, http.MethodDelete, "/v1/roles/rl-locker", ops, nil)
+	e.expect(http.StatusNoContent, http.MethodDelete, "/v1/roles/rl-writer", ops, nil)
+	e.expect(http.StatusNoContent, http.MethodDelete, "/v1/roles/rl-locker", root, nil)
+
+	// Teams.
+	secure := "/v1/teams/" + teams["secure"].ID
+	member := map[string]any{"kind": "agent", "principal": "plain"}
+	e.expect(http.StatusOK, http.MethodPut, secure+"/members", root, member)
+	e.expect(http.StatusForbidden, http.MethodDelete, secure+"/members/agent/plain", ops, nil)
+	e.expect(http.StatusNoContent, http.MethodDelete, secure+"/members/agent/plain", root, nil)
+	e.expect(http.StatusForbidden, http.MethodDelete, secure, ops, nil) // no members left
+
+	// Primary team.
+	if err := e.store.CreateAgent(ctx, &domain.Agent{ID: "guarded", Name: "guarded", TeamID: teams["secure"].ID}); err != nil {
+		t.Fatal(err)
+	}
+	move := map[string]any{"name": "guarded", "team_id": teams["other"].ID}
+	e.expect(http.StatusForbidden, http.MethodPut, "/v1/agents/guarded", ops, move)
+	e.expect(http.StatusOK, http.MethodPut, "/v1/agents/guarded", root, move)
+	e.expect(http.StatusNoContent, http.MethodDelete, secure, root, nil)
+
+	// Agent records of admins.
+	for _, id := range []string{"bundle-mgr", "bundle-admin"} {
+		e.expect(http.StatusForbidden, http.MethodDelete, "/v1/agents/"+id, ops, nil)
+		e.expect(http.StatusNoContent, http.MethodDelete, "/v1/agents/"+id, root, nil)
+	}
+	e.expect(http.StatusNoContent, http.MethodDelete, "/v1/agents/plain", ops, nil)
+}
+
 func TestDelegated_RolesAndTeams(t *testing.T) {
 	e, teams := newDelegatedEnv(t)
 	const ops, root = "ops-tok", "root-tok"
@@ -309,5 +413,38 @@ func TestDelegated_APIKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.expect(want, http.MethodDelete, "/v1/api-keys/ak-"+id, ops, nil)
+	}
+}
+
+// Without policy:admin, keys with a protected scope can't be read, listed or
+// revoked, whoever they belong to.
+func TestDelegated_ProtectedScopeKeys(t *testing.T) {
+	e, _ := newDelegatedEnv(t)
+	const ops, root = "ops-tok", "root-tok"
+	for scope, visible := range map[string]bool{
+		"agent:manage": false, "agent:wake": false, "role:lock": false, "profile:resolve": false,
+		"history:purge": false, "device:use": false, "role:write": false, "policy:manage": false,
+		"task:read": true, "role:read": true,
+	} {
+		var key createAPIKeyResponse
+		if err := json.Unmarshal(e.expect(http.StatusCreated, http.MethodPost, "/v1/api-keys", root, keyFor("plain", "memory:read", scope)), &key); err != nil {
+			t.Fatal(err)
+		}
+		for _, query := range []string{"", "?principal=plain"} {
+			for tok, want := range map[string]bool{ops: visible, root: true} {
+				if got := strings.Contains(string(e.expect(http.StatusOK, http.MethodGet, "/v1/api-keys"+query, tok, nil)), key.ID); got != want {
+					t.Errorf("%s: %s lists the key (%q) = %v, want %v", scope, tok, query, got, want)
+				}
+			}
+		}
+		get, del := http.StatusForbidden, http.StatusForbidden
+		if visible {
+			get, del = http.StatusOK, http.StatusNoContent
+		}
+		e.expect(get, http.MethodGet, "/v1/api-keys/"+key.ID, ops, nil)
+		e.expect(del, http.MethodDelete, "/v1/api-keys/"+key.ID, ops, nil)
+		if !visible {
+			e.expect(http.StatusNoContent, http.MethodDelete, "/v1/api-keys/"+key.ID, root, nil)
+		}
 	}
 }

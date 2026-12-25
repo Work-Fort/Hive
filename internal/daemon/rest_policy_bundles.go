@@ -175,9 +175,10 @@ func (b *bundleAPI) guard(ctx context.Context, admin bool, base int64) domain.Bu
 	}
 }
 
-// assignmentGuard is guard for assignment writes, which without policy:admin
-// may not touch assignments that apply to an admin.
-func (b *bundleAPI) assignmentGuard(ctx context.Context, admin bool, base int64) (domain.BundleGuard, error) {
+// targetGuard is guard for writes that change what assignments give: without
+// policy:admin they may not touch assignments that apply to an admin, nor the
+// bundles of such assignments.
+func (b *bundleAPI) targetGuard(ctx context.Context, admin bool, base int64) (domain.BundleGuard, error) {
 	out := b.guard(ctx, admin, base)
 	if admin {
 		return out, nil
@@ -520,7 +521,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 
 	huma.Register(api, huma.Operation{
 		OperationID: "update-policy-bundle", Method: http.MethodPut, Path: "/v1/policy/bundles/{name}",
-		Summary: "Replace a shared permission bundle (privileged bundles need policy:admin)", Tags: tags,
+		Summary: "Replace a shared permission bundle (privileged bundles and bundles assigned to an admin need policy:admin)", Tags: tags,
 	}, func(ctx context.Context, in *UpdateBundleInput) (*BundleOutput, error) {
 		admin, err := b.authorizeWrite(ctx)
 		if err != nil {
@@ -538,8 +539,12 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		// The store checks the privileged rules in the update's transaction.
-		rev, err := store.UpdatePolicyBundle(ctx, bundle, b.guard(ctx, admin, base))
+		// The store checks the guard in the update's transaction.
+		guard, err := b.targetGuard(ctx, admin, base)
+		if err != nil {
+			return nil, err
+		}
+		rev, err := store.UpdatePolicyBundle(ctx, bundle, guard)
 		if err != nil {
 			return nil, mapBundleErr(err, "grants", baseAt)
 		}
@@ -635,7 +640,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		guard, err := b.assignmentGuard(ctx, admin, base)
+		guard, err := b.targetGuard(ctx, admin, base)
 		if err != nil {
 			return nil, err
 		}
@@ -667,7 +672,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		guard, err := b.assignmentGuard(ctx, admin, base)
+		guard, err := b.targetGuard(ctx, admin, base)
 		if err != nil {
 			return nil, err
 		}
@@ -692,7 +697,7 @@ func registerPolicyBundleRoutes(api huma.API, store domain.Store, authz *AuthzSe
 		if err != nil {
 			return nil, err
 		}
-		guard, err := b.assignmentGuard(ctx, admin, base)
+		guard, err := b.targetGuard(ctx, admin, base)
 		if err != nil {
 			return nil, err
 		}

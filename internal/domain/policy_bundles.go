@@ -30,8 +30,8 @@ type BundleGuard struct {
 	// scoped assignments. Nil means every privileged bundle.
 	UnscopedOnly func(grants []BundleGrant) bool
 	// ProtectedTarget reports whether an assignment target applies to an
-	// admin, so that only AllowPrivileged writes may assign to it or change
-	// its assignments. Nil means no target is.
+	// admin, so that only AllowPrivileged writes may assign to it, change its
+	// assignments or change the bundles assigned to it. Nil means no target is.
 	ProtectedTarget func(target string) bool
 	// AllowPrivileged lets the write create, change or remove privileged
 	// bundles, their assignments and assignments to protected targets (the
@@ -61,7 +61,7 @@ func (g BundleGuard) IsUnscopedOnly(grants []BundleGrant) bool {
 }
 
 // CheckTarget returns ErrPrivilegedBundle when g doesn't allow assignments to
-// target to be created, changed or removed.
+// target, or the bundles they give it, to be created, changed or removed.
 func (g BundleGuard) CheckTarget(target string) error {
 	if g.AllowPrivileged || g.ProtectedTarget == nil || !g.ProtectedTarget(target) {
 		return nil
@@ -128,7 +128,8 @@ type BundleStore interface {
 	GetPolicyBundle(ctx context.Context, name string) (*PolicyBundle, error)
 	CreatePolicyBundle(ctx context.Context, b *PolicyBundle, guard BundleGuard) (int64, error)
 	// UpdatePolicyBundle replaces label, description and grants of b.Name
-	// and sets b.CreatedAt and b.UpdatedAt.
+	// and sets b.CreatedAt and b.UpdatedAt. The guard also covers the targets
+	// the bundle is assigned to.
 	UpdatePolicyBundle(ctx context.Context, b *PolicyBundle, guard BundleGuard) (int64, error)
 	// DeletePolicyBundle returns ErrHasDependencies while assignments of
 	// the bundle exist.
