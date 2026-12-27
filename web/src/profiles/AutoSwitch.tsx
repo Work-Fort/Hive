@@ -1,11 +1,12 @@
 import { For, Show, createEffect, createStore } from 'solid-js';
 import { on } from '../events';
-import type { AutoSwitchAgent, AutoSwitchTarget } from '../api';
+import type { AutoSwitchAgent, AutoSwitchTarget, ProviderAccount } from '../api';
 import { APIError } from '../api';
 import { createReload } from '../reactive';
-import type { AgentRow } from './model';
+import { AgentRow, offListAccounts } from './model';
+import { plural } from '../ui';
 import { ROLLOUT_STATE_VIEW, ROLLOUT_STATUS_VIEW } from './rollout';
-import { AutoSwitchForm, AutoRolloutOfAgent, MAX_AUTO_SWITCH_ACCOUNTS, lastAutoRollout, moveEntry } from './autoswitchform';
+import { AutoSwitchForm, AutoRolloutOfAgent, MAX_AUTO_SWITCH_ACCOUNTS, autoSwitchToForm, lastAutoRollout, moveEntry, sameAutoSwitch } from './autoswitchform';
 import { ProfilesStore, errorText } from './store';
 
 const SAME_MODEL = '';
@@ -15,10 +16,16 @@ const SAME_MODEL = '';
  * accounts (best first), each with an optional model. Read only without
  * agent:manage. For an agent with it on, shows whether a switch to each
  * account can work now and the agent's last automatic rollout.
+ *
+ * With `rows` it edits one setting for many agents at once, without the status
+ * of any single agent.
  */
 export function AutoSwitchSection(props: {
   store: ProfilesStore;
-  row: AgentRow;
+  /** The agent; absent in a bulk edit. */
+  row?: AgentRow;
+  /** The agents of a bulk edit. */
+  rows?: AgentRow[];
   form: AutoSwitchForm;
   /** Absent: read only. */
   onChange?: (form: AutoSwitchForm) => void;
@@ -29,9 +36,9 @@ export function AutoSwitchSection(props: {
 }) {
   const { store } = props;
   const editable = () => !!props.onChange;
-  const agentID = () => props.row.agent.ID;
-  const storedOn = () => !!props.row.profile?.profile?.auto_switch?.enabled;
-  const inherits = () => !props.row.profile?.profile;
+  const agentID = () => props.row?.agent.ID ?? '';
+  const storedOn = () => !!props.row?.profile?.profile?.auto_switch?.enabled;
+  const inherits = () => !!props.row && !props.row.profile?.profile;
 
   const change = (update: (f: AutoSwitchForm) => AutoSwitchForm) => props.onChange?.(update(props.form));
 
@@ -84,16 +91,40 @@ export function AutoSwitchSection(props: {
 
   const known = (name: string) => store.state.accounts.some((a) => a.name === name);
   const addable = () => store.state.accounts.filter((a) => !props.form.accounts.some((e) => e.account === a.name));
+  /** The accounts to add: in a bulk edit those of the agents' own providers come first, apart from the rest. */
+  const addGroups = () => {
+    const providers = new Set((props.rows ?? []).map((r) => r.profile?.effective?.provider || store.account(r.profile?.effective?.account)?.provider));
+    const own = addable().filter((a) => providers.has(a.provider));
+    if (own.length === 0) return [{ label: '', accounts: addable() }];
+    return [
+      { label: 'Same provider', accounts: own },
+      { label: 'Other providers', accounts: addable().filter((a) => !providers.has(a.provider)) },
+    ].filter((g) => g.accounts.length > 0);
+  };
   const full = () => props.form.accounts.length >= MAX_AUTO_SWITCH_ACCOUNTS;
-  const current = () => props.account ?? props.row.profile?.effective?.account ?? '';
+  const current = () => props.account ?? props.row?.profile?.effective?.account ?? '';
   // On, but the agent is on an account outside its own list: a switch would move it back.
   const offList = () => props.form.enabled && !!current() && !props.form.accounts.some((e) => e.account === current());
+  const bulkOffList = () => (props.form.enabled && props.rows ? offListAccounts(props.rows, props.form) : []);
+  const bulkOffListAgents = () => bulkOffList().reduce((n, o) => n + o.agents, 0);
+  /** Agents of a bulk edit whose own, different account list a save replaces. */
+  const replaced = () =>
+    (props.rows ?? []).filter((r) => {
+      const own = autoSwitchToForm(r.profile?.profile?.auto_switch);
+      return own.accounts.length > 0 && !sameAutoSwitch({ ...own, enabled: props.form.enabled }, props.form);
+    }).length;
+  // Only accounts that exist can be saved.
+  const bulkMissing = () => bulkOffList().filter((o) => known(o.account));
 
   return (
     <void-section aria-label="Automatic account switching" data-auto-switch={props.form.enabled ? 'on' : 'off'}>
       <void-section-head>
         <h3>Automatic account switching</h3>
-        <p>When an account resets, Flow may move this agent to the first listed account that works. Saving this does not restart the agent.</p>
+        <p>
+          {props.rows
+            ? 'When an account resets, Flow may move each of these agents to the first listed account that works. Saving this does not restart them.'
+            : 'When an account resets, Flow may move this agent to the first listed account that works. Saving this does not restart the agent.'}
+        </p>
       </void-section-head>
       <void-stack gap="inside">
         <void-field
@@ -134,6 +165,40 @@ export function AutoSwitchSection(props: {
                   })}
                 >
                   Add {current()}
+                </void-button>
+              </void-actions>
+            </Show>
+          </void-alert>
+        </Show>
+        <Show when={replaced() > 0}>
+          <p data-void-type="caption" data-auto-switch-replaces="">
+            Saving replaces the account list {plural(replaced(), 'agent')} already {replaced() === 1 ? 'has' : 'have'}.
+          </p>
+        </Show>
+        <Show when={bulkOffListAgents() > 0}>
+          <void-alert color="warning" data-auto-switch-off-list="">
+            <void-alert-title>
+              {plural(bulkOffListAgents(), 'agent')} on {bulkOffList().length === 1 ? 'an account' : 'accounts'} not in the list
+            </void-alert-title>
+            <void-alert-description>
+              {bulkOffList()
+                .map((o) => `${o.account} (${plural(o.agents, 'agent')})`)
+                .join(', ')}
+              . When an account resets, Flow would move them onto the listed accounts.
+            </void-alert-description>
+            <Show when={bulkMissing().length > 0 && props.form.accounts.length + bulkMissing().length <= MAX_AUTO_SWITCH_ACCOUNTS}>
+              <void-actions>
+                <void-button
+                  size="sm"
+                  variant="outline"
+                  ref={on('void-button', {
+                    'void-click': () => {
+                      const missing = bulkMissing().map((o) => ({ account: o.account, model: SAME_MODEL }));
+                      change((f) => ({ ...f, accounts: [...f.accounts, ...missing] }));
+                    },
+                  })}
+                >
+                  Add {bulkMissing().map((o) => o.account).join(', ')}
                 </void-button>
               </void-actions>
             </Show>
@@ -249,7 +314,15 @@ export function AutoSwitchSection(props: {
             >
               <select>
                 <option value="">Choose an account</option>
-                <For each={addable()}>{(a) => <option value={a.name}>{`${a.name} (${a.kind})`}</option>}</For>
+                <For each={addGroups()}>
+                  {(g) => (
+                    <Show when={g.label} fallback={<AccountOptions accounts={g.accounts} />}>
+                      <optgroup label={g.label}>
+                        <AccountOptions accounts={g.accounts} />
+                      </optgroup>
+                    </Show>
+                  )}
+                </For>
               </select>
             </void-select>
           </void-field>
@@ -261,6 +334,10 @@ export function AutoSwitchSection(props: {
       </void-stack>
     </void-section>
   );
+}
+
+function AccountOptions(props: { accounts: ProviderAccount[] }) {
+  return <For each={props.accounts}>{(a) => <option value={a.name}>{`${a.name} (${a.kind})`}</option>}</For>;
 }
 
 function LastAutoRollout(props: { last?: AutoRolloutOfAgent; loading: boolean; error: unknown }) {

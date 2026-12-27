@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Agent, AgentProfile, Credential, ModelPreset, ProviderAccount, ProviderAccountInput, Settings } from '../api';
+import type { Agent, AgentProfile, AutoSwitch, Credential, ModelPreset, ProviderAccount, ProviderAccountInput, Settings } from '../api';
 import {
   ACCOUNT_KINDS,
   API_ONLY_SETTINGS,
@@ -8,7 +8,11 @@ import {
   NO_FILTERS,
   INHERIT_OPTION,
   NO_MODEL,
+  autoSwitchState,
   bulkAccountInput,
+  bulkAutoSwitchForm,
+  bulkAutoSwitchInput,
+  offListAccounts,
   bulkCompatibility,
   bulkInput,
   bulkModelInput,
@@ -646,5 +650,71 @@ describe('bulk edit modes', () => {
     expect(bulkInput(undefined, { ...target, account: max2, model: 'x', preset: '' })).toEqual({
       account: 'claude-max-2', model: 'x', settings: {}, apply_immediately: false,
     });
+  });
+});
+
+describe('bulk auto switch', () => {
+  const max1 = account('claude-max-1', 'claude-acp', 'anthropic', 'adjutant-acp');
+  const gemini = account('gemini', 'google-api', 'google');
+  const row = (id: string, acct: string, autoSwitch?: AutoSwitch): AgentRow => ({
+    agent: agent(id), teamName: 'T', category: 'other', editable: true,
+    profile: {
+      agent_id: id, team_id: 't',
+      ...(autoSwitch ? { profile: { settings: {}, auto_switch: autoSwitch } } : {}),
+      effective: {
+        account: acct, account_kind: 'k', runtime: 'r', harness: 'h', provider: 'p', model: 'm', settings: {},
+        profile_revision: 1, restart_requested_revision: 0,
+      },
+    },
+  });
+  const on: AutoSwitch = { enabled: true, accounts: [{ account: 'claude-max-1' }, { account: 'gemini', model: 'gemini-3' }] };
+
+  it('sends the own profile and routing back untouched, never applying at once', () => {
+    const own = {
+      account: 'claude-work', model: 'claude-opus-5-5', preset: 'opus', settings: { temperature: 1, context_window: 9 },
+      canonical_model: 'claude-opus-5-5', strategy: 'balance', avoid_cold_start: false, allowed_accounts: ['claude-work'],
+      denied_accounts: ['gemini'], allow_overflow: true,
+    };
+    const stored = { ...own, auto_switch: { enabled: false }, updated_by: 'x', updated_at: 'y' };
+    expect(bulkAutoSwitchInput(stored, on)).toEqual({ ...own, auto_switch: on, apply_immediately: false });
+  });
+
+  it('keeps the team default inherited', () => {
+    expect(bulkAutoSwitchInput(undefined, on)).toEqual({ settings: {}, auto_switch: on, apply_immediately: false });
+    expect(bulkAutoSwitchInput({ model: 'm', settings: {} }, on)).toEqual({ model: 'm', settings: {}, auto_switch: on, apply_immediately: false });
+  });
+
+  it('turns off, keeping the list', () => {
+    const off = { ...on, enabled: false };
+    expect(bulkAutoSwitchInput({ account: 'a', model: 'm', settings: {}, auto_switch: on }, off)).toEqual({
+      account: 'a', model: 'm', settings: {}, auto_switch: off, apply_immediately: false,
+    });
+  });
+
+  it('starts from the shared setting, or else from the current accounts', () => {
+    const accounts = [claude, max1, gemini];
+    expect(bulkAutoSwitchForm([row('a', 'gemini', on), row('b', 'claude-work', on)], accounts)).toEqual({
+      enabled: true, accounts: [{ account: 'claude-max-1', model: '' }, { account: 'gemini', model: 'gemini-3' }],
+    });
+    const current = { enabled: true, accounts: [{ account: 'gemini', model: '' }, { account: 'claude-work', model: '' }] };
+    expect(bulkAutoSwitchForm([row('a', 'gemini', on), row('b', 'claude-work'), row('c', 'gemini')], accounts)).toEqual(current);
+    expect(bulkAutoSwitchForm([row('a', 'gemini', on), row('b', 'claude-work', { ...on, enabled: false })], accounts)).toEqual(current);
+    const many = Array.from({ length: 20 }, (_, i) => account(`acct-${i}`, 'k', 'p'));
+    expect(bulkAutoSwitchForm(many.map((a) => row(a.name, a.name)), many).accounts).toHaveLength(16);
+  });
+
+  it('counts the agents on accounts outside the list', () => {
+    const form = { enabled: true, accounts: [{ account: 'gemini', model: '' }] };
+    expect(offListAccounts([row('a', 'gemini'), row('b', 'x'), row('c', 'x'), row('d', '')], form)).toEqual([{ account: 'x', agents: 2 }]);
+  });
+
+  it('filters by the setting; an unreadable profile is neither on nor off', () => {
+    const rows = [row('a', 'x', on), row('b', 'x'), row('c', 'x', { ...on, enabled: false }), { ...row('d', 'x'), profile: undefined, error: 'no' }];
+    const ids = (autoSwitch: 'on' | 'off' | '') => filterRows(rows, [], { ...NO_FILTERS, autoSwitch }).map((r) => r.agent.ID);
+    expect(ids('')).toEqual(['a', 'b', 'c', 'd']);
+    expect(ids('on')).toEqual(['a']);
+    expect(ids('off')).toEqual(['b', 'c']);
+    expect(autoSwitchState(rows[3])).toBeUndefined();
+    expect(hasFilters({ ...NO_FILTERS, autoSwitch: 'off' })).toBe(true);
   });
 });

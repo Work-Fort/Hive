@@ -925,7 +925,8 @@ Enforced in two places:
     when one is given). Default off; with it off nothing changes anywhere. It is stored in the `routing` JSON column
     (no migration) but is **not** part of the merged policy, the resolved profile or `OwnProfileHash`: a `PUT` that
     only changes it (`apply_immediately` not set) stores it without bumping `profile_revision` or
-    `restart_requested_revision` and without queuing a replacement. Omitted on a `PUT`: the current setting stays; send
+    `restart_requested_revision` and without queuing a replacement, also for an agent that had no profile of its own
+    (it keeps following the team default). Omitted on a `PUT`: the current setting stays; send
     `enabled: false` to turn it off. `hive profile set <agent> --auto-switch-account claude-work[:model] ...
     [--auto-switch on|off]` sets it, keeping the rest of the profile when no other profile flag is given.
   - `POST /v1/profiles/resolve-candidates {"agent": "<id or name>", "model": "<canonical override>"}`
