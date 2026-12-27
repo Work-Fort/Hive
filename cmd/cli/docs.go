@@ -68,6 +68,7 @@ func newDocsCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), d)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "# %s (%s)\n\n%s\n", d.Title, d.ID, d.Content)
+			printAttachmentSummary(cmd, c, d.ID)
 			return nil
 		},
 	}
@@ -175,5 +176,6 @@ func newDocsCmd() *cobra.Command {
 
 	cmd.AddCommand(listCmd, getCmd, createCmd, updateCmd, deleteCmd)
 	cmd.AddCommand(newHistoryCmds(&opts, &jsonOut, "docs")...)
+	cmd.AddCommand(newAttachmentsCmd(&opts, &jsonOut, "docs"))
 	return cmd
 }

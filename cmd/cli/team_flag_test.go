@@ -19,6 +19,9 @@ func TestMemoryTeamFlag(t *testing.T) {
 		case r.URL.Path == "/v1/agents/me":
 			_, _ = io.WriteString(w, `{"ID":"self","TeamID":"tm_own"}`)
 			return
+		case strings.HasSuffix(r.URL.Path, "/attachments"): // the summary of get
+			_, _ = io.WriteString(w, `{}`)
+			return
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/memory"):
 			_, _ = io.WriteString(w, `[]`)
 		default:

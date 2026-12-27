@@ -75,6 +75,8 @@ type memoryDocResponse struct {
 	Load      string    `json:"load"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Attachments is set by get_memory only.
+	Attachments []attachmentInfoResponse `json:"attachments,omitempty"`
 }
 
 func toMemoryDocResponse(d *domain.Document) memoryDocResponse {
@@ -282,7 +284,13 @@ func makeGetMemory(deps MCPDeps) server.ToolHandlerFunc {
 		if errRes != nil {
 			return errRes, nil
 		}
-		return jsonResult(toMemoryDocResponse(doc))
+		attachments, err := deps.Store.ListDocumentAttachments(ctx, doc.ID)
+		if err != nil {
+			return errResult("list attachments failed", err), nil
+		}
+		resp := toMemoryDocResponse(doc)
+		resp.Attachments = attachmentInfos(attachments)
+		return jsonResult(resp)
 	}
 }
 

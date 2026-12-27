@@ -128,6 +128,7 @@ func newMemoryCmd() *cobra.Command {
 			fmt.Fprintf(cmd.OutOrStdout(), "# %s (%s)\n\n", d.Title, d.ID)
 			printMemoryMarks(cmd, d.GivenBy, d.PromotedFrom)
 			fmt.Fprintf(cmd.OutOrStdout(), "%s\n", d.Content)
+			printAttachmentSummary(cmd, c, d.ID)
 			return nil
 		},
 	}
@@ -388,6 +389,7 @@ func newMemoryCmd() *cobra.Command {
 
 	cmd.AddCommand(listCmd, getCmd, createCmd, updateCmd, deleteCmd, searchCmd, newMemoryReviewCmd(&opts, &jsonOut), newMemoryMarkCmd(&opts, &jsonOut))
 	cmd.AddCommand(newHistoryCmds(&opts, &jsonOut, "memory")...)
+	cmd.AddCommand(newAttachmentsCmd(&opts, &jsonOut, "memory"))
 	return cmd
 }
 

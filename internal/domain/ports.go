@@ -173,6 +173,17 @@ type DocumentStore interface {
 	// kind. ErrNotFound when id is not a document of that kind.
 	UpdateSharedMemory(ctx context.Context, kind DocumentKind, id string, u DocumentUpdate, actor Actor) error
 	LookupDocumentByOwnerAndTitle(ctx context.Context, ownerID, title string) (*Document, error)
+	// CreateDocumentAttachment stores a file on document a.DocumentID, after
+	// a.Prepare. ErrNotFound for an unknown document, ErrAttachmentLimit when
+	// the document has no room for it.
+	CreateDocumentAttachment(ctx context.Context, a *DocumentAttachmentData) error
+	// ListDocumentAttachments returns the attachments of a document, oldest
+	// first, without reading their bytes.
+	ListDocumentAttachments(ctx context.Context, documentID string) ([]*DocumentAttachment, error)
+	// GetDocumentAttachment returns attachment id of documentID with its bytes.
+	GetDocumentAttachment(ctx context.Context, documentID, id string) (*DocumentAttachmentData, error)
+	// DeleteDocumentAttachment deletes attachment id of documentID.
+	DeleteDocumentAttachment(ctx context.Context, documentID, id string) error
 	// SearchMemory full-text searches memory documents (both loads), best
 	// match first. Callers filter the hits by what the caller may read.
 	SearchMemory(ctx context.Context, q MemorySearch) ([]MemorySearchHit, error)

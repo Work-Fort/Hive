@@ -77,6 +77,20 @@ hive memory search "character arc" --level project
 hive memory get <doc-id>
 ```
 
+### Attached files
+
+Files of any type (images, PDFs, data, scripts) can be attached to a document. `hive memory get` lists them under `Attachments:`, and the MCP tool `get_memory` under `attachments`; read the ones that matter for your task. The same commands exist under `hive docs`, and both work on every kind of document:
+
+```bash
+hive memory attachments list <doc-id>
+hive memory attachments add <doc-id> ./diagram.png          # --name, --content-type to override
+hive memory attachments get <doc-id> <att-id>               # writes ./<filename>; --force replaces a file
+hive memory attachments get <doc-id> <att-id> -o -          # to stdout
+hive memory attachments rm <doc-id> <att-id>
+```
+
+You may attach files where you may change the document. A file may have at most 10 MiB, and a document 50 files with 50 MiB in total. Attach no secrets. Over MCP: `list_document_attachments`, `get_document_attachment` (up to 2 MiB; use the CLI for larger files), `upload_document_attachment` and `delete_document_attachment`.
+
 ## 4. Restart Handoff
 
 You have one handoff slot for passing your active task to your next session. When you are told that a restart is coming, save your task, key decisions and exact next steps (max 32768 bytes, no secrets):

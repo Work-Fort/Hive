@@ -47,7 +47,8 @@ func agentMemoryOff(ctx context.Context, store domain.Store, agent *domain.Agent
 	return "", nil
 }
 
-// memorySwitchStore refuses memory writes (create, update, restore, delete)
+// memorySwitchStore refuses memory writes (create, update, restore, delete,
+// and changes of attachments)
 // with domain.ErrMemoryDisabled when the memory switch is off for the calling
 // agent, or for the team, project or agent the memory belongs to. Every REST
 // and MCP route writes through it, so no write path can skip the switch.
@@ -191,4 +192,18 @@ func (s memorySwitchStore) RestoreDocumentRevision(ctx context.Context, document
 		return nil, err
 	}
 	return s.Store.RestoreDocumentRevision(ctx, documentID, number, actor)
+}
+
+func (s memorySwitchStore) CreateDocumentAttachment(ctx context.Context, a *domain.DocumentAttachmentData) error {
+	if err := s.checkID(ctx, a.DocumentID); err != nil {
+		return err
+	}
+	return s.Store.CreateDocumentAttachment(ctx, a)
+}
+
+func (s memorySwitchStore) DeleteDocumentAttachment(ctx context.Context, documentID, id string) error {
+	if err := s.checkID(ctx, documentID); err != nil {
+		return err
+	}
+	return s.Store.DeleteDocumentAttachment(ctx, documentID, id)
 }

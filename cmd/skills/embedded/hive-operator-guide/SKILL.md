@@ -142,6 +142,30 @@ through `--db` keep memory authors and editors; through the API, the importer
 becomes the author. Document files carry `load: reference` for reference
 documents; files without `load` import (and upsert) as `always`.
 
+### Document attachments
+
+Files can be attached to every kind of document (organization, team, project and agent
+memory, and role documents). They are stored in the database and need no permission of
+their own: reading them takes the right to read the document, adding and deleting them
+the right to change it. Built-in role documents, and memory while memory is disabled,
+take no changes.
+
+```bash
+hive docs attachments add <doc-id> ./style-guide.pdf        # also: hive memory attachments
+hive docs attachments list <doc-id>
+hive docs attachments get <doc-id> <att-id> -o ./style-guide.pdf
+hive docs attachments rm <doc-id> <att-id>
+```
+
+- Limits: 10 MiB per file (413), and per document 50 files and 50 MiB in total (409).
+  The database, and its backups, grow by the size of the files.
+- Deleting a document, or its owner, deletes its attachments for good. Restoring the
+  document does not bring them back: attachments have no history.
+- `hive export` and `hive import` do not carry attachments. To move a fort with them,
+  copy the database itself with the database's own tools.
+- Uploads and deletions are in the audit log (`document.attachment.create`,
+  `document.attachment.delete`), with name, size and digest but no content.
+
 ### Document history
 
 Hive keeps every version of memory and role documents, with who changed it and

@@ -22,31 +22,37 @@ type MCPDeps struct {
 	Metrics      *metrics.Metrics // nil: not recorded
 	// RuntimeImages backs the runtime image tools; nil hides them.
 	RuntimeImages *replace.RuntimeImageCatalog
+	// MaxAttachmentBytes limits uploaded files as in ServerConfig.
+	MaxAttachmentBytes int64
 }
 
 // permissionMap defines which permissions each tool requires (AND logic).
 var permissionMap = map[string][]string{
-	"get_provisioning":        {"role:read", "memory:read"},
-	"list_memory":             {"memory:read"},
-	"get_memory":              {"memory:read"},
-	"create_memory":           {"memory:write"},
-	"update_memory":           {"memory:write"},
-	"delete_memory":           {"memory:write"},
-	"search_memory":           {"memory:read"},
-	"review_memory":           {"memory:read"},
-	"mark_memory":             {"memory:write"},
-	"list_memory_revisions":   {"memory:read"},
-	"get_memory_revision":     {"memory:read"},
-	"restore_memory_revision": {"memory:write"},
-	"purge_memory_revisions":  {"history:purge"},
-	"list_tasks":              {"task:read"},
-	"get_task":                {"task:read"},
-	"create_task":             {"task:write"},
-	"update_task":             {"task:write"},
-	"delete_task":             {"task:write"},
-	"list_runtime_images":     {"agent:manage"},
-	"set_runtime_image":       {"agent:manage"},
-	"delete_runtime_image":    {"agent:manage"},
+	"get_provisioning":           {"role:read", "memory:read"},
+	"list_memory":                {"memory:read"},
+	"get_memory":                 {"memory:read"},
+	"create_memory":              {"memory:write"},
+	"update_memory":              {"memory:write"},
+	"delete_memory":              {"memory:write"},
+	"search_memory":              {"memory:read"},
+	"review_memory":              {"memory:read"},
+	"mark_memory":                {"memory:write"},
+	"list_memory_revisions":      {"memory:read"},
+	"get_memory_revision":        {"memory:read"},
+	"restore_memory_revision":    {"memory:write"},
+	"purge_memory_revisions":     {"history:purge"},
+	"list_document_attachments":  {"memory:read"},
+	"get_document_attachment":    {"memory:read"},
+	"upload_document_attachment": {"memory:write"},
+	"delete_document_attachment": {"memory:write"},
+	"list_tasks":                 {"task:read"},
+	"get_task":                   {"task:read"},
+	"create_task":                {"task:write"},
+	"update_task":                {"task:write"},
+	"delete_task":                {"task:write"},
+	"list_runtime_images":        {"agent:manage"},
+	"set_runtime_image":          {"agent:manage"},
+	"delete_runtime_image":       {"agent:manage"},
 }
 
 // NewMCPHandler creates the mcp-go StreamableHTTPServer and returns it as
@@ -117,6 +123,7 @@ func hasAllPermissions(ctx context.Context, authz *AuthzService, agentID, teamID
 // registerTools registers the MCP tools on the server.
 func registerTools(s *server.MCPServer, deps MCPDeps) {
 	registerRuntimeImageTools(s, deps)
+	registerAttachmentTools(s, deps)
 
 	// --- Provisioning ---
 	s.AddTool(
@@ -142,7 +149,7 @@ func registerTools(s *server.MCPServer, deps MCPDeps) {
 	)
 	s.AddTool(
 		mcp.NewTool("get_memory",
-			mcp.WithDescription("Get a memory document by ID, at any level you may read."),
+			mcp.WithDescription("Get a memory document by ID, at any level you may read. attachments lists the files attached to it; read one with get_document_attachment."),
 			mcp.WithString("id", mcp.Required(), mcp.Description("Document ID")),
 		),
 		makeGetMemory(deps),
