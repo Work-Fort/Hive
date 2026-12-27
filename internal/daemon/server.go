@@ -70,6 +70,9 @@ type ServerConfig struct {
 	// PublicURL is the address at which a person opens Hive's pages (validated,
 	// no trailing slash; "" = unset): the base of the url of a model issue.
 	PublicURL string
+	// MaxAttachmentBytes is the size limit of a file attached to a document;
+	// zero means domain.DefaultMaxAttachmentBytes.
+	MaxAttachmentBytes int64
 }
 
 // buildMux constructs the shared HTTP handler mux (REST, health, and MCP) and
@@ -104,6 +107,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	registerRoleOwnerLockRoutes(api, cfg.Store, authz)
 	registerBasePromptRoutes(api, cfg.Store, authz)
 	registerDocumentRoutes(api, cfg.Store, authz)
+	registerAttachmentRoutes(api, cfg.Store, authz, maxAttachmentBytes(cfg.MaxAttachmentBytes))
 	registerRevisionRoutes(api, cfg.Store, authz)
 	registerDeletedDocumentRoutes(api, cfg.Store, authz)
 	registerRefRoutes(api, cfg.Store, authz)
@@ -164,6 +168,8 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 		Authz:         authz,
 		Metrics:       cfg.Metrics,
 		RuntimeImages: runtimeImages,
+
+		MaxAttachmentBytes: cfg.MaxAttachmentBytes,
 	})
 	mux.Handle("/mcp", mcpHandler)
 

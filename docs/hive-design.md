@@ -45,6 +45,7 @@ Config hierarchy: CLI flags > env vars (`HIVE_*`) > workspace walk-up (`.hive/co
 /v1/memory/{id}/marks         PATCH: review marks of a memory document (given_by, promoted_from)
 /v1/documents/{id}/revisions  Every version of a memory or role document (also /{number}, with its content;
                               POST /{number}/restore writes a version as a new one)
+/v1/documents/{id}/attachments  Files attached to a document (GET list, POST multipart upload; GET and DELETE /{att_id})
 /v1/document-revisions/purge  POST: remove the title and content of old versions (history:purge)
 /v1/documents/deleted         Deleted documents the caller could read while they existed (?level=&owner=&cursor=&limit=), newest deletion first
 /v1/me/preferences            The caller's own namespaced preferences (GET all; GET/PATCH/PUT/DELETE /{namespace})
@@ -241,6 +242,47 @@ documents (
   (porter stemming, its own copy of id, title and content, kept in step by
   triggers on `documents`); PostgreSQL a generated, GIN-indexed `search_vector`
   (`english`, title weighted above content)
+
+### Document attachments (migration 060)
+
+```sql
+document_attachments (id TEXT PRIMARY KEY, document_id REFERENCES documents ON DELETE CASCADE,
+                      filename, content_type, size_bytes, sha256, created_by, created_at,
+                      data BLOB|BYTEA)   -- index (document_id, created_at, id)
+```
+
+Files of any type attached to a document of any kind, stored in the database. `data` is
+the last column: SQLite then reads the others without walking the pages of the file.
+
+- **API**: `GET /v1/documents/{id}/attachments` lists them oldest first (Proto
+  `ListDocumentAttachmentsResponse`), never reading `data`. `POST` takes
+  `multipart/form-data` with a `file` part and optional `filename` and `content_type`
+  fields, which win over those of the part, and answers `201` with a
+  `DocumentAttachment`. `GET .../{att_id}` returns the bytes, `DELETE .../{att_id}` `204`.
+  An attachment is only found through its own document
+- **Permissions**: those of the document (`authorizeDocument`), read for list and
+  download, write for upload and delete; there is no capability of its own. The caller is
+  authorized before the file is read. Built-in role documents and memory with the memory
+  switch off refuse changes (409)
+- **Limits**: 10 MiB per file (`ServerConfig.MaxAttachmentBytes`; 413), 50 attachments and
+  50 MiB in total per document (409, checked in the transaction of the upload with the
+  document locked). Empty files are refused (422)
+- **Names and types**: only the base name is kept, at most 255 bytes; control characters
+  are refused. A missing type, or `application/octet-stream`, is detected from the
+  content, then from the extension
+- **Download headers**: `nosniff`, `Cache-Control: private, max-age=3600` and the SHA-256
+  digest as `ETag` (`If-None-Match` gives 304). `Content-Disposition` is `attachment`;
+  `?inline=1` makes it `inline` for PNG, JPEG, WebP and GIF only, since a browser could
+  run scripts in SVG, HTML, XML and PDF files on Hive's origin
+- **Lifetime**: deleted with the document or its owner. They have no versions: restoring a
+  deleted document does not bring them back, and `hive export`/`import` do not carry them
+- **Audit**: `document.attachment.create` and `document.attachment.delete`
+- **MCP**: `list_document_attachments`, `get_document_attachment` (text, or base64 for
+  binary files; at most 2 MiB), `upload_document_attachment` and
+  `delete_document_attachment`; `get_memory` lists them in `attachments`. **CLI**:
+  `attachments list|add|get|rm` under `hive memory` and `hive docs`, and a summary in their
+  `get`. **Go client**: `ListDocumentAttachments`, `UploadDocumentAttachment`,
+  `DownloadDocumentAttachment`, `DeleteDocumentAttachment`
 
 ### Document revisions
 
@@ -1875,6 +1917,10 @@ Agent identity comes from the mTLS client certificate SAN label/CN, the `hvk_` A
 | `create_memory` | Create a memory doc at a `level` (default: own) | `memory:write` |
 | `update_memory` | Update a memory doc, at any level | `memory:write` |
 | `delete_memory` | Delete a memory doc, at any level | `memory:write` |
+| `list_document_attachments` | List the files attached to a memory or role doc | `memory:read` |
+| `get_document_attachment` | Get an attached file (at most 2 MiB) | `memory:read` |
+| `upload_document_attachment` | Attach a file to a doc | `memory:write` |
+| `delete_document_attachment` | Delete an attached file | `memory:write` |
 | `review_memory` | Memory of a level with the levels below it (see Memory reviews) | `memory:read` |
 | `mark_memory` | Set `given_by` / `promoted_from` on a memory doc | `memory:write` |
 | `list_tasks` | List team tasks | `task:read` |

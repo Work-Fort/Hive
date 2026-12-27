@@ -544,6 +544,9 @@ func TestToolFilterHidesUnpermittedTools(t *testing.T) {
 		"search_memory":         true,
 		"list_memory_revisions": true,
 		"get_memory_revision":   true,
+
+		"list_document_attachments": true,
+		"get_document_attachment":   true,
 	}
 	gotTools := make(map[string]bool)
 	for _, tool := range filtered {

@@ -20,6 +20,9 @@ import (
 	"time"
 )
 
+// defaultTimeout bounds a request unless WithHTTPClient sets another timeout.
+const defaultTimeout = 30 * time.Second
+
 // Option configures optional Client transport behavior.
 type Option func(*Client)
 
@@ -58,7 +61,7 @@ type Client struct {
 // request sends `Authorization: Bearer <bearerToken>`.
 func New(baseURL, bearerToken string, opts ...Option) *Client {
 	c := &Client{
-		http:    http.Client{Timeout: 30 * time.Second},
+		http:    http.Client{Timeout: defaultTimeout},
 		baseURL: strings.TrimRight(baseURL, "/"),
 		token:   bearerToken,
 	}

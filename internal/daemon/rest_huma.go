@@ -32,6 +32,12 @@ func mapDomainErr(err error) error {
 		return huma.NewError(http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrBuiltinReadOnly), errors.Is(err, domain.ErrMemoryDisabled):
 		return huma.NewError(http.StatusConflict, err.Error())
+	case errors.Is(err, domain.ErrInvalidAttachment):
+		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
+	case errors.Is(err, domain.ErrAttachmentTooLarge):
+		return huma.NewError(http.StatusRequestEntityTooLarge, err.Error())
+	case errors.Is(err, domain.ErrAttachmentLimit):
+		return huma.NewError(http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrHasDependencies):
 		return huma.NewError(http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrDepthExceeded):
@@ -354,26 +360,31 @@ func refuseBuiltinDocument(ctx context.Context, store domain.Store, doc *domain.
 
 // --- document routes ---
 
-func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzService) {
-	// authorized returns document id if the caller may read or write it.
-	authorized := func(ctx context.Context, id string, write bool) (*domain.Document, error) {
-		doc, err := store.GetDocument(ctx, id)
-		if err != nil {
-			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
-				caps := []string{"role:read", "memory:read"}
-				if write {
-					caps = []string{"role:write", "memory:write"}
-				}
-				if authErr := authz.AuthorizeRESTAny(ctx, "", caps...); authErr != nil {
-					return nil, authErr
-				}
+// authorizedDocument returns document id if the caller may read or, with
+// write, change it.
+func authorizedDocument(ctx context.Context, store domain.Store, authz *AuthzService, id string, write bool) (*domain.Document, error) {
+	doc, err := store.GetDocument(ctx, id)
+	if err != nil {
+		if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
+			caps := []string{"role:read", "memory:read"}
+			if write {
+				caps = []string{"role:write", "memory:write"}
 			}
-			return nil, err
+			if authErr := authz.AuthorizeRESTAny(ctx, "", caps...); authErr != nil {
+				return nil, authErr
+			}
 		}
-		if err := authorizeDocument(ctx, store, authz, doc, write); err != nil {
-			return nil, err
-		}
-		return doc, nil
+		return nil, err
+	}
+	if err := authorizeDocument(ctx, store, authz, doc, write); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
+func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzService) {
+	authorized := func(ctx context.Context, id string, write bool) (*domain.Document, error) {
+		return authorizedDocument(ctx, store, authz, id, write)
 	}
 
 	huma.Register(api, huma.Operation{
