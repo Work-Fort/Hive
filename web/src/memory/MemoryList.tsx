@@ -1,4 +1,5 @@
 import { For, Show, createSignal } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { toast } from '@voidable/ui';
 import { on } from '../events';
 import type { Document, HiveClient, MemoryInput, MemoryLevelName, MemoryLoad } from '../api';
@@ -6,6 +7,7 @@ import { createReload } from '../reactive';
 import { Choice, ConfirmDialog, ErrorAlert, FormDrawer, PermissionNotice, Text, TextArea, formatTime, isDenied } from '../profiles/shared';
 import { errorText } from '../profiles/store';
 import { DocumentBody, RowMenu } from '../ui';
+import { DocumentAttachments } from '../attachments/DocumentAttachments';
 import { HistoryDrawer } from '../history/HistoryDrawer';
 
 export type MemoryLevel = MemoryLevelName;
@@ -119,6 +121,7 @@ export function MemoryList(props: {
   const name = () => `${LEVEL_NAMES[props.scope.level]} memory${props.scope.label ? `: ${props.scope.label}` : ''}`;
   return (
     <DocumentList
+      client={props.client}
       ops={memoryOps(props.client, props.scope)}
       deps={() => [props.client, props.scope.level, props.scope.id, props.refresh]}
       name={name()}
@@ -136,6 +139,8 @@ export function MemoryList(props: {
 
 /** Markdown documents with create, view (rendered or as source), edit and delete. */
 export function DocumentList(props: {
+  /** Reads and changes the files attached to the documents. */
+  client: HiveClient;
   ops: MemoryOps;
   /** Reloads whenever this changes. */
   deps: () => unknown;
@@ -165,6 +170,18 @@ export function DocumentList(props: {
   const [editing, setEditing] = createSignal<{ doc?: Document }>();
   const [removing, setRemoving] = createSignal<Document>();
   const [historyOf, setHistoryOf] = createSignal<Document>();
+  // Shared by the viewer and the editor, so that a change in one shows in both.
+  const [attachmentsVersion, setAttachmentsVersion] = createSignal(0);
+  const attachments = (doc: Document, note?: string) => (
+    <DocumentAttachments
+      client={props.client}
+      docID={doc.ID}
+      readOnly={props.readOnly}
+      note={note}
+      version={attachmentsVersion()}
+      onChanged={() => setAttachmentsVersion((v) => v + 1)}
+    />
+  );
   const shown = () => docs.value().find((d) => d.ID === viewing());
 
   const remove = async (doc: Document) => {
@@ -187,6 +204,7 @@ export function DocumentList(props: {
         </Show>
       </p>
       <DocumentBody source={doc.Content} label={doc.Title} />
+      {attachments(doc)}
     </void-stack>
   );
 
@@ -365,6 +383,7 @@ export function DocumentList(props: {
             title={e.doc ? `Edit ${e.doc.Title}` : `Add to ${props.name}`}
             doc={e.doc}
             loads={props.loads}
+            attachments={e.doc && attachments(e.doc, 'Files are attached and removed right away, without Save.')}
             save={async (body) => {
               const saved = e.doc ? await props.ops.update(e.doc.ID, body) : await props.ops.create(body);
               toast({ color: 'success', description: `Saved ${saved?.Title ?? body.title}.` });
@@ -379,7 +398,7 @@ export function DocumentList(props: {
         {(doc) => (
           <ConfirmDialog
             title={`Delete ${doc.Title}?`}
-            description={props.deleteWarning}
+            description={`${props.deleteWarning} Attached files are deleted for good.`}
             action="Delete document"
             onConfirm={() => remove(doc)}
             onClose={() => setRemoving(undefined)}
@@ -409,6 +428,8 @@ function MemoryEditor(props: {
   doc?: Document;
   /** Shows the load field (memory documents). */
   loads?: boolean;
+  /** The files of an existing document. */
+  attachments?: JSX.Element;
   save: (body: MemoryInput) => Promise<void>;
   onClose: () => void;
 }) {
@@ -459,6 +480,7 @@ function MemoryEditor(props: {
         />
       </Show>
       <TextArea label="Content" value={content()} helper="Markdown." onChange={setContent} />
+      {props.attachments}
     </FormDrawer>
   );
 }

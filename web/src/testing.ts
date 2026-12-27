@@ -16,7 +16,7 @@ export function fakeHive(routes: Record<string, unknown>) {
   const calls: Call[] = [];
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? 'GET';
-    const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
+    const body = typeof init.body === 'string' ? JSON.parse(init.body) : (init.body ?? undefined);
     const call = { method, url, body };
     calls.push(call);
     let answer = routes[`${method} ${url}`] ?? (method === 'GET' ? routes[url] : undefined);

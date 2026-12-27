@@ -283,6 +283,9 @@ the last column: SQLite then reads the others without walking the pages of the f
   `attachments list|add|get|rm` under `hive memory` and `hive docs`, and a summary in their
   `get`. **Go client**: `ListDocumentAttachments`, `UploadDocumentAttachment`,
   `DownloadDocumentAttachment`, `DeleteDocumentAttachment`
+- **Web UI**: `web/src/attachments`, shown in the document viewer and editor of Memory and
+  Roles. It previews the four inline types only, and refuses files over 10 MiB itself; a
+  server with a lower `MaxAttachmentBytes` answers 413, which the UI shows
 
 ### Document revisions
 
