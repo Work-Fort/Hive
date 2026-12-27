@@ -282,6 +282,13 @@ func (s *Store) DeleteAgent(ctx context.Context, id string, actor domain.Actor) 
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback()
+	if err := deleteAgentTx(ctx, tx, id, actor); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func deleteAgentTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Actor) error {
 	if err := bumpDirectory(ctx, tx); err != nil {
 		return err
 	}
@@ -342,7 +349,7 @@ func (s *Store) DeleteAgent(ctx context.Context, id string, actor domain.Actor) 
 	if n == 0 {
 		return fmt.Errorf("%w: agent %q", domain.ErrNotFound, id)
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) SetAgentRoles(ctx context.Context, agentID string, roles []domain.AgentRole) error {
@@ -403,7 +410,7 @@ func (s *Store) LookupAgentByName(ctx context.Context, name string) (*domain.Age
 
 func (s *Store) ClaimAgent(ctx context.Context, role, project, workflowID string, leaseExpiresAt time.Time) (*domain.Agent, error) {
 	row := s.db.QueryRowContext(ctx,
-		"UPDATE agents SET assigned_role = $1, current_project = $2, current_workflow_id = $3, lease_expires_at = $4, updated_at = NOW() WHERE id = (SELECT id FROM agents WHERE current_workflow_id IS NULL AND switch_step = 'on' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING "+agentCols,
+		"UPDATE agents SET assigned_role = $1, current_project = $2, current_workflow_id = $3, lease_expires_at = $4, updated_at = NOW() WHERE id = (SELECT id FROM agents WHERE current_workflow_id IS NULL AND switch_step = 'on' AND cleanup_fence = '' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING "+agentCols,
 		role, project, workflowID, leaseExpiresAt.UTC())
 	agent, err := scanAgent(row)
 	if errors.Is(err, sql.ErrNoRows) {

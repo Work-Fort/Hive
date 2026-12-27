@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -76,6 +77,10 @@ var KnownCapabilities = map[string]struct{}{
 	// owner is gone need a team "*" grant. No default grant; "*" holders
 	// have it.
 	"history:purge": {},
+	// provisioning:delegate lets a service (Flow) provision projects, roles
+	// and agents of a team for a person, on the /v1/provisioning routes. The
+	// person's own rights decide what happens. See ExplicitOnlyCapabilities.
+	"provisioning:delegate": {},
 	// Policy administration (Decision 0047).
 	"policy:read":   {},
 	"policy:manage": {},
@@ -96,6 +101,22 @@ var PrivilegedCapabilities = map[string]struct{}{
 	"profile:resolve": {},
 	"history:purge":   {},
 	"device:use":      {},
+
+	"provisioning:delegate": {},
+}
+
+// ExplicitOnlyCapabilities are given only by a rule that names both the
+// capability and the caller (or one of its groups): never by "*", a wildcard
+// principal, a bundle or a bootstrap admin.
+var ExplicitOnlyCapabilities = map[string]struct{}{
+	"provisioning:delegate": {},
+}
+
+// IsExplicitOnlyCapability reports whether capability (or its "hive:" alias)
+// is in ExplicitOnlyCapabilities.
+func IsExplicitOnlyCapability(capability string) bool {
+	_, ok := ExplicitOnlyCapabilities[CanonicalCapability(capability)]
+	return ok
 }
 
 // GlobalOnlyCapabilities are the protected capabilities that belong to no
@@ -519,7 +540,11 @@ func (p *Policy) matchRule(subject, username string, tokenGroups []string, kind 
 		groupSet[g] = struct{}{}
 	}
 
+	explicit := IsExplicitOnlyCapability(capability)
 	for i, rule := range p.Hive {
+		if explicit {
+			rule = explicitRule(rule)
+		}
 		if !matchTeam(rule.Team, targetTeam, callerTeam) {
 			continue
 		}
@@ -531,6 +556,14 @@ func (p *Policy) matchRule(subject, username string, tokenGroups []string, kind 
 		}
 	}
 	return -1
+}
+
+// explicitRule is rule without its wildcard capabilities and principals.
+func explicitRule(rule Rule) Rule {
+	wildcard := func(s string) bool { return strings.HasSuffix(s, "*") }
+	rule.Capabilities = slices.DeleteFunc(slices.Clone(rule.Capabilities), wildcard)
+	rule.Principals = slices.DeleteFunc(slices.Clone(rule.Principals), wildcard)
+	return rule
 }
 
 func matchTeam(pattern, targetTeam, callerTeam string) bool {

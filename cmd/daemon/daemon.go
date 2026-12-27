@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -84,6 +85,7 @@ func NewCmd(version string) *cobra.Command {
 	flags.String("public-url", "", "Address at which a person opens Hive's pages in the browser, including any path in front of them (env HIVE_PUBLIC_URL); the link of a model issue")
 
 	addNexusFlags(flags)
+	addProvisioningFlags(flags)
 	addWakeFlags(flags)
 	addHoldFlags(flags)
 
@@ -93,7 +95,7 @@ func NewCmd(version string) *cobra.Command {
 		"policy-file", "bootstrap-admin", "policy-poll-interval", "privileged-permissions",
 		"local-mode", "seed-file", "default-keeper", "default-login-keeper", "public-url",
 		"mtls-addr", "mtls-cert", "mtls-key", "mtls-client-ca", "mtls-san-suffix",
-	}, append(append(nexusKeys, wakeKeys...), holdKeys...)...)
+	}, slices.Concat(nexusKeys, wakeKeys, holdKeys, provisioningKeys)...)
 	for _, k := range bindKeys {
 		viper.BindPFlag(k, flags.Lookup(k)) //nolint:errcheck
 	}
@@ -170,7 +172,7 @@ func run(version string) error {
 		"memory:read", "memory:write",
 		"task:read", "task:write",
 		"agent:read", "agent:manage", "agent:configure", "agent:wake", "agent:auto-switch", "profile:resolve", "catalog:report", "team:read", "team:manage", "team:memory:write",
-		"device:use", "authz:check", "history:purge", "role:lock",
+		"device:use", "authz:check", "history:purge", "role:lock", "provisioning:delegate",
 	}
 	if err := store.SeedPermissions(context.Background(), permNames); err != nil {
 		return fmt.Errorf("seed permissions: %w", err)
@@ -362,6 +364,15 @@ func run(version string) error {
 		return fmt.Errorf("--privileged-permissions: %w", err)
 	}
 
+	limits, err := provisioningLimits()
+	if err != nil {
+		return err
+	}
+	drives, err := nexusDrives()
+	if err != nil {
+		return err
+	}
+
 	mainSrv, mtlsSrv, err := hiveDaemon.NewServers(hiveDaemon.ServerConfig{
 		Bind:               bind,
 		Port:               port,
@@ -387,6 +398,9 @@ func run(version string) error {
 		DefaultKeeper:      defaultKeeper,
 		DefaultLoginKeeper: defaultLoginKeeper,
 		PublicURL:          publicURL,
+		OIDCIssuer:         oidcIssuer,
+		Drives:             drives,
+		ProvisioningLimits: limits,
 	})
 	if err != nil {
 		return err

@@ -498,6 +498,7 @@ Seeded permissions:
 | `team:memory:write` | Create, change and delete the shared memory of target teams (implied by `team:manage`). Members need no permission to read it |
 | `team:manage` | Everything in `team:read`, plus manage target teams, their members, memory and base prompts. Also needed, on top of `agent:manage`, to create an agent, change its `team_id` (on both teams) or rename it, since these change team membership |
 | `device:use` | Use the devices of other owners (Scope Device Bridge) whose allow-list names the principal or one of its teams. Team-scoped: evaluated on the principal's own team, so `team: "self"` and team globs apply. No default grant; owners always use their own devices without it |
+| `provisioning:delegate` | Provision projects, roles and agents of a team for a person (`/v1/provisioning`, below). Explicit-only: a rule must name it and the caller or its group; `*`, wildcard principals, bundles and bootstrap admins never give it. The person's own rights still decide |
 | `history:purge` | Purge the old versions of documents (title and content removed for good), checked against the team of the target; organization memory, roles and documents whose owner is gone need `team: "*"`. No default grant |
 | `authz:check` | Services (Nexus's service identity): `POST /v1/authz/check` with a `principal`, i.e. on behalf of someone else. Checking oneself needs no capability |
 
@@ -1120,6 +1121,9 @@ stopped. A failure before the stop leaves the agent running as it was.
 | `--nexus-client-cert`, `--nexus-client-key`, `--nexus-ca-cert` | mTLS identity (`service-hive`) and CA |
 | `--nexus-token-file` | Bearer token file, as an alternative to mTLS |
 | `--nexus-auth-share` | Nexus share whose folders are the accounts' logins, for example `workfort-auth` (see below). Empty, the default: Hive never changes a VM's shares |
+| `--provisioning-nodes` | Nexus nodes that provisioned agents may use, `<url>` or `<url>=<node id>`, comma-separated; the first is the default. Empty: only `--nexus-url` |
+| `--provisioning-shares`, `--provisioning-runs-as` | Shares and `runs_as` values that a provisioned agent may ask for, comma-separated. Empty: none, besides the login of the team's default account |
+| `--provisioning-max-cores`, `--provisioning-max-memory-gib`, `--provisioning-max-drive-gib` | Largest VM and drive of a provisioned agent (8, 32, 200) |
 | `--runtime-images` | **Deprecated.** Runtime to variant to image, as a JSON object or a map in the config file. Imported into the database once (see below), then ignored with a warning; remove it after that start |
 | `--runtime-env` | JSON object of runtime to the VM environment variables it needs. Hive does not start if it contains `ADJUTANT_AGENT_NAME` |
 
@@ -2217,3 +2221,37 @@ without sign-in, but the API takes only `Authorization: Bearer` (OIDC JWT or
 cookies only and Hive keeps no browser session, so every call from it answers
 401. Hence `/ui/` serves files only (deeper paths answer 404) and the page keeps
 writing `/hive/...` routes.
+
+## Delegated provisioning
+
+Flow provisions a project with its agents for a person through
+`/v1/provisioning/...` (`workfort.hive.v1` `project_provisioning.proto`). Hive
+lists `workfort.common.v1.delegation` in the capabilities of `/ui/health`.
+Refused calls answer a `workfort.common.v1.ProvisioningError`.
+
+Every delegated call is checked again, also a replay:
+
+1. The authenticated caller holds `provisioning:delegate` for the team.
+2. `actor_issuer` is exactly `--oidc-issuer`, and Hive has seen `actor_subject`
+   sign in. Groups are those of the last sign-in.
+3. The team exists, and a project or agent that the call names belongs to it.
+4. The person has the rights that the ordinary route needs. Somebody who isn't a
+   member of the team needs them for all teams.
+
+`provisioning_operations` holds each call by (caller, issuer, subject, team,
+operation, idempotency key) with a hash of the request and the original answer,
+stored in the transaction that creates the resource. For a runtime the operation
+and its drives are recorded before Nexus is called. Each drive has a key of its
+own, so repeating a call whose outcome is unknown finds the first drive.
+
+The limits of a provisioned runtime are flags and not in the database: no API call
+may widen them. Root images, other networks and extra VM tags are never allowed.
+
+**Conditional cleanup.** `projects` and `agents` have a `revision` and an
+`ever_used` mark that never go back. Triggers keep them, so every write path
+counts. `provisioning_links` records which agents ever belonged to a project or
+reported to an agent; only the cleanup of an agent of the same run takes a row
+back. An agent's cleanup checks all of this and sets `agents.cleanup_fence` in one
+transaction. The fence refuses wakes, leases, memory and new reports. Then the
+credentials are retired (`AgentEnrollments`), unused drives are removed, and the
+agent goes. The same key resumes a cleanup that was interrupted.

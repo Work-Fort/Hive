@@ -167,7 +167,9 @@ func directoryToResponse(dir *domain.TeamDirectory) (*teamDirectoryResponse, err
 			Projects: make([]*hivev1.DirectoryProject, len(t.Projects)),
 		}
 		for j, p := range t.Projects {
-			dt.Projects[j] = &hivev1.DirectoryProject{Id: p.ID, Name: p.Name}
+			dt.Projects[j] = &hivev1.DirectoryProject{
+				Id: p.ID, Name: p.Name, SharkfinHandle: optionalString(p.SharkfinHandle), EligibleHolderAgentIds: p.HandleHolders,
+			}
 		}
 		if t.SharkfinHandle != "" {
 			handle := t.SharkfinHandle

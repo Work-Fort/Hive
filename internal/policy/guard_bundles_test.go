@@ -19,7 +19,7 @@ func defaultRules(t *testing.T) *BundleRules {
 func team(v string) map[string]string { return map[string]string{"team": v} }
 
 func TestPrivilegedCapabilities(t *testing.T) {
-	for _, c := range []string{"*", "policy:admin", "policy:manage", "agent:manage", "role:lock", "agent:wake", "profile:resolve", "history:purge", "device:use", "hive:agent:manage"} {
+	for _, c := range []string{"*", "policy:admin", "policy:manage", "agent:manage", "role:lock", "agent:wake", "profile:resolve", "history:purge", "device:use", "provisioning:delegate", "hive:agent:manage"} {
 		for _, on := range []string{"*", "self", "core"} {
 			if !IsPrivilegedCapabilityOn(c, on) {
 				t.Errorf("%s on %s should be privileged", c, on)

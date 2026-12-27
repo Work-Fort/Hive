@@ -2,9 +2,11 @@
 
 // Package nexus is the small part of the Nexus VM API that Hive needs to
 // replace an agent in place and to wake a persistent agent whose VM Nexus
-// reaped. It deliberately has no way to run an arbitrary command or to create
-// or delete a drive; it can only attach and detach existing drives, and create
-// and delete VMs, which Nexus limits to Hive's own agent-tagged VMs.
+// reaped, and to provision an agent's drives. It deliberately has no way to run
+// an arbitrary command. It creates drives only with an idempotency key and
+// removes them only conditionally, when nobody used or changed them (keyed.go);
+// otherwise it can only attach and detach existing drives, and create and
+// delete VMs, which Nexus limits to Hive's own agent-tagged VMs.
 package nexus
 
 import (
@@ -199,6 +201,8 @@ type APIError struct {
 	// body; empty when Nexus sent none.
 	Code  string
 	Check string
+	// Provisioning is the code of a refused keyed call (see Refused).
+	Provisioning commonv1.ProvisioningErrorCode
 	// RetryAfter is the Retry-After header in seconds; 0 when absent.
 	RetryAfter int
 }
@@ -335,6 +339,13 @@ func (c *Client) do(ctx context.Context, op, method, path string, secret bool, b
 			ae.Code, ae.Check = clip(problem.GetCode()), clip(problem.GetCheck())
 			if !secret {
 				ae.Detail = clip(problem.GetDetail())
+			}
+		}
+		var refusal commonv1.ProvisioningError
+		if wire.Unmarshal(raw, &refusal) == nil {
+			ae.Provisioning = refusal.GetCode()
+			if ae.Detail == "" && !secret {
+				ae.Detail = clip(refusal.GetMessage())
 			}
 		}
 		return ae

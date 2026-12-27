@@ -38,6 +38,8 @@ func mapDomainErr(err error) error {
 		return huma.NewError(http.StatusRequestEntityTooLarge, err.Error())
 	case errors.Is(err, domain.ErrAttachmentLimit):
 		return huma.NewError(http.StatusConflict, err.Error())
+	case strings.Contains(err.Error(), domain.AgentFencedMessage):
+		return huma.NewError(http.StatusConflict, domain.AgentFencedMessage)
 	case errors.Is(err, domain.ErrHasDependencies):
 		return huma.NewError(http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrDepthExceeded):

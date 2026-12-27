@@ -277,6 +277,13 @@ func (s *Store) DeleteAgent(ctx context.Context, id string, actor domain.Actor) 
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback()
+	if err := deleteAgentTx(ctx, tx, id, actor); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func deleteAgentTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Actor) error {
 	if err := bumpDirectory(ctx, tx); err != nil {
 		return err
 	}
@@ -338,7 +345,7 @@ func (s *Store) DeleteAgent(ctx context.Context, id string, actor domain.Actor) 
 	if n == 0 {
 		return fmt.Errorf("%w: agent %q", domain.ErrNotFound, id)
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) SetAgentRoles(ctx context.Context, agentID string, roles []domain.AgentRole) error {
@@ -406,7 +413,7 @@ func (s *Store) ClaimAgent(ctx context.Context, role, project, workflowID string
 
 	for range 3 {
 		var candidateID string
-		row := tx.QueryRowContext(ctx, "SELECT id FROM agents WHERE current_workflow_id IS NULL AND switch_step = 'on' ORDER BY id LIMIT 1")
+		row := tx.QueryRowContext(ctx, "SELECT id FROM agents WHERE current_workflow_id IS NULL AND switch_step = 'on' AND cleanup_fence = '' ORDER BY id LIMIT 1")
 		if err := row.Scan(&candidateID); errors.Is(err, sql.ErrNoRows) {
 			break
 		} else if err != nil {

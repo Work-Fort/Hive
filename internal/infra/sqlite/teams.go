@@ -121,6 +121,9 @@ func insertTeam(ctx context.Context, tx *sql.Tx, t *domain.Team) error {
 	if err := t.Normalize(); err != nil {
 		return err
 	}
+	if err := requireFreeHandle(ctx, tx, "projects", t.SharkfinHandle); err != nil {
+		return err
+	}
 	now := time.Now().UTC()
 	if t.CreatedAt.IsZero() {
 		t.CreatedAt = now
@@ -201,6 +204,11 @@ func (s *Store) UpdateTeam(ctx context.Context, id string, u domain.TeamUpdate) 
 		set, args = append(set, "memory = ?"), append(args, string(u.Memory.Effective()))
 	}
 	return s.withDirectoryTx(ctx, func(tx *sql.Tx) error {
+		if u.SharkfinHandle != nil {
+			if err := requireFreeHandle(ctx, tx, "projects", *u.SharkfinHandle); err != nil {
+				return err
+			}
+		}
 		res, err := tx.ExecContext(ctx,
 			policySQL("UPDATE teams SET "+strings.Join(set, ", ")+" WHERE id = ? AND deleted_at IS NULL"),
 			append(args, id)...)
@@ -411,6 +419,15 @@ func (s *Store) GetTeamDirectory(ctx context.Context) (*domain.TeamDirectory, er
 	}
 	if err := projects.Err(); err != nil {
 		return nil, fmt.Errorf("list directory projects: %w", err)
+	}
+	holders, err := handleHolders(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	for _, list := range projectsByTeam {
+		for i := range list {
+			list[i].HandleHolders = holders[list[i].ID]
+		}
 	}
 	for _, t := range teams {
 		dir.Teams = append(dir.Teams, domain.DirectoryTeam{Team: *t, Members: byTeam[t.ID], Projects: projectsByTeam[t.ID]})

@@ -114,18 +114,10 @@ func nexusAuthShare() (string, error) {
 	return share, nil
 }
 
-// newReplacements builds the replacement service, or returns nil without a
-// nexus-url. Profile changes with apply_immediately then only raise
-// restart_requested_revision.
-func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaemon.ProfileService, catalog *replace.RuntimeImageCatalog) (*replace.Service, error) {
+// newNexusClient returns the client of --nexus-url, nil without one.
+func newNexusClient() (*nexus.Client, error) {
 	url := strings.TrimSpace(viper.GetString("nexus-url"))
 	if url == "" {
-		if open, err := store.ListOpenReplacements(ctx); err == nil && len(open) > 0 {
-			log.Warn("agent replacements are unfinished, but no --nexus-url is configured; their VMs may be stopped", "count", len(open))
-		}
-		if ids, err := store.ListSwitchingAgents(ctx); err == nil && len(ids) > 0 {
-			log.Warn("agents are being switched on or off, but no --nexus-url is configured; their VMs may be stopped", "count", len(ids))
-		}
 		return nil, nil
 	}
 	client, err := nexus.New(nexus.Config{
@@ -137,6 +129,26 @@ func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaem
 	})
 	if err != nil {
 		return nil, fmt.Errorf("init nexus client: %w", err)
+	}
+	return client, nil
+}
+
+// newReplacements builds the replacement service, or returns nil without a
+// nexus-url. Profile changes with apply_immediately then only raise
+// restart_requested_revision.
+func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaemon.ProfileService, catalog *replace.RuntimeImageCatalog) (*replace.Service, error) {
+	if strings.TrimSpace(viper.GetString("nexus-url")) == "" {
+		if open, err := store.ListOpenReplacements(ctx); err == nil && len(open) > 0 {
+			log.Warn("agent replacements are unfinished, but no --nexus-url is configured; their VMs may be stopped", "count", len(open))
+		}
+		if ids, err := store.ListSwitchingAgents(ctx); err == nil && len(ids) > 0 {
+			log.Warn("agents are being switched on or off, but no --nexus-url is configured; their VMs may be stopped", "count", len(ids))
+		}
+		return nil, nil
+	}
+	client, err := newNexusClient()
+	if err != nil {
+		return nil, err
 	}
 	env, err := runtimeEnv()
 	if err != nil {

@@ -3,6 +3,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -173,6 +174,10 @@ func assertUIHealthWire(t *testing.T, raw []byte, wantVersion, wantHash string) 
 	if wantHash != "" {
 		want["ui_hash"] = wantHash
 	}
+	if got := body["capabilities"]; fmt.Sprint(got) != "[workfort.common.v1.delegation]" {
+		t.Errorf("manifest capabilities = %v", got)
+	}
+	delete(body, "capabilities")
 	for k, v := range want {
 		if body[k] != v {
 			t.Errorf("manifest[%q] = %v, want %v (%s)", k, body[k], v, raw)
@@ -227,7 +232,7 @@ func TestUIHealthManifest_OptionalFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := string(raw), `{"name":"hive","label":"Hive","route":"/hive","display":"nav","commands_path":"/v1/commands"}`; got != want {
+	if got, want := string(raw), `{"name":"hive","label":"Hive","route":"/hive","display":"nav","commands_path":"/v1/commands","capabilities":["workfort.common.v1.delegation"]}`; got != want {
 		t.Fatalf("manifest = %s, want %s", got, want)
 	}
 }
