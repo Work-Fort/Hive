@@ -81,6 +81,11 @@ var KnownCapabilities = map[string]struct{}{
 	// and agents of a team for a person, on the /v1/provisioning routes. The
 	// person's own rights decide what happens. See ExplicitOnlyCapabilities.
 	"provisioning:delegate": {},
+	// project:lead:manage lets a caller choose the Leads of a team's projects
+	// (PUT /v1/projects/{id}/leads, and is_project_lead when provisioning an
+	// agent). Neither agent:manage nor team:manage implies it. An agent can
+	// never add itself.
+	"project:lead:manage": {},
 	// Policy administration (Decision 0047).
 	"policy:read":   {},
 	"policy:manage": {},
@@ -102,6 +107,7 @@ var PrivilegedCapabilities = map[string]struct{}{
 	"history:purge":   {},
 	"device:use":      {},
 
+	"project:lead:manage":   {},
 	"provisioning:delegate": {},
 }
 

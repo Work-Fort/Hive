@@ -203,6 +203,11 @@ func (s *Store) UpdateAgent(ctx context.Context, a *domain.Agent) error {
 	if n == 0 {
 		return fmt.Errorf("%w: agent %q", domain.ErrNotFound, a.ID)
 	}
+	if a.TeamID != oldTeam {
+		if err := endIneligibleLeads(ctx, tx, a.ID); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
@@ -330,6 +335,10 @@ func deleteAgentTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Acto
 		return fmt.Errorf("remove team memberships: %w", err)
 	}
 
+	// The cascade alone wouldn't raise the revisions of the Leads.
+	if err := endLeads(ctx, tx, id, ""); err != nil {
+		return err
+	}
 	if err := lockOwner(ctx, tx, "agents", "id", id); err != nil {
 		return err
 	}

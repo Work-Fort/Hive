@@ -185,6 +185,9 @@ func (s *Store) UpdateProject(ctx context.Context, id, name, teamID string) (*do
 			return nil, err
 		}
 		p.TeamID = teamID
+		if err := clearProjectLeads(ctx, tx, p.ID); err != nil {
+			return nil, err
+		}
 	}
 	p.UpdatedAt = time.Now().UTC()
 	_, err = tx.ExecContext(ctx, policySQL("UPDATE projects SET name = ?, team_id = ?, updated_at = ? WHERE id = ?"),

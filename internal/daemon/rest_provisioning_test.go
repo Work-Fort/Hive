@@ -128,6 +128,8 @@ type provEnv struct {
 	enroll  *fakeEnrollments
 	// ids maps the IDs of the vectors to the real ones.
 	ids map[string]string
+	// events counts the event steps of a vector so far.
+	events int
 }
 
 const provPolicy = `{
@@ -282,7 +284,7 @@ func (e *provEnv) cleanAgent(key, id, created string) obj {
 func (e *provEnv) learn(out map[string]any) {
 	if p, ok := out["project"].(map[string]any); ok {
 		if id, ok := p["id"].(string); ok {
-			e.ids["prj-1"] = id
+			e.ids["prj-1"], e.ids["prj_1"] = id, id
 		}
 	}
 }
@@ -411,6 +413,23 @@ func TestProvisioningVectors(t *testing.T) {
 			}
 		}},
 	}
+	leads := map[string]hooks{
+		"lead-assigned-with-agent":             {given: givenLeads(1), after: wantLeads("orbit-lead")},
+		"lead-assignment-needs-own-right":      {given: func(e *provEnv) { givenLeads(1)(e); e.policy.p = parsePolicy(e.t, devRule) }, after: noLeadAgent},
+		"lead-no-self-assignment":              {given: func(e *provEnv) { givenLeads(1)(e); e.policy.p = parsePolicy(e.t, devLeadRule) }, after: wantLeads()},
+		"lead-set-stale-revision":              {given: givenLeads(4, "lead-1"), after: wantLeads()},
+		"lead-replay-restores-nothing":         {given: givenRemovedLead, after: wantLeads()},
+		"lead-ends-with-project-move":          {given: givenLeads(3, "orbit-lead"), event: moveProject, after: wantLeads()},
+		"lead-ends-with-team-membership":       {given: givenLeads(3, "orbit-lead"), event: leaveTeam, after: wantLeads()},
+		"lead-ends-when-disabled":              {given: givenLeads(3, "orbit-lead"), event: switchLead, after: wantLeads()},
+		"lead-set-needs-project-id":            {given: givenLeads(1), event: reuseName, after: wantLeads("lead-1")},
+		"lead-clear-needs-clear-all":           {given: givenLeads(4, "lead-1"), after: wantLeads()},
+		"lead-revision-advances-on-empty-move": {given: givenLeads(1), event: moveProject, after: wantLeads()},
+		"lead-cleanup-same-run":                {given: givenRunWithLead, after: noProjects},
+		"lead-cleanup-kept-after-edit":         {given: givenRunWithLead, after: wantLeads()},
+		"lead-removed-changes-etag":            {given: givenLeads(3, "orbit-lead"), after: wantLeads()},
+	}
+	maps.Copy(cases, leads)
 	seen := 0
 	for _, v := range file.Vectors {
 		if !slices.Contains(v.Services, "hive") || strings.HasPrefix(v.ID, "enroll") {
@@ -432,10 +451,11 @@ func TestProvisioningVectors(t *testing.T) {
 				}
 				for i, s := range v.Steps {
 					if s.Kind == "event" && h.event != nil {
+						e.events++
 						h.event(e)
 					}
 					method, path, _ := strings.Cut(s.Route, " ")
-					if s.Kind != "call" || !strings.HasPrefix(path, "/v1/provisioning/") || strings.Contains(path, "/enrollments") {
+					if s.Kind != "call" || !strings.HasPrefix(path, "/v1/provisioning/") && !strings.HasSuffix(path, "/leads") || strings.Contains(path, "/enrollments") {
 						continue
 					}
 					if _, isFlow := s.Request["hive_project_id"]; isFlow {
@@ -454,6 +474,13 @@ func TestProvisioningVectors(t *testing.T) {
 					}
 					if status != s.Expect.HTTPStatus {
 						t.Fatalf("step %d: HTTP %d %v, want %d", i, status, got, s.Expect.HTTPStatus)
+					}
+					// The wording of a Problem is free, and what the preview says
+					// about the runtime depends on this Hive.
+					delete(s.Expect.Response, "detail")
+					if strings.HasSuffix(path, "/preview") {
+						delete(s.Expect.Response, "agents")
+						delete(s.Expect.Response, "enrollment_mode")
 					}
 					if d := contains(map[string]any(s.Expect.Response), got, ""); d != "" {
 						t.Fatalf("step %d: %s in %v", i, d, got)

@@ -127,6 +127,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	registerMemoryReviewRoutes(api, cfg.Store, authz)
 	registerMemoryCountsRoute(api, cfg.Store, authz)
 	registerProjectRoutes(api, cfg.Store, authz)
+	registerProjectLeadRoutes(api, cfg.Store, authz)
 	registerProjectProvisioningRoutes(api, cfg, authz)
 	registerHandoffRoutes(api, cfg.Store, authz)
 	registerAgentRoutes(api, cfg.Store, cfg.Provisioning, authz)

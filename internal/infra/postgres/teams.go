@@ -376,6 +376,9 @@ func (s *Store) RemoveTeamMember(ctx context.Context, teamID string, kind domain
 		if n, _ := res.RowsAffected(); n == 0 {
 			return fmt.Errorf("%w: explicit %s member %q of team %q", domain.ErrNotFound, kind, principal, teamID)
 		}
+		if kind == domain.MemberKindAgent {
+			return endIneligibleLeads(ctx, tx, principal)
+		}
 		return nil
 	})
 }
@@ -424,9 +427,13 @@ func (s *Store) GetTeamDirectory(ctx context.Context) (*domain.TeamDirectory, er
 	if err != nil {
 		return nil, err
 	}
+	leads, err := projectLeads(ctx, tx, "")
+	if err != nil {
+		return nil, err
+	}
 	for _, list := range projectsByTeam {
 		for i := range list {
-			list[i].HandleHolders = holders[list[i].ID]
+			list[i].HandleHolders, list[i].Leads = holders[list[i].ID], leads[list[i].ID]
 		}
 	}
 	for _, t := range teams {

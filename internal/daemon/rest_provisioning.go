@@ -332,6 +332,18 @@ func (p *provisioner) agent(ctx context.Context, req *hivev1.ProvisionAgentReque
 	if err := authorizeToolSet(d.ctx, p.authz, "", in.GetToolSet()); err != nil {
 		return nil, err
 	}
+	if req.GetIsProjectLead() {
+		if req.GetProjectId() == "" {
+			return nil, refuse(codeInvalid, "is_project_lead needs project_id.")
+		}
+		if err := p.may(d, CapProjectLeadManage); err != nil {
+			return nil, err
+		}
+		// An agent can't make itself a Lead, also not by creating itself.
+		if d.caller == "agent:"+in.GetId() {
+			return nil, denied()
+		}
+	}
 	if id := req.GetProjectId(); id != "" {
 		project, err := p.store.GetProject(ctx, id)
 		if errors.Is(err, domain.ErrNotFound) || (err == nil && project.TeamID != d.teamID) {
@@ -384,7 +396,8 @@ func (p *provisioner) agent(ctx context.Context, req *hivev1.ProvisionAgentReque
 	if err := authorizeAgentRoles(d.ctx, p.store, p.authz, agent, roles); err != nil {
 		return nil, err
 	}
-	op, replayed, err := p.store.ProvisionAgent(ctx, call, agent, req.GetProjectId(), roles, req.GetCanHoldProjectHandle(), func() ([]byte, error) {
+	place := domain.ProjectPlacement{ProjectID: req.GetProjectId(), HoldsHandle: req.GetCanHoldProjectHandle(), IsLead: req.GetIsProjectLead()}
+	op, replayed, err := p.store.ProvisionAgent(ctx, call, agent, place, roles, func() ([]byte, error) {
 		record, err := asRecord(agentToResponse(agent), &hivev1.AgentRecord{})
 		if err != nil {
 			return nil, err
@@ -392,12 +405,13 @@ func (p *provisioner) agent(ctx context.Context, req *hivev1.ProvisionAgentReque
 		for _, r := range roles {
 			record.Roles = append(record.Roles, &hivev1.AgentRoleAssignment{AgentId: agent.ID, RoleId: r.RoleID, Priority: int32(r.Priority)}) //nolint:gosec // came from an int32
 		}
-		return wire.Marshal(&hivev1.ProvisionAgentResponse{Agent: record, Revision: 1})
+		return wire.Marshal(&hivev1.ProvisionAgentResponse{Agent: record, Revision: 1, ProjectLeadAssigned: place.IsLead})
 	})
 	if err != nil {
 		return nil, err
 	}
-	auditDelegated(d, call, op.ResourceID, replayed, "project_id", req.GetProjectId(), "tool_set", agent.ToolSet, "lead_id", agent.LeadID)
+	auditDelegated(d, call, op.ResourceID, replayed, "project_id", req.GetProjectId(), "tool_set", agent.ToolSet, "lead_id", agent.LeadID,
+		"project_lead", place.IsLead)
 	return op.Response, nil
 }
 

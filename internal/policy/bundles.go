@@ -180,6 +180,11 @@ func (r *BundleRules) AnyUnscopedOnly(grants []domain.BundleGrant) bool {
 // accepts.
 func (r *BundleRules) matches(perm string, keep func(privilegedPermission) bool) bool {
 	parts := strings.Split(perm, ":")
+	// Hive's three-part capabilities ("hive:project:lead:manage") are always
+	// named in full: CanonicalBundlePermission allows no wildcard in them.
+	if len(parts) == 4 && IsPrivilegedCapability(perm) {
+		return keep(privilegedPermission{scopable: !IsGlobalOnlyCapability(perm)})
+	}
 	if len(parts) != 3 || parts[1] == "*" {
 		return false
 	}

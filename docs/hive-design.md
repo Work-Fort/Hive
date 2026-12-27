@@ -499,6 +499,7 @@ Seeded permissions:
 | `team:manage` | Everything in `team:read`, plus manage target teams, their members, memory and base prompts. Also needed, on top of `agent:manage`, to create an agent, change its `team_id` (on both teams) or rename it, since these change team membership |
 | `device:use` | Use the devices of other owners (Scope Device Bridge) whose allow-list names the principal or one of its teams. Team-scoped: evaluated on the principal's own team, so `team: "self"` and team globs apply. No default grant; owners always use their own devices without it |
 | `provisioning:delegate` | Provision projects, roles and agents of a team for a person (`/v1/provisioning`, below). Explicit-only: a rule must name it and the caller or its group; `*`, wildcard principals, bundles and bootstrap admins never give it. The person's own rights still decide |
+| `project:lead:manage` | Choose the Leads of the projects of target teams (`PUT /v1/projects/{id}/leads`, and `is_project_lead` when provisioning an agent, below). Protected: only `policy:admin` may grant it. Neither `agent:manage` nor `team:manage` implies it, and an agent can never add itself |
 | `history:purge` | Purge the old versions of documents (title and content removed for good), checked against the team of the target; organization memory, roles and documents whose owner is gone need `team: "*"`. No default grant |
 | `authz:check` | Services (Nexus's service identity): `POST /v1/authz/check` with a `principal`, i.e. on behalf of someone else. Checking oneself needs no capability |
 
@@ -1746,6 +1747,7 @@ of `memory:read`, `agent:read` or `agent:manage` across all teams. Changes need 
 - `GET /v1/projects` (`?team_id=`), `POST /v1/projects` (`{name, team_id}`) — list readable projects, create one
 - `GET /v1/projects/:id`, `DELETE /v1/projects/:id` — `:id` is the project ID or name
 - `PATCH /v1/projects/:id` (`{name?, team_id?}`) — rename or move to another team; needs `agent:manage` on the current team and on the new one. A rename is refused with 409 while agents belong to the project (they refer to it by name)
+- `GET|PUT /v1/projects/:id/leads` — the project's Leads, see "Project Leads"; `PUT` takes only the project ID
 - `GET|POST /v1/projects/:id/memory`, `PUT|DELETE /v1/projects/:id/memory/:doc_id` — project memory
 
 Creating and deleting a project needs `agent:manage` on its team, as does setting an agent's `project` (on
@@ -2226,7 +2228,8 @@ writing `/hive/...` routes.
 
 Flow provisions a project with its agents for a person through
 `/v1/provisioning/...` (`workfort.hive.v1` `project_provisioning.proto`). Hive
-lists `workfort.common.v1.delegation` in the capabilities of `/ui/health`.
+lists `workfort.common.v1.delegation` in the capabilities of `/ui/health`, and
+`workfort.hive.v1.project_leads` for the project Leads below.
 Refused calls answer a `workfort.common.v1.ProvisioningError`.
 
 Every delegated call is checked again, also a replay:
@@ -2255,3 +2258,37 @@ back. An agent's cleanup checks all of this and sets `agents.cleanup_fence` in o
 transaction. The fence refuses wakes, leases, memory and new reports. Then the
 credentials are retired (`AgentEnrollments`), unused drives are removed, and the
 agent goes. The same key resumes a cleanup that was interrupted.
+
+## Project Leads
+
+A project Lead is an explicit assignment of one agent to one project
+(`project_leads`, `workfort.hive.v1` `project_api.proto`). It is made only with
+`PUT /v1/projects/{id}/leads` or with `is_project_lead` when an agent is
+provisioned. Nothing is inferred from names, roles, `lead_id`, `agents.project` or
+handle holders, and nothing that existed before was filled in. `is_lead` in the
+principal directory is unrelated.
+
+**Who.** Assigning needs `project:lead:manage` on the project's team. An agent can't
+add itself, whatever its rights. A Lead must be an effective member of that team,
+switched on, and not being removed.
+
+**Editing.** `PUT` replaces the whole list and needs `expected_revision`, the
+`revision` of the last answer: 409 when it isn't current, 400 when it is missing.
+Removing everybody takes `clear_all`, because an empty and a missing list look the
+same. The path takes only the ID (`prj_...`): a name could belong to another project
+by now, with the same revision.
+
+**Ending.** Switching the agent off, deleting or fencing it, or its leaving the team
+ends its assignments in the same transaction, and moving a project ends all of the
+project's. Undoing the change doesn't restore them. `projects.leads_revision` rises
+with every change, and with every move also when there are no Leads. It never goes
+down and is separate from `projects.revision`.
+
+**Reading.** `lead_agent_ids` of the projects in `GET /v1/directory/teams`. Every
+change of the Leads changes the ETag in the same transaction, so a service that
+relies on them asks again with `If-None-Match` right before it acts.
+
+**Cleanup.** Every successful `PUT` marks the project, and every agent it names, as
+used for good, so conditional cleanup keeps them. A project that has a Lead is never
+cleaned up. An assignment that the same run made and that ended with the cleanup of
+its agent doesn't count.
