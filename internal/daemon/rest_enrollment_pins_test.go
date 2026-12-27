@@ -21,32 +21,56 @@ import (
 )
 
 // pinEnv serves an enrollment of agt-1 to nodes over real connections. Its
-// signing request can be repeated, so 200 means that the peer is node-1.
+// requests are valid for node-1, so only the peer's certificate decides.
 type pinEnv struct {
 	*enrollEnv
 	nodes *testCA
 	dir   *hiveauth.NodeDirectory
 	base  string
 	roots *x509.CertPool
-	body  []byte
+	// action is "sign", which repeats one request, or "renew", which asks for
+	// the successor of serial with a new request every time.
+	action string
+	sign   obj
+	serial any
 }
 
-func newPinEnv(t *testing.T, keys ...*ecdsa.PrivateKey) *pinEnv {
+// forEachPinAction runs test for both routes of node enrollment.
+func forEachPinAction(t *testing.T, test func(t *testing.T, action string)) {
+	for _, action := range []string{"sign", "renew"} {
+		t.Run(action, func(t *testing.T) { test(t, action) })
+	}
+}
+
+func newPinEnv(t *testing.T, action string, keys ...*ecdsa.PrivateKey) *pinEnv {
 	t.Helper()
 	store, err := openTestStore(t)
 	must(t, err)
 	t.Cleanup(func() { store.Close() })
-	p := &pinEnv{nodes: newTestCA(t, "nodes")}
+	p := &pinEnv{nodes: newTestCA(t, "nodes"), action: action}
 	p.dir = testNodes(t, p.nodes, "", keys...)
 	p.enrollEnv = newEnrollEnv(t, store, false, func(o *EnrollmentOptions) { o.Nodes = p.dir })
 	p.base, p.roots = serveMTLS(t, store, p.svc, p.ca.ca, p.nodes)
+	if action == "renew" {
+		p.serial = p.enrolled()["cert_serial"]
+		return p
+	}
 	p.ready()
 	p.enroll("k-enr")
 	csr, fp := testCSR(t, "agt-1", nil)
-	body := replaceAll(map[string]any(p.signBody(csr, fp, p.node.token())), p.ids)
-	p.body, err = json.Marshal(body)
-	must(t, err)
+	p.sign = p.signBody(csr, fp, p.node.token())
 	return p
+}
+
+func (p *pinEnv) body() []byte {
+	p.t.Helper()
+	body := p.sign
+	if p.action == "renew" {
+		body = p.renewBody(p.serial)
+	}
+	raw, err := json.Marshal(replaceAll(map[string]any(body), p.ids))
+	must(p.t, err)
+	return raw
 }
 
 // setPins is what a restart with other pins does, with the connections kept.
@@ -64,12 +88,13 @@ func (p *pinEnv) client(cert tls.Certificate, change func(*http.Transport)) *htt
 	return &http.Client{Transport: tr}
 }
 
-// want sends the signing request and fails unless the node is accepted, or
-// denied.
+// want sends the request and fails unless the node is accepted and gets a
+// certificate, or is denied and nothing is signed.
 func (p *pinEnv) want(what string, c *http.Client, accepted bool) (reused, resumed bool) {
 	p.t.Helper()
+	signed := p.ca.count()
 	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) { reused = i.Reused }})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.base+"/v1/node-enrollment/sign", bytes.NewReader(p.body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.base+"/v1/node-enrollment/"+p.action, bytes.NewReader(p.body()))
 	must(p.t, err)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.Do(req)
@@ -79,77 +104,92 @@ func (p *pinEnv) want(what string, c *http.Client, accepted bool) (reused, resum
 	must(p.t, err)
 	var out map[string]any
 	must(p.t, json.Unmarshal(raw, &out))
-	if accepted && (resp.StatusCode != 200 || out["certificate"] == nil) {
-		p.t.Errorf("%s: HTTP %d %v, want accepted", what, resp.StatusCode, out)
+	if accepted {
+		cert, _ := out["certificate"].(map[string]any)
+		if resp.StatusCode != 200 || cert == nil {
+			p.t.Fatalf("%s: HTTP %d %v, want accepted", what, resp.StatusCode, out)
+		}
+		if p.action == "renew" {
+			if cert["cert_serial"] == p.serial {
+				p.t.Errorf("%s: the renewal returned the old certificate", what)
+			}
+			p.serial, signed = cert["cert_serial"], signed+1
+		} else {
+			signed = 1 // Repeating the request signs nothing more.
+		}
 	}
 	if !accepted && (resp.StatusCode != 403 || out["code"] != "PROVISIONING_ERROR_CODE_DELEGATION_DENIED") {
 		p.t.Errorf("%s: HTTP %d %v, want denied", what, resp.StatusCode, out)
+	}
+	if n := p.ca.count(); n != signed {
+		p.t.Errorf("%s: %d certificates signed, want %d", what, n, signed)
 	}
 	return reused, resp.TLS.DidResume
 }
 
 func TestNodePins_Keys(t *testing.T) {
-	key, node1 := testKey(t), []string{"node-1." + testNamespace}
-	p := newPinEnv(t, key)
-	refuse := func(what string, cert tls.Certificate) {
-		t.Helper()
-		p.want(what, p.client(cert, nil), false)
-	}
-	// Refused before and after the certificate was signed.
-	for range 2 {
-		refuse("rekeyed certificate of the same CA", p.nodes.leaf(t, "node-1", node1))
-		refuse("node-2 as node-1", p.nodes.leafFor(t, node2Key(), "node-1", node1))
-		refuse("node-1's key as node-2", p.nodes.leafFor(t, key, "node-2", []string{"node-2." + testNamespace}))
-		refuse("node-2 for node-1's enrollment", p.nodes.leafFor(t, node2Key(), "node-2", []string{"node-2." + testNamespace}))
-		refuse("service with the node's key", p.ca.ca.leafFor(t, key, "service-other", []string{"service-other"}))
-		refuse("server certificate", p.nodes.leafFor(t, key, "node-1", node1, x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth))
-		p.want("node-1", p.client(p.nodes.leafFor(t, key, "node-1", node1), nil), true)
-	}
-
-	// The same key in a new certificate, also from a new intermediate CA.
-	p.want("renewed", p.client(p.nodes.leafFor(t, key, "node-1", node1), nil), true)
-	for _, name := range []string{"intermediate-1", "intermediate-2"} {
-		ca := issueTestCA(t, name, p.nodes)
-		chain := func(k *ecdsa.PrivateKey) tls.Certificate {
-			cert := ca.leafFor(t, k, "node-1", node1)
-			cert.Certificate = append(cert.Certificate, ca.cert.Raw)
-			return cert
+	forEachPinAction(t, func(t *testing.T, action string) {
+		key, node1 := testKey(t), []string{"node-1." + testNamespace}
+		p := newPinEnv(t, action, key)
+		refuse := func(what string, cert tls.Certificate) {
+			t.Helper()
+			p.want(what, p.client(cert, nil), false)
 		}
-		p.want("renewed by "+name, p.client(chain(key), nil), true)
-		p.want("rekeyed by "+name, p.client(chain(testKey(t)), nil), false)
-	}
-	if n := p.ca.count(); n != 1 {
-		t.Errorf("%d certificates, want 1", n)
-	}
+		// Refused before and after node-1 got a certificate.
+		for range 2 {
+			refuse("rekeyed certificate of the same CA", p.nodes.leaf(t, "node-1", node1))
+			refuse("node-2 as node-1", p.nodes.leafFor(t, node2Key(), "node-1", node1))
+			refuse("node-1's key as node-2", p.nodes.leafFor(t, key, "node-2", []string{"node-2." + testNamespace}))
+			refuse("node-2 for node-1's enrollment", p.nodes.leafFor(t, node2Key(), "node-2", []string{"node-2." + testNamespace}))
+			refuse("service with the node's key", p.ca.ca.leafFor(t, key, "service-other", []string{"service-other"}))
+			refuse("server certificate", p.nodes.leafFor(t, key, "node-1", node1, x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth))
+			p.want("node-1", p.client(p.nodes.leafFor(t, key, "node-1", node1), nil), true)
+		}
+
+		// The same key in a new certificate, also from a new intermediate CA.
+		p.want("renewed", p.client(p.nodes.leafFor(t, key, "node-1", node1), nil), true)
+		for _, name := range []string{"intermediate-1", "intermediate-2"} {
+			ca := issueTestCA(t, name, p.nodes)
+			chain := func(k *ecdsa.PrivateKey) tls.Certificate {
+				cert := ca.leafFor(t, k, "node-1", node1)
+				cert.Certificate = append(cert.Certificate, ca.cert.Raw)
+				return cert
+			}
+			p.want("renewed by "+name, p.client(chain(key), nil), true)
+			p.want("rekeyed by "+name, p.client(chain(testKey(t)), nil), false)
+		}
+	})
 }
 
 func TestNodePins_Rotation(t *testing.T) {
-	oldKey, newKey, names := testKey(t), testKey(t), []string{"node-1." + testNamespace}
-	p := newPinEnv(t, oldKey)
-	oldCert, newCert := p.nodes.leafFor(t, oldKey, "node-1", names), p.nodes.leafFor(t, newKey, "node-1", names)
-	open := p.client(oldCert, nil)
-	// Every request is a new connection, resumed after the first.
-	resuming := p.client(oldCert, func(tr *http.Transport) { tr.DisableKeepAlives = true })
-	p.want("old key", open, true)
-	p.want("old key", resuming, true)
-	p.want("new key before the rotation", p.client(newCert, nil), false)
+	forEachPinAction(t, func(t *testing.T, action string) {
+		oldKey, newKey, names := testKey(t), testKey(t), []string{"node-1." + testNamespace}
+		p := newPinEnv(t, action, oldKey)
+		oldCert, newCert := p.nodes.leafFor(t, oldKey, "node-1", names), p.nodes.leafFor(t, newKey, "node-1", names)
+		open := p.client(oldCert, nil)
+		// Every request is a new connection, resumed after the first.
+		resuming := p.client(oldCert, func(tr *http.Transport) { tr.DisableKeepAlives = true })
+		p.want("old key", open, true)
+		p.want("old key", resuming, true)
+		p.want("new key before the rotation", p.client(newCert, nil), false)
 
-	p.setPins(oldKey, newKey)
-	p.want("old key in the overlap", open, true)
-	p.want("new key in the overlap", p.client(newCert, nil), true)
-	if _, resumed := p.want("resumed in the overlap", resuming, true); !resumed {
-		t.Error("the session was not resumed")
-	}
+		p.setPins(oldKey, newKey)
+		p.want("old key in the overlap", open, true)
+		p.want("new key in the overlap", p.client(newCert, nil), true)
+		if _, resumed := p.want("resumed in the overlap", resuming, true); !resumed {
+			t.Error("the session was not resumed")
+		}
 
-	p.setPins(newKey)
-	if reused, _ := p.want("old key on an open connection", open, false); !reused {
-		t.Error("the connection was not reused")
-	}
-	if _, resumed := p.want("old key in a resumed session", resuming, false); !resumed {
-		t.Error("the session was not resumed")
-	}
-	p.want("old key on a new connection", p.client(oldCert, nil), false)
-	p.want("new key", p.client(newCert, nil), true)
+		p.setPins(newKey)
+		if reused, _ := p.want("old key on an open connection", open, false); !reused {
+			t.Error("the connection was not reused")
+		}
+		if _, resumed := p.want("old key in a resumed session", resuming, false); !resumed {
+			t.Error("the session was not resumed")
+		}
+		p.want("old key on a new connection", p.client(oldCert, nil), false)
+		p.want("new key", p.client(newCert, nil), true)
+	})
 }
 
 const testSuffix = "agents.example.internal"
