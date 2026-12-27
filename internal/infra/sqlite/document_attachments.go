@@ -25,8 +25,10 @@ func (s *Store) CreateDocumentAttachment(ctx context.Context, a *domain.Document
 		return err
 	}
 	if a.CreatedAt.IsZero() {
-		a.CreatedAt = time.Now().UTC()
+		a.CreatedAt = time.Now()
 	}
+	// PostgreSQL keeps microseconds; a must equal what is read back.
+	a.CreatedAt = a.CreatedAt.UTC().Truncate(time.Microsecond)
 	return s.withLiveTeamTx(ctx, "", func(tx *sql.Tx) error {
 		// The lock on the document makes concurrent uploads count each other.
 		var id string
@@ -49,7 +51,7 @@ func (s *Store) CreateDocumentAttachment(ctx context.Context, a *domain.Document
 		}
 		if _, err := tx.ExecContext(ctx,
 			policySQL("INSERT INTO document_attachments ("+attachmentCols+", data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
-			a.ID, a.DocumentID, a.Filename, a.ContentType, a.SizeBytes, a.SHA256, a.CreatedBy, a.CreatedAt.UTC(), a.Data); err != nil {
+			a.ID, a.DocumentID, a.Filename, a.ContentType, a.SizeBytes, a.SHA256, a.CreatedBy, a.CreatedAt, a.Data); err != nil {
 			return fmt.Errorf("insert attachment: %w", err)
 		}
 		return nil

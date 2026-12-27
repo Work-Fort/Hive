@@ -52,7 +52,7 @@ func TestDocumentAttachments(t *testing.T) {
 	mustDo(t, err)
 	if !bytes.Equal(got.Data, data) || got.Filename != "blob.bin" || got.ContentType != "application/octet-stream" ||
 		got.SizeBytes != 1024 || got.SHA256 != "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9" ||
-		got.CreatedBy != "ann" || time.Since(got.CreatedAt).Abs() > time.Hour {
+		got.CreatedBy != "ann" || !got.CreatedAt.Equal(a.CreatedAt) || time.Since(got.CreatedAt).Abs() > time.Hour {
 		t.Errorf("attachment = %+v", got.DocumentAttachment)
 	}
 
