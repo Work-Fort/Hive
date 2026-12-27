@@ -3,6 +3,7 @@ package auth
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -13,10 +14,13 @@ import (
 
 // MiddlewareOptions configures authentication dispatch for an HTTP listener.
 type MiddlewareOptions struct {
-	MTLSOnly        bool
-	MTLSSANSuffix   string
-	JWTValidator    Validator
-	APIKeyValidator Validator
+	MTLSOnly      bool
+	MTLSSANSuffix string
+	// CheckCertificate, when set, refuses a verified client certificate that
+	// authenticates nobody (any more).
+	CheckCertificate func(ctx context.Context, state *tls.ConnectionState) error
+	JWTValidator     Validator
+	APIKeyValidator  Validator
 	// ReservedSubject is an OIDC sub that only OIDC tokens issued for it may
 	// carry. Policy rules match subjects and usernames alike, so any other
 	// identity with this name would get its rights.
@@ -83,6 +87,12 @@ func NewMiddleware(opts MiddlewareOptions) func(http.Handler) http.Handler {
 				if err != nil {
 					writeAuthError(w, http.StatusUnauthorized, err.Error())
 					return
+				}
+				if opts.CheckCertificate != nil {
+					if err := opts.CheckCertificate(r.Context(), r.TLS); err != nil {
+						writeAuthError(w, http.StatusUnauthorized, err.Error())
+						return
+					}
 				}
 				if opts.impersonatesReserved(id) {
 					writeAuthError(w, http.StatusUnauthorized, "identity name is reserved")

@@ -256,14 +256,18 @@ func checkContextFields(fields map[string]string) error {
 	return nil
 }
 
+func checkExecutionContext(c *commonv1.DelegatedExecutionContext) error {
+	return checkContextFields(map[string]string{
+		"actor_issuer": c.GetActorIssuer(), "actor_subject": c.GetActorSubject(), "team_id": c.GetTeamId(),
+		"plan_id": c.GetPlanId(), "run_id": c.GetRunId(), "step_id": c.GetStepId(),
+	})
+}
+
 // execution accepts one call that changes something, and returns its record
 // for the replay lookup.
 func (d *delegator) execution(ctx context.Context, c *commonv1.DelegatedExecutionContext, key, operation string, req proto.Message) (*delegation, domain.ProvisioningCall, error) {
 	var call domain.ProvisioningCall
-	if err := checkContextFields(map[string]string{
-		"actor_issuer": c.GetActorIssuer(), "actor_subject": c.GetActorSubject(), "team_id": c.GetTeamId(),
-		"plan_id": c.GetPlanId(), "run_id": c.GetRunId(), "step_id": c.GetStepId(),
-	}); err != nil {
+	if err := checkExecutionContext(c); err != nil {
 		return nil, call, err
 	}
 	if err := checkIdempotencyKey(key); err != nil {

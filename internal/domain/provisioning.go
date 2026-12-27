@@ -38,6 +38,8 @@ const (
 	OpProvisionRuntime = "agent.runtime"
 	OpCleanupAgent     = "agent.cleanup"
 	OpCleanupProject   = "project.cleanup"
+	OpEnrollAgent      = "agent.enroll"
+	OpRevokeEnrollment = "enrollment.revoke"
 )
 
 // AgentFencedMessage is what the database triggers of migration 061 raise for
@@ -154,7 +156,7 @@ type ProvisioningStore interface {
 	ReleaseProvisioning(ctx context.Context, opID string, forget bool) error
 
 	// FenceAgentCleanup checks that the agent was created by target's key,
-	// is unchanged and was never used, and fences it against any new use, all
+	// is unchanged and was never used, and fences it and its enrollments, all
 	// in one transaction. A refusal changes nothing. gone is set when the
 	// agent was removed already. It returns the drives to clean up.
 	FenceAgentCleanup(ctx context.Context, call ProvisioningCall, target CleanupTarget, lease time.Duration) (op *ProvisioningOperation, drives []ProvisionedDrive, gone bool, err error)

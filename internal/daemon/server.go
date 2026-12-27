@@ -3,12 +3,16 @@ package daemon
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/charmbracelet/log"
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 
@@ -82,8 +86,10 @@ type ServerConfig struct {
 	// ProvisioningLimits bounds the runtimes of provisioned agents.
 	ProvisioningLimits ProvisioningLimits
 	// Enrollments retires the credentials of an agent before it is cleaned
-	// up. Nil: Hive enrolls no agents.
+	// up. Nil: Enrollment.
 	Enrollments AgentEnrollments
+	// Enrollment gives agents their credentials. Nil: only by hand.
+	Enrollment *EnrollmentService
 }
 
 // buildMux constructs the shared HTTP handler mux (REST, health, and MCP) and
@@ -96,6 +102,12 @@ func buildMux(cfg ServerConfig) *http.ServeMux {
 // buildAPI is buildMux that also returns the Huma API, for tests that check
 // every registered operation.
 func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
+	if cfg.Enrollment == nil {
+		cfg.Enrollment = NewEnrollmentService(cfg.Store, EnrollmentOptions{})
+	}
+	if cfg.Enrollments == nil {
+		cfg.Enrollments = cfg.Enrollment
+	}
 	mux := http.NewServeMux()
 	// Every route writes memory through the memory switch.
 	cfg.Store = guardMemoryWrites(cfg.Store)
@@ -110,6 +122,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 		BootstrapAdmins: cfg.BootstrapAdmins,
 		LocalWorkers:    cfg.LocalWorkers,
 		ReservedHumans:  nonEmpty(cfg.LocalHumanSub),
+		Nodes:           cfg.Enrollment.Nodes,
 	})
 
 	// REST API routes via Huma
@@ -248,20 +261,47 @@ func NewServers(cfg ServerConfig) (*http.Server, *http.Server, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("init mtls listener: %w", err)
 	}
+	if cfg.Enrollment == nil {
+		cfg.Enrollment = NewEnrollmentService(cfg.Store, EnrollmentOptions{})
+	}
 	mtlsMW := hiveauth.NewMiddleware(hiveauth.MiddlewareOptions{
-		MTLSOnly:        true,
+		MTLSOnly: true,
+		CheckCertificate: func(ctx context.Context, state *tls.ConnectionState) error {
+			if !reloader.FromClientCA(state) {
+				return errors.New("the certificate is only for node enrollment")
+			}
+			return cfg.Enrollment.CheckCertificate(ctx, state.VerifiedChains[0][0])
+		},
 		MTLSSANSuffix:   cfg.MTLSConfig.SANSuffix,
 		ReservedSubject: cfg.LocalHumanSub,
 	})
 	mtlsSrv := &http.Server{
 		Addr:         cfg.MTLSConfig.Addr,
-		Handler:      instrument(cfg.Metrics, mux, publicPathSkip(mtlsMW(mux), mux)),
+		Handler:      instrument(cfg.Metrics, mux, publicPathSkip(nodeEnrollment(cfg.Enrollment.Nodes, mux, mtlsMW(mux)), mux)),
 		TLSConfig:    reloader.TLSConfig(),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
 	return mainSrv, mtlsSrv, nil
+}
+
+// nodeEnrollment serves the node enrollment routes to nodes, by their own
+// enrollment certificate, and everything else through next. A peer that is no
+// node gets the routes' own refusal.
+func nodeEnrollment(nodes *hiveauth.NodeDirectory, mux, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, hiveauth.NodeEnrollmentPath) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		node, err := nodes.ClientNode(r.TLS)
+		if err != nil {
+			log.Warn("node enrollment refused", "err", err)
+			node = ""
+		}
+		mux.ServeHTTP(w, r.WithContext(hiveauth.ContextWithNode(r.Context(), node)))
+	})
 }
 
 // ListenAndServe starts the server on the configured address.

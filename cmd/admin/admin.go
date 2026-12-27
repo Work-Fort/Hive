@@ -42,7 +42,7 @@ func NewCmd() *cobra.Command {
 		Use:   "admin",
 		Short: "Administrative commands for Hive",
 	}
-	cmd.AddCommand(newKeyCmd())
+	cmd.AddCommand(newKeyCmd(), newEnrollmentCmd())
 	return cmd
 }
 

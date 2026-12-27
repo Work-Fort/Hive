@@ -547,6 +547,24 @@ gives Nexus's reason.
 - `capacity_exceeded`: Nexus or Flow is full; try again after `retry_after_seconds`.
 - `not_wakeable`: the runtime cannot run the agent (for Nexus: no VM and no wake spec, or its image is unknown).
 
+#### Agent enrollments
+
+Agents that Flow provisions on a cluster get certificates that their node requests. These commands need access to
+Hive's database (`--db` or `HIVE_DB`):
+
+```bash
+hive admin enrollment list --agent hive-dev            # enrollments, the CA operations, serials and expiry
+hive admin enrollment reconcile <enrollment-id> --yes  # settle UNKNOWN_OUTCOME
+hive admin enrollment sessions-closed <enrollment-id> --yes
+```
+
+- `unknown_outcome`: Hive asked the CA for a certificate and lost the answer. Look for it at the CA by the agent's name
+  and the time, revoke it there if it exists, then `reconcile`. Without that, Hive waits until it would have expired.
+- `revocation_pending`: the agent can't be woken, enrolled, switched on, replaced or created again. Confirm
+  `sessions-closed` only when no service accepts the old certificates and none has a session left that they opened.
+  Hive refuses it while a certificate is neither revoked at the CA nor expired.
+- An `ALERT` in the log about a certificate that was not asked for: revoke it at the CA, then `reconcile`.
+
 #### Credential inventory
 
 `hive catalog credentials` (`agent:manage`) tracks which names can be used as

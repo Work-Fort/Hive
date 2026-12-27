@@ -20,6 +20,7 @@ hive get-provisioning [--agent ID] [--json]
 hive health [--json]
 hive teams|roles|docs|memory|handoff|tasks|agents|tool-sets|project|pool <subcommand> [...]
 hive admin key create|list|revoke [--db DSN | --url URL ...]
+hive admin enrollment list|reconcile|sessions-closed [--db DSN]
 hive policy check <policy-file> [tests-file]
 hive export <dir> [--db DSN | --url URL ...]
 hive import <dir> [--db DSN | --url URL ...]
@@ -1125,6 +1126,10 @@ stopped. A failure before the stop leaves the agent running as it was.
 | `--provisioning-nodes` | Nexus nodes that provisioned agents may use, `<url>` or `<url>=<node id>`, comma-separated; the first is the default. Empty: only `--nexus-url` |
 | `--provisioning-shares`, `--provisioning-runs-as` | Shares and `runs_as` values that a provisioned agent may ask for, comma-separated. Empty: none, besides the login of the team's default account |
 | `--provisioning-max-cores`, `--provisioning-max-memory-gib`, `--provisioning-max-drive-gib` | Largest VM and drive of a provisioned agent (8, 32, 200) |
+| `--node-enrollment-ca`, `--node-enrollment-namespace`, `--node-enrollment-nodes` | Which nodes may enroll agents (see [Agent enrollment](#agent-enrollment-migration-063)): the CA of their enrollment certificates, the DNS name that is reserved for them, and `<node id>=<client DNS name>/<server DNS name>`, comma-separated |
+| `--agent-ca-url`, `--agent-ca-root`, `--agent-ca-provisioner`, `--agent-ca-cert`, `--agent-ca-key` | The step-ca that issues agents' certificates, its X5C provisioner, and Hive's credential for it. All of these and the three flags above, or none |
+| `--agent-cert-lifetime` | Lifetime of agents' certificates (24h) |
+| `--agent-session-grace` | How long after a certificate's expiry every service has closed the sessions it opened. 0, the default: an operator confirms it |
 | `--runtime-images` | **Deprecated.** Runtime to variant to image, as a JSON object or a map in the config file. Imported into the database once (see below), then ignored with a warning; remove it after that start |
 | `--runtime-env` | JSON object of runtime to the VM environment variables it needs. Hive does not start if it contains `ADJUTANT_AGENT_NAME` |
 
@@ -2258,6 +2263,52 @@ back. An agent's cleanup checks all of this and sets `agents.cleanup_fence` in o
 transaction. The fence refuses wakes, leases, memory and new reports. Then the
 credentials are retired (`AgentEnrollments`), unused drives are removed, and the
 agent goes. The same key resumes a cleanup that was interrupted.
+
+### Agent enrollment (migration 063)
+
+`POST /v1/provisioning/agents/{id}/enrollment` gives an agent its credential. The
+preview's `enrollment_mode` says how:
+
+| Mode | When | What happens |
+|---|---|---|
+| `HOST_CSR_ENROLL` | The CA answers, and Hive has verified the node | The node makes the key and the signing request |
+| `LOCAL_API_KEY` | `--local-mode` | Hive writes an API key without privileged scopes to `<state dir>/agent-keys/<agent>.key` |
+| `MANUAL` | Otherwise | The enrollment waits for a person. The agent is never `ready` |
+
+**Certificates.** Hive sends the agent's node a token for one use, valid for 10
+minutes, over a connection whose certificate names exactly the node of the wake spec.
+The node makes the key, and sends the signing request to
+`POST /v1/node-enrollment/sign` on the mTLS listener with its own enrollment
+certificate. Hive has the CA sign (`CSRIssuer`, `internal/infra/stepca`) and never
+sees the private key or has the CA's. Renewals go through
+`POST /v1/node-enrollment/renew` and the same call of the CA, so that every renewal
+checks the assignment again. Hive stores only the token's hash, and Flow never gets
+the token.
+
+**Nodes.** A node is known by its certificate and never by the `node_id` of a
+request. Its certificate comes from the enrollment CA, has one configured name and
+is a client certificate only. It opens the two routes above and nothing else. A
+certificate that several nodes share is refused. No agent can be created, and no
+certificate signed, with a name in the nodes' namespace.
+
+**Unknown outcomes.** The token's use and the request to the CA are stored in one
+transaction before the CA is called. If the answer is lost, the same request looks
+the operation up. step-ca can't do that, so the enrollment becomes `UNKNOWN_OUTCOME`:
+Hive asks for no other certificate until an operator reconciles it or the
+certificate would have expired.
+
+**Ending.** Revocation, deletion and conditional cleanup first fence the enrollment
+in their transaction: no renewal, and Hive itself refuses the certificates, also on
+open connections. Then Hive revokes them at the CA and has the node retire its copy,
+and repeats that every minute until it works. step-ca's revocation doesn't reach
+services that already trust the certificate. So the agent stays blocked
+(`reactivation_blocked`: no wake, enrollment, switching on, replacement, or new agent
+with the ID) until every certificate is revoked or expired and the sessions are
+closed. `--agent-session-grace` sets when they are, or an operator confirms it.
+
+`hive admin enrollment list|reconcile|sessions-closed` works on the database and has
+no API counterpart. The nodes' CA file is read at the start only; restart Hive to
+change it.
 
 ## Project Leads
 

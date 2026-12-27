@@ -86,6 +86,7 @@ func NewCmd(version string) *cobra.Command {
 
 	addNexusFlags(flags)
 	addProvisioningFlags(flags)
+	addEnrollmentFlags(flags)
 	addWakeFlags(flags)
 	addHoldFlags(flags)
 
@@ -95,7 +96,7 @@ func NewCmd(version string) *cobra.Command {
 		"policy-file", "bootstrap-admin", "policy-poll-interval", "privileged-permissions",
 		"local-mode", "seed-file", "default-keeper", "default-login-keeper", "public-url",
 		"mtls-addr", "mtls-cert", "mtls-key", "mtls-client-ca", "mtls-san-suffix",
-	}, slices.Concat(nexusKeys, wakeKeys, holdKeys, provisioningKeys)...)
+	}, slices.Concat(nexusKeys, wakeKeys, holdKeys, provisioningKeys, enrollmentKeys)...)
 	for _, k := range bindKeys {
 		viper.BindPFlag(k, flags.Lookup(k)) //nolint:errcheck
 	}
@@ -373,6 +374,14 @@ func run(version string) error {
 		return err
 	}
 
+	enrollment, nodeCA, err := newEnrollment(store, localMode, config.GlobalPaths.StateDir, mtlsSANSuffix)
+	if err != nil {
+		return err
+	}
+	if mtlsCfg != nil {
+		mtlsCfg.NodeCAPEM = nodeCA
+	}
+
 	mainSrv, mtlsSrv, err := hiveDaemon.NewServers(hiveDaemon.ServerConfig{
 		Bind:               bind,
 		Port:               port,
@@ -401,6 +410,7 @@ func run(version string) error {
 		OIDCIssuer:         oidcIssuer,
 		Drives:             drives,
 		ProvisioningLimits: limits,
+		Enrollment:         enrollment,
 	})
 	if err != nil {
 		return err
@@ -440,6 +450,15 @@ func run(version string) error {
 	sweeper := hiveDaemon.NewSweeperService(store)
 	sweeper.SetMetrics(mtr)
 	go sweeper.Start(rootCtx, sweeperInterval)
+	enrollmentDone := make(chan struct{})
+	go func() {
+		defer close(enrollmentDone)
+		enrollment.Run(rootCtx)
+	}()
+	defer func() {
+		rootCancel()
+		<-enrollmentDone
+	}()
 	rolloutsDone := make(chan struct{})
 	go func() {
 		defer close(rolloutsDone)
