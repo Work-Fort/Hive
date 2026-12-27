@@ -2,8 +2,16 @@
 package daemon
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,8 +30,19 @@ func TestNewEnrollment_Flags(t *testing.T) {
 	if _, _, err := newEnrollment(nil, false, t.TempDir(), ""); err == nil || !strings.Contains(err.Error(), "needs all of") {
 		t.Errorf("some flags: %v", err)
 	}
-	for _, k := range enrollmentKeys[:8] {
+	required := enrollmentKeys[:requiredEnrollmentKeys]
+	for _, k := range required {
 		viper.Set(k, "x")
+	}
+	for _, k := range required {
+		viper.Set(k, " ")
+		if _, _, err := newEnrollment(nil, false, t.TempDir(), ""); err == nil || !strings.Contains(err.Error(), "needs all of") {
+			t.Errorf("without --%s: %v", k, err)
+		}
+		viper.Set(k, "x")
+	}
+	if !slices.Contains(required, "node-enrollment-spki-pins") {
+		t.Error("the pins are optional")
 	}
 	if _, _, err := newEnrollment(nil, false, t.TempDir(), ""); err == nil || !strings.Contains(err.Error(), "--mtls-addr") {
 		t.Errorf("without mTLS: %v", err)
@@ -32,6 +51,59 @@ func TestNewEnrollment_Flags(t *testing.T) {
 	viper.Set("agent-cert-lifetime", 0)
 	if _, _, err := newEnrollment(nil, false, t.TempDir(), ""); err == nil {
 		t.Error("a lifetime of 0 was accepted")
+	}
+}
+
+// Hive must not start without exactly one valid entry for each node.
+func TestNewEnrollment_SPKIPins(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Reset()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "nodes"}, NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]string{
+		"agent-cert-lifetime": "1h", "mtls-addr": "x", "nexus-url": "x", "nexus-ca-cert": "x", "node-enrollment-ca": ca, "node-enrollment-namespace": "nodes.test",
+		"node-enrollment-nodes": "n1=n1.nodes.test/nexus-1.test, n2=n2.nodes.test/nexus-2.test",
+		// Refused after the nodes were accepted.
+		"agent-ca-url": "http://no-tls.test", "agent-ca-root": "x", "agent-ca-provisioner": "x", "agent-ca-cert": "x", "agent-ca-key": "x",
+	} {
+		viper.Set(k, v)
+	}
+	a, b, c, d := strings.Repeat("a1", 32), strings.Repeat("b2", 32), strings.Repeat("c3", 32), strings.Repeat("d4", 32)
+	for name, tc := range map[string]struct{ pins, want string }{
+		"one pin each":     {"n1=" + a + ",n2=" + b, "agent CA:"},
+		"spaces and order": {" n2 = " + b + " , n1=" + a, "agent CA:"},
+		"two pins":         {"n1=" + a + "+" + c + ",n2=" + b, "agent CA:"},
+		"missing node":     {"n1=" + a, `no entry for node "n2"`},
+		"extra node":       {"n1=" + a + ",n2=" + b + ",n3=" + c, `node "n3" is not in`},
+		"duplicate node":   {"n1=" + a + ",n2=" + b + ",n1=" + c, `node "n1" has two entries`},
+		"same entry twice": {"n1=" + a + ",n2=" + b + ",n1=" + a, `node "n1" has two entries`},
+		"empty entry":      {"n1=" + a + ",,n2=" + b, "entry 2 must be"},
+		"trailing comma":   {"n1=" + a + ",n2=" + b + ",", "entry 3 must be"},
+		"no pin":           {"n1=" + a + ",n2=", "entry 2 must be"},
+		"no node":          {"n1=" + a + ",=" + b, "entry 2 must be"},
+		"only a pin":       {a, "entry 1 must be"},
+		"half a rotation":  {"n1=" + a + "+,n2=" + b, "64 lowercase hex"},
+		"three pins":       {"n1=" + a + "+" + c + "+" + d + ",n2=" + b, "needs 1 to 2 SPKI pins"},
+		"uppercase":        {"n1=" + strings.ToUpper(a) + ",n2=" + b, "64 lowercase hex"},
+		"malformed":        {"n1=" + a[1:] + ",n2=" + b, "64 lowercase hex"},
+		"twice in a node":  {"n1=" + a + "+" + a + ",n2=" + b, "repeats an SPKI pin"},
+		"in two nodes":     {"n1=" + a + ",n2=" + b + "+" + a, "repeats an SPKI pin"},
+	} {
+		viper.Set("node-enrollment-spki-pins", tc.pins)
+		if _, _, err := newEnrollment(nil, false, t.TempDir(), ""); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
 	}
 }
 

@@ -246,7 +246,10 @@ func (p *provisioner) enroll(ctx context.Context, req *hivev1.EnrollAgentIdentit
 		if err := p.enrollment.checkNode(ctx, w.NodeURL, w.NodeID); err != nil {
 			return nil, refuse(codeUnavailable, "The agent's node can't enroll agents now.")
 		}
-		e.NodeID, e.NodeURL, e.DriveID, e.CommonName, e.DNSName = w.NodeID, w.NodeURL, w.SecretsDrive, agent.ID, p.enrollment.Nodes.AgentDNSName(agent.ID)
+		// The CA's name policy covers the common name too, so it is the full
+		// DNS name. The agent is still known by its bare ID.
+		dns := p.enrollment.Nodes.AgentDNSName(agent.ID)
+		e.NodeID, e.NodeURL, e.DriveID, e.CommonName, e.DNSName = w.NodeID, w.NodeURL, w.SecretsDrive, dns, dns
 	default:
 		e.Mode, e.Status, e.Detail = domain.EnrollmentManual, domain.EnrollmentWaiting, "A person has to place the credential."
 	}

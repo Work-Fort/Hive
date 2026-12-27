@@ -99,21 +99,32 @@ func (ca *fakeCA) claims(t *testing.T, key *ecdsa.PublicKey, action, subject str
 }
 
 func TestSignCSR(t *testing.T) {
+	// The token's subject is the certificate's common name, as given.
+	for cn, dns := range map[string]string{"agt-1": "agt-1", "agt-1.agents.example.internal": "agt-1.agents.example.internal", "agt-2": "agt-2.test"} {
+		t.Run(cn, func(t *testing.T) { testSignCSR(t, cn, dns) })
+	}
+}
+
+func testSignCSR(t *testing.T, cn, dns string) {
 	i, ca, key := newIssuer(t)
 	der := []byte("a signing request")
 	notAfter := time.Now().Add(time.Hour)
-	req := domain.CSRSigning{OperationID: "op", CSRPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})), CommonName: "agt-1", DNSNames: []string{"agt-1.test"}, NotAfter: notAfter}
+	req := domain.CSRSigning{OperationID: "op", CSRPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})), CommonName: cn, DNSNames: []string{dns}, NotAfter: notAfter}
 	ca.status, ca.answer = http.StatusCreated, `{"certChain":["leaf\n","intermediate\n"]}`
 	got, err := i.SignCSR(context.Background(), req)
 	must(t, err)
 	if got.CertificatePEM != "leaf\nintermediate\n" || got.CAPEM != i.rootCA {
 		t.Errorf("certificate = %+v", got)
 	}
-	claims := ca.claims(t, key, "sign", "agt-1")
+	claims := ca.claims(t, key, "sign", cn)
 	sum := sha256.Sum256(der)
 	if ca.path != "POST /1.0/sign" || ca.body["csr"] != req.CSRPEM || ca.body["notAfter"] != notAfter.UTC().Format(time.RFC3339) ||
-		fmt.Sprint(claims["sans"]) != "[agt-1.test]" || claims["cnf"].(map[string]any)["x5rt#S256"] != base64.RawURLEncoding.EncodeToString(sum[:]) {
+		fmt.Sprint(claims["sans"]) != "["+dns+"]" || claims["cnf"].(map[string]any)["x5rt#S256"] != base64.RawURLEncoding.EncodeToString(sum[:]) {
 		t.Errorf("%s %v, claims %v", ca.path, ca.body, claims)
+	}
+
+	if _, ok := ca.body["notBefore"]; ok {
+		t.Errorf("the request sets notBefore: %v", ca.body)
 	}
 
 	// Only a clear refusal means that there is no certificate.
