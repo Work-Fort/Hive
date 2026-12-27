@@ -49,6 +49,24 @@ describe('HiveClient', () => {
     await expect(new HiveClient('').listCredentials()).rejects.toMatchObject({ status: 500 });
   });
 
+  it('reads and writes document attachments', async () => {
+    const hive = new HiveClient('/api/hive/');
+    let fetch = respond(200, {});
+    expect(await hive.listDocumentAttachments('d/1')).toEqual([]);
+    expect(fetch.mock.calls[0][0]).toBe('/api/hive/v1/documents/d%2F1/attachments');
+    fetch = respond(201, { id: 'a' });
+    await hive.uploadDocumentAttachment('d', new File(['x'], 'x.txt'));
+    expect(fetch.mock.calls[0][1]).toMatchObject({ method: 'POST', credentials: 'include' });
+    // The browser adds the type, with the boundary.
+    expect(fetch.mock.calls[0][1].headers).toEqual({ Accept: 'application/json' });
+    expect(fetch.mock.calls[0][1].body).toBeInstanceOf(FormData);
+    fetch = respond(204);
+    await hive.deleteDocumentAttachment('d', 'a/b');
+    expect(fetch.mock.calls[0]).toMatchObject(['/api/hive/v1/documents/d/attachments/a%2Fb', { method: 'DELETE' }]);
+    expect(hive.documentAttachmentUrl('d', 'a/b')).toBe('/api/hive/v1/documents/d/attachments/a%2Fb');
+    expect(hive.documentAttachmentUrl('d', 'a', { inline: true })).toBe('/api/hive/v1/documents/d/attachments/a?inline=1');
+  });
+
   it('treats only a refusal as missing permission', async () => {
     respond(403, {});
     expect(await new HiveClient('').canManageCatalog()).toBe(false);

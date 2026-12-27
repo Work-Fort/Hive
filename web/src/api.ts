@@ -70,6 +70,21 @@ export interface Document {
   UpdatedAt: string;
 }
 
+/** A file attached to a document, without its bytes: a workfort.hive.v1 DocumentAttachment. */
+export interface DocumentAttachment {
+  id: string;
+  document_id: string;
+  filename: string;
+  /** MIME type, possibly with parameters such as a charset. */
+  content_type: string;
+  /** ProtoJSON writes an int64 as a string. */
+  size_bytes: string;
+  sha256: string;
+  /** Left out when unknown. */
+  created_by?: string;
+  created_at: string;
+}
+
 /** When agents get a memory document. */
 export type MemoryLoad = 'always' | 'reference';
 
@@ -765,12 +780,14 @@ export class HiveClient {
 
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    // The browser writes the type of a form itself, with its boundary.
+    const form = body instanceof FormData;
+    if (body !== undefined && !form) headers['Content-Type'] = 'application/json';
     const resp = await fetch(`${this.base}${path}`, {
       method,
       credentials: 'include',
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: form ? body : body === undefined ? undefined : JSON.stringify(body),
     });
     if (!resp.ok) {
       let detail = `HTTP ${resp.status}`;
@@ -925,6 +942,32 @@ export class HiveClient {
 
   deleteDocument(docID: string): Promise<void> {
     return this.request<void>('DELETE', documentPath(docID));
+  }
+
+  /** The files attached to a document, oldest first. */
+  async listDocumentAttachments(docID: string): Promise<DocumentAttachment[]> {
+    // An empty list is omitted from the answer.
+    return (await this.get<{ attachments?: DocumentAttachment[] }>(attachmentPath(docID))).attachments ?? [];
+  }
+
+  uploadDocumentAttachment(docID: string, file: File): Promise<DocumentAttachment> {
+    const form = new FormData();
+    // The file part's own name gets escaped by browsers; the field is exact.
+    form.append('filename', file.name);
+    form.append('file', file);
+    return this.request<DocumentAttachment>('POST', attachmentPath(docID), form);
+  }
+
+  deleteDocumentAttachment(docID: string, attID: string): Promise<void> {
+    return this.request<void>('DELETE', attachmentPath(docID, attID));
+  }
+
+  /**
+   * Where the browser gets the file: as a download or, with inline, to show in
+   * place, which Hive only allows for PNG, JPEG, WebP and GIF images.
+   */
+  documentAttachmentUrl(docID: string, attID: string, opts: { inline?: boolean } = {}): string {
+    return `${this.base}${attachmentPath(docID, attID)}${opts.inline ? '?inline=1' : ''}`;
   }
 
   /** Replaces name, team, model and runtime; project is tri-state. */
@@ -1236,6 +1279,11 @@ export class HiveClient {
 
 function documentPath(id: string): string {
   return `/v1/documents/${encodeURIComponent(id)}`;
+}
+
+function attachmentPath(docID: string, attID?: string): string {
+  const base = `${documentPath(docID)}/attachments`;
+  return attID === undefined ? base : `${base}/${encodeURIComponent(attID)}`;
 }
 
 function scopedMemoryPath(scope: 'teams' | 'projects', id: string, docID?: string): string {

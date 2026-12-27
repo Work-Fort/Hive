@@ -279,6 +279,7 @@ function RoleDrawer(props: {
             onChanged={props.onChanged}
           />
           <DocumentList
+            client={props.client}
             readOnly={!!readOnlyWhy()}
             ops={roleDocOps(props.client, props.role.ID)}
             deps={() => [props.client, props.role.ID, props.refresh]}
@@ -293,6 +294,7 @@ function RoleDrawer(props: {
           <For each={ancestors()}>
             {(r) => (
               <DocumentList
+                client={props.client}
                 ops={roleDocOps(props.client, r.ID)}
                 deps={() => [props.client, r.ID, props.refresh]}
                 name={`Inherited from ${r.Name}`}
