@@ -31,6 +31,8 @@ func uiHealthManifest(version, uiHash string) *commonv1.ServiceManifest {
 		SetupMode:    false,
 		AdminOnly:    false,
 		CommandsPath: proto.String("/v1/commands"),
+		// Callers fail closed without it (delegation.proto).
+		Capabilities: []string{"workfort.common.v1.delegation"},
 	}
 	if version != "" {
 		m.Version = proto.String(version)

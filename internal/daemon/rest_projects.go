@@ -20,10 +20,21 @@ type projectResponse struct {
 	Memory    string    `json:"memory" enum:"enabled,disabled" doc:"The project's memory switch: enabled (default) or disabled"`
 	CreatedAt time.Time `json:"CreatedAt" doc:"Creation timestamp"`
 	UpdatedAt time.Time `json:"UpdatedAt" doc:"Last update timestamp"`
+
+	SharkfinHandle *string `json:"sharkfin_handle,omitempty" doc:"Sharkfin mention handle, without the @; absent for none"`
+}
+
+// optionalString is nil for "".
+func optionalString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 func projectToResponse(p *domain.Project) projectResponse {
-	return projectResponse{ID: p.ID, Name: p.Name, TeamID: p.TeamID, Memory: string(p.Memory.Effective()), CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+	return projectResponse{ID: p.ID, Name: p.Name, TeamID: p.TeamID, Memory: string(p.Memory.Effective()), CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+		SharkfinHandle: optionalString(p.SharkfinHandle)}
 }
 
 type ProjectOutput struct {

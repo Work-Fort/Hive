@@ -102,6 +102,9 @@ func MatchBundles(snap *BundleSnapshot, caller BundleCaller, capability string, 
 	if _, ok := KnownCapabilities[capability]; !ok {
 		return nil
 	}
+	if IsExplicitOnlyCapability(capability) {
+		return nil
+	}
 	globalOnly := IsGlobalOnlyCapability(capability)
 	for _, a := range snap.Assignments {
 		if !callerMatchesTarget(caller, a.Target) {

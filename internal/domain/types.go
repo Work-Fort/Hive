@@ -102,9 +102,15 @@ type Project struct {
 	Name   string
 	TeamID string
 	// Memory is the project's memory switch; empty reads as MemoryEnabled.
-	Memory    MemoryMode
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Memory MemoryMode
+	// SharkfinHandle is the project's mention handle; empty for none. It is
+	// unique across teams and projects.
+	SharkfinHandle string
+	// HandleHolders are the IDs of the agents that may hold the handle. Only
+	// GetTeamDirectory and ProvisionProject fill it in.
+	HandleHolders []string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // Role is a reusable capability definition with optional single-parent

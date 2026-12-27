@@ -107,8 +107,9 @@ func TestApply_FirstStart(t *testing.T) {
 	}
 	worker := map[string]bool{"role:read": true, "memory:read": true, "memory:write": true, "task:read": true, "task:write": true}
 	for c := range policy.KnownCapabilities {
-		if !pol.Can("human-sub", "localuser", nil, c, "any-team", "") {
-			t.Errorf("human lacks %s", c)
+		// "*" doesn't cover the explicit-only capabilities.
+		if got := pol.Can("human-sub", "localuser", nil, c, "any-team", ""); got == policy.IsExplicitOnlyCapability(c) {
+			t.Errorf("human %s = %v", c, got)
 		}
 		if pol.Can("other-sub", "localuser", nil, c, "any-team", "") {
 			t.Errorf("the human's username grants %s", c)

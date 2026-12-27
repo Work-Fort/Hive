@@ -3,7 +3,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -163,38 +162,6 @@ type PutWakeSpecInput struct {
 
 type putWakeSpecBody struct {
 	protoBody[hivev1.PutWakeSpecRequest, *hivev1.PutWakeSpecRequest]
-	// allowRoot and allowRootReason are not in workfort.hive.v1
-	// PutWakeSpecRequest yet, so Hive reads them beside it, by their
-	// snake_case or camelCase key.
-	allowRoot       bool
-	allowRootReason string
-}
-
-func (b *putWakeSpecBody) UnmarshalJSON(data []byte) error {
-	if err := b.protoBody.UnmarshalJSON(data); err != nil {
-		return err
-	}
-	var extra struct {
-		AllowRoot      *bool   `json:"allow_root"`
-		AllowRootCamel *bool   `json:"allowRoot"`
-		Reason         *string `json:"allow_root_reason"`
-		ReasonCamel    *string `json:"allowRootReason"`
-	}
-	// Never wrap the decoder's error: it can quote the input.
-	if json.Unmarshal(data, &extra) != nil {
-		return errors.New("allow_root must be a boolean and allow_root_reason a string")
-	}
-	if extra.AllowRoot == nil {
-		extra.AllowRoot = extra.AllowRootCamel
-	}
-	if extra.Reason == nil {
-		extra.Reason = extra.ReasonCamel
-	}
-	b.allowRoot = extra.AllowRoot != nil && *extra.AllowRoot
-	if extra.Reason != nil {
-		b.allowRootReason = *extra.Reason
-	}
-	return nil
 }
 
 func (putWakeSpecBody) Schema(huma.Registry) *huma.Schema {
@@ -204,8 +171,7 @@ func (putWakeSpecBody) Schema(huma.Registry) *huma.Schema {
 	})
 	s.Required = []string{"cores", "memory_gib"}
 	maxReason := domain.MaxAllowRootReason
-	s.Properties["allow_root"] = &huma.Schema{Type: huma.TypeBoolean}
-	s.Properties["allow_root_reason"] = &huma.Schema{Type: huma.TypeString, MaxLength: &maxReason}
+	s.Properties["allow_root_reason"].MaxLength = &maxReason
 	maxItems := func(p string, n int) { s.Properties[p].MaxItems = &n }
 	maxItems("drives", domain.MaxWakeDrives)
 	maxItems("shares", 32)
@@ -349,7 +315,7 @@ func registerWakeRoutes(api huma.API, store domain.Store, svc *replace.Service, 
 			Cores: int(b.GetCores()), MemoryGiB: int(b.GetMemoryGib()), RootSize: b.GetRootSize(),
 			Tags: b.GetTags(), RunsAs: b.GetRunsAs(), Env: b.GetEnv(), RestartPolicy: b.GetRestartPolicy(),
 			MaxIdleMinutes: int(b.GetMaxIdleMinutes()), MaxDurationMinutes: int(b.GetMaxDurationMinutes()),
-			StoppedTTLSec: int(b.GetStoppedTtlSec()), AllowRoot: input.Body.allowRoot, AllowRootReason: input.Body.allowRootReason,
+			StoppedTTLSec: int(b.GetStoppedTtlSec()), AllowRoot: b.GetAllowRoot(), AllowRootReason: b.GetAllowRootReason(),
 			UpdatedBy: callerName(ctx),
 		}
 		if len(w.Tags) == 0 {

@@ -73,6 +73,17 @@ type ServerConfig struct {
 	// MaxAttachmentBytes is the size limit of a file attached to a document;
 	// zero means domain.DefaultMaxAttachmentBytes.
 	MaxAttachmentBytes int64
+	// OIDCIssuer is the issuer of the people Hive knows. Delegated calls for
+	// another issuer's subject are refused; without one all of them are.
+	OIDCIssuer string
+	// Drives returns the keyed drive API of a Nexus node. Nil: Hive can't
+	// create drives.
+	Drives func(nodeURL string) (NexusDrives, error)
+	// ProvisioningLimits bounds the runtimes of provisioned agents.
+	ProvisioningLimits ProvisioningLimits
+	// Enrollments retires the credentials of an agent before it is cleaned
+	// up. Nil: Hive enrolls no agents.
+	Enrollments AgentEnrollments
 }
 
 // buildMux constructs the shared HTTP handler mux (REST, health, and MCP) and
@@ -116,6 +127,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	registerMemoryReviewRoutes(api, cfg.Store, authz)
 	registerMemoryCountsRoute(api, cfg.Store, authz)
 	registerProjectRoutes(api, cfg.Store, authz)
+	registerProjectProvisioningRoutes(api, cfg, authz)
 	registerHandoffRoutes(api, cfg.Store, authz)
 	registerAgentRoutes(api, cfg.Store, cfg.Provisioning, authz)
 	registerLoadedDocumentsRoutes(api, cfg.Store, authz)

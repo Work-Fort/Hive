@@ -12,6 +12,14 @@ import (
 )
 
 func (s *Store) CreateRole(ctx context.Context, r *domain.Role) error {
+	if err := s.prepareRole(ctx, r); err != nil {
+		return err
+	}
+	return insertRole(ctx, s.db, r)
+}
+
+// prepareRole validates a new role and fills in its defaults.
+func (s *Store) prepareRole(ctx context.Context, r *domain.Role) error {
 	now := time.Now().UTC()
 	if r.CreatedAt.IsZero() {
 		r.CreatedAt = now
@@ -20,26 +28,25 @@ func (s *Store) CreateRole(ctx context.Context, r *domain.Role) error {
 		r.UpdatedAt = now
 	}
 
-	var parentID *string
-	if r.ParentID != "" {
-		parentID = &r.ParentID
-	}
-
 	if !domain.ValidRoleLockMode(r.LockMode) {
 		return fmt.Errorf("%w: lock mode %q", domain.ErrInvalidRole, r.LockMode)
 	}
 	if r.LockMode == "" {
 		r.LockMode = domain.RoleLockInherit
 	}
-	if err := domain.CheckRoleOwnership(ctx, s, "", r.Name, r.OwnerTeamID, r.ParentID); err != nil {
-		return err
+	return domain.CheckRoleOwnership(ctx, s, "", r.Name, r.OwnerTeamID, r.ParentID)
+}
+
+// insertRole stores a role that prepareRole accepted.
+func insertRole(ctx context.Context, q provisioningExecer, r *domain.Role) error {
+	var parentID, owner *string
+	if r.ParentID != "" {
+		parentID = &r.ParentID
 	}
-	var owner *string
 	if r.OwnerTeamID != "" {
 		owner = &r.OwnerTeamID
 	}
-
-	_, err := s.db.ExecContext(ctx,
+	_, err := q.ExecContext(ctx,
 		"INSERT INTO roles (id, name, parent_id, builtin, builtin_version, owner_team_id, lock_mode, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
 		r.ID, r.Name, parentID, r.Builtin, r.BuiltinVersion, owner, r.LockMode, r.CreatedAt.UTC(), r.UpdatedAt.UTC())
 	if err != nil {

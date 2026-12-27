@@ -94,6 +94,7 @@ type Store interface {
 	GetAgent(ctx context.Context, id string) (*domain.Agent, error)
 	GetAgentProfile(ctx context.Context, agentID string) (*domain.AgentProfile, error)
 	ListAgents(ctx context.Context, teamID string) ([]*domain.Agent, error)
+	MarkAgentUsed(ctx context.Context, agentID string) error
 }
 
 // RestoreProfileFunc puts back an agent's own profile (nil: none) and lets its

@@ -101,6 +101,9 @@ func CanonicalBundlePermission(perm string) (string, error) {
 	}
 	// Hive capabilities are looked up, never derived: "team:memory:write"
 	// already has three parts and is "hive:team:memory:write".
+	if IsExplicitOnlyCapability(perm) {
+		return "", fmt.Errorf("permission %q is given only by a rule that names it, never by a bundle", perm)
+	}
 	if IsKnownCapability(perm) {
 		return HiveService + ":" + CanonicalCapability(perm), nil
 	}

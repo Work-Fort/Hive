@@ -14,37 +14,48 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
-const projectCols = "id, name, team_id, memory, created_at, updated_at"
+const projectCols = "id, name, team_id, memory, sharkfin_handle, created_at, updated_at"
 
 func scanProject(row interface{ Scan(dest ...any) error }) (*domain.Project, error) {
 	var p domain.Project
-	if err := row.Scan(&p.ID, &p.Name, &p.TeamID, &p.Memory, &p.CreatedAt, &p.UpdatedAt); err != nil {
+	var handle sql.NullString
+	if err := row.Scan(&p.ID, &p.Name, &p.TeamID, &p.Memory, &handle, &p.CreatedAt, &p.UpdatedAt); err != nil {
 		return nil, err
 	}
+	p.SharkfinHandle = handle.String
 	return &p, nil
 }
 
 func (s *Store) CreateProject(ctx context.Context, p *domain.Project) error {
+	return s.withLiveTeamTx(ctx, p.TeamID, func(tx *sql.Tx) error { return insertProject(ctx, tx, p) })
+}
+
+// insertProject requires a transaction in which p's team is checked.
+func insertProject(ctx context.Context, tx *sql.Tx, p *domain.Project) error {
 	if err := domain.ValidateProjectName(p.Name); err != nil {
+		return err
+	}
+	if err := domain.ValidateProjectHandle(p.SharkfinHandle); err != nil {
 		return err
 	}
 	now := time.Now().UTC()
 	p.CreatedAt, p.UpdatedAt = now, now
-	return s.withLiveTeamTx(ctx, p.TeamID, func(tx *sql.Tx) error {
-		// Projects are listed in the team directory.
-		if err := bumpDirectory(ctx, tx); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, policySQL("INSERT INTO projects ("+projectCols+") VALUES (?, ?, ?, ?, ?, ?)"),
-			p.ID, p.Name, p.TeamID, string(p.Memory.Effective()), now, now)
-		if isUniqueViolation(err) {
-			return fmt.Errorf("%w: project %q", domain.ErrAlreadyExists, p.Name)
-		}
-		if err != nil {
-			return fmt.Errorf("insert project: %w", err)
-		}
-		return nil
-	})
+	// Projects are listed in the team directory.
+	if err := bumpDirectory(ctx, tx); err != nil {
+		return err
+	}
+	if err := requireFreeHandle(ctx, tx, "teams", p.SharkfinHandle); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, policySQL("INSERT INTO projects ("+projectCols+") VALUES (?, ?, ?, ?, ?, ?, ?)"),
+		p.ID, p.Name, p.TeamID, string(p.Memory.Effective()), nullableString(p.SharkfinHandle), now, now)
+	if isUniqueViolation(err) {
+		return fmt.Errorf("%w: project %q", domain.ErrAlreadyExists, p.Name)
+	}
+	if err != nil {
+		return fmt.Errorf("insert project: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) getProjectBy(ctx context.Context, col, value string) (*domain.Project, error) {
@@ -94,6 +105,13 @@ func (s *Store) DeleteProject(ctx context.Context, id string, actor domain.Actor
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback()
+	if err := deleteProjectTx(ctx, tx, id, actor); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func deleteProjectTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Actor) error {
 	// Projects are listed in the team directory; the bump also takes the
 	// directory lock first, as lockDirectory requires.
 	if err := bumpDirectory(ctx, tx); err != nil {
@@ -123,7 +141,7 @@ func (s *Store) DeleteProject(ctx context.Context, id string, actor domain.Actor
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("%w: project %q", domain.ErrNotFound, id)
 	}
-	return tx.Commit()
+	return nil
 }
 
 // UpdateProject renames and/or moves a project; an empty name or teamID keeps

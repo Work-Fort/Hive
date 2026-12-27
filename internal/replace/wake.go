@@ -219,6 +219,16 @@ func (s *Service) Wake(ctx context.Context, agentID, actor string, req WakeReque
 			return nil, holdWakeErr(err)
 		}
 	}
+	// From here a VM may start: conditional cleanup must not remove the agent
+	// any more, also when the start fails halfway.
+	if agent.NexusVMID != "" || spec != nil {
+		if err := s.Store.MarkAgentUsed(ctx, agent.ID); err != nil {
+			if errors.Is(err, domain.ErrHasDependencies) {
+				return nil, &WakeError{Status: WakeNotWakeable, Err: err}
+			}
+			return nil, err
+		}
+	}
 	res, image, err = rt.Start(ctx, agent, spec)
 	return res, err
 }

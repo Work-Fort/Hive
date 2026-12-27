@@ -44,6 +44,19 @@ func (s *Store) GetAgentWakeSpec(ctx context.Context, agentID string) (*domain.A
 
 // PutAgentWakeSpec creates or replaces the agent's wake spec.
 func (s *Store) PutAgentWakeSpec(ctx context.Context, w *domain.AgentWakeSpec) error {
+	if err := putWakeSpec(ctx, s.db, w); err != nil {
+		return err
+	}
+	got, err := s.GetAgentWakeSpec(ctx, w.AgentID)
+	if err != nil {
+		return err
+	}
+	w.CreatedAt, w.UpdatedAt = got.CreatedAt, got.UpdatedAt
+	return nil
+}
+
+// putWakeSpec sets w's times as for a new spec.
+func putWakeSpec(ctx context.Context, q provisioningExecer, w *domain.AgentWakeSpec) error {
 	enc := func(v any) (string, error) {
 		b, err := json.Marshal(v)
 		if err != nil {
@@ -80,7 +93,7 @@ func (s *Store) PutAgentWakeSpec(ctx context.Context, w *domain.AgentWakeSpec) e
 		return err
 	}
 	now := time.Now().UTC()
-	_, err = s.db.ExecContext(ctx, profileQ(
+	_, err = q.ExecContext(ctx, profileQ(
 		`INSERT INTO agent_wake_specs (agent_id, node_url, node_id, vm_name, state_drive, secrets_drive, secrets_drive_read_only,
 		   shares, drives, network_id, cores, memory_gib, root_size, tags, runs_as, env, restart_policy, max_idle_minutes,
 		   max_duration_minutes, stopped_ttl_sec, allow_root, allow_root_reason, updated_by, created_at, updated_at)
@@ -104,11 +117,7 @@ func (s *Store) PutAgentWakeSpec(ctx context.Context, w *domain.AgentWakeSpec) e
 		// Never wrap the driver's error: it can quote the environment.
 		return errors.New("put agent wake spec failed")
 	}
-	got, err := s.GetAgentWakeSpec(ctx, w.AgentID)
-	if err != nil {
-		return err
-	}
-	w.CreatedAt, w.UpdatedAt = got.CreatedAt, got.UpdatedAt
+	w.CreatedAt, w.UpdatedAt = now, now
 	return nil
 }
 

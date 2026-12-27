@@ -161,7 +161,7 @@ func (a *AuthzService) IsBootstrapAdmin(subject, username string) bool {
 
 // bootstrapAllows reports whether a bootstrap admin may exercise capability.
 func (a *AuthzService) bootstrapAllows(subject, username, capability string) bool {
-	if !policy.IsKnownCapability(capability) {
+	if !policy.IsKnownCapability(capability) || policy.IsExplicitOnlyCapability(capability) {
 		return false
 	}
 	return a.IsBootstrapAdmin(subject, username)
@@ -652,4 +652,36 @@ func (a *AuthzService) AuthorizeProjectRead(ctx context.Context, p *domain.Proje
 		return err
 	}
 	return denied
+}
+
+// AuthorizeExplicit requires that a policy rule names both the caller (or one
+// of its groups) and capability, an explicit-only one, for the team. Wildcards,
+// bundles and bootstrap admins never pass.
+func (a *AuthzService) AuthorizeExplicit(ctx context.Context, capability, teamID string) error {
+	denied := fmt.Errorf("%w: missing %s", domain.ErrPermissionDenied, capability)
+	p, err := a.callerPrincipal(ctx)
+	if err != nil {
+		return err
+	}
+	if a.policy == nil || !policy.IsExplicitOnlyCapability(capability) || !hasScopeOrUnscoped(p.scopes, capability) {
+		return denied
+	}
+	pol := a.policy.Current()
+	target, err := a.resolveTeamName(ctx, teamID)
+	if err != nil {
+		return err
+	}
+	if pol == nil || target == "" {
+		return denied
+	}
+	own := ""
+	if p.agent != nil {
+		if own, err = a.resolveTeamName(ctx, p.agent.TeamID); err != nil {
+			return err
+		}
+	}
+	if !pol.CanWithAuthMethod(p.subject, p.username, p.groups, p.authMethod, capability, target, own) {
+		return denied
+	}
+	return nil
 }
