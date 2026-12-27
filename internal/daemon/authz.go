@@ -35,6 +35,7 @@ type AuthzService struct {
 	policy          policy.Provider
 	bootstrapAdmins map[string]struct{}
 	localWorkers    *domain.LocalMode
+	nodes           *hiveauth.NodeDirectory
 	// reservedHumans are names only humans may use (e.g. the local user).
 	reservedHumans []string
 	// bundles caches the shared bundles and Hive's central assignments,
@@ -56,6 +57,9 @@ type AuthzOptions struct {
 	// ReservedHumans are human names (OIDC subs or usernames) that agents
 	// and API keys may never take, such as the local-mode user.
 	ReservedHumans []string
+	// Nodes reserves the names of nodes' enrollment certificates. Agents may
+	// never take one.
+	Nodes *hiveauth.NodeDirectory
 	// BundleRules marks shared bundles privileged (nil = Hive's defaults).
 	BundleRules *policy.BundleRules
 }
@@ -78,6 +82,7 @@ func NewAuthzServiceWithOptions(store domain.Store, opts AuthzOptions) *AuthzSer
 		policy:          normalizeProvider(opts.Provider),
 		bootstrapAdmins: BootstrapAdminSet(opts.BootstrapAdmins),
 		localWorkers:    opts.LocalWorkers,
+		nodes:           opts.Nodes,
 		reservedHumans:  opts.ReservedHumans,
 		bundles:         newBundleCache(store),
 		bundleRules:     bundleRulesOrDefault(opts.BundleRules),

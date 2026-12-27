@@ -4,6 +4,7 @@ package auth
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
@@ -20,6 +21,8 @@ type MTLSConfig struct {
 	KeyFile      string
 	ClientCAFile string
 	SANSuffix    string
+	// NodeCAPEM has further client CAs, of nodes' enrollment certificates.
+	NodeCAPEM []byte
 }
 
 // MTLSReloader serves TLS config for the mTLS listener and dynamically reloads
@@ -29,6 +32,8 @@ type MTLSReloader struct {
 	mu        sync.RWMutex
 	cert      *tls.Certificate
 	clientCAs *x509.CertPool
+	// agentCAs are the DER certificates of ClientCAFile, without NodeCAPEM.
+	agentCAs  map[string]bool
 	certInfo  os.FileInfo
 	keyInfo   os.FileInfo
 	caInfo    os.FileInfo
@@ -115,6 +120,16 @@ func (r *MTLSReloader) reloadLocked() error {
 		return fmt.Errorf("no valid CA certs in %s", r.cfg.ClientCAFile)
 	}
 
+	if len(r.cfg.NodeCAPEM) > 0 && !pool.AppendCertsFromPEM(r.cfg.NodeCAPEM) {
+		return errors.New("no valid node enrollment CA certs")
+	}
+
+	agentCAs := map[string]bool{}
+	for block, rest := pem.Decode(caPEM); block != nil; block, rest = pem.Decode(rest) {
+		agentCAs[string(block.Bytes)] = true
+	}
+	r.agentCAs = agentCAs
+
 	r.cert = &cert
 	r.clientCAs = pool
 	r.certInfo = cStat
@@ -127,6 +142,19 @@ func (r *MTLSReloader) reloadLocked() error {
 	r.keySize = kStat.Size()
 	r.caSize = caStat.Size()
 	return nil
+}
+
+// FromClientCA reports whether the peer's certificate chains to ClientCAFile.
+// One that only a CA for node enrollment issued is no agent or service.
+func (r *MTLSReloader) FromClientCA(state *tls.ConnectionState) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, chain := range state.VerifiedChains {
+		if len(chain) > 0 && r.agentCAs[string(chain[len(chain)-1].Raw)] {
+			return true
+		}
+	}
+	return false
 }
 
 // TLSConfig returns a TLS 1.3 *tls.Config that enforces verified client

@@ -94,6 +94,9 @@ func insertAgent(ctx context.Context, tx *sql.Tx, a *domain.Agent) error {
 	if err := requireProject(ctx, tx, a.Project); err != nil {
 		return err
 	}
+	if err := requireNoOldCredential(ctx, tx, a.ID); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx,
 		"INSERT INTO agents ("+agentBaseCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		a.ID, a.Name, a.TeamID, a.Model, a.Runtime, role, project, workflowID, leaseExpires, a.CreatedAt.UTC(), a.UpdatedAt.UTC(), nullableString(a.LeadID), nullableString(a.NexusVMID), nullableString(a.ToolSet), nullableString(a.Project))
@@ -337,6 +340,9 @@ func deleteAgentTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Acto
 
 	// The cascade alone wouldn't raise the revisions of the Leads.
 	if err := endLeads(ctx, tx, id, ""); err != nil {
+		return err
+	}
+	if err := fenceAgentEnrollments(ctx, tx, id); err != nil {
 		return err
 	}
 	if err := lockOwner(ctx, tx, "agents", "id", id); err != nil {

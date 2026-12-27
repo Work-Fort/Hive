@@ -180,7 +180,11 @@ func newProvEnv(t *testing.T, store domain.Store, change ...func(*ServerConfig))
 		if user, ok := strings.CutPrefix(id.Subject, "user:"); ok {
 			id = hiveauth.Identity{Subject: user, Username: map[string]string{"person-1": "person-one"}[user], AuthMethod: "oidc"}
 		}
-		mux.ServeHTTP(w, r.WithContext(hiveauth.ContextWithIdentity(r.Context(), id)))
+		ctx := hiveauth.ContextWithIdentity(r.Context(), id)
+		if node, ok := strings.CutPrefix(id.Subject, "node:"); ok {
+			ctx = hiveauth.ContextWithNode(r.Context(), node)
+		}
+		mux.ServeHTTP(w, r.WithContext(ctx))
 	}))
 	t.Cleanup(e.srv.Close)
 	return e
@@ -319,8 +323,8 @@ func contains(want, got any, path string) string {
 }
 
 // TestProvisioningVectors runs the vectors of Proto's
-// contract-tests/project_provisioning.json that name Hive. Enrollment has
-// its own routes, which Hive doesn't serve yet.
+// contract-tests/project_provisioning.json that name Hive. Those about
+// enrollment are in TestEnrollmentVectors.
 func TestProvisioningVectors(t *testing.T) {
 	raw, err := os.ReadFile("testdata/project_provisioning.json")
 	must(t, err)

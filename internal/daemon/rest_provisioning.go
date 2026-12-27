@@ -38,6 +38,7 @@ type provisioner struct {
 	drives       func(nodeURL string) (NexusDrives, error)
 	limits       ProvisioningLimits
 	enrollments  AgentEnrollments
+	enrollment   *EnrollmentService
 	local        bool
 }
 
@@ -90,7 +91,7 @@ func registerProjectProvisioningRoutes(api huma.API, cfg ServerConfig, authz *Au
 	p := &provisioner{
 		delegator:    delegator{store: cfg.Store, authz: authz, issuer: cfg.OIDCIssuer},
 		replacements: cfg.Replacements, images: images, profiles: NewProfileService(cfg.Store),
-		drives: cfg.Drives, limits: cfg.ProvisioningLimits.withDefaults(), enrollments: cfg.Enrollments, local: cfg.LocalWorkers != nil,
+		drives: cfg.Drives, limits: cfg.ProvisioningLimits.withDefaults(), enrollments: cfg.Enrollments, enrollment: cfg.Enrollment, local: cfg.LocalWorkers != nil,
 	}
 	const refusals = " Refused calls answer a workfort.common.v1.ProvisioningError."
 	const delegated = " For a service that acts for a person: the caller needs provisioning:delegate for the team from a policy rule that names it, and the person's own rights decide." + refusals
@@ -179,6 +180,7 @@ func registerProjectProvisioningRoutes(api huma.API, cfg ServerConfig, authz *Au
 			}
 			return answer[hivev1.ConditionalDeleteProjectResponse](p.cleanupProject(ctx, req))
 		})
+	registerEnrollmentRoutes(api, p)
 }
 
 func (p *provisioner) team(ctx context.Context, req *hivev1.ProvisionTeamRequest) ([]byte, error) {

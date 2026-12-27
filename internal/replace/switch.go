@@ -48,6 +48,9 @@ func (s *Service) SetSwitch(ctx context.Context, agent *domain.Agent, enabled, n
 			checked = true
 		}
 		if enabled && !checked {
+			if err := s.oldCredential(ctx, agent.ID); err != nil {
+				return nil, err
+			}
 			if err := s.checkSwitchOn(ctx, agent); err != nil {
 				return nil, err
 			}

@@ -616,6 +616,9 @@ func (s *Store) FenceAgentCleanup(ctx context.Context, call domain.ProvisioningC
 		if _, err := tx.ExecContext(ctx, policySQL("UPDATE agents SET cleanup_fence = ? WHERE id = ?"), op.OperationID, target.ResourceID); err != nil {
 			return fmt.Errorf("fence agent: %w", err)
 		}
+		if err := fenceAgentEnrollments(ctx, tx, target.ResourceID); err != nil {
+			return err
+		}
 		if err := endIneligibleLeads(ctx, tx, target.ResourceID); err != nil {
 			return err
 		}
@@ -745,12 +748,13 @@ func (s *Store) CleanupProject(ctx context.Context, call domain.ProvisioningCall
 
 // MarkAgentUsed: see domain.ProvisioningStore.
 func (s *Store) MarkAgentUsed(ctx context.Context, agentID string) error {
-	res, err := s.db.ExecContext(ctx, policySQL("UPDATE agents SET ever_used = TRUE WHERE id = ? AND cleanup_fence = ''"), agentID)
+	res, err := s.db.ExecContext(ctx, policySQL(`UPDATE agents SET ever_used = TRUE WHERE id = ? AND cleanup_fence = ''
+		AND NOT EXISTS (SELECT 1 FROM agent_enrollments e WHERE e.agent_id = agents.id AND e.status = 'revocation_pending')`), agentID)
 	if err != nil {
 		return fmt.Errorf("mark agent used: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("%w: agent %q is gone or being removed", domain.ErrHasDependencies, agentID)
+		return fmt.Errorf("%w: agent %q is gone, being removed, or its old credential may still be accepted", domain.ErrHasDependencies, agentID)
 	}
 	return nil
 }

@@ -71,11 +71,14 @@ func (p *provisioner) preview(ctx context.Context, req *hivev1.PreviewProjectPro
 		return nil, refuse(codeLimit, "A project may start with at most %d agents.", maxPlannedAgents)
 	}
 	out := &hivev1.PreviewProjectProvisioningResponse{
-		EnrollmentMode: hivev1.EnrollmentMode_ENROLLMENT_MODE_MANUAL, ProjectLeadAssignmentSupported: true,
+		ProjectLeadAssignmentSupported: true,
 	}
-	if p.local {
-		out.EnrollmentMode = hivev1.EnrollmentMode_ENROLLMENT_MODE_LOCAL_API_KEY
+	// Planned agents get the default node.
+	var node ProvisioningNode
+	if len(p.limits.Nodes) > 0 {
+		node = p.limits.Nodes[0]
 	}
+	out.EnrollmentMode = enrollmentModes[p.enrollmentMode(ctx, node)]
 
 	switch req.GetRequestedAudience() {
 	case commonv1.AudienceScope_AUDIENCE_SCOPE_TEAM:

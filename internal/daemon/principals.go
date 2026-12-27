@@ -224,6 +224,9 @@ func authorizeNewAgentID(ctx context.Context, authz *AuthzService, id string) er
 	if strings.Contains(id, "*") || policy.IsReservedPrincipalPrefix(id) {
 		return huma.Error400BadRequest(fmt.Sprintf("agent id %q must not contain '*' or start with group:, user:, agent:, or oidc:", id))
 	}
+	if authz.nodes.Reserved(id) {
+		return huma.Error403Forbidden(fmt.Sprintf("agent id %q is reserved for node enrollment", id))
+	}
 	if authz.IsBootstrapAdmin(id, id) {
 		return huma.Error403Forbidden(fmt.Sprintf("agent id %q is a bootstrap admin", id))
 	}

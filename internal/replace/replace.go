@@ -95,6 +95,7 @@ type Store interface {
 	GetAgentProfile(ctx context.Context, agentID string) (*domain.AgentProfile, error)
 	ListAgents(ctx context.Context, teamID string) ([]*domain.Agent, error)
 	MarkAgentUsed(ctx context.Context, agentID string) error
+	ReactivationBlocked(ctx context.Context, agentID string) (bool, error)
 }
 
 // RestoreProfileFunc puts back an agent's own profile (nil: none) and lets its
@@ -270,6 +271,9 @@ func (s *Service) queueToolSet(ctx context.Context, agent *domain.Agent, prof *d
 
 // queue stores a replacement. TargetImage is set for the source tool_set only.
 func (s *Service) queue(ctx context.Context, want *domain.AgentReplacement) (*domain.AgentReplacement, error) {
+	if err := s.oldCredential(ctx, want.AgentID); err != nil {
+		return nil, err
+	}
 	want.ID = s.NewID()
 	r, err := s.Store.CreateAgentReplacement(ctx, want)
 	if err != nil {
@@ -278,6 +282,19 @@ func (s *Service) queue(ctx context.Context, want *domain.AgentReplacement) (*do
 	s.audit("agent.replacement.request", r, "requested_by", want.Actor)
 	wake(s.kick)
 	return r, nil
+}
+
+// oldCredential refuses to bring the agent back while a certificate of an
+// enrollment that ended, or a session it opened, may still be accepted.
+func (s *Service) oldCredential(ctx context.Context, agentID string) error {
+	blocked, err := s.Store.ReactivationBlocked(ctx, agentID)
+	if err != nil {
+		return err
+	}
+	if blocked {
+		return fmt.Errorf("%w: the agent's old credential may still be accepted", domain.ErrHasDependencies)
+	}
+	return nil
 }
 
 // targetRevision is what the restarted agent must report: without a profile it
