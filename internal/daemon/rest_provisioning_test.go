@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -38,6 +39,27 @@ type keyedNexus struct {
 	inUse       bool
 	old         bool
 	refuse      string
+}
+
+// set changes n between requests.
+func (n *keyedNexus) set(change func(*keyedNexus)) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	change(n)
+}
+
+// created returns the drives by child key.
+func (n *keyedNexus) created() map[string]string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return maps.Clone(n.drives)
+}
+
+// removed returns the IDs of the deleted drives.
+func (n *keyedNexus) removed() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.deleted)
 }
 
 func (n *keyedNexus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -336,15 +358,15 @@ func TestProvisioningVectors(t *testing.T) {
 		"resource-name-taken": {given: func(e *provEnv) {
 			must(e.t, e.store.CreateProject(context.Background(), &domain.Project{ID: "prj-b", Name: "orbit", TeamID: "team-b"}))
 		}},
-		"unknown-outcome-reconciles": {given: func(e *provEnv) { givenAgent(e); e.nexus.loseAnswers = true }, after: func(e *provEnv) {
-			e.nexus.loseAnswers = false
+		"unknown-outcome-reconciles": {given: func(e *provEnv) { givenAgent(e); e.nexus.set(func(n *keyedNexus) { n.loseAnswers = true }) }, after: func(e *provEnv) {
+			e.nexus.set(func(n *keyedNexus) { n.loseAnswers = false })
 			out := e.ok("agents/agt-1/runtime", obj{"idempotency_key": "k-rt", "agent_id": "agt-1", "context": func() obj {
 				c := execCtx("run-1")
 				c["step_id"] = "agent-runtime"
 				return c
 			}(), "drives": []obj{{"role": "state", "size": "10G", "mount_path": "/state"}}, "wake_spec": obj{"cores": 2, "memory_gib": 4}})
-			if len(e.nexus.drives) != 1 || contains(obj{"state_drive": "drv-1"}, out["wake_spec"], "") != "" {
-				e.t.Errorf("drives %v, answer %v; want the one drive", e.nexus.drives, out)
+			if len(e.nexus.created()) != 1 || contains(obj{"state_drive": "drv-1"}, out["wake_spec"], "") != "" {
+				e.t.Errorf("drives %v, answer %v; want the one drive", e.nexus.created(), out)
 			}
 		}},
 		"preview-context-on-mutation":   {after: noProjects},
@@ -384,7 +406,7 @@ func TestProvisioningVectors(t *testing.T) {
 			}
 		}},
 		"agent-runtime-over-policy": {given: givenAgent, after: func(e *provEnv) {
-			if len(e.nexus.drives) != 0 {
+			if len(e.nexus.created()) != 0 {
 				e.t.Error("a refused runtime created a drive")
 			}
 		}},
@@ -626,32 +648,32 @@ func TestProvisioning_Runtime(t *testing.T) {
 		e.refused(422, "LIMIT_EXCEEDED", path, runtimeBody("k-big", obj{"cores": 64}, "state"))
 		e.refused(400, "INVALID_CONTEXT", path, runtimeBody("k-dup", obj{}, "state", "state"))
 		e.refused(400, "INVALID_CONTEXT", path, runtimeBody("k-named", obj{"state_drive": "drv-9"}, "state"))
-		if len(e.nexus.drives) != 0 {
-			t.Fatalf("refused calls created %v", e.nexus.drives)
+		if len(e.nexus.created()) != 0 {
+			t.Fatalf("refused calls created %v", e.nexus.created())
 		}
 		// A refusal by Nexus creates nothing and keeps the key free.
-		e.nexus.refuse = "LIMIT_EXCEEDED"
+		e.nexus.set(func(n *keyedNexus) { n.refuse = "LIMIT_EXCEEDED" })
 		e.refused(422, "LIMIT_EXCEEDED", path, runtimeBody("k-rt", obj{}, "state", "secrets", "cache"))
-		e.nexus.refuse = ""
+		e.nexus.set(func(n *keyedNexus) { n.refuse = "" })
 		b := runtimeBody("k-rt", obj{"shares": []string{"tools"}}, "state", "secrets", "cache")
 		first := e.ok(path, b)
-		if again := e.ok(path, b); fmt.Sprint(again) != fmt.Sprint(first) || len(e.nexus.drives) != 3 {
-			t.Errorf("replay = %v, drives %v", again, e.nexus.drives)
+		if again := e.ok(path, b); fmt.Sprint(again) != fmt.Sprint(first) || len(e.nexus.created()) != 3 {
+			t.Errorf("replay = %v, drives %v", again, e.nexus.created())
 		}
-		if e.nexus.drives["k-rt:drive:state"] == "" || first["revision"] != "1" {
-			t.Errorf("drives %v, answer %v", e.nexus.drives, first)
+		if e.nexus.created()["k-rt:drive:state"] == "" || first["revision"] != "1" {
+			t.Errorf("drives %v, answer %v", e.nexus.created(), first)
 		}
 		w, err := store.GetAgentWakeSpec(context.Background(), "agt-1")
 		must(t, err)
-		if w.StateDrive != e.nexus.drives["k-rt:drive:state"] || w.SecretsDrive == "" || len(w.Drives) != 1 || w.NodeID != "node-1" ||
+		if w.StateDrive != e.nexus.created()["k-rt:drive:state"] || w.SecretsDrive == "" || len(w.Drives) != 1 || w.NodeID != "node-1" ||
 			w.NodeURL != e.nodeURL || w.UpdatedBy != "person-one" || w.Cores != defaultProvisionedCores {
 			t.Errorf("wake spec = %+v", w)
 		}
 		e.refused(409, "RESOURCE_CHANGED", path, runtimeBody("k-second", obj{}, "state"))
 		// The run's own runtime is neither a change nor a use of the agent.
 		out := e.ok("agents/agt-1/conditional-delete", e.cleanAgent("k-clean", "agt-1", "k-agent"))
-		if out["state"] != "PROVISIONING_STEP_STATE_SUCCEEDED" || out["retained"] != nil || len(e.nexus.deleted) != 3 {
-			t.Errorf("cleanup = %v, deleted %v", out, e.nexus.deleted)
+		if out["state"] != "PROVISIONING_STEP_STATE_SUCCEEDED" || out["retained"] != nil || len(e.nexus.removed()) != 3 {
+			t.Errorf("cleanup = %v, deleted %v", out, e.nexus.removed())
 		}
 	})
 }
@@ -670,7 +692,7 @@ func TestProvisioning_CleanupDrives(t *testing.T) {
 				e := newProvEnv(t, store)
 				e.agent("k-agent", "agt-1", nil)
 				e.ok("agents/agt-1/runtime", runtimeBody("k-rt", obj{}, "state"))
-				c.set(e.nexus)
+				e.nexus.set(c.set)
 				b := e.cleanAgent("k-clean", "agt-1", "k-agent")
 				out := e.ok("agents/agt-1/conditional-delete", b)
 				kept, _ := out["retained"].([]any)
@@ -701,7 +723,7 @@ func TestProvisioning_CleanupWaitsForRevocation(t *testing.T) {
 				t.Fatalf("cleanup = %v", out)
 			}
 		}
-		if len(e.nexus.deleted) != 0 {
+		if len(e.nexus.removed()) != 0 {
 			t.Error("drives were removed before the revocation was confirmed")
 		}
 		e.refused(409, "OPERATION_IN_PROGRESS", "agents/agt-1/conditional-delete", e.cleanAgent("k-other", "agt-1", "k-agent"))
@@ -720,7 +742,7 @@ func TestProvisioning_CleanupWaitsForRevocation(t *testing.T) {
 			t.Errorf("memory of the fenced agent: %d %v", status, out)
 		}
 		enroll.confirmed = true
-		if out := e.ok("agents/agt-1/conditional-delete", b); out["state"] != "PROVISIONING_STEP_STATE_SUCCEEDED" || len(e.nexus.deleted) != 1 {
+		if out := e.ok("agents/agt-1/conditional-delete", b); out["state"] != "PROVISIONING_STEP_STATE_SUCCEEDED" || len(e.nexus.removed()) != 1 {
 			t.Errorf("cleanup = %v", out)
 		}
 	})
