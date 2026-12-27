@@ -4,6 +4,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -95,6 +96,91 @@ func (s *Store) ImportLocalSeed(ctx context.Context, seed *domain.LocalSeed, bef
 		}
 		return nil
 	})
+}
+
+func (s *Store) ChangePrincipalGrants(ctx context.Context, principal string, plan func(*domain.PolicySnapshot, []*domain.APIKey) (*domain.GrantChange, error)) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin grants tx: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+	// Hold the policy row before reading, so that policy writers wait.
+	if _, err := tx.ExecContext(ctx,
+		policySQL("UPDATE policy_meta SET updated_at = ? WHERE id = 1"), policyTS(time.Now())); err != nil {
+		return fmt.Errorf("lock policy: %w", err)
+	}
+	snap := &domain.PolicySnapshot{}
+	if err := tx.QueryRowContext(ctx, "SELECT revision FROM policy_meta WHERE id = 1").Scan(&snap.Revision); err != nil {
+		return fmt.Errorf("get policy revision: %w", err)
+	}
+	if snap.Groups, err = listPolicyGroups(ctx, tx); err != nil {
+		return err
+	}
+	if snap.Rules, err = listPolicyRules(ctx, tx); err != nil {
+		return err
+	}
+	keys, err := lockAPIKeys(ctx, tx, principal)
+	if err != nil {
+		return err
+	}
+
+	change, err := plan(snap, keys)
+	if err != nil || change.Empty() {
+		return err // rolls back, so nothing was written
+	}
+	for id, scopes := range change.KeyScopes {
+		b, err := json.Marshal(scopes)
+		if err != nil {
+			return fmt.Errorf("marshal scopes: %w", err)
+		}
+		res, err := tx.ExecContext(ctx,
+			policySQL("UPDATE api_keys SET scopes = ? WHERE id = ? AND principal = ? AND revoked_at IS NULL"), string(b), id, principal)
+		if err != nil {
+			return fmt.Errorf("update api key scopes: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("%w: active api key %q", domain.ErrNotFound, id)
+		}
+	}
+	if change.UpdateRule != nil {
+		if err := updatePolicyRule(ctx, tx, change.UpdateRule); err != nil {
+			return err
+		}
+	}
+	if change.CreateRule != nil {
+		if err := insertPolicyRule(ctx, tx, change.CreateRule); err != nil {
+			return err
+		}
+	}
+	if change.UpdateRule != nil || change.CreateRule != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE policy_meta SET revision = revision + 1 WHERE id = 1"); err != nil {
+			return fmt.Errorf("bump policy revision: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit grants: %w", err)
+	}
+	return nil
+}
+
+// lockAPIKeys reads principal's keys and keeps them from being revoked until
+// the transaction ends.
+func lockAPIKeys(ctx context.Context, tx *sql.Tx, principal string) ([]*domain.APIKey, error) {
+	rows, err := tx.QueryContext(ctx,
+		policySQL("SELECT "+apiKeyCols+" FROM api_keys WHERE principal = ? ORDER BY created_at, id"+policyForUpdate), principal)
+	if err != nil {
+		return nil, fmt.Errorf("list api keys: %w", err)
+	}
+	defer rows.Close()
+	var out []*domain.APIKey
+	for rows.Next() {
+		k, err := scanAPIKey(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan api key: %w", err)
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) CreateAPIKeyWithAgent(ctx context.Context, k *domain.APIKey, a *domain.Agent) error {

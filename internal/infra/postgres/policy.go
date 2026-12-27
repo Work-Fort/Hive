@@ -412,24 +412,26 @@ func (s *Store) CreatePolicyRule(ctx context.Context, r *domain.PolicyRule) erro
 	return err
 }
 
+func updatePolicyRule(ctx context.Context, q policyQuerier, r *domain.PolicyRule) error {
+	r.UpdatedAt = time.Now().UTC()
+	p, c, err := encodeRuleLists(r)
+	if err != nil {
+		return fmt.Errorf("encode policy rule: %w", err)
+	}
+	res, err := q.ExecContext(ctx,
+		policySQL("UPDATE policy_rules SET team = ?, principals_json = ?, capabilities_json = ?, description = ?, updated_at = ? WHERE id = ?"),
+		r.Team, p, c, r.Description, policyTS(r.UpdatedAt), r.ID)
+	if err != nil {
+		return fmt.Errorf("update policy rule: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("%w: policy rule %q", domain.ErrNotFound, r.ID)
+	}
+	return nil
+}
+
 func (s *Store) UpdatePolicyRule(ctx context.Context, r *domain.PolicyRule) error {
-	_, err := s.withPolicyTx(ctx, func(tx *sql.Tx) error {
-		r.UpdatedAt = time.Now().UTC()
-		p, c, err := encodeRuleLists(r)
-		if err != nil {
-			return fmt.Errorf("encode policy rule: %w", err)
-		}
-		res, err := tx.ExecContext(ctx,
-			policySQL("UPDATE policy_rules SET team = ?, principals_json = ?, capabilities_json = ?, description = ?, updated_at = ? WHERE id = ?"),
-			r.Team, p, c, r.Description, policyTS(r.UpdatedAt), r.ID)
-		if err != nil {
-			return fmt.Errorf("update policy rule: %w", err)
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return fmt.Errorf("%w: policy rule %q", domain.ErrNotFound, r.ID)
-		}
-		return nil
-	})
+	_, err := s.withPolicyTx(ctx, func(tx *sql.Tx) error { return updatePolicyRule(ctx, tx, r) })
 	return err
 }
 

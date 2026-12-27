@@ -485,6 +485,11 @@ type LocalModeStore interface {
 	ImportLocalSeed(ctx context.Context, s *LocalSeed, beforeCommit func() error) error
 	// GetLocalMode returns ErrNotFound when no seed was imported.
 	GetLocalMode(ctx context.Context) (*LocalMode, error)
+	// ChangePrincipalGrants passes plan the policy and all of principal's API
+	// keys, revoked ones included, and saves the change it returns, all in one
+	// transaction. An empty change or an error writes nothing. plan must not
+	// call the store.
+	ChangePrincipalGrants(ctx context.Context, principal string, plan func(*PolicySnapshot, []*APIKey) (*GrantChange, error)) error
 }
 
 // Store combines all storage interfaces.

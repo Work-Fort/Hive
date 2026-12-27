@@ -23,3 +23,19 @@ type LocalSeed struct {
 	Rules  []PolicyRule
 	Keys   []*APIKey
 }
+
+// GrantChange changes what one principal may do. It cannot create, activate or
+// remove an API key.
+type GrantChange struct {
+	// KeyScopes maps the IDs of active API keys to their new scopes.
+	KeyScopes map[string][]string
+	// UpdateRule replaces the policy rule with its ID; nil changes none.
+	UpdateRule *PolicyRule
+	// CreateRule is a new policy rule; nil adds none.
+	CreateRule *PolicyRule
+}
+
+// Empty reports whether c, which may be nil, changes nothing.
+func (c *GrantChange) Empty() bool {
+	return c == nil || len(c.KeyScopes) == 0 && c.UpdateRule == nil && c.CreateRule == nil
+}

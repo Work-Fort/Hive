@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -89,7 +90,7 @@ func TestApply_FirstStart(t *testing.T) {
 		t.Errorf("worker team = %+v, %v", team, err)
 	}
 	id, err := hiveauth.NewAPIKeyValidator(s).Validate(ctx, testKey)
-	if err != nil || id.Username != "flow" || !reflect.DeepEqual(id.Scopes, []string{"agent:manage"}) {
+	if err != nil || id.Username != "flow" || !reflect.DeepEqual(id.Scopes, []string{"agent:manage", "team:read"}) {
 		t.Errorf("seeded key = %+v, %v", id, err)
 	}
 
@@ -114,7 +115,7 @@ func TestApply_FirstStart(t *testing.T) {
 		if pol.Can("other-sub", "localuser", nil, c, "any-team", "") {
 			t.Errorf("the human's username grants %s", c)
 		}
-		if got := pol.Can("flow", "flow", nil, c, "any-team", ""); got != (c == "agent:manage") {
+		if got := pol.Can("flow", "flow", nil, c, "any-team", ""); got != (c == "agent:manage" || c == "team:read") {
 			t.Errorf("flow %s = %v", c, got)
 		}
 		if got := pol.Can("local-worker-wi-1", "local-worker-wi-1", nil, c, WorkerTeam, WorkerTeam); got != worker[c] {
@@ -123,6 +124,54 @@ func TestApply_FirstStart(t *testing.T) {
 		if pol.Can("local-worker-wi-1", "local-worker-wi-1", nil, c, "other-team", WorkerTeam) {
 			t.Errorf("worker has %s on another team", c)
 		}
+	}
+}
+
+// Only the exact Flow service gets team:read, in its key and in its rule.
+func TestApply_OnlyFlowServiceReadsTeams(t *testing.T) {
+	otherKey := "hvk_" + strings.Repeat("1b2c3d4e", 8)
+	admin, flow := []string{"agent:manage"}, []string{"agent:manage", "team:read"}
+	for _, c := range []struct {
+		name, username, typ string
+		want                []string
+	}{
+		{"flow service", "flow", "service", flow},
+		{"flow agent", "flow", "agent", admin},
+		{"other case", "Flow", "service", admin},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			s := openStore(t)
+			m := validSeed()
+			m["identities"] = []any{
+				map[string]any{"username": "other-admin", "type": "service", "role": "admin", "keys": []any{otherKey}},
+				map[string]any{"username": c.username, "type": c.typ, "role": "admin", "keys": []any{testKey}},
+			}
+			if err := Apply(ctx, s, writeSeed(t, m), flowPath(t)); err != nil {
+				t.Fatal(err)
+			}
+			snap, err := s.GetPolicySnapshot(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, who := range []struct {
+				name, key string
+				want      []string
+			}{{c.username, testKey, c.want}, {"other-admin", otherKey, admin}} {
+				if id, err := hiveauth.NewAPIKeyValidator(s).Validate(ctx, who.key); err != nil || id.Username != who.name || !reflect.DeepEqual(id.Scopes, who.want) {
+					t.Errorf("key of %s = %+v, %v", who.name, id, err)
+				}
+				var caps []string
+				for _, r := range snap.Rules {
+					if slices.Contains(r.Principals, who.name) {
+						caps = append(caps, r.Capabilities...)
+					}
+				}
+				if !reflect.DeepEqual(caps, who.want) {
+					t.Errorf("rules give %s %v, want %v", who.name, caps, who.want)
+				}
+			}
+		})
 	}
 }
 

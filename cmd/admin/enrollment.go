@@ -16,26 +16,32 @@ import (
 	"github.com/Work-Fort/Hive/internal/infra"
 )
 
+// resolveDSN returns the --db value, else HIVE_DB, else Hive's own database.
+func resolveDSN(db string) string {
+	if dsn := strings.TrimSpace(db); dsn != "" {
+		return dsn
+	}
+	if dsn := strings.TrimSpace(os.Getenv("HIVE_DB")); dsn != "" {
+		return dsn
+	}
+	return filepath.Join(config.GetPaths().StateDir, "hive.db")
+}
+
+func openStore(dsn string) (domain.Store, error) {
+	store, err := infra.Open(dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open database: %w", err)
+	}
+	return store, nil
+}
+
 // newEnrollmentCmd works on the database only: what an operator confirms here
 // unblocks an agent, and no API call may do that.
 func newEnrollmentCmd() *cobra.Command {
 	var db string
 	cmd := &cobra.Command{Use: "enrollment", Short: "Inspect and reconcile agents' credentials (needs access to the database)"}
 	cmd.PersistentFlags().StringVar(&db, "db", "", "Database DSN (default: HIVE_DB, else Hive's own database)")
-	open := func() (domain.Store, error) {
-		dsn := strings.TrimSpace(db)
-		if dsn == "" {
-			dsn = strings.TrimSpace(os.Getenv("HIVE_DB"))
-		}
-		if dsn == "" {
-			dsn = filepath.Join(config.GetPaths().StateDir, "hive.db")
-		}
-		store, err := infra.Open(dsn)
-		if err != nil {
-			return nil, fmt.Errorf("open database: %w", err)
-		}
-		return store, nil
-	}
+	open := func() (domain.Store, error) { return openStore(resolveDSN(db)) }
 
 	var agent string
 	list := &cobra.Command{
