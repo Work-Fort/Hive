@@ -42,12 +42,18 @@ const (
 	// roleAuthKeeper keeps ChatGPT sign-ins. An account's keeper field, not
 	// the policy, gives it access.
 	roleAuthKeeper = "auth-keeper"
+
+	flowUsername = "flow"
+	teamRead     = "team:read"
 )
 
 var (
 	nameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
-	adminCapabilities  = []string{"agent:manage"}
+	adminCapabilities = []string{"agent:manage"}
+	// flowCapabilities are for the Flow service alone, not for other admins:
+	// it also reads /v1/directory/teams.
+	flowCapabilities   = []string{"agent:manage", teamRead}
 	keeperCapabilities = []string{"account:keep"}
 	workerCapabilities = []string{"role:read", "memory:read", "memory:write", "task:read", "task:write"}
 )
@@ -66,12 +72,7 @@ type seed struct {
 		Username string `json:"username"`
 		Role     string `json:"role"`
 	} `json:"human"`
-	Identities []struct {
-		Username string   `json:"username"`
-		Type     string   `json:"type"`
-		Role     string   `json:"role"`
-		Keys     []string `json:"keys"`
-	} `json:"identities"`
+	Identities   []identity `json:"identities"`
 	WorkerPolicy struct {
 		PrincipalPrefix string `json:"principal_prefix"`
 		Role            string `json:"role"`
@@ -80,6 +81,19 @@ type seed struct {
 		// Flow is optional.
 		Flow *FlowPeer `json:"flow"`
 	} `json:"peers"`
+}
+
+type identity struct {
+	Username string   `json:"username"`
+	Type     string   `json:"type"`
+	Role     string   `json:"role"`
+	Keys     []string `json:"keys"`
+}
+
+// isFlowService reports whether i is Pylon's identity for the Flow service. An
+// agent, or another admin, that merely resembles it is not.
+func (i identity) isFlowService() bool {
+	return i.Role == roleAdmin && i.Type == "service" && i.Username == flowUsername
 }
 
 // Store is what the importer needs from the database.
@@ -251,15 +265,20 @@ func (s *seed) build() (*domain.LocalSeed, error) {
 		},
 		Team: team,
 	}
-	admins := []string{}
+	var admins, flow []string
 	workers := []string{s.WorkerPolicy.PrincipalPrefix + "*"}
 	for i, ident := range s.Identities {
 		// The scopes keep the keys at these rights if the policy changes.
 		var scopes []string
 		switch ident.Role {
 		case roleAdmin:
-			scopes = adminCapabilities
-			admins = append(admins, ident.Username)
+			if ident.isFlowService() {
+				scopes = flowCapabilities
+				flow = append(flow, ident.Username)
+			} else {
+				scopes = adminCapabilities
+				admins = append(admins, ident.Username)
+			}
 		case roleAuthKeeper:
 			scopes = keeperCapabilities
 		case roleLocalWorker:
@@ -298,6 +317,9 @@ func (s *seed) build() (*domain.LocalSeed, error) {
 		})
 	}
 	addRule("*", []string{s.Human.Sub}, []string{"*"}, "Local user (OIDC sub)")
+	if len(flow) > 0 {
+		addRule("*", flow, flowCapabilities, "Flow: manages agents and their API keys, reads the team directory")
+	}
 	if len(admins) > 0 {
 		addRule("*", admins, adminCapabilities, "Services that manage agents and their API keys")
 	}
