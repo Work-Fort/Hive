@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -19,11 +20,14 @@ import (
 	"github.com/Work-Fort/Hive/internal/infra/stepca"
 )
 
+// enrollmentKeys starts with the flags that are set all together or not at all.
 var enrollmentKeys = []string{
-	"node-enrollment-ca", "node-enrollment-namespace", "node-enrollment-nodes",
+	"node-enrollment-ca", "node-enrollment-namespace", "node-enrollment-nodes", "node-enrollment-spki-pins",
 	"agent-ca-url", "agent-ca-root", "agent-ca-provisioner", "agent-ca-cert", "agent-ca-key",
 	"agent-cert-lifetime", "agent-session-grace",
 }
+
+const requiredEnrollmentKeys = 9
 
 // Which node may ask for whose certificate is a security boundary, so it is
 // configuration and not in the database: no API call may loosen it.
@@ -31,6 +35,7 @@ func addEnrollmentFlags(flags *pflag.FlagSet) {
 	flags.String("node-enrollment-ca", "", "Path to PEM CA certificates that issue the nodes' own enrollment certificates")
 	flags.String("node-enrollment-namespace", "", "DNS name below which every name is reserved for nodes' enrollment certificates; no agent can get one")
 	flags.String("node-enrollment-nodes", "", "Comma-separated nodes that may enroll agents, each <node id>=<DNS name in its enrollment certificate>/<DNS name in its server certificate>")
+	flags.String("node-enrollment-spki-pins", "", "Comma-separated keys of those nodes' enrollment certificates, each <node id>=<sha256>[+<sha256>]: the lowercase hex SHA-256 of the DER SubjectPublicKeyInfo, two while a key is replaced. Every node needs one")
 	flags.String("agent-ca-url", "", "step-ca that issues agents' certificates; enables certificate enrollment, with the --node-enrollment flags")
 	flags.String("agent-ca-root", "", "Path to that CA's root certificates PEM")
 	flags.String("agent-ca-provisioner", "", "Name of the CA's X5C provisioner for Hive")
@@ -84,7 +89,7 @@ func newEnrollment(store domain.Store, localMode bool, stateDir, agentSuffix str
 		opts.Local = localKeyDir(filepath.Join(stateDir, "agent-keys"))
 	}
 	get := func(k string) string { return strings.TrimSpace(viper.GetString(k)) }
-	required := enrollmentKeys[:8]
+	required := enrollmentKeys[:requiredEnrollmentKeys]
 	set := 0
 	for _, k := range required {
 		if get(k) != "" {
@@ -103,6 +108,10 @@ func newEnrollment(store domain.Store, localMode bool, stateDir, agentSuffix str
 	if nodeCA, err = os.ReadFile(get("node-enrollment-ca")); err != nil {
 		return nil, nil, fmt.Errorf("--node-enrollment-ca: %w", err)
 	}
+	pins, err := parseSPKIPins(get("node-enrollment-spki-pins"))
+	if err != nil {
+		return nil, nil, fmt.Errorf("--node-enrollment-spki-pins: %w", err)
+	}
 	var nodes []hiveauth.EnrollmentNode
 	for i, n := range splitList(get("node-enrollment-nodes")) {
 		id, names, _ := strings.Cut(n, "=")
@@ -110,10 +119,19 @@ func newEnrollment(store domain.Store, localMode bool, stateDir, agentSuffix str
 		if !ok {
 			return nil, nil, fmt.Errorf("--node-enrollment-nodes: entry %d must be <node id>=<client name>/<server name>", i+1)
 		}
-		nodes = append(nodes, hiveauth.EnrollmentNode{ID: strings.TrimSpace(id), ClientSAN: client, ServerSAN: server})
+		id = strings.TrimSpace(id)
+		if len(pins[id]) == 0 {
+			return nil, nil, fmt.Errorf("--node-enrollment-spki-pins: no entry for node %q", id)
+		}
+		nodes = append(nodes, hiveauth.EnrollmentNode{ID: id, ClientSAN: client, ServerSAN: server, ClientSPKIPins: pins[id]})
+	}
+	for id := range pins {
+		if !slices.ContainsFunc(nodes, func(n hiveauth.EnrollmentNode) bool { return n.ID == id }) {
+			return nil, nil, fmt.Errorf("--node-enrollment-spki-pins: node %q is not in --node-enrollment-nodes", id)
+		}
 	}
 	if opts.Nodes, err = hiveauth.NewNodeDirectory(nodeCA, get("node-enrollment-namespace"), agentSuffix, nodes); err != nil {
-		return nil, nil, fmt.Errorf("--node-enrollment-nodes: %w", err)
+		return nil, nil, fmt.Errorf("--node-enrollment-nodes, --node-enrollment-spki-pins: %w", err)
 	}
 	if opts.Issuer, err = stepca.New(stepca.Config{
 		URL: get("agent-ca-url"), RootFile: get("agent-ca-root"), Provisioner: get("agent-ca-provisioner"),
@@ -125,6 +143,24 @@ func newEnrollment(store domain.Store, localMode bool, stateDir, agentSuffix str
 		return nil, nil, err
 	}
 	return hiveDaemon.NewEnrollmentService(store, opts), nodeCA, nil
+}
+
+// parseSPKIPins returns the pins by node ID. NewNodeDirectory checks the pins
+// themselves.
+func parseSPKIPins(raw string) (map[string][]string, error) {
+	pins := map[string][]string{}
+	for i, entry := range strings.Split(raw, ",") {
+		id, list, ok := strings.Cut(entry, "=")
+		id, list = strings.TrimSpace(id), strings.TrimSpace(list)
+		if !ok || id == "" || list == "" {
+			return nil, fmt.Errorf("entry %d must be <node id>=<sha256>[+<sha256>]", i+1)
+		}
+		if _, dup := pins[id]; dup {
+			return nil, fmt.Errorf("node %q has two entries; join its pins with +", id)
+		}
+		pins[id] = strings.Split(list, "+")
+	}
+	return pins, nil
 }
 
 // verifiedNodes returns clients whose connections check that the peer is the

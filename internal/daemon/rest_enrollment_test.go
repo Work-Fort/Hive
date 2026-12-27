@@ -48,11 +48,18 @@ type testCA struct {
 
 func newTestCA(t testing.TB, name string) *testCA {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	must(t, err)
+	return issueTestCA(t, name, nil)
+}
+
+// issueTestCA returns an intermediate CA of parent, or a root without one.
+func issueTestCA(t testing.TB, name string, parent *testCA) *testCA {
+	t.Helper()
+	key := testKey(t)
 	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: name}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(1000 * time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
-	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
-	must(t, err)
+	if parent == nil {
+		parent = &testCA{cert: tpl, key: key}
+	}
+	der := parent.sign(t, tpl, &key.PublicKey)
 	cert, err := x509.ParseCertificate(der)
 	must(t, err)
 	return &testCA{cert, key, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}
@@ -68,8 +75,19 @@ func (ca *testCA) sign(t testing.TB, tpl *x509.Certificate, pub any) []byte {
 // leaf returns a client certificate, for further uses with usages.
 func (ca *testCA) leaf(t testing.TB, cn string, dns []string, usages ...x509.ExtKeyUsage) tls.Certificate {
 	t.Helper()
+	return ca.leafFor(t, testKey(t), cn, dns, usages...)
+}
+
+func testKey(t testing.TB) *ecdsa.PrivateKey {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	must(t, err)
+	return key
+}
+
+// leafFor is leaf for a key that exists.
+func (ca *testCA) leafFor(t testing.TB, key *ecdsa.PrivateKey, cn string, dns []string, usages ...x509.ExtKeyUsage) tls.Certificate {
+	t.Helper()
 	if usages == nil {
 		usages = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
 	}
@@ -79,8 +97,11 @@ func (ca *testCA) leaf(t testing.TB, cn string, dns []string, usages ...x509.Ext
 
 func testCSR(t testing.TB, cn string, change func(*x509.CertificateRequest)) (csrPEM, fingerprint string) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	must(t, err)
+	return csrFor(t, testKey(t), cn, change)
+}
+
+func csrFor(t testing.TB, key *ecdsa.PrivateKey, cn string, change func(*x509.CertificateRequest)) (csrPEM, fingerprint string) {
+	t.Helper()
 	tpl := &x509.CertificateRequest{Subject: pkix.Name{CommonName: cn}, DNSNames: []string{cn}}
 	if change != nil {
 		change(tpl)
@@ -264,11 +285,38 @@ func (e *enrollEnv) pass(d time.Duration) {
 
 const testNamespace = "nodes.enroll.test"
 
-func testNodes(t testing.TB, ca *testCA, suffix string) *hiveauth.NodeDirectory {
+// node2Key is the enrollment key of node-2 in every test.
+var node2Key = sync.OnceValue(func() *ecdsa.PrivateKey {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	return key
+})
+
+// pinOf is the pin of the key.
+func pinOf(t testing.TB, key *ecdsa.PrivateKey) string {
 	t.Helper()
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	must(t, err)
+	sum := sha256.Sum256(der)
+	return hex.EncodeToString(sum[:])
+}
+
+// testNodes has node-1 with the keys, and node-2 with the key of node2Key. Give
+// no key where no node connects.
+func testNodes(t testing.TB, ca *testCA, suffix string, keys ...*ecdsa.PrivateKey) *hiveauth.NodeDirectory {
+	t.Helper()
+	if len(keys) == 0 {
+		keys = []*ecdsa.PrivateKey{testKey(t)}
+	}
+	var pins []string
+	for _, k := range keys {
+		pins = append(pins, pinOf(t, k))
+	}
 	d, err := hiveauth.NewNodeDirectory(ca.pem, testNamespace, suffix, []hiveauth.EnrollmentNode{
-		{ID: "node-1", ClientSAN: "node-1." + testNamespace, ServerSAN: "nexus-1.test"},
-		{ID: "node-2", ClientSAN: "node-2." + testNamespace, ServerSAN: "nexus-2.test"},
+		{ID: "node-1", ClientSAN: "node-1." + testNamespace, ServerSAN: "nexus-1.test", ClientSPKIPins: pins},
+		{ID: "node-2", ClientSAN: "node-2." + testNamespace, ServerSAN: "nexus-2.test", ClientSPKIPins: []string{pinOf(t, node2Key())}},
 	})
 	must(t, err)
 	return d
@@ -962,7 +1010,10 @@ func TestNodeEnrollmentListener(t *testing.T) {
 	must(t, err)
 	t.Cleanup(func() { store.Close() })
 	agents, nodes := newTestCA(t, "agents"), newTestCA(t, "nodes")
-	base, roots := serveMTLS(t, store, NewEnrollmentService(store, EnrollmentOptions{Nodes: testNodes(t, nodes, "")}), agents, nodes)
+	// All but one have the pinned key, so that each is refused for its own reason.
+	key := testKey(t)
+	dir := testNodes(t, nodes, "", key)
+	base, roots := serveMTLS(t, store, NewEnrollmentService(store, EnrollmentOptions{Nodes: dir}), agents, nodes)
 
 	n1 := "node-1." + testNamespace
 	both := []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}
@@ -972,17 +1023,19 @@ func TestNodeEnrollmentListener(t *testing.T) {
 		node  bool
 		plain int
 	}{
-		"node":                        {nodes.leaf(t, n1, []string{n1}), true, 401},
-		"node with a service's name":  {nodes.leaf(t, "service-other", []string{n1}), true, 401},
-		"node name of the agents' CA": {agents.leaf(t, n1, []string{n1}), false, 401},
+		"node":                        {nodes.leafFor(t, key, n1, []string{n1}), true, 401},
+		"node with a service's name":  {nodes.leafFor(t, key, "service-other", []string{n1}), true, 401},
+		"node name of the agents' CA": {agents.leafFor(t, key, n1, []string{n1}), false, 401},
 		"service":                     {agents.leaf(t, "service-other", []string{"service-other"}), false, 200},
-		"service of the nodes' CA":    {nodes.leaf(t, "service-other", []string{"service-other"}), false, 401},
-		"shared by two nodes":         {nodes.leaf(t, n1, []string{n1, "node-2." + testNamespace}), false, 401},
-		"unknown node":                {nodes.leaf(t, "x", []string{"node-9." + testNamespace}), false, 401},
-		"also a server certificate":   {nodes.leaf(t, n1, []string{n1}, both...), false, 401},
+		"service of the nodes' CA":    {nodes.leafFor(t, key, "service-other", []string{"service-other"}), false, 401},
+		"shared by two nodes":         {nodes.leafFor(t, key, n1, []string{n1, "node-2." + testNamespace}), false, 401},
+		"unknown node":                {nodes.leafFor(t, key, "x", []string{"node-9." + testNamespace}), false, 401},
+		"also a server certificate":   {nodes.leafFor(t, key, n1, []string{n1}, both...), false, 401},
+		"key that is not pinned":      {nodes.leaf(t, n1, []string{n1}), false, 401},
+		"key of another node":         {nodes.leafFor(t, node2Key(), n1, []string{n1}), false, 401},
 	} {
 		t.Run(name, func(t *testing.T) {
-			node, err := testNodes(t, nodes, "").ClientNode(connState(t, c.cert, agents, nodes))
+			node, err := dir.ClientNode(connState(t, c.cert, agents, nodes))
 			if (err == nil) != c.node || (c.node && node != "node-1") {
 				t.Errorf("node = %q %v", node, err)
 			}
@@ -1007,7 +1060,7 @@ func TestNodeEnrollmentListener(t *testing.T) {
 }
 
 // serveMTLS serves Hive's mTLS listener with svc.
-func serveMTLS(t *testing.T, store domain.Store, svc *EnrollmentService, agents, nodes *testCA) (base string, roots *x509.CertPool) {
+func serveMTLS(t *testing.T, store domain.Store, svc *EnrollmentService, agents, nodes *testCA, sanSuffix ...string) (base string, roots *x509.CertPool) {
 	t.Helper()
 	dir := t.TempDir()
 	write := func(name string, b []byte) string {
@@ -1021,7 +1074,7 @@ func serveMTLS(t *testing.T, store domain.Store, svc *EnrollmentService, agents,
 	_, srv, err := NewServers(ServerConfig{
 		Health: NewHealthService(), Store: store, Policy: &fixedPolicy{parsePolicy(t, "")}, Enrollment: svc,
 		MTLSConfig: &hiveauth.MTLSConfig{
-			Addr:     "127.0.0.1:0",
+			Addr: "127.0.0.1:0", SANSuffix: strings.Join(sanSuffix, ""),
 			CertFile: write("cert", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate[0]})),
 			KeyFile:  write("key", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})), ClientCAFile: write("ca", agents.pem), NodeCAPEM: nodes.pem,
 		},

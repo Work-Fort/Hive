@@ -565,6 +565,25 @@ hive admin enrollment sessions-closed <enrollment-id> --yes
   Hive refuses it while a certificate is neither revoked at the CA nor expired.
 - An `ALERT` in the log about a certificate that was not asked for: revoke it at the CA, then `reconcile`.
 
+Hive accepts a node's enrollment certificate only with a pinned key. `--node-enrollment-spki-pins`
+(`HIVE_NODE_ENROLLMENT_SPKI_PINS`) has one entry for each node of `--node-enrollment-nodes`,
+`<node id>=<sha256>[+<sha256>]`, comma-separated. Hive does not start when an entry is missing, extra or malformed, or
+when only some of the `--node-enrollment-*` and `--agent-ca-*` flags are set. Get the pin from the node's certificate:
+
+```bash
+openssl x509 -in node.crt -noout -pubkey | openssl pkey -pubin -outform DER | sha256sum | cut -d' ' -f1
+```
+
+A renewal with the same key needs no change. To replace a node's key:
+
+1. Make the new key and certificate on the node, but don't use them yet.
+2. Set both pins, `<node id>=<old>+<new>`, and restart Hive.
+3. Switch the node to the new certificate and check that it can enroll or renew an agent.
+4. Set only the new pin and restart Hive. The old key is refused from then on.
+
+If a key leaked, skip the overlap: set only the new pin. `node enrollment refused` in the log with "a key that isn't
+pinned" means that the node uses a key without a pin.
+
 #### Credential inventory
 
 `hive catalog credentials` (`agent:manage`) tracks which names can be used as

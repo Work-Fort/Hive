@@ -3,10 +3,13 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -29,6 +32,36 @@ type EnrollmentNode struct {
 	// ServerSAN is a name in the server certificate of this node's Nexus that
 	// no other node's has.
 	ServerSAN string
+	// ClientSPKIPins are the keys that the node's enrollment certificate may
+	// have, as SPKIPin returns them: one, or two while the key is replaced. The
+	// CA alone doesn't bind a name to a key: step-ca's rekey gives a holder of
+	// the certificate another one for any key.
+	ClientSPKIPins []string
+}
+
+// maxSPKIPins allows the old and the new key during a rotation.
+const maxSPKIPins = 2
+
+// SPKIPin returns the lowercase hex SHA-256 digest of the certificate's DER
+// SubjectPublicKeyInfo. It stays the same when a certificate is renewed with
+// its key.
+func SPKIPin(cert *x509.Certificate) string {
+	sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+	return hex.EncodeToString(sum[:])
+}
+
+func validSPKIPin(pin string) bool {
+	b, err := hex.DecodeString(pin)
+	return err == nil && len(b) == sha256.Size && pin == strings.ToLower(pin)
+}
+
+// pinned reports whether the node may use the certificate's key.
+func (n EnrollmentNode) pinned(cert *x509.Certificate) bool {
+	got, ok := []byte(SPKIPin(cert)), 0
+	for _, pin := range n.ClientSPKIPins {
+		ok |= subtle.ConstantTimeCompare(got, []byte(pin))
+	}
+	return ok == 1
 }
 
 // NodeDirectory maps certificates to nodes. It is configuration on purpose: no
@@ -55,7 +88,7 @@ func NewNodeDirectory(caPEM []byte, namespace, agentSuffix string, nodes []Enrol
 	if d.agentSuffix != "" && (d.agentSuffix == d.namespace || strings.HasSuffix(d.agentSuffix, "."+d.namespace)) {
 		return nil, errors.New("the node enrollment namespace must not contain the agents' names")
 	}
-	names := map[string]bool{}
+	names, pins := map[string]bool{}, map[string]bool{}
 	for _, n := range nodes {
 		n.ClientSAN, n.ServerSAN = dnsName(n.ClientSAN), dnsName(n.ServerSAN)
 		if n.ID == "" || n.ServerSAN == "" || !d.inNamespace(n.ClientSAN) || n.ClientSAN == d.namespace {
@@ -63,6 +96,19 @@ func NewNodeDirectory(caPEM []byte, namespace, agentSuffix string, nodes []Enrol
 		}
 		if _, dup := d.nodes[n.ID]; dup || names["c:"+n.ClientSAN] || names["s:"+n.ServerSAN] {
 			return nil, fmt.Errorf("node %q shares its ID or a name with another node", n.ID)
+		}
+		if len(n.ClientSPKIPins) == 0 || len(n.ClientSPKIPins) > maxSPKIPins {
+			return nil, fmt.Errorf("node %q needs 1 to %d SPKI pins, not %d", n.ID, maxSPKIPins, len(n.ClientSPKIPins))
+		}
+		n.ClientSPKIPins = slices.Clone(n.ClientSPKIPins)
+		for _, pin := range n.ClientSPKIPins {
+			if !validSPKIPin(pin) {
+				return nil, fmt.Errorf("node %q: an SPKI pin must be a SHA-256 digest of 64 lowercase hex characters", n.ID)
+			}
+			if pins[pin] {
+				return nil, fmt.Errorf("node %q repeats an SPKI pin, its own or another node's", n.ID)
+			}
+			pins[pin] = true
 		}
 		names["c:"+n.ClientSAN], names["s:"+n.ServerSAN] = true, true
 		d.nodes[n.ID] = n
@@ -108,7 +154,7 @@ func (d *NodeDirectory) IsNodeCertificate(cert *x509.Certificate) bool {
 
 // ClientNode returns the node whose enrollment certificate the peer
 // presented. A certificate with further names or uses, such as one that nodes
-// share, is refused.
+// share, or with a key that isn't pinned for the node is refused.
 func (d *NodeDirectory) ClientNode(state *tls.ConnectionState) (string, error) {
 	if d == nil || state == nil || len(state.VerifiedChains) == 0 || len(state.PeerCertificates) == 0 {
 		return "", errors.New("node enrollment certificate required")
@@ -129,9 +175,13 @@ func (d *NodeDirectory) ClientNode(state *tls.ConnectionState) (string, error) {
 		return "", errors.New("the certificate must name exactly one node")
 	}
 	for id, n := range d.nodes {
-		if n.ClientSAN == dnsName(leaf.DNSNames[0]) {
-			return id, nil
+		if n.ClientSAN != dnsName(leaf.DNSNames[0]) {
+			continue
 		}
+		if !n.pinned(leaf) {
+			return "", fmt.Errorf("the certificate of node %q has a key that isn't pinned", id)
+		}
+		return id, nil
 	}
 	return "", errors.New("the certificate names no configured node")
 }
@@ -140,8 +190,7 @@ func (d *NodeDirectory) ClientNode(state *tls.ConnectionState) (string, error) {
 // tls.Config.VerifyConnection. It adds to the ordinary verification.
 func (d *NodeDirectory) VerifyServer(nodeID string) func(tls.ConnectionState) error {
 	return func(state tls.ConnectionState) error {
-		want, ok := d.nodes[nodeID]
-		if !ok || len(state.VerifiedChains) == 0 || len(state.PeerCertificates) == 0 {
+		if !d.Has(nodeID) || len(state.VerifiedChains) == 0 || len(state.PeerCertificates) == 0 {
 			return errors.New("the peer is not the designated node")
 		}
 		found := false
@@ -153,7 +202,7 @@ func (d *NodeDirectory) VerifyServer(nodeID string) func(tls.ConnectionState) er
 				if id != nodeID {
 					return errors.New("the peer's certificate names another node")
 				}
-				found = found || n == want
+				found = true
 			}
 		}
 		if !found {

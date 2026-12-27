@@ -1127,7 +1127,8 @@ stopped. A failure before the stop leaves the agent running as it was.
 | `--provisioning-shares`, `--provisioning-runs-as` | Shares and `runs_as` values that a provisioned agent may ask for, comma-separated. Empty: none, besides the login of the team's default account |
 | `--provisioning-max-cores`, `--provisioning-max-memory-gib`, `--provisioning-max-drive-gib` | Largest VM and drive of a provisioned agent (8, 32, 200) |
 | `--node-enrollment-ca`, `--node-enrollment-namespace`, `--node-enrollment-nodes` | Which nodes may enroll agents (see [Agent enrollment](#agent-enrollment-migration-063)): the CA of their enrollment certificates, the DNS name that is reserved for them, and `<node id>=<client DNS name>/<server DNS name>`, comma-separated |
-| `--agent-ca-url`, `--agent-ca-root`, `--agent-ca-provisioner`, `--agent-ca-cert`, `--agent-ca-key` | The step-ca that issues agents' certificates, its X5C provisioner, and Hive's credential for it. All of these and the three flags above, or none |
+| `--node-enrollment-spki-pins` | The keys of those nodes' enrollment certificates, `<node id>=<sha256>` or `<node id>=<sha256>+<sha256>`, comma-separated: exactly one entry for each node, with one pin, or two while a key is replaced. A pin is the SHA-256 of the DER SubjectPublicKeyInfo, as 64 lowercase hex characters |
+| `--agent-ca-url`, `--agent-ca-root`, `--agent-ca-provisioner`, `--agent-ca-cert`, `--agent-ca-key` | The step-ca that issues agents' certificates, its X5C provisioner, and Hive's credential for it. All of these and the four `--node-enrollment` flags above, or none: Hive does not start with only some of the nine |
 | `--agent-cert-lifetime` | Lifetime of agents' certificates (24h) |
 | `--agent-session-grace` | How long after a certificate's expiry every service has closed the sessions it opened. 0, the default: an operator confirms it |
 | `--runtime-images` | **Deprecated.** Runtime to variant to image, as a JSON object or a map in the config file. Imported into the database once (see below), then ignored with a warning; remove it after that start |
@@ -2285,11 +2286,26 @@ sees the private key or has the CA's. Renewals go through
 checks the assignment again. Hive stores only the token's hash, and Flow never gets
 the token.
 
-**Nodes.** A node is known by its certificate and never by the `node_id` of a
-request. Its certificate comes from the enrollment CA, has one configured name and
-is a client certificate only. It opens the two routes above and nothing else. A
-certificate that several nodes share is refused. No agent can be created, and no
-certificate signed, with a name in the nodes' namespace.
+**Nodes.** A node is known by its certificate and never by the `node_id` of a request.
+Its certificate comes from the enrollment CA, has one configured name and is a client
+certificate only, and its key is one of the node's pins. It opens the two routes above
+and nothing else. A certificate that several nodes share is refused. No agent can be
+created, and no certificate signed, with a name in the nodes' namespace.
+
+**Pinned keys.** The CA alone doesn't bind a node's name to its key: step-ca's
+`/1.0/rekey` gives the holder of a certificate one with the same name for any other
+key, past the provisioner's template. So Hive accepts a node only with a key in
+`--node-enrollment-spki-pins`. It checks this for every request, also on open
+connections and resumed TLS sessions. A renewal with the same key keeps its pin, also
+under a new intermediate CA. No two entries may have the same pin. The pins are
+configuration only: they are not in the database, and no API call changes them. There
+is no mode without pins. To replace a node's key, configure the old and the new pin,
+switch the node, then remove the old one; each step is a restart of Hive.
+
+**Names.** With `--mtls-san-suffix`, the common name and the only DNS name of an
+agent's certificate are both `<agent id>.<suffix>`, because the CA's name policy covers
+the common name too. Without it both are the agent ID. The principal is the agent ID in
+either case. An enrollment keeps the names that it was made with.
 
 **Unknown outcomes.** The token's use and the request to the CA are stored in one
 transaction before the CA is called. If the answer is lost, the same request looks
