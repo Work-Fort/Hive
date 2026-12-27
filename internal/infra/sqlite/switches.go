@@ -11,9 +11,20 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
-// UpdateAgentSwitch saves sw if nobody else changed it.
+// UpdateAgentSwitch saves sw if nobody else changed it. Turning the agent off
+// ends its project Lead assignments for good, in the same transaction.
 func (s *Store) UpdateAgentSwitch(ctx context.Context, agentID string, sw *domain.AgentSwitch) error {
-	res, err := s.db.ExecContext(ctx, profileQ(
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if !sw.Enabled {
+		if err := lockDirectory(ctx, tx); err != nil {
+			return err
+		}
+	}
+	res, err := tx.ExecContext(ctx, profileQ(
 		`UPDATE agents SET enabled = ?, switch_step = ?, switch_now = ?, switch_revision = ?, switch_error = ?,
 		 switch_changed_by = ?, switch_changed_at = ?, switch_version = switch_version + 1 WHERE id = ? AND switch_version = ?`),
 		sw.Enabled, string(sw.Step), sw.Now, sw.TargetRevision, sw.Error, sw.ChangedBy, replacementTS(sw.ChangedAt), agentID, sw.Version)
@@ -22,6 +33,14 @@ func (s *Store) UpdateAgentSwitch(ctx context.Context, agentID string, sw *domai
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("%w: agent %q", domain.ErrSwitchConflict, agentID)
+	}
+	if !sw.Enabled {
+		if err := endIneligibleLeads(ctx, tx, agentID); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit agent switch: %w", err)
 	}
 	sw.Version++
 	return nil

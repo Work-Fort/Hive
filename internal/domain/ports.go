@@ -212,6 +212,12 @@ type ProjectStore interface {
 	// SetProjectMemory sets the project's memory switch. ErrNotFound when
 	// the project does not exist.
 	SetProjectMemory(ctx context.Context, id string, mode MemoryMode) (*Project, error)
+	// GetProjectLeads returns the Leads of the project with this ID.
+	GetProjectLeads(ctx context.Context, projectID string) (*ProjectLeads, error)
+	// SetProjectLeads replaces the Leads. It fails with ErrLeadsChanged,
+	// ErrIneligibleLead or ErrLeadSelfAssignment, and then changes nothing.
+	// It marks the project and every agent it names as used for good.
+	SetProjectLeads(ctx context.Context, c ProjectLeadsChange) (*ProjectLeads, error)
 }
 
 // TaskStore persists tasks scoped to teams.

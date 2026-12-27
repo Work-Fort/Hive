@@ -292,13 +292,13 @@ func (s *Store) ProvisionRole(ctx context.Context, call domain.ProvisioningCall,
 }
 
 // ProvisionAgent: see domain.ProvisioningStore.
-func (s *Store) ProvisionAgent(ctx context.Context, call domain.ProvisioningCall, a *domain.Agent, projectID string, roles []domain.AgentRole, holdsHandle bool, encode func() ([]byte, error)) (*domain.ProvisioningOperation, bool, error) {
+func (s *Store) ProvisionAgent(ctx context.Context, call domain.ProvisioningCall, a *domain.Agent, place domain.ProjectPlacement, roles []domain.AgentRole, encode func() ([]byte, error)) (*domain.ProvisioningOperation, bool, error) {
 	return s.provisionOnce(ctx, call, func(tx *sql.Tx) (string, error) {
 		if err := bumpDirectory(ctx, tx); err != nil {
 			return "", err
 		}
-		if projectID != "" {
-			p, err := scanProject(tx.QueryRowContext(ctx, policySQL("SELECT "+projectCols+" FROM projects WHERE id = ?"+profileForUpdate), projectID))
+		if place.ProjectID != "" {
+			p, err := scanProject(tx.QueryRowContext(ctx, policySQL("SELECT "+projectCols+" FROM projects WHERE id = ?"+profileForUpdate), place.ProjectID))
 			if errors.Is(err, sql.ErrNoRows) || (err == nil && p.TeamID != a.TeamID) {
 				return "", domain.ErrDelegationDenied
 			}
@@ -319,8 +319,16 @@ func (s *Store) ProvisionAgent(ctx context.Context, call domain.ProvisioningCall
 				return "", fmt.Errorf("insert agent role: %w", err)
 			}
 		}
-		if holdsHandle {
-			if err := insertHandleHolder(ctx, tx, projectID, a.ID); err != nil {
+		if place.HoldsHandle {
+			if err := insertHandleHolder(ctx, tx, place.ProjectID, a.ID); err != nil {
+				return "", err
+			}
+		}
+		if place.IsLead {
+			if err := insertProjectLead(ctx, tx, place.ProjectID, a.ID, "user:"+call.ActorSubject); err != nil {
+				return "", err
+			}
+			if err := leadsChanged(ctx, tx, place.ProjectID); err != nil {
 				return "", err
 			}
 		}
@@ -608,6 +616,9 @@ func (s *Store) FenceAgentCleanup(ctx context.Context, call domain.ProvisioningC
 		if _, err := tx.ExecContext(ctx, policySQL("UPDATE agents SET cleanup_fence = ? WHERE id = ?"), op.OperationID, target.ResourceID); err != nil {
 			return fmt.Errorf("fence agent: %w", err)
 		}
+		if err := endIneligibleLeads(ctx, tx, target.ResourceID); err != nil {
+			return err
+		}
 		drives, err = listProvisionedDrives(ctx, tx, "agent_id", target.ResourceID)
 		return err
 	})
@@ -710,7 +721,11 @@ func (s *Store) CleanupProject(ctx context.Context, call domain.ProvisioningCall
 		if err != nil {
 			return err
 		}
-		if used || agents > 0 {
+		var leads int
+		if err := tx.QueryRowContext(ctx, policySQL("SELECT COUNT(*) FROM project_leads WHERE project_id = ?"), target.ResourceID).Scan(&leads); err != nil {
+			return fmt.Errorf("count project leads: %w", err)
+		}
+		if used || agents > 0 || leads > 0 {
 			return domain.ErrResourceInUse
 		}
 		if teamID != call.TeamID || revision != target.ExpectedRevision || created.CreateRevision != target.ExpectedRevision {

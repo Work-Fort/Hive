@@ -7204,6 +7204,2229 @@
           }
         }
       ]
+    },
+    {
+      "id": "lead-assigned-with-agent",
+      "title": "A chosen Lead is assigned when the agent is created",
+      "services": [
+        "hive",
+        "flow",
+        "combine"
+      ],
+      "given": [
+        "person-1 may manage project Leads on team-a."
+      ],
+      "steps": [
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /v1/provisioning/preview",
+          "request_type": "workfort.hive.v1.PreviewProjectProvisioningRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "person-1",
+              "team_id": "team-a"
+            },
+            "project_name": "orbit",
+            "agents": [
+              {
+                "agent_id": "orbit-lead",
+                "name": "orbit-lead",
+                "role_id": "role-lead",
+                "is_project_lead": true
+              }
+            ],
+            "requested_audience": "AUDIENCE_SCOPE_TEAM"
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.PreviewProjectProvisioningResponse",
+            "response": {
+              "enrollment_mode": "ENROLLMENT_MODE_LOCAL_API_KEY",
+              "agents": [
+                {
+                  "agent_id": "orbit-lead",
+                  "ready": true
+                }
+              ],
+              "project_lead_assignment_supported": true
+            },
+            "effects": [
+              "Nothing was created."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /v1/provisioning/agents",
+          "request_type": "workfort.hive.v1.ProvisionAgentRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "person-1",
+              "team_id": "team-a",
+              "plan_id": "plan-1",
+              "run_id": "run-1",
+              "step_id": "agent-lead"
+            },
+            "idempotency_key": "k-lead",
+            "agent": {
+              "id": "orbit-lead",
+              "name": "orbit-lead",
+              "team_id": "team-a"
+            },
+            "project_id": "prj_1",
+            "is_project_lead": true
+          },
+          "expect": {
+            "http_status": 201,
+            "response_type": "workfort.hive.v1.ProvisionAgentResponse",
+            "response": {
+              "agent": {
+                "id": "orbit-lead",
+                "name": "orbit-lead",
+                "team_id": "team-a"
+              },
+              "revision": "1",
+              "project_lead_assigned": true
+            },
+            "effects": [
+              "Agent and assignment were made in one transaction.",
+              "The step succeeds only because project_lead_assigned is true.",
+              "The audit log has person-1 and service-flow."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "service-combine",
+          "route": "GET /v1/directory/teams",
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.TeamDirectory",
+            "response": {
+              "etag": "dir-2",
+              "teams": [
+                {
+                  "id": "team-a",
+                  "slug": "team-a",
+                  "display_name": "Team A",
+                  "projects": [
+                    {
+                      "id": "prj_1",
+                      "name": "orbit",
+                      "lead_agent_ids": [
+                        "orbit-lead"
+                      ]
+                    },
+                    {
+                      "id": "prj_2",
+                      "name": "comet"
+                    }
+                  ]
+                }
+              ],
+              "team_count": 1
+            },
+            "effects": [
+              "orbit-lead is not in eligible_holder_agent_ids: the two are independent.",
+              "This alone lets orbit-lead merge or publish nothing."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "lead-older-hive-blocked-in-preview",
+      "title": "A Lead can't be planned with a Hive that doesn't support it",
+      "services": [
+        "flow"
+      ],
+      "given": [
+        "Hive is older than is_project_lead and ignores it."
+      ],
+      "steps": [
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /v1/provisioning/preview",
+          "request_type": "workfort.hive.v1.PreviewProjectProvisioningRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "person-1",
+              "team_id": "team-a"
+            },
+            "project_name": "orbit",
+            "agents": [
+              {
+                "agent_id": "orbit-lead",
+                "name": "orbit-lead",
+                "role_id": "role-lead",
+                "is_project_lead": true
+              }
+            ],
+            "requested_audience": "AUDIENCE_SCOPE_TEAM"
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.PreviewProjectProvisioningResponse",
+            "response": {
+              "enrollment_mode": "ENROLLMENT_MODE_LOCAL_API_KEY",
+              "agents": [
+                {
+                  "agent_id": "orbit-lead",
+                  "ready": true
+                }
+              ]
+            },
+            "effects": [
+              "project_lead_assignment_supported is missing, which is false."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "POST /v1/project-plans",
+          "request_type": "workfort.flow.v1.PlanProjectRequest",
+          "request": {
+            "choices": {
+              "team_id": "team-a",
+              "display_name": "Orbit",
+              "slug": "orbit",
+              "agents": [
+                {
+                  "agent_id": "orbit-lead",
+                  "name": "orbit-lead",
+                  "role_id": "role-lead",
+                  "is_project_lead": true
+                }
+              ]
+            }
+          },
+          "expect": {
+            "http_status": 201,
+            "response_type": "workfort.flow.v1.PlanProjectResponse",
+            "response": {
+              "plan_id": "plan-1",
+              "expires_at": "2027-01-01T12:15:00Z",
+              "choices": {
+                "team_id": "team-a",
+                "display_name": "Orbit",
+                "slug": "orbit",
+                "agents": [
+                  {
+                    "agent_id": "orbit-lead",
+                    "name": "orbit-lead",
+                    "role_id": "role-lead",
+                    "is_project_lead": true
+                  }
+                ]
+              },
+              "components": [
+                {
+                  "component_id": "agent-lead",
+                  "service": "hive",
+                  "kind": "agent",
+                  "name": "orbit-lead",
+                  "availability": "COMPONENT_AVAILABILITY_UNSUPPORTED",
+                  "blocked_reasons": [
+                    {
+                      "code": "project_lead_unsupported",
+                      "message": "This Hive can't assign project Leads.",
+                      "field": "agents.is_project_lead"
+                    }
+                  ]
+                }
+              ]
+            },
+            "effects": [
+              "can_start is false.",
+              "The choice stays is_project_lead. Flow doesn't plan an ordinary agent instead.",
+              "Flow never sends ProvisionAgentRequest."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "lead-older-hive-ignores-assignment",
+      "title": "An agent that wasn't assigned as Lead is never a finished Lead step",
+      "services": [
+        "flow"
+      ],
+      "given": [
+        "The preview had project_lead_assignment_supported. Then Hive was rolled back to a version that ignores is_project_lead."
+      ],
+      "steps": [
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /v1/provisioning/agents",
+          "request_type": "workfort.hive.v1.ProvisionAgentRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "person-1",
+              "team_id": "team-a",
+              "plan_id": "plan-1",
+              "run_id": "run-1",
+              "step_id": "agent-lead"
+            },
+            "idempotency_key": "k-lead",
+            "agent": {
+              "id": "orbit-lead",
+              "name": "orbit-lead",
+              "team_id": "team-a"
+            },
+            "project_id": "prj_1",
+            "is_project_lead": true
+          },
+          "expect": {
+            "http_status": 201,
+            "response_type": "workfort.hive.v1.ProvisionAgentResponse",
+            "response": {
+              "agent": {
+                "id": "orbit-lead",
+                "name": "orbit-lead",
+                "team_id": "team-a"
+              },
+              "revision": "1"
+            },
+            "effects": [
+              "The agent exists and leads nothing.",
+              "project_lead_assigned is missing, so Flow fails the step."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "GET /v1/project-provisionings/run-1",
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.flow.v1.GetProjectProvisioningResponse",
+            "response": {
+              "run": {
+                "run_id": "run-1",
+                "plan_id": "plan-1",
+                "team_id": "team-a",
+                "project_id": "prj_1",
+                "state": "PROVISIONING_RUN_STATE_PARTIAL",
+                "steps": [
+                  {
+                    "step_id": "agent-lead",
+                    "service": "hive",
+                    "kind": "agent",
+                    "state": "PROVISIONING_STEP_STATE_FAILED_PERMANENT",
+                    "attempt": 1,
+                    "error": {
+                      "code": "PROVISIONING_ERROR_CODE_UNAVAILABLE",
+                      "message": "Hive did not assign the project Lead."
+                    }
+                  }
+                ],
+                "event_version": "7"
+              }
+            },
+            "effects": [
+              "The step is not SUCCEEDED, and nothing that depends on it starts.",
+              "orbit-lead is removed by conditional cleanup when the run is cancelled, or reported as retained."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "lead-assignment-needs-own-right",
+      "title": "Creating projects and agents doesn't include assigning Leads",
+      "services": [
+        "hive",
+        "flow"
+      ],
+      "given": [
+        "person-1 and agent dev-1 may create projects and agents in team-a, but not manage its project Leads.",
+        "service-flow may delegate provisioning. prj_1 has no Leads, and revision 1."
+      ],
+      "steps": [
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /v1/provisioning/preview",
+          "request_type": "workfort.hive.v1.PreviewProjectProvisioningRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "person-1",
+              "team_id": "team-a"
+            },
+            "project_name": "orbit",
+            "agents": [
+              {
+                "agent_id": "orbit-lead",
+                "name": "orbit-lead",
+                "role_id": "role-lead",
+                "is_project_lead": true
+              }
+            ],
+            "requested_audience": "AUDIENCE_SCOPE_TEAM"
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.PreviewProjectProvisioningResponse",
+            "response": {
+              "enrollment_mode": "ENROLLMENT_MODE_LOCAL_API_KEY",
+              "agents": [
+                {
+                  "agent_id": "orbit-lead",
+                  "blocked_reasons": [
+                    {
+                      "code": "missing_right",
+                      "message": "You may not assign project Leads in this team.",
+                      "field": "agents.is_project_lead"
+                    }
+                  ]
+                }
+              ],
+              "project_lead_assignment_supported": true
+            },
+            "effects": [
+              "Support is about this Hive, not about the person's rights."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "POST /v1/project-plans",
+          "request_type": "workfort.flow.v1.PlanProjectRequest",
+          "request": {
+            "choices": {
+              "team_id": "team-a",
+              "display_name": "Orbit",
+              "slug": "orbit",
+              "agents": [
+                {
+                  "agent_id": "orbit-lead",
+                  "name": "orbit-lead",
+                  "role_id": "role-lead",
+                  "is_project_lead": true
+                }
+              ]
+            }
+          },
+          "expect": {
+            "http_status": 201,
+            "response_type": "workfort.flow.v1.PlanProjectResponse",
+            "response": {
+              "plan_id": "plan-1",
+              "expires_at": "2027-01-01T12:15:00Z",
+              "choices": {
+                "team_id": "team-a",
+                "display_name": "Orbit",
+                "slug": "orbit",
+                "agents": [
+                  {
+                    "agent_id": "orbit-lead",
+                    "name": "orbit-lead",
+                    "role_id": "role-lead",
+                    "is_project_lead": true
+                  }
+                ]
+              },
+              "components": [
+                {
+                  "component_id": "agent-lead",
+                  "service": "hive",
+                  "kind": "agent",
+                  "name": "orbit-lead",
+                  "availability": "COMPONENT_AVAILABILITY_BLOCKED",
+                  "blocked_reasons": [
+                    {
+                      "code": "missing_right",
+                      "message": "You may not assign project Leads in this team.",
+                      "field": "agents.is_project_lead"
+                    }
+                  ]
+                }
+              ]
+            },
+            "effects": [
+              "can_start is false."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /v1/provisioning/agents",
+          "request_type": "workfort.hive.v1.ProvisionAgentRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "person-1",
+              "team_id": "team-a",
+              "plan_id": "plan-1",
+              "run_id": "run-1",
+              "step_id": "agent-lead"
+            },
+            "idempotency_key": "k-lead",
+            "agent": {
+              "id": "orbit-lead",
+              "name": "orbit-lead",
+              "team_id": "team-a"
+            },
+            "project_id": "prj_1",
+            "is_project_lead": true
+          },
+          "expect": {
+            "http_status": 403,
+            "response_type": "workfort.common.v1.ProvisioningError",
+            "response": {
+              "code": "PROVISIONING_ERROR_CODE_DELEGATION_DENIED"
+            },
+            "effects": [
+              "No agent exists, not even an ordinary one.",
+              "The rights of service-flow are not used instead."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "dev-1",
+          "route": "PUT /v1/projects/prj_1/leads",
+          "request_type": "workfort.hive.v1.SetProjectLeadsRequest",
+          "request": {
+            "lead_agent_ids": [
+              "dev-1"
+            ],
+            "expected_revision": "1"
+          },
+          "expect": {
+            "http_status": 403,
+            "response_type": "workfort.common.v1.Problem",
+            "response": {
+              "status": 403,
+              "detail": "You may not manage the Leads of this project."
+            },
+            "effects": [
+              "dev-1 is not a Lead of prj_1. The revision is still 1."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "lead-no-self-assignment",
+      "title": "An agent can't make itself a Lead, whatever its rights",
+      "services": [
+        "hive"
+      ],
+      "given": [
+        "Agent dev-1 of team-a may manage its project Leads. prj_1 has no Leads, and revision 1."
+      ],
+      "steps": [
+        {
+          "kind": "call",
+          "caller": "dev-1",
+          "route": "PUT /v1/projects/prj_1/leads",
+          "request_type": "workfort.hive.v1.SetProjectLeadsRequest",
+          "request": {
+            "lead_agent_ids": [
+              "dev-1"
+            ],
+            "expected_revision": "1"
+          },
+          "expect": {
+            "http_status": 403,
+            "response_type": "workfort.common.v1.Problem",
+            "response": {
+              "status": 403,
+              "detail": "An agent can't assign itself as a Lead."
+            },
+            "effects": [
+              "Nothing changed."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "GET /v1/projects/prj_1/leads",
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ProjectLeadsResponse",
+            "response": {
+              "project_id": "prj_1",
+              "revision": "1"
+            },
+            "effects": [
+              "dev-1 is not there."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "lead-set-stale-revision",
+      "title": "A stale edit can't restore a removed Lead",
+      "services": [
+        "hive"
+      ],
+      "given": [
+        "person-1 and person-2 may manage project Leads on team-a. lead-1 and lead-2 are active agents of team-a."
+      ],
+      "steps": [
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "GET /v1/projects/prj_1/leads",
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ProjectLeadsResponse",
+            "response": {
+              "project_id": "prj_1",
+              "lead_agent_ids": [
+                "lead-1"
+              ],
+              "revision": "4"
+            }
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-2 (signed in)",
+          "route": "PUT /v1/projects/prj_1/leads",
+          "request_type": "workfort.hive.v1.SetProjectLeadsRequest",
+          "request": {
+            "expected_revision": "4",
+            "clear_all": true
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ProjectLeadsResponse",
+            "response": {
+              "project_id": "prj_1",
+              "revision": "5"
+            },
+            "effects": [
+              "lead-1 is no longer a Lead."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "PUT /v1/projects/prj_1/leads",
+          "request_type": "workfort.hive.v1.SetProjectLeadsRequest",
+          "request": {
+            "lead_agent_ids": [
+              "lead-1",
+              "lead-2"
+            ],
+            "expected_revision": "4"
+          },
+          "expect": {
+            "http_status": 409,
+            "response_type": "workfort.common.v1.Problem",
+            "response": {
+              "status": 409,
+              "detail": "The Leads of this project changed. Read them again."
+            },
+            "effects": [
+              "Neither lead-1 nor lead-2 is a Lead."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "PUT /v1/projects/prj_1/leads",
+          "request_type": "workfort.hive.v1.SetProjectLeadsRequest",
+          "request": {
+            "lead_agent_ids": [
+              "lead-1"
+            ]
+          },
+          "expect": {
+            "http_status": 400,
+            "response_type": "workfort.common.v1.Problem",
+            "response": {
+              "status": 400,
+              "detail": "expected_revision is required."
+            },
+            "effects": [
+              "A missing revision never means \"any\"."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "GET /v1/projects/prj_1/leads",
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ProjectLeadsResponse",
+            "response": {
+              "project_id": "prj_1",
+              "revision": "5"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "lead-replay-restores-nothing",
+      "title": "A replayed creation doesn't restore a removed Lead",
+      "services": [
+        "hive",
+        "flow"
+      ],
+      "given": [
+        "k-lead created orbit-lead as a Lead of prj_1. The answer was lost.",
+        "person-2 removed orbit-lead from the Leads of prj_1 since. Their revision is 3."
+      ],
+      "steps": [
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /v1/provisioning/agents",
+          "request_type": "workfort.hive.v1.ProvisionAgentRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "person-1",
+              "team_id": "team-a",
+              "plan_id": "plan-1",
+              "run_id": "run-1",
+              "step_id": "agent-lead"
+            },
+            "idempotency_key": "k-lead",
+            "agent": {
+              "id": "orbit-lead",
+              "name": "orbit-lead",
+              "team_id": "team-a"
+            },
+            "project_id": "prj_1",
+            "is_project_lead": true
+          },
+          "expect": {
+            "http_status": 201,
+            "response_type": "workfort.hive.v1.ProvisionAgentResponse",
+            "response": {
+              "agent": {
+                "id": "orbit-lead",
+                "name": "orbit-lead",
+                "team_id": "team-a"
+              },
+              "revision": "1",
+              "project_lead_assigned": true
+            },
+            "effects": [
+              "This is the original result. Nothing is assigned again."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "GET /v1/projects/prj_1/leads",
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ProjectLeadsResponse",
+            "response": {
+              "project_id": "prj_1",
+              "revision": "3"
+            },
+            "effects": [
+              "orbit-lead is not there."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /v1/provisioning/agents",
+          "request_type": "workfort.hive.v1.ProvisionAgentRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "person-1",
+              "team_id": "team-a",
+              "plan_id": "plan-1",
+              "run_id": "run-1",
+              "step_id": "agent-lead"
+            },
+            "idempotency_key": "k-lead",
+            "agent": {
+              "id": "orbit-lead",
+              "name": "orbit-lead",
+              "team_id": "team-a"
+            },
+            "project_id": "prj_1"
+          },
+          "expect": {
+            "http_status": 409,
+            "response_type": "workfort.common.v1.ProvisioningError",
+            "response": {
+              "code": "PROVISIONING_ERROR_CODE_IDEMPOTENCY_CONFLICT"
+            },
+            "effects": [
+              "is_project_lead is part of the request that the key stands for."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "lead-of-sibling-project-denied",
+      "title": "A Lead of one project is nobody in another project of the team",
+      "services": [
+        "combine",
+        "flow"
+      ],
+      "given": [
+        "comet-lead is a Lead of prj_2 only, may hold the handles of prj_1 and prj_2, and is_lead is true for it.",
+        "Repository 102 belongs to prj_1 and has MERGE_POLICY_LEAD_APPROVES, revision 2. Only Leads of its project may merge."
+      ],
+      "steps": [
+        {
+          "kind": "call",
+          "caller": "service-combine",
+          "route": "GET /v1/directory/teams",
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.TeamDirectory",
+            "response": {
+              "etag": "dir-2",
+              "teams": [
+                {
+                  "id": "team-a",
+                  "slug": "team-a",
+                  "display_name": "Team A",
+                  "projects": [
+                    {
+                      "id": "prj_1",
+                      "name": "orbit",
+                      "eligible_holder_agent_ids": [
+                        "comet-lead"
+                      ],
+                      "lead_agent_ids": [
+                        "orbit-lead"
+                      ]
+                    },
+                    {
+                      "id": "prj_2",
+                      "name": "comet",
+                      "eligible_holder_agent_ids": [
+                        "comet-lead"
+                      ],
+                      "lead_agent_ids": [
+                        "comet-lead"
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "team_count": 1
+            },
+            "effects": [
+              "Both projects belong to team-a."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /api/v1/workflow-actions/merge",
+          "request_type": "workfort.combine.v1.WorkflowMergeRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "comet-lead",
+              "actor_kind": "ACTING_PRINCIPAL_KIND_AGENT",
+              "team_id": "team-a",
+              "instance_id": "ins-1",
+              "work_item_id": "wi-1",
+              "action_id": "act-merge",
+              "target": {
+                "provider": "combine",
+                "repo_id": "102",
+                "base_ref": "main",
+                "expected_head_sha": "1111111111111111111111111111111111111111",
+                "pr_number": "7"
+              },
+              "policy_revision": "2"
+            },
+            "idempotency_key": "k-merge",
+            "repo_id": "102",
+            "merge_method": "squash"
+          },
+          "expect": {
+            "http_status": 403,
+            "response_type": "workfort.common.v1.ProvisioningError",
+            "response": {
+              "code": "PROVISIONING_ERROR_CODE_DELEGATION_DENIED"
+            },
+            "effects": [
+              "Nothing was merged.",
+              "Neither the team, the handle nor is_lead stands in for the assignment."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "lead-ends-with-project-move",
+      "title": "Moving a project ends its Leads, also for queued writes",
+      "services": [
+        "hive",
+        "combine"
+      ],
+      "given": [
+        "orbit-lead is a Lead of prj_1. The Leads of prj_1 have revision 3.",
+        "Repository 102 belongs to prj_1. grant-1, revision 2, lets the Leads of the project push branches.",
+        "op-push waits in a queue before it runs."
+      ],
+      "steps": [
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /api/v1/workflow-actions/publish-branch",
+          "request_type": "workfort.combine.v1.PublishForkBranchRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "orbit-lead",
+              "actor_kind": "ACTING_PRINCIPAL_KIND_AGENT",
+              "team_id": "team-a",
+              "instance_id": "ins-1",
+              "work_item_id": "wi-1",
+              "action_id": "act-push",
+              "target": {
+                "provider": "github",
+                "repo_id": "gh-901",
+                "base_ref": "wi-1-change",
+                "expected_head_sha": "1111111111111111111111111111111111111111"
+              },
+              "policy_revision": "2"
+            },
+            "idempotency_key": "k-push",
+            "repo_id": "102",
+            "source_branch": "wi-1-change",
+            "publish_grant_id": "grant-1",
+            "expected_grant_revision": "2"
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.combine.v1.PublishForkBranchResponse",
+            "response": {
+              "operation": {
+                "operation_id": "op-push",
+                "state": "PROVISIONING_STEP_STATE_PENDING"
+              }
+            }
+          }
+        },
+        {
+          "kind": "event",
+          "description": "Before op-push runs, prj_1 moves to team-b.",
+          "effects": [
+            "The move and the removal of all its Leads are one transaction.",
+            "The Leads of prj_1 have a higher revision."
+          ]
+        },
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /api/v1/workflow-actions/operations/op-push/status",
+          "request_type": "workfort.combine.v1.GetForgeOperationRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "orbit-lead",
+              "actor_kind": "ACTING_PRINCIPAL_KIND_AGENT",
+              "team_id": "team-a",
+              "instance_id": "ins-1",
+              "work_item_id": "wi-1",
+              "action_id": "act-push",
+              "target": {
+                "provider": "github",
+                "repo_id": "gh-901",
+                "base_ref": "wi-1-change",
+                "expected_head_sha": "1111111111111111111111111111111111111111"
+              },
+              "policy_revision": "2"
+            },
+            "operation_id": "op-push"
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.combine.v1.GetForgeOperationResponse",
+            "response": {
+              "operation": {
+                "operation_id": "op-push",
+                "state": "PROVISIONING_STEP_STATE_FAILED_PERMANENT",
+                "error": {
+                  "code": "PROVISIONING_ERROR_CODE_CONSENT_MISSING"
+                }
+              }
+            },
+            "effects": [
+              "Nothing was pushed, though orbit-lead was a Lead when op-push was queued.",
+              "Combine read the assignment when op-push ran. An allow from before is not used, and if the directory can't be read the write is refused."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "service-combine",
+          "route": "GET /v1/directory/teams",
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.TeamDirectory",
+            "response": {
+              "etag": "dir-2",
+              "teams": [
+                {
+                  "id": "team-b",
+                  "slug": "team-b",
+                  "display_name": "Team B",
+                  "projects": [
+                    {
+                      "id": "prj_1",
+                      "name": "orbit"
+                    }
+                  ]
+                }
+              ],
+              "team_count": 1
+            },
+            "effects": [
+              "prj_1 has no Leads, though orbit-lead still belongs to team-a."
+            ]
+          }
+        },
+        {
+          "kind": "event",
+          "description": "prj_1 moves back to team-a.",
+          "effects": [
+            "orbit-lead is still not a Lead of prj_1."
+          ]
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "PUT /v1/projects/prj_1/leads",
+          "request_type": "workfort.hive.v1.SetProjectLeadsRequest",
+          "request": {
+            "lead_agent_ids": [
+              "orbit-lead"
+            ],
+            "expected_revision": "3"
+          },
+          "expect": {
+            "http_status": 409,
+            "response_type": "workfort.common.v1.Problem",
+            "response": {
+              "status": 409,
+              "detail": "The Leads of this project changed. Read them again."
+            },
+            "effects": [
+              "An edit from before the move can't restore the Lead."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "lead-ends-with-team-membership",
+      "title": "Leaving the team ends the assignment, also for queued writes",
+      "services": [
+        "hive",
+        "combine"
+      ],
+      "given": [
+        "orbit-lead is a Lead of prj_1. The Leads of prj_1 have revision 3.",
+        "Repository 102 belongs to prj_1. grant-1, revision 2, lets the Leads of the project push branches.",
+        "op-push waits in a queue before it runs."
+      ],
+      "steps": [
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /api/v1/workflow-actions/publish-branch",
+          "request_type": "workfort.combine.v1.PublishForkBranchRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "orbit-lead",
+              "actor_kind": "ACTING_PRINCIPAL_KIND_AGENT",
+              "team_id": "team-a",
+              "instance_id": "ins-1",
+              "work_item_id": "wi-1",
+              "action_id": "act-push",
+              "target": {
+                "provider": "github",
+                "repo_id": "gh-901",
+                "base_ref": "wi-1-change",
+                "expected_head_sha": "1111111111111111111111111111111111111111"
+              },
+              "policy_revision": "2"
+            },
+            "idempotency_key": "k-push",
+            "repo_id": "102",
+            "source_branch": "wi-1-change",
+            "publish_grant_id": "grant-1",
+            "expected_grant_revision": "2"
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.combine.v1.PublishForkBranchResponse",
+            "response": {
+              "operation": {
+                "operation_id": "op-push",
+                "state": "PROVISIONING_STEP_STATE_PENDING"
+              }
+            }
+          }
+        },
+        {
+          "kind": "event",
+          "description": "Before op-push runs, orbit-lead leaves team-a.",
+          "effects": [
+            "Leaving and losing the Leads of all projects of team-a are one transaction."
+          ]
+        },
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /api/v1/workflow-actions/operations/op-push/status",
+          "request_type": "workfort.combine.v1.GetForgeOperationRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "orbit-lead",
+              "actor_kind": "ACTING_PRINCIPAL_KIND_AGENT",
+              "team_id": "team-a",
+              "instance_id": "ins-1",
+              "work_item_id": "wi-1",
+              "action_id": "act-push",
+              "target": {
+                "provider": "github",
+                "repo_id": "gh-901",
+                "base_ref": "wi-1-change",
+                "expected_head_sha": "1111111111111111111111111111111111111111"
+              },
+              "policy_revision": "2"
+            },
+            "operation_id": "op-push"
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.combine.v1.GetForgeOperationResponse",
+            "response": {
+              "operation": {
+                "operation_id": "op-push",
+                "state": "PROVISIONING_STEP_STATE_FAILED_PERMANENT",
+                "error": {
+                  "code": "PROVISIONING_ERROR_CODE_CONSENT_MISSING"
+                }
+              }
+            },
+            "effects": [
+              "Nothing was pushed, though orbit-lead was a Lead when op-push was queued.",
+              "Combine read the assignment when op-push ran. An allow from before is not used, and if the directory can't be read the write is refused."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "GET /v1/projects/prj_1/leads",
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ProjectLeadsResponse",
+            "response": {
+              "project_id": "prj_1",
+              "revision": "4"
+            },
+            "effects": [
+              "orbit-lead is not there."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "PUT /v1/projects/prj_1/leads",
+          "request_type": "workfort.hive.v1.SetProjectLeadsRequest",
+          "request": {
+            "lead_agent_ids": [
+              "orbit-lead"
+            ],
+            "expected_revision": "4"
+          },
+          "expect": {
+            "http_status": 422,
+            "response_type": "workfort.common.v1.Problem",
+            "response": {
+              "status": 422,
+              "detail": "Only an active agent of the team can lead this project."
+            },
+            "effects": [
+              "Nothing changed."
+            ]
+          }
+        },
+        {
+          "kind": "event",
+          "description": "orbit-lead joins team-a again.",
+          "effects": [
+            "It is still not a Lead of prj_1."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lead-ends-when-disabled",
+      "title": "Disabling an agent ends the assignment, also for queued writes",
+      "services": [
+        "hive",
+        "combine"
+      ],
+      "given": [
+        "orbit-lead is a Lead of prj_1. The Leads of prj_1 have revision 3.",
+        "Repository 102 belongs to prj_1. grant-1, revision 2, lets the Leads of the project push branches.",
+        "op-push waits in a queue before it runs."
+      ],
+      "steps": [
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /api/v1/workflow-actions/publish-branch",
+          "request_type": "workfort.combine.v1.PublishForkBranchRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "orbit-lead",
+              "actor_kind": "ACTING_PRINCIPAL_KIND_AGENT",
+              "team_id": "team-a",
+              "instance_id": "ins-1",
+              "work_item_id": "wi-1",
+              "action_id": "act-push",
+              "target": {
+                "provider": "github",
+                "repo_id": "gh-901",
+                "base_ref": "wi-1-change",
+                "expected_head_sha": "1111111111111111111111111111111111111111"
+              },
+              "policy_revision": "2"
+            },
+            "idempotency_key": "k-push",
+            "repo_id": "102",
+            "source_branch": "wi-1-change",
+            "publish_grant_id": "grant-1",
+            "expected_grant_revision": "2"
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.combine.v1.PublishForkBranchResponse",
+            "response": {
+              "operation": {
+                "operation_id": "op-push",
+                "state": "PROVISIONING_STEP_STATE_PENDING"
+              }
+            }
+          }
+        },
+        {
+          "kind": "event",
+          "description": "Before op-push runs, orbit-lead is disabled.",
+          "effects": [
+            "Disabling and the removal from all its projects' Leads are one transaction."
+          ]
+        },
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /api/v1/workflow-actions/operations/op-push/status",
+          "request_type": "workfort.combine.v1.GetForgeOperationRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "orbit-lead",
+              "actor_kind": "ACTING_PRINCIPAL_KIND_AGENT",
+              "team_id": "team-a",
+              "instance_id": "ins-1",
+              "work_item_id": "wi-1",
+              "action_id": "act-push",
+              "target": {
+                "provider": "github",
+                "repo_id": "gh-901",
+                "base_ref": "wi-1-change",
+                "expected_head_sha": "1111111111111111111111111111111111111111"
+              },
+              "policy_revision": "2"
+            },
+            "operation_id": "op-push"
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.combine.v1.GetForgeOperationResponse",
+            "response": {
+              "operation": {
+                "operation_id": "op-push",
+                "state": "PROVISIONING_STEP_STATE_FAILED_PERMANENT",
+                "error": {
+                  "code": "PROVISIONING_ERROR_CODE_CONSENT_MISSING"
+                }
+              }
+            },
+            "effects": [
+              "Nothing was pushed, though orbit-lead was a Lead when op-push was queued.",
+              "Combine read the assignment when op-push ran. An allow from before is not used, and if the directory can't be read the write is refused."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "GET /v1/projects/prj_1/leads",
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ProjectLeadsResponse",
+            "response": {
+              "project_id": "prj_1",
+              "revision": "4"
+            },
+            "effects": [
+              "orbit-lead is not there."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "PUT /v1/projects/prj_1/leads",
+          "request_type": "workfort.hive.v1.SetProjectLeadsRequest",
+          "request": {
+            "lead_agent_ids": [
+              "orbit-lead"
+            ],
+            "expected_revision": "4"
+          },
+          "expect": {
+            "http_status": 422,
+            "response_type": "workfort.common.v1.Problem",
+            "response": {
+              "status": 422,
+              "detail": "Only an active agent of the team can lead this project."
+            },
+            "effects": [
+              "Nothing changed."
+            ]
+          }
+        },
+        {
+          "kind": "event",
+          "description": "orbit-lead is enabled again.",
+          "effects": [
+            "It is still not a Lead of prj_1: it takes a new assignment."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lead-set-needs-project-id",
+      "title": "Leads are only changed by project ID, never by a name",
+      "services": [
+        "hive"
+      ],
+      "given": [
+        "person-1 may manage project Leads on team-a. lead-1 is an active agent of team-a.",
+        "prj_1 of team-a has the name orbit and no Leads. Their revision is 1."
+      ],
+      "steps": [
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "GET /v1/projects/orbit/leads",
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ProjectLeadsResponse",
+            "response": {
+              "project_id": "prj_1",
+              "revision": "1"
+            },
+            "effects": [
+              "A GET may use the name. It returns the ID."
+            ]
+          }
+        },
+        {
+          "kind": "event",
+          "description": "prj_1 is renamed to orbit-old. Then prj_9 is created in team-a with the name orbit.",
+          "effects": [
+            "The Leads of prj_9 have revision 1 too, so the revision can't tell the two apart."
+          ]
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "PUT /v1/projects/orbit/leads",
+          "request_type": "workfort.hive.v1.SetProjectLeadsRequest",
+          "request": {
+            "lead_agent_ids": [
+              "lead-1"
+            ],
+            "expected_revision": "1"
+          },
+          "expect": {
+            "http_status": 400,
+            "response_type": "workfort.common.v1.Problem",
+            "response": {
+              "status": 400,
+              "detail": "Use the project ID (prj_...), not a name."
+            },
+            "effects": [
+              "lead-1 is a Lead of neither prj_1 nor prj_9.",
+              "Hive didn't look the name up."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "PUT /v1/projects/orbit-old/leads",
+          "request_type": "workfort.hive.v1.SetProjectLeadsRequest",
+          "request": {
+            "lead_agent_ids": [
+              "lead-1"
+            ],
+            "expected_revision": "1"
+          },
+          "expect": {
+            "http_status": 400,
+            "response_type": "workfort.common.v1.Problem",
+            "response": {
+              "status": 400,
+              "detail": "Use the project ID (prj_...), not a name."
+            },
+            "effects": [
+              "The current name of prj_1 is refused as well."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "PUT /v1/projects/prj_1/leads",
+          "request_type": "workfort.hive.v1.SetProjectLeadsRequest",
+          "request": {
+            "lead_agent_ids": [
+              "lead-1"
+            ],
+            "expected_revision": "1"
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ProjectLeadsResponse",
+            "response": {
+              "project_id": "prj_1",
+              "lead_agent_ids": [
+                "lead-1"
+              ],
+              "revision": "2"
+            },
+            "effects": [
+              "The rename doesn't matter to the ID."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "GET /v1/projects/orbit/leads",
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ProjectLeadsResponse",
+            "response": {
+              "project_id": "prj_9",
+              "revision": "1"
+            },
+            "effects": [
+              "prj_9 has no Leads."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "lead-clear-needs-clear-all",
+      "title": "Removing all Leads takes clear_all and an empty list",
+      "services": [
+        "hive"
+      ],
+      "given": [
+        "person-1 may manage project Leads on team-a. lead-1 is an active agent of team-a.",
+        "lead-1 is the only Lead of prj_1. The Leads of prj_1 have revision 4."
+      ],
+      "steps": [
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "PUT /v1/projects/prj_1/leads",
+          "request_type": "workfort.hive.v1.SetProjectLeadsRequest",
+          "request": {
+            "expected_revision": "4"
+          },
+          "expect": {
+            "http_status": 400,
+            "response_type": "workfort.common.v1.Problem",
+            "response": {
+              "status": 400,
+              "detail": "Set clear_all to remove all Leads."
+            },
+            "effects": [
+              "lead-1 is still a Lead. The revision is still 4.",
+              "It is the same when lead_agent_ids is sent as an empty list."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "PUT /v1/projects/prj_1/leads",
+          "request_type": "workfort.hive.v1.SetProjectLeadsRequest",
+          "request": {
+            "lead_agent_ids": [
+              "lead-1"
+            ],
+            "expected_revision": "4",
+            "clear_all": true
+          },
+          "expect": {
+            "http_status": 400,
+            "response_type": "workfort.common.v1.Problem",
+            "response": {
+              "status": 400,
+              "detail": "clear_all and lead_agent_ids exclude each other."
+            },
+            "effects": [
+              "lead-1 is still a Lead. The revision is still 4."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "PUT /v1/projects/prj_1/leads",
+          "request_type": "workfort.hive.v1.SetProjectLeadsRequest",
+          "request": {
+            "clear_all": true
+          },
+          "expect": {
+            "http_status": 400,
+            "response_type": "workfort.common.v1.Problem",
+            "response": {
+              "status": 400,
+              "detail": "expected_revision is required."
+            },
+            "effects": [
+              "clear_all doesn't replace the revision."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "GET /v1/projects/prj_1/leads",
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ProjectLeadsResponse",
+            "response": {
+              "project_id": "prj_1",
+              "lead_agent_ids": [
+                "lead-1"
+              ],
+              "revision": "4"
+            }
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "PUT /v1/projects/prj_1/leads",
+          "request_type": "workfort.hive.v1.SetProjectLeadsRequest",
+          "request": {
+            "expected_revision": "4",
+            "clear_all": true
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ProjectLeadsResponse",
+            "response": {
+              "project_id": "prj_1",
+              "revision": "5"
+            },
+            "effects": [
+              "prj_1 has no Leads."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "lead-revision-advances-on-empty-move",
+      "title": "Moving a project raises the revision of its Leads, also without Leads",
+      "services": [
+        "hive"
+      ],
+      "given": [
+        "person-1 may manage project Leads on team-a. lead-1 is an active agent of team-a.",
+        "prj_1 of team-a never had a Lead."
+      ],
+      "steps": [
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "GET /v1/projects/prj_1/leads",
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ProjectLeadsResponse",
+            "response": {
+              "project_id": "prj_1",
+              "revision": "1"
+            }
+          }
+        },
+        {
+          "kind": "event",
+          "description": "prj_1 moves to team-b.",
+          "effects": [
+            "The move and the higher revision are one transaction."
+          ]
+        },
+        {
+          "kind": "event",
+          "description": "prj_1 moves back to team-a.",
+          "effects": [
+            "The revision is higher again."
+          ]
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "PUT /v1/projects/prj_1/leads",
+          "request_type": "workfort.hive.v1.SetProjectLeadsRequest",
+          "request": {
+            "lead_agent_ids": [
+              "lead-1"
+            ],
+            "expected_revision": "1"
+          },
+          "expect": {
+            "http_status": 409,
+            "response_type": "workfort.common.v1.Problem",
+            "response": {
+              "status": 409,
+              "detail": "The Leads of this project changed. Read them again."
+            },
+            "effects": [
+              "An edit from before the moves makes nobody a Lead."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "GET /v1/projects/prj_1/leads",
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ProjectLeadsResponse",
+            "response": {
+              "project_id": "prj_1",
+              "revision": "3"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "lead-cleanup-same-run",
+      "title": "A Lead that the run assigned and removed doesn't keep the project",
+      "services": [
+        "hive",
+        "flow"
+      ],
+      "given": [
+        "run-1 created prj_1 with revision 1, and then orbit-lead as its Lead with k-lead. Nobody used them.",
+        "No repository, import, board or channel refers to prj_1, and Flow knows it."
+      ],
+      "steps": [
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /v1/provisioning/projects/prj_1/conditional-delete",
+          "request_type": "workfort.hive.v1.ConditionalDeleteProjectRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "person-1",
+              "team_id": "team-a",
+              "plan_id": "plan-1",
+              "run_id": "run-1",
+              "step_id": "cleanup-project"
+            },
+            "idempotency_key": "k-clean-early",
+            "project_id": "prj_1",
+            "expected_idempotency_key": "k-project",
+            "expected_revision": "1"
+          },
+          "expect": {
+            "http_status": 409,
+            "response_type": "workfort.common.v1.ProvisioningError",
+            "response": {
+              "code": "PROVISIONING_ERROR_CODE_RESOURCE_IN_USE"
+            },
+            "effects": [
+              "prj_1 still has a Lead, and orbit-lead is still that Lead."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /v1/provisioning/agents/orbit-lead/conditional-delete",
+          "request_type": "workfort.hive.v1.ConditionalDeleteAgentRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "person-1",
+              "team_id": "team-a",
+              "plan_id": "plan-1",
+              "run_id": "run-1",
+              "step_id": "cleanup-orbit-lead"
+            },
+            "idempotency_key": "k-clean-lead",
+            "agent_id": "orbit-lead",
+            "expected_idempotency_key": "k-lead",
+            "expected_revision": "1"
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ConditionalDeleteAgentResponse",
+            "response": {
+              "agent_id": "orbit-lead",
+              "state": "PROVISIONING_STEP_STATE_SUCCEEDED"
+            },
+            "effects": [
+              "The assignment ended when orbit-lead was fenced, in the same transaction."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /v1/provisioning/projects/prj_1/conditional-delete",
+          "request_type": "workfort.hive.v1.ConditionalDeleteProjectRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "person-1",
+              "team_id": "team-a",
+              "plan_id": "plan-1",
+              "run_id": "run-1",
+              "step_id": "cleanup-project"
+            },
+            "idempotency_key": "k-clean-project",
+            "project_id": "prj_1",
+            "expected_idempotency_key": "k-project",
+            "expected_revision": "1"
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ConditionalDeleteProjectResponse",
+            "response": {
+              "project_id": "prj_1"
+            },
+            "effects": [
+              "prj_1 is gone. The assignment of orbit-lead doesn't count as a use, because the same run made it and conditional cleanup removed it."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "lead-cleanup-kept-after-edit",
+      "title": "A project whose Leads somebody edited is never cleaned up",
+      "services": [
+        "hive",
+        "flow"
+      ],
+      "given": [
+        "run-1 created prj_1 with revision 1, and then orbit-lead as its Lead with k-lead. Nobody used them.",
+        "No repository, import, board or channel refers to prj_1, and Flow knows it.",
+        "person-1 may manage project Leads on team-a. lead-1 is an active agent of team-a that run-1 didn't create."
+      ],
+      "steps": [
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "PUT /v1/projects/prj_1/leads",
+          "request_type": "workfort.hive.v1.SetProjectLeadsRequest",
+          "request": {
+            "lead_agent_ids": [
+              "lead-1"
+            ],
+            "expected_revision": "2"
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ProjectLeadsResponse",
+            "response": {
+              "project_id": "prj_1",
+              "lead_agent_ids": [
+                "lead-1"
+              ],
+              "revision": "3"
+            },
+            "effects": [
+              "lead-1 replaces orbit-lead. prj_1 is marked as used for good. Its own revision is still 1."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /v1/provisioning/agents/orbit-lead/conditional-delete",
+          "request_type": "workfort.hive.v1.ConditionalDeleteAgentRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "person-1",
+              "team_id": "team-a",
+              "plan_id": "plan-1",
+              "run_id": "run-1",
+              "step_id": "cleanup-orbit-lead"
+            },
+            "idempotency_key": "k-clean-lead",
+            "agent_id": "orbit-lead",
+            "expected_idempotency_key": "k-lead",
+            "expected_revision": "1"
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ConditionalDeleteAgentResponse",
+            "response": {
+              "agent_id": "orbit-lead",
+              "state": "PROVISIONING_STEP_STATE_SUCCEEDED"
+            },
+            "effects": [
+              "lead-1 is still a Lead of prj_1. The Leads still have revision 3."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /v1/provisioning/projects/prj_1/conditional-delete",
+          "request_type": "workfort.hive.v1.ConditionalDeleteProjectRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "person-1",
+              "team_id": "team-a",
+              "plan_id": "plan-1",
+              "run_id": "run-1",
+              "step_id": "cleanup-project"
+            },
+            "idempotency_key": "k-clean-project",
+            "project_id": "prj_1",
+            "expected_idempotency_key": "k-project",
+            "expected_revision": "1"
+          },
+          "expect": {
+            "http_status": 409,
+            "response_type": "workfort.common.v1.ProvisioningError",
+            "response": {
+              "code": "PROVISIONING_ERROR_CODE_RESOURCE_IN_USE"
+            },
+            "effects": [
+              "prj_1 still exists, and lead-1 is still its Lead.",
+              "Flow reports prj_1 with RETENTION_REASON_IN_USE."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "PUT /v1/projects/prj_1/leads",
+          "request_type": "workfort.hive.v1.SetProjectLeadsRequest",
+          "request": {
+            "expected_revision": "3",
+            "clear_all": true
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ProjectLeadsResponse",
+            "response": {
+              "project_id": "prj_1",
+              "revision": "4"
+            },
+            "effects": [
+              "prj_1 has no Leads."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /v1/provisioning/projects/prj_1/conditional-delete",
+          "request_type": "workfort.hive.v1.ConditionalDeleteProjectRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "person-1",
+              "team_id": "team-a",
+              "plan_id": "plan-1",
+              "run_id": "run-1",
+              "step_id": "cleanup-project"
+            },
+            "idempotency_key": "k-clean-again",
+            "project_id": "prj_1",
+            "expected_idempotency_key": "k-project",
+            "expected_revision": "1"
+          },
+          "expect": {
+            "http_status": 409,
+            "response_type": "workfort.common.v1.ProvisioningError",
+            "response": {
+              "code": "PROVISIONING_ERROR_CODE_RESOURCE_IN_USE"
+            },
+            "effects": [
+              "prj_1 still exists: clearing the Leads doesn't take the mark back."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "lead-removed-changes-etag",
+      "title": "Removing a Lead changes the ETag, so a queued write is denied",
+      "services": [
+        "hive",
+        "combine"
+      ],
+      "given": [
+        "orbit-lead is a Lead of prj_1. The Leads of prj_1 have revision 3.",
+        "Repository 102 belongs to prj_1. grant-1, revision 2, lets the Leads of the project push branches.",
+        "op-push waits in a queue before it runs."
+      ],
+      "steps": [
+        {
+          "kind": "call",
+          "caller": "service-combine",
+          "route": "GET /v1/directory/teams",
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.TeamDirectory",
+            "response": {
+              "etag": "dir-2",
+              "teams": [
+                {
+                  "id": "team-a",
+                  "slug": "team-a",
+                  "display_name": "Team A",
+                  "projects": [
+                    {
+                      "id": "prj_1",
+                      "name": "orbit",
+                      "lead_agent_ids": [
+                        "orbit-lead"
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "team_count": 1
+            },
+            "effects": [
+              "Combine keeps dir-2."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /api/v1/workflow-actions/publish-branch",
+          "request_type": "workfort.combine.v1.PublishForkBranchRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "orbit-lead",
+              "actor_kind": "ACTING_PRINCIPAL_KIND_AGENT",
+              "team_id": "team-a",
+              "instance_id": "ins-1",
+              "work_item_id": "wi-1",
+              "action_id": "act-push",
+              "target": {
+                "provider": "github",
+                "repo_id": "gh-901",
+                "base_ref": "wi-1-change",
+                "expected_head_sha": "1111111111111111111111111111111111111111"
+              },
+              "policy_revision": "2"
+            },
+            "idempotency_key": "k-push",
+            "repo_id": "102",
+            "source_branch": "wi-1-change",
+            "publish_grant_id": "grant-1",
+            "expected_grant_revision": "2"
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.combine.v1.PublishForkBranchResponse",
+            "response": {
+              "operation": {
+                "operation_id": "op-push",
+                "state": "PROVISIONING_STEP_STATE_PENDING"
+              }
+            }
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "person-1 (signed in)",
+          "route": "PUT /v1/projects/prj_1/leads",
+          "request_type": "workfort.hive.v1.SetProjectLeadsRequest",
+          "request": {
+            "expected_revision": "3",
+            "clear_all": true
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.ProjectLeadsResponse",
+            "response": {
+              "project_id": "prj_1",
+              "revision": "4"
+            },
+            "effects": [
+              "The directory has a new ETag from the same transaction on."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "service-combine",
+          "route": "GET /v1/directory/teams",
+          "if_none_match": "dir-2",
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.TeamDirectory",
+            "response": {
+              "etag": "dir-3",
+              "teams": [
+                {
+                  "id": "team-a",
+                  "slug": "team-a",
+                  "display_name": "Team A",
+                  "projects": [
+                    {
+                      "id": "prj_1",
+                      "name": "orbit"
+                    }
+                  ]
+                }
+              ],
+              "team_count": 1
+            },
+            "effects": [
+              "Combine asks right before op-push runs. The answer is never 304.",
+              "It is the same after every other change of the Leads: an assignment, disabling the agent, leaving the team, moving the project."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /api/v1/workflow-actions/operations/op-push/status",
+          "request_type": "workfort.combine.v1.GetForgeOperationRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "orbit-lead",
+              "actor_kind": "ACTING_PRINCIPAL_KIND_AGENT",
+              "team_id": "team-a",
+              "instance_id": "ins-1",
+              "work_item_id": "wi-1",
+              "action_id": "act-push",
+              "target": {
+                "provider": "github",
+                "repo_id": "gh-901",
+                "base_ref": "wi-1-change",
+                "expected_head_sha": "1111111111111111111111111111111111111111"
+              },
+              "policy_revision": "2"
+            },
+            "operation_id": "op-push"
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.combine.v1.GetForgeOperationResponse",
+            "response": {
+              "operation": {
+                "operation_id": "op-push",
+                "state": "PROVISIONING_STEP_STATE_FAILED_PERMANENT",
+                "error": {
+                  "code": "PROVISIONING_ERROR_CODE_CONSENT_MISSING"
+                }
+              }
+            },
+            "effects": [
+              "Nothing was pushed, though the cached dir-2 still has orbit-lead."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "lead-directory-unavailable",
+      "title": "Without a current directory nobody is a Lead",
+      "services": [
+        "combine"
+      ],
+      "given": [
+        "orbit-lead is a Lead of prj_1. The Leads of prj_1 have revision 3.",
+        "Repository 102 belongs to prj_1. grant-1, revision 2, lets the Leads of the project push branches.",
+        "op-push waits in a queue before it runs."
+      ],
+      "steps": [
+        {
+          "kind": "call",
+          "caller": "service-combine",
+          "route": "GET /v1/directory/teams",
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.hive.v1.TeamDirectory",
+            "response": {
+              "etag": "dir-2",
+              "teams": [
+                {
+                  "id": "team-a",
+                  "slug": "team-a",
+                  "display_name": "Team A",
+                  "projects": [
+                    {
+                      "id": "prj_1",
+                      "name": "orbit",
+                      "lead_agent_ids": [
+                        "orbit-lead"
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "team_count": 1
+            },
+            "effects": [
+              "Combine keeps dir-2."
+            ]
+          }
+        },
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /api/v1/workflow-actions/publish-branch",
+          "request_type": "workfort.combine.v1.PublishForkBranchRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "orbit-lead",
+              "actor_kind": "ACTING_PRINCIPAL_KIND_AGENT",
+              "team_id": "team-a",
+              "instance_id": "ins-1",
+              "work_item_id": "wi-1",
+              "action_id": "act-push",
+              "target": {
+                "provider": "github",
+                "repo_id": "gh-901",
+                "base_ref": "wi-1-change",
+                "expected_head_sha": "1111111111111111111111111111111111111111"
+              },
+              "policy_revision": "2"
+            },
+            "idempotency_key": "k-push",
+            "repo_id": "102",
+            "source_branch": "wi-1-change",
+            "publish_grant_id": "grant-1",
+            "expected_grant_revision": "2"
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.combine.v1.PublishForkBranchResponse",
+            "response": {
+              "operation": {
+                "operation_id": "op-push",
+                "state": "PROVISIONING_STEP_STATE_PENDING"
+              }
+            }
+          }
+        },
+        {
+          "kind": "event",
+          "description": "Hive can't be reached when op-push runs. Combine gets neither a 304 nor a directory.",
+          "effects": [
+            "Combine doesn't know whether orbit-lead is still a Lead."
+          ]
+        },
+        {
+          "kind": "call",
+          "caller": "service-flow",
+          "route": "POST /api/v1/workflow-actions/operations/op-push/status",
+          "request_type": "workfort.combine.v1.GetForgeOperationRequest",
+          "request": {
+            "context": {
+              "actor_issuer": "https://id.example.test",
+              "actor_subject": "orbit-lead",
+              "actor_kind": "ACTING_PRINCIPAL_KIND_AGENT",
+              "team_id": "team-a",
+              "instance_id": "ins-1",
+              "work_item_id": "wi-1",
+              "action_id": "act-push",
+              "target": {
+                "provider": "github",
+                "repo_id": "gh-901",
+                "base_ref": "wi-1-change",
+                "expected_head_sha": "1111111111111111111111111111111111111111"
+              },
+              "policy_revision": "2"
+            },
+            "operation_id": "op-push"
+          },
+          "expect": {
+            "http_status": 200,
+            "response_type": "workfort.combine.v1.GetForgeOperationResponse",
+            "response": {
+              "operation": {
+                "operation_id": "op-push",
+                "state": "PROVISIONING_STEP_STATE_FAILED_RETRYABLE",
+                "error": {
+                  "code": "PROVISIONING_ERROR_CODE_UNAVAILABLE"
+                }
+              }
+            },
+            "effects": [
+              "Nothing was pushed. The cached dir-2 is not used, though it has orbit-lead.",
+              "A retry asks Hive again before it pushes."
+            ]
+          }
+        }
+      ]
     }
   ]
 }

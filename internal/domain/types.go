@@ -109,8 +109,11 @@ type Project struct {
 	// HandleHolders are the IDs of the agents that may hold the handle. Only
 	// GetTeamDirectory and ProvisionProject fill it in.
 	HandleHolders []string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// Leads are the sorted IDs of the agents assigned as Leads. Only
+	// GetTeamDirectory fills it in.
+	Leads     []string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Role is a reusable capability definition with optional single-parent

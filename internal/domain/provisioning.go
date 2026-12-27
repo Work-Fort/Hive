@@ -106,6 +106,14 @@ const (
 	DriveRetained = "retained"
 )
 
+// ProjectPlacement is what a new agent is in its project. HoldsHandle and
+// IsLead need ProjectID; the call's person is recorded as who assigned a Lead.
+type ProjectPlacement struct {
+	ProjectID   string
+	HoldsHandle bool
+	IsLead      bool
+}
+
 // CleanupTarget is what a conditional cleanup may remove.
 type CleanupTarget struct {
 	ResourceID string
@@ -129,9 +137,9 @@ type ProvisioningStore interface {
 	// must be agents of the team (ErrDelegationDenied).
 	ProvisionProject(ctx context.Context, call ProvisioningCall, p *Project, encode func() ([]byte, error)) (op *ProvisioningOperation, replayed bool, err error)
 	ProvisionRole(ctx context.Context, call ProvisioningCall, r *Role, encode func() ([]byte, error)) (op *ProvisioningOperation, replayed bool, err error)
-	// ProvisionAgent creates a with roles. projectID, when set, must be of
-	// the agent's team (ErrDelegationDenied); it sets a.Project.
-	ProvisionAgent(ctx context.Context, call ProvisioningCall, a *Agent, projectID string, roles []AgentRole, holdsHandle bool, encode func() ([]byte, error)) (op *ProvisioningOperation, replayed bool, err error)
+	// ProvisionAgent creates a with roles. The project of place, when set,
+	// must be of the agent's team (ErrDelegationDenied); it sets a.Project.
+	ProvisionAgent(ctx context.Context, call ProvisioningCall, a *Agent, place ProjectPlacement, roles []AgentRole, encode func() ([]byte, error)) (op *ProvisioningOperation, replayed bool, err error)
 
 	// ReserveAgentRuntime records the operation and its drives before any of
 	// them is created, and takes the operation's lease. A running operation

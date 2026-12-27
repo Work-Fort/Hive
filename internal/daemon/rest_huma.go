@@ -48,6 +48,10 @@ func mapDomainErr(err error) error {
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, domain.ErrInvalidRole), errors.Is(err, domain.ErrInvalidProfile), errors.Is(err, domain.ErrInvalidTeam), errors.Is(err, domain.ErrInvalidAgent), errors.Is(err, domain.ErrInvalidToolSet), errors.Is(err, domain.ErrInvalidToolAccount), errors.Is(err, domain.ErrInvalidProject), errors.Is(err, domain.ErrInvalidWakeSpec), errors.Is(err, domain.ErrInvalidDocumentLoad), errors.Is(err, domain.ErrInvalidPurge), errors.Is(err, domain.ErrInvalidMemoryMarks):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
+	case errors.Is(err, domain.ErrLeadsChanged):
+		return huma.NewError(http.StatusConflict, err.Error())
+	case errors.Is(err, domain.ErrIneligibleLead):
+		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, domain.ErrAgentRestartFailed):
 		return huma.NewError(http.StatusBadGateway, err.Error())
 	case errors.Is(err, domain.ErrCycleDetected):

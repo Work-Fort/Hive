@@ -70,7 +70,9 @@ func (p *provisioner) preview(ctx context.Context, req *hivev1.PreviewProjectPro
 	if len(req.GetAgents()) > maxPlannedAgents {
 		return nil, refuse(codeLimit, "A project may start with at most %d agents.", maxPlannedAgents)
 	}
-	out := &hivev1.PreviewProjectProvisioningResponse{EnrollmentMode: hivev1.EnrollmentMode_ENROLLMENT_MODE_MANUAL}
+	out := &hivev1.PreviewProjectProvisioningResponse{
+		EnrollmentMode: hivev1.EnrollmentMode_ENROLLMENT_MODE_MANUAL, ProjectLeadAssignmentSupported: true,
+	}
 	if p.local {
 		out.EnrollmentMode = hivev1.EnrollmentMode_ENROLLMENT_MODE_LOCAL_API_KEY
 	}
@@ -241,6 +243,14 @@ func (p *provisioner) previewAgent(ctx context.Context, d *delegation, a *hivev1
 		err := authorizeToolSet(d.ctx, p.authz, "", a.GetToolSet())
 		if errors.Is(err, domain.ErrPermissionDenied) {
 			block("missing_right", "tool_set", "You need agent:manage for all teams to choose a tool set.")
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	if a.GetIsProjectLead() {
+		err := p.may(d, CapProjectLeadManage, "agent:manage", "team:manage")
+		if errors.Is(err, domain.ErrPermissionDenied) {
+			block("missing_right", "is_project_lead", "You may not assign project Leads in this team.")
 		} else if err != nil {
 			return nil, err
 		}
