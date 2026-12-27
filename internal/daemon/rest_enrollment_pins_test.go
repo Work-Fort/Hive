@@ -230,7 +230,8 @@ func TestEnrollment_FQDN(t *testing.T) {
 		}
 
 		e.ok("enrollments/"+e.ids["enr-1"]+"/revoke", obj{"idempotency_key": "k-rev", "enrollment_id": "enr-1"})
-		if !slices.Equal(e.ca.revoked, []string{"0a1b", "0a1c"}) {
+		// Certificates of the same second are revoked in any order.
+		if !slices.Equal(slices.Sorted(slices.Values(e.ca.revoked)), []string{"0a1b", "0a1c"}) {
 			t.Errorf("revoked %v", e.ca.revoked)
 		}
 		for what, cert := range map[string]tls.Certificate{"first": first, "renewed": next} {
