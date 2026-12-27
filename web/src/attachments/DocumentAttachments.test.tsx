@@ -99,9 +99,12 @@ describe('DocumentAttachments', () => {
     expect(form.get('filename')).toBe('new.txt');
     expect(await (form.get('file') as File).text()).toBe('hello');
 
-    routes[url('d1')] = { attachments: [att('n', 'new.txt', 'text/plain')] };
+    const preview = el.querySelector('img');
+    routes[url('d1')] = { attachments: [att('p', 'shot.png', 'image/png'), att('n', 'new.txt', 'text/plain')] };
     finish();
-    await loaded('new.txt');
+    await loaded('shot.png', 'new.txt');
+    // Files already listed keep their row, so that previews do not load again.
+    expect(el.querySelector('img')).toBe(preview);
     await vi.waitFor(() => expect(busy(el)).toBeNull());
     expect(button('Attach file', el).hasAttribute('disabled')).toBe(false);
   });
@@ -118,7 +121,7 @@ describe('DocumentAttachments', () => {
   });
 
   it.each([
-    ['413', { $status: 413, detail: 'attachment too large' }, 'is too large: attachment too large'],
+    ['413', { $status: 413, detail: 'attachment too large' }, 'a.txt: attachment too large'],
     ['403', { $status: 403, detail: 'memory:write is needed' }, 'Permission denied: memory:write is needed'],
     ['a network failure', () => Promise.reject(new TypeError('Failed to fetch')), 'could not be reached'],
   ])('shows %s and can try again', async (_name, answer, want) => {

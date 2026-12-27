@@ -30,7 +30,8 @@ describe('attachment model', () => {
 
   it('says why an upload failed', () => {
     const file = sized(1);
-    expect(uploadError(file, new APIError(413, 'limit is 5'))).toBe('big.bin is too large: limit is 5');
+    expect(uploadError(file, new APIError(413, 'attachment too large'))).toBe('big.bin: attachment too large');
+    expect(uploadError(file, new APIError(413, 'HTTP 413'))).toBe('big.bin is too large for this server.');
     expect(uploadError(file, new APIError(403, 'no'))).toBe('big.bin: Permission denied: no');
     expect(uploadError(file, new APIError(409, 'full'))).toBe('big.bin: full');
     expect(uploadError(file, new TypeError('Failed to fetch'))).toContain('could not be reached');

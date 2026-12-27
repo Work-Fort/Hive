@@ -135,33 +135,33 @@ function Attachments(props: AttachmentsProps) {
                 </tr>
               </thead>
               <tbody>
-                <For each={files.value()}>
+                <For each={files.value()} keyed={(a) => a.id}>
                   {(a) => (
-                    <tr data-attachment-id={a.id}>
+                    <tr data-attachment-id={a().id}>
                       <td>
                         <void-stack gap="tight">
-                          <Show when={canPreview(a)}>
+                          <Show when={canPreview(a())}>
                             <void-image
                               lightbox
-                              download-src={props.client.documentAttachmentUrl(props.docID, a.id)}
+                              download-src={props.client.documentAttachmentUrl(props.docID, a().id)}
                               style={{ '--void-image-height': 'var(--void-space-20)' }}
                             >
-                              <img src={props.client.documentAttachmentUrl(props.docID, a.id, { inline: true })} alt={a.filename} loading="lazy" />
+                              <img src={props.client.documentAttachmentUrl(props.docID, a().id, { inline: true })} alt={a().filename} loading="lazy" />
                             </void-image>
                           </Show>
-                          <strong>{a.filename}</strong>
+                          <strong>{a().filename}</strong>
                         </void-stack>
                       </td>
                       <td>
-                        <span data-void-type="code">{a.content_type}</span>
+                        <span data-void-type="code">{a().content_type}</span>
                       </td>
-                      <td data-align="end">{formatSize(Number(a.size_bytes))}</td>
-                      <td>{a.created_by || '—'}</td>
-                      <td>{formatTime(a.created_at)}</td>
+                      <td data-align="end">{formatSize(Number(a().size_bytes))}</td>
+                      <td>{a().created_by || '—'}</td>
+                      <td>{formatTime(a().created_at)}</td>
                       <td>
                         <void-actions>
                           <void-button variant="ghost" size="sm">
-                            <a href={props.client.documentAttachmentUrl(props.docID, a.id)} download={a.filename} aria-label={`Download ${a.filename}`}>
+                            <a href={props.client.documentAttachmentUrl(props.docID, a().id)} download={a().filename} aria-label={`Download ${a().filename}`}>
                               Download
                             </a>
                           </void-button>
@@ -169,8 +169,8 @@ function Attachments(props: AttachmentsProps) {
                             <void-button
                               variant="ghost"
                               size="sm"
-                              aria-label={`Remove ${a.filename}`}
-                              ref={on('void-button', { 'void-click': () => setRemoving(a) })}
+                              aria-label={`Remove ${a().filename}`}
+                              ref={on('void-button', { 'void-click': () => setRemoving(a()) })}
                             >
                               Remove
                             </void-button>
