@@ -9,10 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	flowv1 "github.com/Work-Fort/Proto/gen/go/workfort/flow/v1"
-
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/flow"
 	"github.com/Work-Fort/Hive/internal/rollout"
 )
 
@@ -20,21 +17,21 @@ import (
 // answer are clear.
 type fakeHolds struct {
 	mu      sync.Mutex
-	answers map[string]flow.HoldResult
+	answers map[string]domain.HoldResult
 	lookups []string
 }
 
-func (f *fakeHolds) ActiveHold(_ context.Context, agentID string) flow.HoldResult {
+func (f *fakeHolds) ActiveHold(_ context.Context, agentID string) domain.HoldResult {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lookups = append(f.lookups, agentID)
 	if r, ok := f.answers[agentID]; ok {
 		return r
 	}
-	return flow.HoldResult{State: flow.HoldClear}
+	return domain.HoldResult{State: domain.HoldClear}
 }
 
-func (f *fakeHolds) set(agentID string, r flow.HoldResult) {
+func (f *fakeHolds) set(agentID string, r domain.HoldResult) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.answers[agentID] = r
@@ -53,20 +50,19 @@ func (f *fakeHolds) looked(agentID string) int {
 }
 
 var (
-	holdClear = flow.HoldResult{State: flow.HoldClear}
-	holdDown  = flow.HoldResult{State: flow.HoldUnavailable, Err: errors.New("Flow answered HTTP 503")}
+	holdClear = domain.HoldResult{State: domain.HoldClear}
+	holdDown  = domain.HoldResult{State: domain.HoldUnavailable, Err: errors.New("Flow answered HTTP 503")}
 )
 
-func holdHeld(agentID, id string, gen uint32) flow.HoldResult {
-	return flow.HoldResult{State: flow.HoldHeld, Hold: &flowv1.Hold{
-		HoldId: id, Generation: gen, State: "holding", Reason: "check its work",
-		Target: &flowv1.HoldTarget{Kind: "agent", Id: agentID},
+func holdHeld(agentID, id string, gen uint32) domain.HoldResult {
+	return domain.HoldResult{State: domain.HoldHeld, Hold: &domain.Hold{
+		ID: id, Generation: gen, State: "holding", Reason: "check its work",
 	}}
 }
 
 // withHolds rebuilds the env's service with a hold lookup.
 func (e *env) withHolds() *fakeHolds {
-	h := &fakeHolds{answers: map[string]flow.HoldResult{}}
+	h := &fakeHolds{answers: map[string]domain.HoldResult{}}
 	n := 0
 	e.svc = rollout.New(rollout.Config{Store: e.store, Profiles: e.profiles, Replace: e.repl, Holds: h,
 		NewID: func() string { n++; return fmt.Sprintf("ro_h%d", n) }})

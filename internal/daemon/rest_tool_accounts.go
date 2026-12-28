@@ -197,7 +197,7 @@ func toolBindingsOutput(ctx context.Context, store domain.Store, agentID string)
 	if err != nil {
 		return nil, mapDomainErr(err)
 	}
-	return &ToolBindingsOutput{Body: toolBindingsBody{&hivev1.ListToolBindingsResponse{Bindings: domain.ToolBindingsProto(b)}}}, nil
+	return &ToolBindingsOutput{Body: toolBindingsBody{&hivev1.ListToolBindingsResponse{Bindings: toolBindingsProto(b)}}}, nil
 }
 
 // registerToolAccountRoutes exposes tool accounts: credentials for tools
@@ -229,7 +229,7 @@ func registerToolAccountRoutes(api huma.API, store domain.Store, authz *AuthzSer
 		}
 		out := &ToolAccountListOutput{Body: make([]toolAccountBody, len(accounts))}
 		for i, a := range accounts {
-			out.Body[i] = toolAccountBody{a.Proto()}
+			out.Body[i] = toolAccountBody{toolAccountProto(a)}
 		}
 		return out, nil
 	})
@@ -248,7 +248,7 @@ func registerToolAccountRoutes(api huma.API, store domain.Store, authz *AuthzSer
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return &ToolAccountOutput{Body: toolAccountBody{a.Proto()}}, nil
+		return &ToolAccountOutput{Body: toolAccountBody{toolAccountProto(a)}}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -266,13 +266,13 @@ func registerToolAccountRoutes(api huma.API, store domain.Store, authz *AuthzSer
 		in := input.Body.ToolAccount
 		a := &domain.ToolAccount{
 			ID: NewID("tac"), Tool: in.GetTool(), Name: in.GetName(), Description: in.GetDescription(),
-			Credential: domain.ToolCredentialSourceFromProto(in.GetCredentialSource()),
+			Credential: toolCredentialSourceFromProto(in.GetCredentialSource()),
 		}
 		if err := store.CreateToolAccount(ctx, a); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		auditTeam(ctx, "tool_account.create", "", "", "tool_account", a.ID, "tool", a.Tool)
-		return &ToolAccountOutput{Body: toolAccountBody{a.Proto()}}, nil
+		return &ToolAccountOutput{Body: toolAccountBody{toolAccountProto(a)}}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -305,14 +305,14 @@ func registerToolAccountRoutes(api huma.API, store domain.Store, authz *AuthzSer
 		}
 		credentialChanged := in.has("credential_source")
 		if credentialChanged {
-			a.Credential = domain.ToolCredentialSourceFromProto(in.GetCredentialSource())
+			a.Credential = toolCredentialSourceFromProto(in.GetCredentialSource())
 		}
 		if err := store.UpdateToolAccount(ctx, a); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		auditTeam(ctx, "tool_account.update", "", "", "tool_account", a.ID, "tool", a.Tool,
 			"credential_source_changed", credentialChanged)
-		return &ToolAccountOutput{Body: toolAccountBody{a.Proto()}}, nil
+		return &ToolAccountOutput{Body: toolAccountBody{toolAccountProto(a)}}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -352,7 +352,7 @@ func registerToolAccountRoutes(api huma.API, store domain.Store, authz *AuthzSer
 		}
 		out := &ToolGrantListOutput{Body: make([]toolGrantBody, len(grants))}
 		for i, g := range grants {
-			out.Body[i] = toolGrantBody{g.Proto()}
+			out.Body[i] = toolGrantBody{toolGrantProto(g)}
 		}
 		return out, nil
 	})
@@ -373,7 +373,7 @@ func registerToolAccountRoutes(api huma.API, store domain.Store, authz *AuthzSer
 			return nil, mapDomainErr(err)
 		}
 		auditTeam(ctx, "tool_account.grant", "", "", "tool_account", g.ToolAccountID, "agent_id", g.AgentID)
-		return &ToolGrantOutput{Body: toolGrantBody{g.Proto()}}, nil
+		return &ToolGrantOutput{Body: toolGrantBody{toolGrantProto(g)}}, nil
 	})
 
 	huma.Register(api, huma.Operation{

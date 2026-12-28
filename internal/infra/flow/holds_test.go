@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Work-Fort/Hive/internal/domain"
 )
 
 func holdServer(t *testing.T, status int, body string, seen *http.Request) *HoldClient {
@@ -38,19 +40,19 @@ func TestActiveHold(t *testing.T) {
 		name   string
 		status int
 		body   string
-		want   HoldState
+		want   domain.HoldState
 	}{
-		{"explicit inactive is clear", 200, `{"active":false}`, HoldClear},
-		{"held", 200, heldBody, HoldHeld},
-		{"missing active is unavailable", 200, `{}`, HoldUnavailable},
-		{"active without hold", 200, `{"active":true}`, HoldUnavailable},
-		{"another target", 200, strings.Replace(heldBody, `"id":"a1"`, `"id":"a2"`, 1), HoldUnavailable},
-		{"malformed", 200, `not json`, HoldUnavailable},
-		{"wrong type", 200, `{"active":"no"}`, HoldUnavailable},
-		{"404", 404, `{"active":false}`, HoldUnavailable},
-		{"401", 401, `{"active":false}`, HoldUnavailable},
-		{"403", 403, `{"active":false}`, HoldUnavailable},
-		{"500", 500, ``, HoldUnavailable},
+		{"explicit inactive is clear", 200, `{"active":false}`, domain.HoldClear},
+		{"held", 200, heldBody, domain.HoldHeld},
+		{"missing active is unavailable", 200, `{}`, domain.HoldUnavailable},
+		{"active without hold", 200, `{"active":true}`, domain.HoldUnavailable},
+		{"another target", 200, strings.Replace(heldBody, `"id":"a1"`, `"id":"a2"`, 1), domain.HoldUnavailable},
+		{"malformed", 200, `not json`, domain.HoldUnavailable},
+		{"wrong type", 200, `{"active":"no"}`, domain.HoldUnavailable},
+		{"404", 404, `{"active":false}`, domain.HoldUnavailable},
+		{"401", 401, `{"active":false}`, domain.HoldUnavailable},
+		{"403", 403, `{"active":false}`, domain.HoldUnavailable},
+		{"500", 500, ``, domain.HoldUnavailable},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -66,11 +68,11 @@ func TestActiveHold(t *testing.T) {
 				t.Errorf("method = %s", seen.Method)
 			}
 			switch got.State {
-			case HoldHeld:
-				if got.HoldID() != "hld_1" || got.Hold.GetGeneration() != 3 || !strings.Contains(got.Describe(), "hld_1") {
+			case domain.HoldHeld:
+				if got.HoldID() != "hld_1" || got.Hold.Generation != 3 || !strings.Contains(got.Describe(), "hld_1") {
 					t.Errorf("held result = %+v, %q", got.Hold, got.Describe())
 				}
-			case HoldUnavailable:
+			case domain.HoldUnavailable:
 				if got.Err == nil || !strings.Contains(got.Describe(), "unavailable") {
 					t.Errorf("unavailable without error: %q", got.Describe())
 				}
@@ -85,7 +87,7 @@ func TestActiveHoldTransportErrorHidesHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := c.ActiveHold(context.Background(), "a1")
-	if got.State != HoldUnavailable || strings.Contains(got.Describe(), "127.0.0.1:1/") {
+	if got.State != domain.HoldUnavailable || strings.Contains(got.Describe(), "127.0.0.1:1/") {
 		t.Fatalf("got %s, %q", got.State, got.Describe())
 	}
 }
@@ -103,7 +105,7 @@ func TestActiveHoldTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	if got := c.ActiveHold(context.Background(), "a1"); got.State != HoldUnavailable {
+	if got := c.ActiveHold(context.Background(), "a1"); got.State != domain.HoldUnavailable {
 		t.Fatalf("state = %s", got.State)
 	}
 	if time.Since(start) > 2*time.Second {
@@ -126,7 +128,7 @@ func TestActiveHoldToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := c.ActiveHold(context.Background(), "a1"); got.State != HoldClear || auth != "Bearer secret" {
+	if got := c.ActiveHold(context.Background(), "a1"); got.State != domain.HoldClear || auth != "Bearer secret" {
 		t.Fatalf("state = %s, auth = %q", got.State, auth)
 	}
 }

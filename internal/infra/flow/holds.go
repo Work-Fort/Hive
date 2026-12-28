@@ -23,21 +23,7 @@ import (
 	"github.com/Work-Fort/Proto/wire"
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
-)
-
-// HoldState is the outcome of a hold lookup.
-type HoldState string
-
-const (
-	// HoldClear means Flow answered explicitly that the target has no open
-	// hold ("active": false). It is the only outcome that lets Hive act.
-	HoldClear HoldState = "clear"
-	// HoldHeld means Flow has an open hold on the target.
-	HoldHeld HoldState = "held"
-	// HoldUnavailable means Hive could not learn whether the target is held:
-	// a transport error, a timeout, any non-2xx answer (also 401, 403 and
-	// 404) or a body that is not an ActiveHoldResponse.
-	HoldUnavailable HoldState = "unavailable"
+	"github.com/Work-Fort/Hive/internal/domain"
 )
 
 // TargetKindAgent is the hold target kind of a long-lived agent.
@@ -47,42 +33,7 @@ const (
 	// DefaultHoldTimeout bounds one lookup.
 	DefaultHoldTimeout = 3 * time.Second
 	maxHoldBody        = 1 << 20
-	maxDetail          = 200
 )
-
-// HoldResult is the outcome of one lookup.
-type HoldResult struct {
-	State HoldState
-	// Hold is the open hold when State is HoldHeld.
-	Hold *flowv1.Hold
-	// Err says why State is HoldUnavailable. It never names Flow's host.
-	Err error
-	// HTTPStatus is Flow's HTTP status code, or 0 when Flow did not answer.
-	HTTPStatus int
-}
-
-// HoldID returns the open hold's ID, or "".
-func (r HoldResult) HoldID() string { return r.Hold.GetHoldId() }
-
-// Describe is a short human-readable account of the result.
-func (r HoldResult) Describe() string {
-	switch r.State {
-	case HoldClear:
-		return "no Flow hold"
-	case HoldHeld:
-		h := r.Hold
-		msg := fmt.Sprintf("held by Flow hold %s (generation %d, state %s", h.GetHoldId(), h.GetGeneration(), h.GetState())
-		if reason := clip(h.GetReason()); reason != "" {
-			msg += ", reason: " + reason
-		}
-		return msg + ")"
-	default:
-		if r.Err == nil {
-			return "the Flow hold lookup is unavailable"
-		}
-		return "the Flow hold lookup is unavailable: " + r.Err.Error()
-	}
-}
 
 // HoldConfig configures a HoldClient.
 type HoldConfig struct {
@@ -145,15 +96,15 @@ func NewHoldClient(cfg HoldConfig) (*HoldClient, error) {
 // ActiveHold looks up the open hold of the agent with this Hive ID:
 // GET /v1/holds?target=agent:<id>&active=true. Flow never answers that with
 // 404, so a 404 is unavailable too.
-func (c *HoldClient) ActiveHold(ctx context.Context, agentID string) HoldResult {
+func (c *HoldClient) ActiveHold(ctx context.Context, agentID string) domain.HoldResult {
 	return c.lookup(ctx, TargetKindAgent, agentID)
 }
 
-func unavailable(format string, args ...any) HoldResult {
-	return HoldResult{State: HoldUnavailable, Err: fmt.Errorf(format, args...)}
+func unavailable(format string, args ...any) domain.HoldResult {
+	return domain.HoldResult{State: domain.HoldUnavailable, Err: fmt.Errorf(format, args...)}
 }
 
-func (c *HoldClient) lookup(ctx context.Context, kind, id string) HoldResult {
+func (c *HoldClient) lookup(ctx context.Context, kind, id string) domain.HoldResult {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	q := url.Values{"target": {kind + ":" + id}, "active": {"true"}}
@@ -195,7 +146,7 @@ func (c *HoldClient) lookup(ctx context.Context, kind, id string) HoldResult {
 	return r
 }
 
-func decodeHold(raw []byte, kind, id string) HoldResult {
+func decodeHold(raw []byte, kind, id string) domain.HoldResult {
 	var out flowv1.ActiveHoldResponse
 	if err := wire.Unmarshal(raw, &out); err != nil {
 		return unavailable("malformed answer: not an ActiveHoldResponse")
@@ -205,7 +156,7 @@ func decodeHold(raw []byte, kind, id string) HoldResult {
 		// "active" is always present; without it nothing is known.
 		return unavailable("malformed answer: no active field")
 	case !out.GetActive():
-		return HoldResult{State: HoldClear}
+		return domain.HoldResult{State: domain.HoldClear}
 	case out.GetHold() == nil || out.GetHold().GetHoldId() == "":
 		return unavailable("malformed answer: active without a hold")
 	}
@@ -213,13 +164,7 @@ func decodeHold(raw []byte, kind, id string) HoldResult {
 	if t := h.GetTarget(); t != nil && (t.GetKind() != kind || t.GetId() != id) {
 		return unavailable("malformed answer: the hold names another target")
 	}
-	return HoldResult{State: HoldHeld, Hold: h}
-}
-
-func clip(s string) string {
-	s = strings.TrimSpace(s)
-	if r := []rune(s); len(r) > maxDetail {
-		return string(r[:maxDetail]) + "…"
-	}
-	return s
+	return domain.HoldResult{State: domain.HoldHeld, Hold: &domain.Hold{
+		ID: h.GetHoldId(), Generation: h.GetGeneration(), State: h.GetState(), Reason: h.GetReason(),
+	}}
 }

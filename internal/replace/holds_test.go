@@ -13,8 +13,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	flowv1 "github.com/Work-Fort/Proto/gen/go/workfort/flow/v1"
-
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/flow"
 	"github.com/Work-Fort/Hive/internal/infra/nexus"
@@ -24,18 +22,18 @@ import (
 // answer; set changes it.
 type fakeHolds struct {
 	mu     sync.Mutex
-	answer flow.HoldResult
+	answer domain.HoldResult
 	agents []string
 }
 
-func (f *fakeHolds) ActiveHold(_ context.Context, agentID string) flow.HoldResult {
+func (f *fakeHolds) ActiveHold(_ context.Context, agentID string) domain.HoldResult {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.agents = append(f.agents, agentID)
 	return f.answer
 }
 
-func (f *fakeHolds) set(r flow.HoldResult) {
+func (f *fakeHolds) set(r domain.HoldResult) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.answer = r
@@ -48,18 +46,17 @@ func (f *fakeHolds) lookups() int {
 }
 
 var (
-	holdClear = flow.HoldResult{State: flow.HoldClear}
-	holdDown  = flow.HoldResult{State: flow.HoldUnavailable, Err: errors.New("Flow answered HTTP 503")}
+	holdClear = domain.HoldResult{State: domain.HoldClear}
+	holdDown  = domain.HoldResult{State: domain.HoldUnavailable, Err: errors.New("Flow answered HTTP 503")}
 )
 
-func holdHeld(gen uint32) flow.HoldResult {
-	return flow.HoldResult{State: flow.HoldHeld, Hold: &flowv1.Hold{
-		HoldId: "hld_1", Generation: gen, State: "holding", Reason: "check its work",
-		Target: &flowv1.HoldTarget{Kind: "agent", Id: "dev"},
+func holdHeld(gen uint32) domain.HoldResult {
+	return domain.HoldResult{State: domain.HoldHeld, Hold: &domain.Hold{
+		ID: "hld_1", Generation: gen, State: "holding", Reason: "check its work",
 	}}
 }
 
-func (e *env) withHolds(answer flow.HoldResult) *fakeHolds {
+func (e *env) withHolds(answer domain.HoldResult) *fakeHolds {
 	h := &fakeHolds{answer: answer}
 	e.svc.Holds = h
 	return h
@@ -96,7 +93,7 @@ func (e *env) deferred(label, part string) *domain.AgentReplacement {
 func TestHolds_ReplacementAdmission(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		answer flow.HoldResult
+		answer domain.HoldResult
 		label  string
 		part   string
 		check  string
@@ -154,7 +151,7 @@ func TestHolds_ReleasedAdmitsFreshAndGenerationChanges(t *testing.T) {
 func TestHolds_AppearsMidDrain(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		answer flow.HoldResult
+		answer domain.HoldResult
 		label  string
 		calls  []string
 	}{
@@ -227,7 +224,7 @@ func TestHolds_StopsRetries(t *testing.T) {
 // A rollback does not start a VM that became held meanwhile.
 func TestHolds_RollbackStart(t *testing.T) {
 	t.Parallel()
-	for name, answer := range map[string]flow.HoldResult{"held": holdHeld(3), "unavailable": holdDown} {
+	for name, answer := range map[string]domain.HoldResult{"held": holdHeld(3), "unavailable": holdDown} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
@@ -428,7 +425,7 @@ func TestHolds_WakeWithFlowClient(t *testing.T) {
 // A wake of a running agent changes nothing, so it never asks Flow: it stays
 // already_running even when Flow holds the agent or cannot be reached.
 func TestHolds_WakeRunningIgnoresFlow(t *testing.T) {
-	for name, answer := range map[string]flow.HoldResult{"held": holdHeld(3), "unavailable": holdDown} {
+	for name, answer := range map[string]domain.HoldResult{"held": holdHeld(3), "unavailable": holdDown} {
 		t.Run(name, func(t *testing.T) {
 			e := newWakeEnv(t)
 			h := &fakeHolds{answer: answer}
@@ -445,7 +442,7 @@ func TestHolds_WakeRunningIgnoresFlow(t *testing.T) {
 // A reaped VM is not recreated while Flow holds the agent or cannot say.
 func TestHolds_WakeRecreate(t *testing.T) {
 	for name, tc := range map[string]struct {
-		answer flow.HoldResult
+		answer domain.HoldResult
 		status string
 	}{
 		"held":        {holdHeld(3), WakeHeld},
@@ -470,7 +467,7 @@ func TestHolds_WakeRecreate(t *testing.T) {
 // Flow's local runtime is asked to start the agent only when Flow clears it.
 func TestHolds_WakeFlowRuntime(t *testing.T) {
 	for name, tc := range map[string]struct {
-		answer flow.HoldResult
+		answer domain.HoldResult
 		status string
 	}{
 		"held":        {holdHeld(3), WakeHeld},

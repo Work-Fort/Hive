@@ -14,6 +14,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -21,11 +22,8 @@ import (
 
 	"github.com/charmbracelet/log"
 
-	nexusv1 "github.com/Work-Fort/Proto/gen/go/workfort/nexus/v1"
-
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
 
 const (
@@ -55,12 +53,12 @@ var localKeyScopes = []string{
 }
 
 // NodeCredentials is the drive credential API of a node that was verified by
-// its certificate (*nexus.Client from ForVerifiedNode).
+// its certificate. Its errors follow domain.RemoteAPIError.
 type NodeCredentials interface {
-	CSRIssuer(ctx context.Context) (*nexusv1.CsrIssuerCapability, error)
-	EnrollDriveCredential(ctx context.Context, req *nexusv1.EnrollDriveCredentialRequest) (*nexusv1.DriveCredential, error)
-	DriveCredentialStatus(ctx context.Context, driveID, enrollmentID string) (*nexusv1.DriveCredential, error)
-	RetireDriveCredential(ctx context.Context, req *nexusv1.RetireDriveCredentialRequest) (*nexusv1.DriveCredential, error)
+	CSRIssuer(ctx context.Context) (domain.NodeCSRIssuer, error)
+	EnrollDriveCredential(ctx context.Context, e domain.DriveEnrollment) error
+	DriveCredentialStatus(ctx context.Context, driveID, enrollmentID string) (domain.DriveCredentialState, error)
+	RetireDriveCredential(ctx context.Context, r domain.DriveRetirement) error
 }
 
 // LocalKeys puts the API keys of local agents in their place.
@@ -149,8 +147,8 @@ func (s *EnrollmentService) checkNode(ctx context.Context, nodeURL, nodeID strin
 		if err != nil {
 			return err
 		}
-		if !c.GetAvailable() || c.GetNodeId() != nodeID {
-			return fmt.Errorf("the node can't enroll (%q)", c.GetUnavailableReason())
+		if !c.Available || c.NodeID != nodeID {
+			return fmt.Errorf("the node can't enroll (%q)", c.UnavailableReason)
 		}
 		return nil
 	}()
@@ -239,16 +237,15 @@ func (s *EnrollmentService) sendToken(ctx context.Context, e *domain.AgentEnroll
 		return pending("The node can't be used.", err)
 	}
 	if replayed {
-		cred, err := node.DriveCredentialStatus(ctx, e.DriveID, e.ID)
+		state, err := node.DriveCredentialStatus(ctx, e.DriveID, e.ID)
 		if err != nil {
 			return pending("The node doesn't answer. Repeat the call with the same key.", err)
 		}
-		switch cred.GetStatus() {
-		case nexusv1.DriveCredentialStatus_DRIVE_CREDENTIAL_STATUS_FAILED, nexusv1.DriveCredentialStatus_DRIVE_CREDENTIAL_STATUS_RETIRED,
-			nexusv1.DriveCredentialStatus_DRIVE_CREDENTIAL_STATUS_UNKNOWN_OUTCOME:
+		switch state {
+		case domain.DriveCredentialStopped:
 			// The node has stopped, and the CA was never asked.
 			return s.store.FinishPendingEnrollment(ctx, e.ID, domain.EnrollmentFailed, "The node gave up. Enroll the agent again with a new key.")
-		case nexusv1.DriveCredentialStatus_DRIVE_CREDENTIAL_STATUS_PENDING:
+		case domain.DriveCredentialPending:
 			if s.Now().Before(e.TokenExpires) {
 				return nil // it is still working with its token
 			}
@@ -262,14 +259,14 @@ func (s *EnrollmentService) sendToken(ctx context.Context, e *domain.AgentEnroll
 	if err := s.store.SetEnrollmentToken(ctx, e.ID, hashToken(token), s.Now().Add(enrollmentTokenTTL)); err != nil {
 		return err
 	}
-	_, err = node.EnrollDriveCredential(ctx, &nexusv1.EnrollDriveCredentialRequest{
-		IdempotencyKey: "enroll:" + e.ID, DriveId: e.DriveID, EnrollmentId: e.ID, NodeId: e.NodeID, PrincipalId: e.AgentID,
-		SubjectCommonName: e.CommonName, DnsSans: []string{e.DNSName}, EnrollmentToken: token,
+	err = node.EnrollDriveCredential(ctx, domain.DriveEnrollment{
+		IdempotencyKey: "enroll:" + e.ID, DriveID: e.DriveID, EnrollmentID: e.ID, NodeID: e.NodeID, PrincipalID: e.AgentID,
+		CommonName: e.CommonName, DNSNames: []string{e.DNSName}, Token: token,
 	})
 	if err == nil {
 		return nil
 	}
-	if _, refused := nexus.Refused(err); refused {
+	if _, refused := domain.Refused(err); refused {
 		log.Warn("enroll agent: the node refused", "enrollment_id", e.ID, "agent_id", e.AgentID, "node_id", e.NodeID, "err", err)
 		return s.store.FinishPendingEnrollment(ctx, e.ID, domain.EnrollmentFailed, "The node refused. Enroll the agent again with a new key.")
 	}
@@ -521,10 +518,9 @@ func (s *EnrollmentService) retire(ctx context.Context, e *domain.AgentEnrollmen
 	defer cancel()
 	node, err := s.Node(e.NodeURL, e.NodeID)
 	if err == nil {
-		_, err = node.RetireDriveCredential(ctx, &nexusv1.RetireDriveCredentialRequest{IdempotencyKey: "retire:" + e.ID, DriveId: e.DriveID, EnrollmentId: e.ID})
+		err = node.RetireDriveCredential(ctx, domain.DriveRetirement{IdempotencyKey: "retire:" + e.ID, DriveID: e.DriveID, EnrollmentID: e.ID})
 	}
-	var ae *nexus.APIError
-	if err != nil && !(errors.As(err, &ae) && ae.Status == 404) {
+	if err != nil && domain.RemoteStatus(err) != http.StatusNotFound {
 		log.Warn("retire drive credential (the revocation goes on without the node)", "enrollment_id", e.ID, "node_id", e.NodeID, "err", err)
 		return
 	}

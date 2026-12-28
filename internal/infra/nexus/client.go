@@ -201,7 +201,7 @@ type APIError struct {
 	// body; empty when Nexus sent none.
 	Code  string
 	Check string
-	// Provisioning is the code of a refused keyed call (see Refused).
+	// Provisioning is the code of a refused keyed call (see Refusal).
 	Provisioning commonv1.ProvisioningErrorCode
 	// RetryAfter is the Retry-After header in seconds; 0 when absent.
 	RetryAfter int

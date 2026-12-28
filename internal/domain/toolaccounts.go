@@ -8,9 +8,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // ErrInvalidToolAccount is returned when a tool account or grant is malformed.
@@ -44,9 +41,9 @@ type ToolAccount struct {
 // ToolCredentialSource says where a runtime finds a tool credential.
 type ToolCredentialSource struct {
 	// Kind is how Ref is resolved; only ToolCredentialSourceFile today.
-	Kind string
+	Kind string `json:"kind,omitempty"`
 	// Ref is a bare credential name the runtime resolves.
-	Ref string
+	Ref string `json:"ref,omitempty"`
 }
 
 // ToolGrant gives one agent (a lead or a worker identity) a tool account.
@@ -58,53 +55,15 @@ type ToolGrant struct {
 	GrantedAt     time.Time
 }
 
-// ToolBinding is what a granted agent is given for one tool account.
+// ToolBinding is what a granted agent is given for one tool account. Its JSON
+// is part of the provisioning response and must stay that of the
+// workfort.hive.v1 ToolBinding.
 type ToolBinding struct {
-	Tool             string
-	ToolAccountID    string
-	CredentialSource ToolCredentialSource
-}
-
-// ToolCredentialSourceFromProto converts the workfort.hive.v1 form; nil gives
-// the zero source, which Validate refuses.
-func ToolCredentialSourceFromProto(p *hivev1.ToolCredentialSource) ToolCredentialSource {
-	return ToolCredentialSource{Kind: p.GetKind(), Ref: p.GetRef()}
-}
-
-// Proto returns the workfort.hive.v1 ToolCredentialSource.
-func (c ToolCredentialSource) Proto() *hivev1.ToolCredentialSource {
-	return &hivev1.ToolCredentialSource{Kind: c.Kind, Ref: c.Ref}
-}
-
-// Proto returns the workfort.hive.v1 ToolAccount.
-func (a *ToolAccount) Proto() *hivev1.ToolAccount {
-	return &hivev1.ToolAccount{
-		Id: a.ID, Tool: a.Tool, Name: a.Name, Description: a.Description,
-		CredentialSource: a.Credential.Proto(),
-		CreatedAt:        timestamppb.New(a.CreatedAt), UpdatedAt: timestamppb.New(a.UpdatedAt),
-	}
-}
-
-// Proto returns the workfort.hive.v1 ToolGrant.
-func (g *ToolGrant) Proto() *hivev1.ToolGrant {
-	return &hivev1.ToolGrant{ToolAccountId: g.ToolAccountID, AgentId: g.AgentID, GrantedBy: g.GrantedBy, GrantedAt: timestamppb.New(g.GrantedAt)}
-}
-
-// Proto returns the workfort.hive.v1 ToolBinding.
-func (b ToolBinding) Proto() *hivev1.ToolBinding {
-	return &hivev1.ToolBinding{Tool: b.Tool, ToolAccountId: b.ToolAccountID, CredentialSource: b.CredentialSource.Proto()}
-}
-
-// ToolBindingsProto converts bindings; nil when there are none.
-func ToolBindingsProto(bindings []ToolBinding) []*hivev1.ToolBinding {
-	if len(bindings) == 0 {
-		return nil
-	}
-	out := make([]*hivev1.ToolBinding, len(bindings))
-	for i, b := range bindings {
-		out[i] = b.Proto()
-	}
-	return out
+	Tool          string `json:"tool,omitempty"`
+	ToolAccountID string `json:"tool_account_id,omitempty"`
+	// CredentialSource is always encoded; omitempty only keeps it optional in
+	// the OpenAPI schema, as in the message.
+	CredentialSource ToolCredentialSource `json:"credential_source,omitempty"`
 }
 
 // ToolAccountStore persists tool accounts and their grants.

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 package domain
 
+import (
+	"fmt"
+	"strings"
+)
+
 // Outcomes of a hold check that kept Hive from changing an agent. Flow owns
 // holds; Hive only looks them up (see replace.Holds).
 const (
@@ -43,4 +48,77 @@ func HoldLabel(check string) string {
 		return "lookup unavailable"
 	}
 	return "held"
+}
+
+// HoldState is the outcome of a Flow hold lookup.
+type HoldState string
+
+const (
+	// HoldClear means Flow answered explicitly that the target has no open
+	// hold ("active": false). It is the only outcome that lets Hive act.
+	HoldClear HoldState = "clear"
+	// HoldHeld means Flow has an open hold on the target.
+	HoldHeld HoldState = "held"
+	// HoldUnavailable means Hive could not learn whether the target is held:
+	// a transport error, a timeout, any non-2xx answer (also 401, 403 and
+	// 404) or a body that is not an ActiveHoldResponse.
+	HoldUnavailable HoldState = "unavailable"
+)
+
+// maxHoldReason caps the reason of a hold in Describe, in characters.
+const maxHoldReason = 200
+
+// Hold is the part of an open Flow hold that Hive reports.
+type Hold struct {
+	ID         string
+	Generation uint32
+	// State is Flow's own state of the hold, such as "holding".
+	State  string
+	Reason string
+}
+
+// HoldResult is the outcome of one lookup.
+type HoldResult struct {
+	State HoldState
+	// Hold is the open hold when State is HoldHeld.
+	Hold *Hold
+	// Err says why State is HoldUnavailable. It never names Flow's host.
+	Err error
+	// HTTPStatus is Flow's HTTP status code, or 0 when Flow did not answer.
+	HTTPStatus int
+}
+
+// HoldID returns the open hold's ID, or "".
+func (r HoldResult) HoldID() string {
+	if r.Hold == nil {
+		return ""
+	}
+	return r.Hold.ID
+}
+
+// Describe is a short human-readable account of the result.
+func (r HoldResult) Describe() string {
+	switch r.State {
+	case HoldClear:
+		return "no Flow hold"
+	case HoldHeld:
+		var h Hold
+		if r.Hold != nil {
+			h = *r.Hold
+		}
+		msg := fmt.Sprintf("held by Flow hold %s (generation %d, state %s", h.ID, h.Generation, h.State)
+		reason := strings.TrimSpace(h.Reason)
+		if c := []rune(reason); len(c) > maxHoldReason {
+			reason = string(c[:maxHoldReason]) + "…"
+		}
+		if reason != "" {
+			msg += ", reason: " + reason
+		}
+		return msg + ")"
+	default:
+		if r.Err == nil {
+			return "the Flow hold lookup is unavailable"
+		}
+		return "the Flow hold lookup is unavailable: " + r.Err.Error()
+	}
 }

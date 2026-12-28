@@ -596,7 +596,7 @@ func effectiveToResponse(r *domain.ResolvedProfile, reveal bool) *effectiveProfi
 	}
 	out := &effectiveProfileResponse{
 		Account: r.Account, AccountKind: r.AccountKind, Runtime: r.Runtime, Harness: r.Harness,
-		ModelContext: r.ModelContext, Provider: r.Provider, Model: r.Model, Preset: r.Preset, Settings: r.Settings,
+		ModelContext: modelContextProto(r.ModelContext), Provider: r.Provider, Model: r.Model, Preset: r.Preset, Settings: r.Settings,
 		ProfileRevision: r.ProfileRevision, RestartRequestedRevision: r.RestartRequestedRevision,
 		AllotProvider: r.AllotProvider, AllotAccount: r.AllotAccount,
 	}
@@ -1723,7 +1723,7 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 				Profile: candidateProfileResponse{
 					Account: p.Account, AccountKind: p.AccountKind, Runtime: p.Runtime, Harness: p.Harness,
 					Provider: p.Provider, Model: p.Model, BaseURL: p.BaseURL, CredentialRef: p.CredentialRef,
-					ModelContext: p.ModelContext, Settings: settings, AllotProvider: p.AllotProvider, AllotAccount: p.AllotAccount,
+					ModelContext: modelContextProto(p.ModelContext), Settings: settings, AllotProvider: p.AllotProvider, AllotAccount: p.AllotAccount,
 				},
 			}
 		}

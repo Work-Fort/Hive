@@ -205,7 +205,7 @@ func TestEnrollment_FQDN(t *testing.T) {
 		base, roots := serveMTLS(t, store, e.svc, e.ca.ca, nodes, testSuffix)
 		e.ready()
 		e.enroll("k-enr")
-		if req := e.node.requests[0]; req.GetPrincipalId() != "agt-1" || req.GetSubjectCommonName() != fqdn || !slices.Equal(req.GetDnsSans(), []string{fqdn}) {
+		if req := e.node.requests[0]; req.PrincipalID != "agt-1" || req.CommonName != fqdn || !slices.Equal(req.DNSNames, []string{fqdn}) {
 			t.Errorf("request to the node = %v", req)
 		}
 		if rec, err := store.GetAgentEnrollment(ctx, e.ids["enr-1"]); err != nil || rec.AgentID != "agt-1" || rec.CommonName != fqdn || rec.DNSName != fqdn {
@@ -304,7 +304,7 @@ func TestEnrollment_OldRecordKeepsBareCommonName(t *testing.T) {
 		e.ids["enr-1"] = old.ID
 		_, err = e.svc.dispatch(ctx, old.ID, false)
 		must(t, err)
-		if req := e.node.requests[0]; req.GetSubjectCommonName() != "agt-1" || !slices.Equal(req.GetDnsSans(), []string{fqdn}) {
+		if req := e.node.requests[0]; req.CommonName != "agt-1" || !slices.Equal(req.DNSNames, []string{fqdn}) {
 			t.Errorf("request to the node = %v", req)
 		}
 		sans := func(r *x509.CertificateRequest) { r.DNSNames = []string{fqdn} }
