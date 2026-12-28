@@ -221,9 +221,11 @@ func (s *Store) ListAgentEnrollments(ctx context.Context, agentID string, status
 }
 
 // liveAgent returns the locked agent when it may have a credential: it exists,
-// is on and isn't being removed. Nil otherwise.
+// is on and isn't being removed. Nil otherwise. The lock lets rows that refer
+// to the agent be added: their writers go on to change the agent, for which
+// they wait for a guarded write, so that must not wait for them.
 func liveAgent(ctx context.Context, tx *sql.Tx, agentID string) (*provisioningAgent, error) {
-	agent, err := lockProvisioningAgent(ctx, tx, agentID)
+	agent, err := lockProvisioningAgent(ctx, tx, agentID, profileForNoKeyUpdate)
 	if err != nil || agent == nil || agent.fence != "" {
 		return nil, err
 	}

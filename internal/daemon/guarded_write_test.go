@@ -40,6 +40,39 @@ func (s *lateChangeStore) late(t *testing.T, change func(), call func()) {
 	}
 }
 
+// guardedRecords is what the delegated writes in this file change.
+func guardedRecords(t *testing.T, store domain.Store) string {
+	t.Helper()
+	ctx := context.Background()
+	var out strings.Builder
+	add := func(v any, err error) {
+		t.Helper()
+		must(t, err)
+		fmt.Fprintf(&out, "%+v\n", v)
+	}
+	snap, err := store.GetPolicySnapshot(ctx)
+	add(*snap, err)
+	dir, err := store.GetTeamDirectory(ctx)
+	add(*dir, err)
+	add(store.ListRoleHolders(ctx))
+	agents, err := store.ListAgents(ctx, "")
+	for _, a := range agents {
+		add([]any{a.ID, a.Name, a.TeamID}, err)
+	}
+	keys, err := store.ListAPIKeys(ctx, "")
+	for _, k := range keys {
+		add([]any{k.ID, k.RevokedAt != nil}, err)
+	}
+	add(store.GetBundlesRevision(ctx))
+	add(store.ListPolicyBundles(ctx))
+	add(store.ListBundleAssignments(ctx))
+	enrollments, err := store.ListAgentEnrollments(ctx, "", "")
+	for _, e := range enrollments {
+		add(*e, err)
+	}
+	return out.String()
+}
+
 // Each delegated write is refused when what it touches becomes privileged
 // after the handler started, and allowed otherwise.
 func TestDelegated_GuardSeesLateChanges(t *testing.T) {
@@ -61,6 +94,10 @@ func TestDelegated_GuardSeesLateChanges(t *testing.T) {
 		}
 	}
 	member := map[string]any{"kind": "user", "principal": "sub-new", "username": "new"}
+	kit := map[string]any{"label": "x", "grants": []map[string]any{{"permission": "*:*:read"}}}
+	assign := func(target string) map[string]any {
+		return map[string]any{"bundle": "kit", "principals": []string{target}}
+	}
 	static := func(path string) func(env) string { return func(env) string { return path } }
 	body := func(b any) func(env) any { return func(env) any { return b } }
 	readers := func(suffix string) func(env) string {
@@ -131,6 +168,13 @@ func TestDelegated_GuardSeesLateChanges(t *testing.T) {
 		{"issue second key", http.MethodPost, static("/v1/api-keys"), body(keyFor("unused", "task:read")), func(e env) error {
 			return e.store.CreateAPIKey(ctx, &domain.APIKey{ID: "ak-late", Name: "late", Principal: "unused", KeyPrefix: "p", KeyHash: "h-late"})
 		}, 201},
+		{"update bundle", http.MethodPut, static("/v1/policy/bundles/kit"), body(kit), admin("fresh"), 200},
+		{"assign bundle", http.MethodPost, static("/v1/policy/assignments"), body(assign("unused-name")), admin("unused"), 201},
+		{"assign bundle to team", http.MethodPost, static("/v1/policy/assignments"), body(assign("team:readers")), admin("user:sub-old"), 201},
+		{"move assignment from", http.MethodPut, static("/v1/policy/assignments/a-kit"), body(assign("unused-name")), admin("fresh"), 200},
+		{"move assignment to", http.MethodPut, static("/v1/policy/assignments/a-kit"), body(assign("unused-name")), admin("unused"), 200},
+		{"delete assignment", http.MethodDelete, static("/v1/policy/assignments/a-kit"), nil, admin("fresh"), 204},
+
 		{"revoke key", http.MethodDelete, static("/v1/api-keys/ak-fresh"), nil, admin("fresh"), 204},
 	} {
 		t.Run(strings.ReplaceAll(c.name, " ", "-"), func(t *testing.T) {
@@ -145,6 +189,10 @@ func TestDelegated_GuardSeesLateChanges(t *testing.T) {
 				must(t, store.CreatePolicyRule(ctx, &domain.PolicyRule{ID: "r-fresh", Team: "*", Principals: []string{"fresh"}, Capabilities: []string{"task:read"}}))
 				must(t, store.UpsertTeamMember(ctx, &domain.TeamMember{TeamID: teams["readers"].ID, Kind: domain.MemberKindUser, Principal: "sub-old", Username: "old"}))
 				must(t, store.CreateAPIKey(ctx, &domain.APIKey{ID: "ak-fresh", Name: "fresh", Principal: "fresh", KeyPrefix: "p", KeyHash: "h-fresh", Scopes: []string{"task:read"}}))
+				_, err := store.CreatePolicyBundle(ctx, &domain.PolicyBundle{Name: "kit", Grants: []domain.BundleGrant{{Permission: "*:*:read"}}}, domain.BundleGuard{})
+				must(t, err)
+				_, err = store.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: "a-kit", Bundle: "kit", Target: "fresh-name"}, domain.BundleGuard{})
+				must(t, err)
 				return e, store
 			}
 			run := func(t *testing.T, e env, want int) {
@@ -156,7 +204,14 @@ func TestDelegated_GuardSeesLateChanges(t *testing.T) {
 			}
 			forEachTestStore(t, func(t *testing.T, base domain.Store) {
 				e, store := setup(t, base)
-				store.late(t, func() { must(t, c.change(e)) }, func() { run(t, e, http.StatusForbidden) })
+				var before string
+				store.late(t, func() {
+					must(t, c.change(e))
+					before = guardedRecords(t, base)
+				}, func() { run(t, e, http.StatusForbidden) })
+				if after := guardedRecords(t, base); after != before {
+					t.Errorf("the refused write changed\n%s\nto\n%s", before, after)
+				}
 			})
 			t.Run("unchanged", func(t *testing.T) {
 				base, err := openTestStore(t)
@@ -231,6 +286,49 @@ func TestProvisioning_GuardSeesLateChanges(t *testing.T) {
 		}
 		if status, out := e.flow("agents", agent); status != http.StatusCreated {
 			t.Errorf("provisioned into an ordinary team: %d %v", status, out)
+		}
+	})
+}
+
+// Nobody without policy:admin starts or ends the enrollment of an agent that
+// gets protected rights meanwhile.
+func TestEnrollment_GuardSeesLateChanges(t *testing.T) {
+	ctx := context.Background()
+	forEachTestStore(t, func(t *testing.T, base domain.Store) {
+		store := &lateChangeStore{Store: base}
+		e := newEnrollEnv(t, store, false)
+		e.ready()
+		_, err := base.CreatePolicyBundle(ctx, &domain.PolicyBundle{Name: "admin", Grants: []domain.BundleGrant{{Permission: "hive:policy:admin"}}}, domain.BundleGuard{})
+		must(t, err)
+		refusedLate := func(path string, body obj) {
+			t.Helper()
+			var before string
+			store.late(t, func() {
+				_, err := base.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: "late", Bundle: "admin", Target: "agt-1"}, domain.BundleGuard{})
+				must(t, err)
+				before = guardedRecords(t, base)
+			}, func() { e.refused(http.StatusForbidden, "DELEGATION_DENIED", path, body) })
+			if after := guardedRecords(t, base); after != before {
+				t.Errorf("%s: the refused write changed\n%s\nto\n%s", path, before, after)
+			}
+			_, err := base.DeleteBundleAssignment(ctx, "late", domain.BundleGuard{AllowPrivileged: true})
+			must(t, err)
+		}
+
+		refusedLate("agents/agt-1/enrollment", e.enrollBody("k-enroll"))
+		if token := e.node.token(); token != "" {
+			t.Error("the node was asked to enroll")
+		}
+		// The refused call was not recorded either: its key still works.
+		if got := e.enroll("k-enroll"); got["status"] != "AGENT_ENROLLMENT_STATUS_PENDING" {
+			t.Errorf("enrollment = %v", got)
+		}
+
+		revoke, body := "enrollments/"+e.ids["enr-1"]+"/revoke", obj{"idempotency_key": "k-revoke", "enrollment_id": "enr-1"}
+		refusedLate(revoke, body)
+		e.wantState("PENDING", false)
+		if got := e.ok(revoke, body)["enrollment"].(map[string]any); got["status"] != "AGENT_ENROLLMENT_STATUS_REVOKED" {
+			t.Errorf("revoked = %v", got)
 		}
 	})
 }

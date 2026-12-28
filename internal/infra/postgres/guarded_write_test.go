@@ -26,6 +26,10 @@ func guardedCall(op, id string) domain.ProvisioningCall {
 
 func noResponse() ([]byte, error) { return []byte("{}"), nil }
 
+func manualEnrollment(id, agentID string) *domain.AgentEnrollment {
+	return &domain.AgentEnrollment{ID: id, AgentID: agentID, TeamID: "tm-main", Mode: domain.EnrollmentManual, Status: domain.EnrollmentWaiting}
+}
+
 // openGuardedStore has something to change for each write of
 // domain.GuardedWriter.
 func openGuardedStore(t *testing.T) *Store {
@@ -54,7 +58,15 @@ func openGuardedStore(t *testing.T) *Store {
 		must(s.CreatePolicyRule(ctx, &domain.PolicyRule{ID: "rule-" + name, Team: "*", Principals: []string{"group:" + name}, Capabilities: []string{"task:read"}}))
 	}
 	must(s.CreateAPIKey(ctx, &domain.APIKey{ID: "ak-old", Name: "old", Principal: "plain", KeyPrefix: "p", KeyHash: "h-old"}))
-	_, _, err := s.ProvisionAgent(ctx, guardedCall(domain.OpProvisionAgent, "made"),
+	for _, name := range []string{"kit", "spare"} {
+		_, err := s.CreatePolicyBundle(ctx, &domain.PolicyBundle{Name: name, Grants: ordinaryGrants()}, domain.BundleGuard{})
+		must(err)
+		_, err = s.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: "ba-" + name, Bundle: name, Target: "plain-name"}, domain.BundleGuard{})
+		must(err)
+	}
+	_, _, err := s.BeginAgentEnrollment(ctx, guardedCall(domain.OpEnrollAgent, "enrolled"), manualEnrollment("enr-old", "plain"))
+	must(err)
+	_, _, err = s.ProvisionAgent(ctx, guardedCall(domain.OpProvisionAgent, "made"),
 		&domain.Agent{ID: "made", Name: "made", TeamID: "tm-main"}, domain.ProjectPlacement{}, nil, noResponse)
 	must(err)
 	return s
@@ -141,6 +153,30 @@ var guardedWrites = []struct {
 	{"RevokeAPIKey", func(ctx context.Context, w domain.GuardedWriter) error {
 		return w.RevokeAPIKey(ctx, "ak-old", time.Now())
 	}},
+	{"UpdatePolicyBundle", func(ctx context.Context, w domain.GuardedWriter) error {
+		_, err := w.UpdatePolicyBundle(ctx, &domain.PolicyBundle{Name: "kit", Label: "changed", Grants: ordinaryGrants()}, domain.BundleGuard{})
+		return err
+	}},
+	{"CreateBundleAssignment", func(ctx context.Context, w domain.GuardedWriter) error {
+		_, err := w.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: "ba-new", Bundle: "kit", Target: "team:main"}, domain.BundleGuard{})
+		return err
+	}},
+	{"UpdateBundleAssignment", func(ctx context.Context, w domain.GuardedWriter) error {
+		_, err := w.UpdateBundleAssignment(ctx, &domain.BundleAssignment{ID: "ba-kit", Bundle: "spare", Target: "team:main"}, domain.BundleGuard{})
+		return err
+	}},
+	{"DeleteBundleAssignment", func(ctx context.Context, w domain.GuardedWriter) error {
+		_, err := w.DeleteBundleAssignment(ctx, "ba-spare", domain.BundleGuard{})
+		return err
+	}},
+	{"BeginAgentEnrollment", func(ctx context.Context, w domain.GuardedWriter) error {
+		_, _, err := w.BeginAgentEnrollment(ctx, guardedCall(domain.OpEnrollAgent, "enroll"), manualEnrollment("enr-new", "update"))
+		return err
+	}},
+	{"RevokeEnrollment", func(ctx context.Context, w domain.GuardedWriter) error {
+		_, err := w.RevokeEnrollment(ctx, guardedCall(domain.OpRevokeEnrollment, "revoke"), "enr-old")
+		return err
+	}},
 }
 
 // guardedState is all that the writes in guardedWrites change.
@@ -172,10 +208,18 @@ func guardedState(t *testing.T, s *Store) string {
 	for _, k := range keys {
 		add([]any{k.ID, k.RevokedAt != nil}, err)
 	}
-	var fenced, ops int
+	add(s.GetBundlesRevision(ctx))
+	add(s.ListPolicyBundles(ctx))
+	add(s.ListBundleAssignments(ctx))
+	enrollments, err := s.ListAgentEnrollments(ctx, "", "")
+	for _, e := range enrollments {
+		add(*e, err)
+	}
+	var fenced, ops, revisions int
+	add(nil, s.db.QueryRow("SELECT COUNT(*) FROM policy_bundle_revisions").Scan(&revisions))
 	add(nil, s.db.QueryRow("SELECT COUNT(*) FROM agents WHERE cleanup_fence <> ''").Scan(&fenced))
 	add(nil, s.db.QueryRow("SELECT COUNT(*) FROM provisioning_operations").Scan(&ops))
-	return out + fmt.Sprint(fenced, ops)
+	return out + fmt.Sprint(fenced, ops, revisions)
 }
 
 // Every guarded write is undone when the guard refuses, whether it ran before
@@ -434,6 +478,33 @@ func TestGuardedWrite_NoDeadlocks(t *testing.T) {
 		},
 		"guarded group": func(int) error {
 			return s.GuardedWrite(ctx, func(tx domain.GuardedTx) error { return tx.AddPolicyGroupMember(ctx, "ops", "update") })
+		},
+		"guarded assignment": func(i int) error {
+			return s.GuardedWrite(ctx, func(tx domain.GuardedTx) error {
+				_, err := tx.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: fmt.Sprint("ba-guarded-", i), Bundle: "b", Target: "plain"}, domain.BundleGuard{})
+				return err
+			})
+		},
+		"guarded enrollment": func(i int) error {
+			id := fmt.Sprint("enr-", i)
+			return s.GuardedWrite(ctx, func(tx domain.GuardedTx) error {
+				if _, _, err := tx.BeginAgentEnrollment(ctx, guardedCall(domain.OpEnrollAgent, id), manualEnrollment(id, "update")); err != nil {
+					return err
+				}
+				_, err := tx.RevokeEnrollment(ctx, guardedCall(domain.OpRevokeEnrollment, "revoke-"+id), id)
+				return err
+			})
+		},
+		// Adding a wake spec locks the agent's row and then changes it.
+		"wake spec": func(int) error {
+			if err := s.PutAgentWakeSpec(ctx, &domain.AgentWakeSpec{AgentID: "update", NodeURL: "http://node.test"}); err != nil {
+				return err
+			}
+			return s.DeleteAgentWakeSpec(ctx, "update")
+		},
+		"bundle update": func(int) error {
+			_, err := s.UpdatePolicyBundle(ctx, &domain.PolicyBundle{Name: "b", Grants: ordinaryGrants()}, domain.BundleGuard{})
+			return err
 		},
 		"agent": func(int) error {
 			return s.UpdateAgent(ctx, &domain.Agent{ID: "update", Name: "update-name", TeamID: "tm-main"})

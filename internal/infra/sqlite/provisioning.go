@@ -366,11 +366,11 @@ type provisioningAgent struct {
 }
 
 // lockProvisioningAgent locks the agent's row; nil when there is none.
-func lockProvisioningAgent(ctx context.Context, tx *sql.Tx, id string) (*provisioningAgent, error) {
+func lockProvisioningAgent(ctx context.Context, tx *sql.Tx, id, lock string) (*provisioningAgent, error) {
 	var a provisioningAgent
 	var vm, workflow sql.NullString
 	err := tx.QueryRowContext(ctx, policySQL(`SELECT revision, ever_used, provisioned_by, cleanup_fence, team_id, nexus_vm_id, current_workflow_id,
-		(SELECT COUNT(*) FROM agent_wake_specs w WHERE w.agent_id = agents.id) FROM agents WHERE id = ?`+profileForUpdate), id).
+		(SELECT COUNT(*) FROM agent_wake_specs w WHERE w.agent_id = agents.id) FROM agents WHERE id = ?`+lock), id).
 		Scan(&a.revision, &a.used, &a.provisionedBy, &a.fence, &a.teamID, &vm, &workflow, &a.wakeSpecs)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -412,7 +412,7 @@ func (s *Store) ReserveAgentRuntime(ctx context.Context, call domain.Provisionin
 			op = &found.ProvisioningOperation
 			return nil
 		}
-		agent, err := lockProvisioningAgent(ctx, tx, agentID)
+		agent, err := lockProvisioningAgent(ctx, tx, agentID, profileForUpdate)
 		switch {
 		case err != nil:
 			return err
@@ -485,7 +485,7 @@ func (s *Store) FinishAgentRuntime(ctx context.Context, opID string, w *domain.A
 		if op.Done {
 			return nil
 		}
-		agent, err := lockProvisioningAgent(ctx, tx, w.AgentID)
+		agent, err := lockProvisioningAgent(ctx, tx, w.AgentID, profileForUpdate)
 		switch {
 		case err != nil:
 			return err
@@ -582,7 +582,7 @@ func (s *Store) FenceAgentCleanup(ctx context.Context, call domain.ProvisioningC
 		if err != nil {
 			return err
 		}
-		agent, err := lockProvisioningAgent(ctx, tx, target.ResourceID)
+		agent, err := lockProvisioningAgent(ctx, tx, target.ResourceID, profileForUpdate)
 		if err != nil {
 			return err
 		}
@@ -663,7 +663,7 @@ func (s *Store) FinishAgentCleanup(ctx context.Context, opID string, actor domai
 		if op.Done {
 			return nil
 		}
-		agent, err := lockProvisioningAgent(ctx, tx, op.ResourceID)
+		agent, err := lockProvisioningAgent(ctx, tx, op.ResourceID, profileForUpdate)
 		if err != nil {
 			return err
 		}

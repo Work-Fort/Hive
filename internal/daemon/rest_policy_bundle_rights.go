@@ -54,9 +54,9 @@ func (b *bundleAPI) rights(ctx context.Context) (bundleRights, error) {
 	if r.admin {
 		return r, nil
 	}
-	guard, err := b.targetGuard(ctx, false, 0)
+	guard, err := b.authz.CurrentGuard(ctx)
 	if err != nil {
-		return bundleRights{}, err
+		return bundleRights{}, mapDomainErr(err)
 	}
 	assignments, err := b.store.ListBundleAssignments(ctx)
 	if err != nil {
@@ -64,7 +64,7 @@ func (b *bundleAPI) rights(ctx context.Context) (bundleRights, error) {
 	}
 	r.adminBundles = map[string]bool{}
 	for _, a := range assignments {
-		if !r.adminBundles[a.Bundle] && guard.CheckTarget(a.Target) != nil {
+		if !r.adminBundles[a.Bundle] && guard.TargetCoversAdmin(a.Target) {
 			r.adminBundles[a.Bundle] = true
 		}
 	}
