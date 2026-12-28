@@ -8,19 +8,18 @@ import (
 	"testing"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 	"github.com/Work-Fort/Hive/internal/replace"
 )
 
 // stillVM is a Nexus whose only VM never changes.
 type stillVM struct {
 	replace.VMs
-	vm nexus.VM
+	vm domain.VM
 }
 
-func (s *stillVM) GetVM(_ context.Context, id string) (*nexus.VM, error) {
+func (s *stillVM) GetVM(_ context.Context, id string) (*domain.VM, error) {
 	if id != s.vm.ID {
-		return nil, nexus.ErrVMNotFound
+		return nil, domain.ErrVMNotFound
 	}
 	vm := s.vm
 	return &vm, nil
@@ -28,11 +27,11 @@ func (s *stillVM) GetVM(_ context.Context, id string) (*nexus.VM, error) {
 
 // DrainStatus reports an Adjutant without a profile revision, with the
 // credential of the account "work" mounted.
-func (s *stillVM) DrainStatus(_ context.Context, id string) (*nexus.DrainStatus, error) {
+func (s *stillVM) DrainStatus(_ context.Context, id string) (*domain.DrainStatus, error) {
 	if id != s.vm.ID {
-		return nil, nexus.ErrVMNotFound
+		return nil, domain.ErrVMNotFound
 	}
-	return &nexus.DrainStatus{State: "running", AuthRefs: []string{"work"}}, nil
+	return &domain.DrainStatus{State: "running", AuthRefs: []string{"work"}}, nil
 }
 
 func TestREST_SwitchAgent(t *testing.T) {

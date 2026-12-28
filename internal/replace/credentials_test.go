@@ -11,33 +11,15 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
-	"github.com/Work-Fort/Proto/wire"
 )
 
-func TestDrainStatus_RefsDecode(t *testing.T) {
+// Missing and empty ref lists both mean that nothing is mounted.
+func TestCheckMountedCredential_NoRefs(t *testing.T) {
 	t.Parallel()
-	omitted, none, some := &nexus.DrainStatus{}, &nexus.DrainStatus{}, &nexus.DrainStatus{}
-	if err := wire.Unmarshal([]byte(`{"state":"running"}`), omitted); err != nil {
-		t.Fatal(err)
-	}
-	if err := wire.Unmarshal([]byte(`{"state":"running","auth_refs":[],"secret_refs":[]}`), none); err != nil {
-		t.Fatal(err)
-	}
-	if err := wire.Unmarshal([]byte(`{"state":"running","auth_refs":["claude-work"],"secret_refs":["copilot-token"]}`), some); err != nil {
-		t.Fatal(err)
-	}
-	// Omitted and empty lists both mean that nothing is mounted.
-	for _, st := range []*nexus.DrainStatus{omitted, none} {
-		if len(st.AuthRefs)+len(st.SecretRefs) != 0 {
-			t.Errorf("refs = %#v %#v, want none", st.AuthRefs, st.SecretRefs)
-		}
+	for _, st := range []*domain.DrainStatus{{}, {AuthRefs: []string{}, SecretRefs: []string{}}} {
 		if err := CheckMountedCredential("vm1", st, "", "claude-work"); !errors.Is(err, domain.ErrCredentialNotMounted) {
-			t.Errorf("err = %v, want not mounted", err)
+			t.Errorf("%#v: err = %v, want not mounted", st, err)
 		}
-	}
-	if len(some.AuthRefs) != 1 || len(some.SecretRefs) != 1 {
-		t.Errorf("refs = %v %v", some.AuthRefs, some.SecretRefs)
 	}
 }
 
@@ -64,7 +46,7 @@ func TestCheckMountedCredential(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			err := CheckMountedCredential("vm1", &nexus.DrainStatus{AuthRefs: tc.auth, SecretRefs: tc.secret}, tc.source, tc.ref)
+			err := CheckMountedCredential("vm1", &domain.DrainStatus{AuthRefs: tc.auth, SecretRefs: tc.secret}, tc.source, tc.ref)
 			if tc.want == "" {
 				if err != nil {
 					t.Fatalf("err = %v", err)

@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
 
 var (
@@ -174,7 +173,7 @@ func (s *Service) findCurrentImage(ctx context.Context, set, runtime, nodeID str
 
 // target returns the image that agent needs in vm for runtime, or "" to keep
 // the current one. fromSet means that the agent's tool set decided.
-func (s *Service) target(ctx context.Context, agent *domain.Agent, runtime string, vm *nexus.VM) (image string, fromSet bool, err error) {
+func (s *Service) target(ctx context.Context, agent *domain.Agent, runtime string, vm *domain.VM) (image string, fromSet bool, err error) {
 	reports, err := s.Store.ListToolSetImages(ctx, "", vm.Image)
 	if err != nil {
 		return "", false, fmt.Errorf("%w: %w", errReports, err)

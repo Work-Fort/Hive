@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
 
 // CredentialSourceFunc returns where the runtime resolves ref for an account of
@@ -36,7 +35,7 @@ func (s *Service) credentialSource(ctx context.Context, prof *domain.ResolvedPro
 // checkCredential returns an error wrapping domain.ErrCredentialNotMounted
 // when Adjutant reports that the credential prof needs is not mounted in VM
 // vmID. A profile without credential_ref always passes.
-func (s *Service) checkCredential(ctx context.Context, vmID string, st *nexus.DrainStatus, prof *domain.ResolvedProfile) error {
+func (s *Service) checkCredential(ctx context.Context, vmID string, st *domain.DrainStatus, prof *domain.ResolvedProfile) error {
 	if prof == nil || prof.CredentialRef == "" || st == nil {
 		return nil
 	}
@@ -51,8 +50,8 @@ func (s *Service) checkCredential(ctx context.Context, vmID string, st *nexus.Dr
 
 // CheckMountedCredential checks that ref from source is in st. For an unknown
 // source ("") ref may be in either list. A missing list means that nothing is
-// mounted there (see nexus.DrainStatus).
-func CheckMountedCredential(vmID string, st *nexus.DrainStatus, source, ref string) error {
+// mounted there (see domain.DrainStatus).
+func CheckMountedCredential(vmID string, st *domain.DrainStatus, source, ref string) error {
 	var mounted bool
 	switch source {
 	case domain.CredentialSourceAuthShare:
@@ -72,7 +71,7 @@ func CheckMountedCredential(vmID string, st *nexus.DrainStatus, source, ref stri
 // shareToAttach returns the share with the login folder that prof needs when
 // it is not mounted in VM vmID but Hive can attach it, and "" when the shares
 // can stay. The error says why the agent cannot be restarted with prof.
-func (s *Service) shareToAttach(ctx context.Context, vmID string, st *nexus.DrainStatus, prof *domain.ResolvedProfile) (string, error) {
+func (s *Service) shareToAttach(ctx context.Context, vmID string, st *domain.DrainStatus, prof *domain.ResolvedProfile) (string, error) {
 	err := s.checkCredential(ctx, vmID, st, prof)
 	if s.AuthShare == "" || !errors.Is(err, domain.ErrCredentialNotMounted) {
 		return "", err
@@ -157,7 +156,7 @@ func (s *Service) PreflightCredentials(ctx context.Context, agent *domain.Agent,
 			statusFirst = true
 		}
 	}
-	var st *nexus.DrainStatus
+	var st *domain.DrainStatus
 	var statusTook, sharesTook time.Duration
 	cache := cacheMiss
 	readStatus := func() {
@@ -223,7 +222,7 @@ func (s *Service) PreflightCredentials(ctx context.Context, agent *domain.Agent,
 // unattachedShare returns the share with the login folder of prof when Hive
 // could attach it and the VM says it is not attached, "" otherwise (also when
 // the VM does not report its shares).
-func (s *Service) unattachedShare(ctx context.Context, vm *nexus.VM, prof *domain.ResolvedProfile) string {
+func (s *Service) unattachedShare(ctx context.Context, vm *domain.VM, prof *domain.ResolvedProfile) string {
 	if s.AuthShare == "" || vm.Shares == nil {
 		return ""
 	}
@@ -257,11 +256,11 @@ func cannotAttach(ref, vmID string, cerr error) error {
 
 // runningVM returns the agent's VM, or nil when it is not running, is
 // draining, belongs to another agent, or cannot be read.
-func (s *Service) runningVM(ctx context.Context, agent *domain.Agent) *nexus.VM {
+func (s *Service) runningVM(ctx context.Context, agent *domain.Agent) *domain.VM {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	vm, err := s.VMs.GetVM(ctx, agent.NexusVMID)
-	if err != nil || vm.State != nexus.StateRunning || vm.Draining {
+	if err != nil || vm.State != domain.VMStateRunning || vm.Draining {
 		return nil
 	}
 	if CheckVMAgent(vm, agent.ID) != nil {
@@ -273,10 +272,10 @@ func (s *Service) runningVM(ctx context.Context, agent *domain.Agent) *nexus.VM 
 // cachedDrainStatus is drainStatus from s.mounted for running VM vm, with
 // whether it was a cache hit, miss or stale. A stale entry is served while a
 // refresh runs in the background.
-func (s *Service) cachedDrainStatus(ctx context.Context, vm *nexus.VM) (*nexus.DrainStatus, string) {
+func (s *Service) cachedDrainStatus(ctx context.Context, vm *domain.VM) (*domain.DrainStatus, string) {
 	fp := vmFingerprint(vm)
 	id := vm.ID
-	st, res := s.mounted.get(vm, fp, func() *nexus.DrainStatus {
+	st, res := s.mounted.get(vm, fp, func() *domain.DrainStatus {
 		return s.drainStatus(context.WithoutCancel(ctx), id)
 	})
 	if res != cacheMiss {
@@ -289,7 +288,7 @@ func (s *Service) cachedDrainStatus(ctx context.Context, vm *nexus.VM) (*nexus.D
 }
 
 // drainStatus reads the drain status of VM vmID, nil when it cannot be read.
-func (s *Service) drainStatus(ctx context.Context, vmID string) *nexus.DrainStatus {
+func (s *Service) drainStatus(ctx context.Context, vmID string) *domain.DrainStatus {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	st, err := s.VMs.DrainStatus(ctx, vmID)
@@ -318,7 +317,7 @@ func (s *Service) StagingWarning(ctx context.Context, agent *domain.Agent, prof 
 // preflightShare is shareToAttach for the agent's running VM.
 func (s *Service) preflightShare(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) (string, error) {
 	var share string
-	err := s.withRunningVM(ctx, agent, prof, func(ctx context.Context, vmID string, st *nexus.DrainStatus) (err error) {
+	err := s.withRunningVM(ctx, agent, prof, func(ctx context.Context, vmID string, st *domain.DrainStatus) (err error) {
 		share, err = s.shareToAttach(ctx, vmID, st, prof)
 		return err
 	})
@@ -328,7 +327,7 @@ func (s *Service) preflightShare(ctx context.Context, agent *domain.Agent, prof 
 // mountedCredential checks that prof's credential is mounted already, for an
 // agent that goes on without a replacement.
 func (s *Service) mountedCredential(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) error {
-	return s.withRunningVM(ctx, agent, prof, func(ctx context.Context, vmID string, st *nexus.DrainStatus) error {
+	return s.withRunningVM(ctx, agent, prof, func(ctx context.Context, vmID string, st *domain.DrainStatus) error {
 		return s.checkCredential(ctx, vmID, st, prof)
 	})
 }
@@ -336,14 +335,14 @@ func (s *Service) mountedCredential(ctx context.Context, agent *domain.Agent, pr
 // withRunningVM calls check with the status of the agent's VM. It returns nil
 // when prof needs no credential or the VM cannot tell what is mounted.
 func (s *Service) withRunningVM(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile,
-	check func(ctx context.Context, vmID string, st *nexus.DrainStatus) error) error {
+	check func(ctx context.Context, vmID string, st *domain.DrainStatus) error) error {
 	if prof == nil || prof.CredentialRef == "" || agent.NexusVMID == "" {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	vm, err := s.VMs.GetVM(ctx, agent.NexusVMID)
-	if err != nil || vm.State != nexus.StateRunning || vm.Draining {
+	if err != nil || vm.State != domain.VMStateRunning || vm.Draining {
 		return nil
 	}
 	if CheckVMAgent(vm, agent.ID) != nil {

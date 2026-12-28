@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
 
 // An account's shared login is a folder of the share Config.AuthShare. Hive
@@ -26,7 +25,7 @@ func authParent(r *domain.AgentReplacement) string {
 
 // accountShares returns the account folders attached to vm, sorted and never
 // nil.
-func accountShares(r *domain.AgentReplacement, vm *nexus.VM) []string {
+func accountShares(r *domain.AgentReplacement, vm *domain.VM) []string {
 	out := []string{}
 	for _, share := range vm.Shares {
 		if domain.IsAccountShare(authParent(r), share) {
@@ -38,7 +37,7 @@ func accountShares(r *domain.AgentReplacement, vm *nexus.VM) []string {
 }
 
 // sharesMatch reports whether vm has the account folders from before r.
-func sharesMatch(r *domain.AgentReplacement, vm *nexus.VM) bool {
+func sharesMatch(r *domain.AgentReplacement, vm *domain.VM) bool {
 	return r.TargetShare == "" || slices.Equal(accountShares(r, vm), r.PrevShares)
 }
 

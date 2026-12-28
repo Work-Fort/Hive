@@ -37,20 +37,28 @@ type fakeNexus struct {
 }
 
 type fakeNexusVM struct {
-	nexus.VM
+	domain.VM
 	drain, bootErr string
 	rev            int64
 	refs           []string
 }
 
 func (f *fakeNexus) boot(vm *fakeNexusVM) {
-	vm.State, vm.drain, vm.bootErr, vm.refs = nexus.StateRunning, "running", "", []string{}
+	vm.State, vm.drain, vm.bootErr, vm.refs = domain.VMStateRunning, "running", "", []string{}
 	for _, share := range vm.Shares {
 		vm.refs = append(vm.refs, path.Base(share))
 	}
 	ref, rev := f.profile(vm.Env[replace.AgentNameEnv])
 	if vm.rev = rev; ref != "" && !slices.Contains(vm.refs, ref) {
 		vm.rev, vm.bootErr = 0, fmt.Sprintf("credential_ref %q: folder is not mounted", ref)
+	}
+}
+
+// wireVM is vm as Nexus sends it (workfort.nexus.v1 Vm).
+func wireVM(vm domain.VM) map[string]any {
+	return map[string]any{
+		"id": vm.ID, "node_id": vm.NodeID, "name": vm.Name, "state": vm.State, "draining": vm.Draining, "exit_reason": vm.ExitReason,
+		"image": vm.Image, "env": vm.Env, "tags": vm.Tags, "shares": vm.Shares, "stopped_ttl_sec": vm.StoppedTTLSec,
 	}
 }
 
@@ -75,7 +83,7 @@ func (f *fakeNexus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	switch r.Method + " " + action {
 	case "GET ":
-		reply(http.StatusOK, vm.VM)
+		reply(http.StatusOK, wireVM(vm.VM))
 	case "POST exec":
 		out := ""
 		switch strings.Join(body.Cmd, " ") {
@@ -91,13 +99,13 @@ func (f *fakeNexus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(http.StatusOK, map[string]any{"exit_code": 0, "stdout": out})
 	case "POST stop":
 		vm.State, vm.ExitReason = "stopped", "stopped"
-		reply(http.StatusAccepted, vm.VM)
+		reply(http.StatusAccepted, wireVM(vm.VM))
 	case "POST start":
 		f.boot(vm)
-		reply(http.StatusOK, vm.VM)
+		reply(http.StatusOK, wireVM(vm.VM))
 	case "PUT image":
 		vm.Image = body.Image
-		reply(http.StatusOK, vm.VM)
+		reply(http.StatusOK, wireVM(vm.VM))
 	case "PATCH shares": // the checks of Nexus v0.57.0, in its order
 		if len(body.Add)+len(body.Remove) == 0 {
 			reply(http.StatusBadRequest, map[string]string{"detail": "add or remove is required"})
@@ -107,13 +115,13 @@ func (f *fakeNexus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply(http.StatusForbidden, map[string]string{"detail": "needs vm:launch"})
 			return
 		}
-		if vm.State == nexus.StateRunning {
+		if vm.State == domain.VMStateRunning {
 			reply(http.StatusConflict, map[string]string{"detail": "the VM must be stopped"})
 			return
 		}
 		vm.Shares = append(slices.DeleteFunc(vm.Shares, func(s string) bool { return slices.Contains(body.Remove, s) }), body.Add...)
 		f.patches[id]++
-		reply(http.StatusOK, vm.VM)
+		reply(http.StatusOK, wireVM(vm.VM))
 	default:
 		reply(http.StatusNotFound, map[string]string{"detail": "not found"})
 	}
@@ -185,7 +193,7 @@ func newAccountSharesEnv(t *testing.T) *accountSharesEnv {
 			t.Fatal(err)
 		}
 		e.expect(http.StatusOK, http.MethodPut, "/v1/agents/"+id+"/profile", "root-tok", map[string]any{"account": "claude", "model": "m"})
-		vm := &fakeNexusVM{VM: nexus.VM{ID: "vm-" + id, State: nexus.StateRunning, Image: "img:v1",
+		vm := &fakeNexusVM{VM: domain.VM{ID: "vm-" + id, State: domain.VMStateRunning, Image: "img:v1",
 			Env:    map[string]string{replace.AgentNameEnv: id, replace.FlowHoldTargetEnv: "agent:" + id},
 			Shares: []string{"models", share}}}
 		fake.vms[vm.ID] = vm

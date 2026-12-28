@@ -24,7 +24,6 @@ import (
 	"github.com/charmbracelet/log"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
 
 var (
@@ -69,13 +68,13 @@ const (
 
 // VMs is the Nexus API used by the Service (see nexus.Client).
 type VMs interface {
-	GetVM(ctx context.Context, id string) (*nexus.VM, error)
+	GetVM(ctx context.Context, id string) (*domain.VM, error)
 	Drain(ctx context.Context, id string) error
 	CancelDrain(ctx context.Context, id string) error
-	DrainStatus(ctx context.Context, id string) (*nexus.DrainStatus, error)
+	DrainStatus(ctx context.Context, id string) (*domain.DrainStatus, error)
 	Stop(ctx context.Context, id string, graceSec int) error
 	Start(ctx context.Context, id string) error
-	SetImage(ctx context.Context, id, image string, opts nexus.SetImageOptions) error
+	SetImage(ctx context.Context, id, image string, opts domain.SetImageOptions) error
 	PatchEnv(ctx context.Context, id string, set map[string]string, unset []string) error
 	// ResizeVM sets the stopped VM's cores and memory for its next start.
 	ResizeVM(ctx context.Context, id string, cores, memoryGiB int) error
@@ -481,7 +480,7 @@ func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *
 		return false, false, ErrNoVM
 	}
 	vm, err := s.VMs.GetVM(ctx, agent.NexusVMID)
-	if errors.Is(err, nexus.ErrVMNotFound) {
+	if errors.Is(err, domain.ErrVMNotFound) {
 		return false, false, fmt.Errorf("%w (%s); an operator must update the agent's nexus_vm_id", err, agent.NexusVMID)
 	}
 	if err != nil {
@@ -497,7 +496,7 @@ func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *
 	if vm.Asleep() {
 		return s.checkAsleep(ctx, r, agent, prof, vm)
 	}
-	if vm.State != nexus.StateRunning || vm.Draining {
+	if vm.State != domain.VMStateRunning || vm.Draining {
 		return false, false, fmt.Errorf("VM %s is stopped or stopping", vm.ID)
 	}
 	st, err := s.VMs.DrainStatus(ctx, vm.ID)
@@ -543,7 +542,7 @@ func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *
 // CheckVMAgent returns an error unless vm's saved environment says that the
 // agent with this Hive ID runs in it. The VM's name does not matter. The error
 // never includes an environment value.
-func CheckVMAgent(vm *nexus.VM, agentID string) error {
+func CheckVMAgent(vm *domain.VM, agentID string) error {
 	switch vm.Env[AgentNameEnv] {
 	case "":
 		// Nexus omits env unless Hive may launch or run commands in the VM.
@@ -662,7 +661,7 @@ func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
 			}
 			held = true
 			continue
-		case vm.State != nexus.StateRunning:
+		case vm.State != domain.VMStateRunning:
 			r.PrevImage, r.NodeID = vm.Image, vm.NodeID
 			r.PrevEnv = s.changedEnv(r.TargetRuntime, r.AgentID, vm.Env)
 			if r.TargetShare != "" {
@@ -684,9 +683,9 @@ func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
 			if r.Source == domain.ReplacementSourceRecovery {
 				// An agent that cannot start has no turn to lose, and neither
 				// has one that cannot even answer.
-				var ae *nexus.APIError
-				if (err == nil && idle(st)) || errors.As(err, &ae) {
-					st, err = &nexus.DrainStatus{State: stateDrained}, nil
+				_, answered := domain.AsRemoteAnswer(err)
+				if (err == nil && idle(st)) || answered {
+					st, err = &domain.DrainStatus{State: stateDrained}, nil
 				}
 			}
 			if err == nil && st.State != stateDrained {
@@ -769,8 +768,8 @@ func (s *Service) updateVM(ctx context.Context, r *domain.AgentReplacement) (cha
 				return err
 			}
 			err = s.mut().SetImage(ctx, r.NexusVMID, r.TargetImage, opts)
-			var ae *nexus.APIError
-			changed = changed || err == nil || errors.As(err, &ae)
+			_, answered := domain.AsRemoteAnswer(err)
+			changed = changed || err == nil || answered
 			if err != nil {
 				return err
 			}
@@ -826,7 +825,7 @@ func (s *Service) ensureStarted(ctx context.Context, r *domain.AgentReplacement)
 	if err != nil {
 		return err
 	}
-	if vm.State == nexus.StateRunning && !vm.Draining {
+	if vm.State == domain.VMStateRunning && !vm.Draining {
 		return nil
 	}
 	if err := nexusHeld(vm); err != nil {
@@ -971,7 +970,7 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 				held = true
 				continue
 			}
-		case vm.State != nexus.StateRunning:
+		case vm.State != domain.VMStateRunning:
 			// Checked before every try, as the rollback ends by starting the VM.
 			if b, ok := asHoldBlock(s.checkHold(ctx, r.AgentID, "rollback start")); ok {
 				return s.deferReplacement(ctx, r, b, false,
@@ -1047,8 +1046,7 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 		}
 		if err != nil {
 			s.log().Warn("replacement: rollback", "replacement_id", r.ID, "agent_id", r.AgentID, "err", s.scrub(r, err.Error()))
-			var ae *nexus.APIError
-			if errors.As(err, &ae) {
+			if _, ok := domain.AsRemoteAnswer(err); ok {
 				failures++
 			}
 		}
@@ -1129,7 +1127,7 @@ func (s *Service) restore(ctx context.Context, r *domain.AgentReplacement) error
 // Nexus deletes the old container before it creates the new one, so after a
 // failed change it reports the previous image without having a container.
 func (s *Service) restoreImage(ctx context.Context, r *domain.AgentReplacement) error {
-	if err := s.mut().SetImage(ctx, r.NexusVMID, r.PrevImage, nexus.SetImageOptions{}); err != nil {
+	if err := s.mut().SetImage(ctx, r.NexusVMID, r.PrevImage, domain.SetImageOptions{}); err != nil {
 		return err
 	}
 	s.recordManagedImage(ctx, r.AgentID, r.PrevImage)
@@ -1175,7 +1173,7 @@ func (s *Service) quiesce(ctx context.Context, r *domain.AgentReplacement) (bool
 				return false, err
 			}
 			// Sit out a Nexus outage here: it must not use up the attempts.
-			if _, err := s.vm(ctx, r); err != nil && !errors.Is(err, nexus.ErrVMNotFound) {
+			if _, err := s.vm(ctx, r); err != nil && !errors.Is(err, domain.ErrVMNotFound) {
 				return false, err
 			}
 			if err := s.awaitLock(ctx, r); err != nil {
@@ -1209,10 +1207,10 @@ func (s *Service) quiesce(ctx context.Context, r *domain.AgentReplacement) (bool
 
 // vm reads the real VM state. It waits for as long as Nexus is unavailable:
 // between a stop and a start nothing may be decided on a guess.
-func (s *Service) vm(ctx context.Context, r *domain.AgentReplacement) (*nexus.VM, error) {
+func (s *Service) vm(ctx context.Context, r *domain.AgentReplacement) (*domain.VM, error) {
 	for {
 		vm, err := s.VMs.GetVM(ctx, r.NexusVMID)
-		if err == nil || errors.Is(err, nexus.ErrVMNotFound) {
+		if err == nil || errors.Is(err, domain.ErrVMNotFound) {
 			return vm, err
 		}
 		s.log().Warn("replacement: waiting for Nexus", "replacement_id", r.ID, "agent_id", r.AgentID, "state", r.State, "err", err)
@@ -1227,7 +1225,7 @@ func (s *Service) vm(ctx context.Context, r *domain.AgentReplacement) (*nexus.VM
 
 // vmGone finishes r when err says that its VM no longer exists.
 func (s *Service) vmGone(ctx context.Context, r *domain.AgentReplacement, err error) error {
-	if !errors.Is(err, nexus.ErrVMNotFound) {
+	if !errors.Is(err, domain.ErrVMNotFound) {
 		return err
 	}
 	s.log().Error("ALERT replacement: the VM disappeared", "replacement_id", r.ID, "agent_id", r.AgentID, "nexus_vm_id", r.NexusVMID)

@@ -22,6 +22,11 @@ var _ domain.RemoteAPIError = (*APIError)(nil)
 // HTTPStatus implements domain.RemoteAPIError.
 func (e *APIError) HTTPStatus() int { return e.Status }
 
+// Answer implements domain.RemoteAPIError.
+func (e *APIError) Answer() domain.RemoteAnswer {
+	return domain.RemoteAnswer{Status: e.Status, Detail: e.Detail, Check: e.Check, RetryAfterSec: e.RetryAfter}
+}
+
 // Refusal implements domain.RemoteAPIError.
 func (e *APIError) Refusal() (code domain.RefusalCode, ok bool) {
 	if e.Status < 400 || e.Status >= 500 ||

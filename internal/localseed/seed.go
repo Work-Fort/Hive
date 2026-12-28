@@ -20,8 +20,8 @@ import (
 	"github.com/charmbracelet/log"
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
-	"github.com/Work-Fort/Hive/internal/daemon"
 	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/id"
 	"github.com/Work-Fort/Hive/internal/policy"
 )
 
@@ -253,7 +253,7 @@ func (s *seed) validate() error {
 
 // build turns a valid seed into the database rows.
 func (s *seed) build() (*domain.LocalSeed, error) {
-	team := &domain.Team{ID: daemon.NewID("tm"), Name: WorkerTeam}
+	team := &domain.Team{ID: id.New("tm"), Name: WorkerTeam}
 	out := &domain.LocalSeed{
 		LocalMode: domain.LocalMode{
 			Issuer:       s.OIDC.Issuer,
@@ -301,7 +301,7 @@ func (s *seed) build() (*domain.LocalSeed, error) {
 				return nil, fmt.Errorf("identities[%d].keys[%d]: %w", i, j, err)
 			}
 			out.Keys = append(out.Keys, &domain.APIKey{
-				ID:        daemon.NewID("ak"),
+				ID:        id.New("ak"),
 				Name:      fmt.Sprintf("seed:%s:%d", ident.Username, j),
 				Principal: ident.Username,
 				KeyPrefix: prefix,

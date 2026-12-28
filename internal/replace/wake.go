@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
 
 // Wake statuses. Every answer of POST /v1/agents/{id}/wake carries one.
@@ -43,7 +42,7 @@ const (
 // WakeVMs is the Nexus API of one node that a wake needs (see nexus.Client).
 type WakeVMs interface {
 	VMs
-	CreateVM(ctx context.Context, req nexus.CreateVMRequest) (*nexus.VM, error)
+	CreateVM(ctx context.Context, req domain.CreateVMRequest) (*domain.VM, error)
 	AttachDrive(ctx context.Context, driveID, vmID string, readOnly bool) error
 	DetachDrive(ctx context.Context, driveID, vmID string) error
 	DeleteVM(ctx context.Context, id string) error
@@ -132,16 +131,15 @@ func wakeErr(status string, format string, args ...any) *WakeError {
 // #workfort#1396 and #workfort#1401). Only a 403 that says that a quota is
 // exceeded means a full Nexus; other refusals are configuration errors.
 func nexusWakeErr(what string, err error) *WakeError {
-	var ae *nexus.APIError
-	if errors.As(err, &ae) {
-		retry := ae.RetryAfter
+	if a, ok := domain.AsRemoteAnswer(err); ok {
+		retry := a.RetryAfterSec
 		if retry <= 0 {
 			retry = DefaultRetryAfterSec
 		}
 		switch {
-		case ae.Status == http.StatusForbidden && strings.Contains(strings.ToLower(ae.Detail), "quota exceeded"):
+		case a.Status == http.StatusForbidden && strings.Contains(strings.ToLower(a.Detail), "quota exceeded"):
 			return &WakeError{Status: WakeCapacityExceeded, RetryAfterSec: DefaultRetryAfterSec, Err: fmt.Errorf("%s: %w", what, err)}
-		case ae.Status == http.StatusTooManyRequests || ae.Status == http.StatusServiceUnavailable:
+		case a.Status == http.StatusTooManyRequests || a.Status == http.StatusServiceUnavailable:
 			return &WakeError{Status: WakeCapacityExceeded, RetryAfterSec: retry, Err: fmt.Errorf("%s: %w", what, err)}
 		}
 	}
@@ -151,8 +149,8 @@ func nexusWakeErr(what string, err error) *WakeError {
 // driveAttached reports whether Nexus refused a drive because another VM
 // has it.
 func driveAttached(err error) bool {
-	var ae *nexus.APIError
-	return errors.As(err, &ae) && (ae.Status == http.StatusConflict || strings.Contains(strings.ToLower(ae.Detail), "drive is attached"))
+	a, ok := domain.AsRemoteAnswer(err)
+	return ok && (a.Status == http.StatusConflict || strings.Contains(strings.ToLower(a.Detail), "drive is attached"))
 }
 
 // Wake makes sure the persistent agent runs. Under the agent's replacement
@@ -270,14 +268,14 @@ func (r nexusRuntime) Start(ctx context.Context, agent *domain.Agent, spec *doma
 			vms = forgettingVMs{node, &s.mounted}
 		}
 		vm, err := vms.GetVM(ctx, agent.NexusVMID)
-		if errors.Is(err, nexus.ErrVMNotFound) && node != nil {
+		if errors.Is(err, domain.ErrVMNotFound) && node != nil {
 			// The VM may live on another node than the spec's; never create
 			// a second one then.
 			vms = s.mut()
 			vm, err = vms.GetVM(ctx, agent.NexusVMID)
 		}
 		switch {
-		case errors.Is(err, nexus.ErrVMNotFound):
+		case errors.Is(err, domain.ErrVMNotFound):
 			// Reaped: recreate it below.
 		case err != nil:
 			return nil, "", nexusWakeErr("read the agent's VM", err)
@@ -306,7 +304,7 @@ func (r nexusRuntime) Stop(ctx context.Context, agent *domain.Agent) (*StopResul
 		return &StopResult{}, nil
 	}
 	err := r.s.mut().Stop(ctx, agent.NexusVMID, stopGraceSec)
-	if errors.Is(err, nexus.ErrVMNotFound) {
+	if errors.Is(err, domain.ErrVMNotFound) {
 		return &StopResult{}, nil
 	}
 	if err != nil {
@@ -318,13 +316,13 @@ func (r nexusRuntime) Stop(ctx context.Context, agent *domain.Agent) (*StopResul
 // wakeExisting starts the agent's stopped VM after applying what changed
 // while it was down, as switching it on would, and resizes it to the wake
 // spec's size (spec may be nil).
-func (s *Service) wakeExisting(ctx context.Context, vms VMs, agent *domain.Agent, vm *nexus.VM, spec *domain.AgentWakeSpec) (*WakeResult, error) {
+func (s *Service) wakeExisting(ctx context.Context, vms VMs, agent *domain.Agent, vm *domain.VM, spec *domain.AgentWakeSpec) (*WakeResult, error) {
 	if err := CheckVMAgent(vm, agent.ID); err != nil {
 		return nil, &WakeError{Status: WakeNotWakeable, Err: err}
 	}
 	res := &WakeResult{AgentID: agent.ID, NexusVMID: vm.ID}
 	switch {
-	case vm.State == nexus.StateRunning && !vm.Draining:
+	case vm.State == domain.VMStateRunning && !vm.Draining:
 		res.Status = WakeAlreadyRunning
 		return res, nil
 	case vm.Draining:
@@ -392,7 +390,7 @@ func (s *Service) wakeExisting(ctx context.Context, vms VMs, agent *domain.Agent
 // wakeTarget returns the image a stopped VM moves to before it starts, or ""
 // to keep its own. A wake brings the agent back rather than refuse it, so an
 // image that cannot be decided or is not on the node keeps the current one.
-func (s *Service) wakeTarget(ctx context.Context, vms VMs, agent *domain.Agent, runtime string, vm *nexus.VM) (string, error) {
+func (s *Service) wakeTarget(ctx context.Context, vms VMs, agent *domain.Agent, runtime string, vm *domain.VM) (string, error) {
 	image, _, err := s.target(ctx, agent, runtime, vm)
 	if errors.Is(err, errReports) {
 		return "", err
@@ -492,7 +490,7 @@ func (s *Service) recreate(ctx context.Context, node WakeVMs, agent *domain.Agen
 	maps.Copy(env, spec.Env)
 	maps.Copy(env, s.wantEnv(runtime, agent.ID))
 	env[AgentNameEnv] = agent.ID
-	req := nexus.CreateVMRequest{
+	req := domain.CreateVMRequest{
 		Name: spec.Name(agent.ID), Tags: spec.Tags, Image: image, NetworkID: spec.NetworkID, RootSize: spec.RootSize,
 		Cores: spec.Cores, MemoryGiB: spec.MemoryGiB, IdleTimeoutSec: spec.MaxIdleMinutes * 60,
 		MaxDurationSec: spec.MaxDurationMinutes * 60, StoppedTTLSec: spec.StoppedTTLSec, RunsAs: spec.RunsAs,
@@ -506,8 +504,7 @@ func (s *Service) recreate(ctx context.Context, node WakeVMs, agent *domain.Agen
 	}
 	vm, err := node.CreateVM(ctx, req)
 	if err != nil {
-		var ae *nexus.APIError
-		if errors.As(err, &ae) && ae.Status == http.StatusConflict {
+		if domain.RemoteStatus(err) == http.StatusConflict {
 			return nil, image, wakeErr(WakeNotWakeable, "a VM named %s exists already on the node; register it as the agent's nexus_vm_id or delete it: %w", req.Name, err)
 		}
 		return nil, image, nexusWakeErr("create the VM", err)

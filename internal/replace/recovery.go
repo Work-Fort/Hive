@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
 
 // Unhealthy reasons that Adjutant reports in drain --status.
@@ -132,11 +131,11 @@ func recoveryKey(image, ownHash string, rev int64) string {
 
 // eligible reports whether Nexus and Adjutant both say that the agent cannot
 // start: Nexus gave up restarting it and Adjutant reports start_failed.
-func eligible(vm *nexus.VM, st *nexus.DrainStatus) bool {
+func eligible(vm *domain.VM, st *domain.DrainStatus) bool {
 	return vm.Health != nil && vm.Health.GaveUp && unhealthyStart(st)
 }
 
-func unhealthyStart(st *nexus.DrainStatus) bool {
+func unhealthyStart(st *domain.DrainStatus) bool {
 	return !(st.Healthy != nil && *st.Healthy) && st.UnhealthyReason == ReasonStartFailed
 }
 
@@ -183,7 +182,7 @@ func (s *Service) Recover(ctx context.Context, agent *domain.Agent, actor string
 
 	// Never trust the caller: ask Nexus and Adjutant.
 	vm, err := s.VMs.GetVM(ctx, agent.NexusVMID)
-	if errors.Is(err, nexus.ErrVMNotFound) {
+	if errors.Is(err, domain.ErrVMNotFound) {
 		return nil, fmt.Errorf("%w: %w (%s)", ErrRecoveryCheck, err, agent.NexusVMID)
 	}
 	if err != nil {
@@ -196,8 +195,7 @@ func (s *Service) Recover(ctx context.Context, agent *domain.Agent, actor string
 		return skip(RecoveryReasonNotGaveUp), nil
 	}
 	st, err := s.VMs.DrainStatus(ctx, vm.ID)
-	var ae *nexus.APIError
-	if errors.As(err, &ae) {
+	if _, ok := domain.AsRemoteAnswer(err); ok {
 		// Adjutant cannot be asked, so it cannot have said start_failed.
 		return skip(RecoveryReasonIneligible), nil
 	}
@@ -324,7 +322,7 @@ func (s *Service) recoverPreflight(ctx context.Context, r *domain.AgentReplaceme
 		return true, s.finish(ctx, r, domain.ReplacementFailed, "Recovery not started: "+ErrNoVM.Error())
 	}
 	vm, err := s.VMs.GetVM(ctx, agent.NexusVMID)
-	if errors.Is(err, nexus.ErrVMNotFound) {
+	if errors.Is(err, domain.ErrVMNotFound) {
 		return true, s.finish(ctx, r, domain.ReplacementFailed, fmt.Sprintf("Recovery not started: %s (%s).", err, agent.NexusVMID))
 	}
 	if err != nil {
@@ -333,11 +331,11 @@ func (s *Service) recoverPreflight(ctx context.Context, r *domain.AgentReplaceme
 	if err := CheckVMAgent(vm, agent.ID); err != nil {
 		return true, s.finish(ctx, r, domain.ReplacementFailed, "Recovery not started: "+err.Error())
 	}
-	if vm.State == nexus.StateRunning && !vm.Draining {
+	if vm.State == domain.VMStateRunning && !vm.Draining {
 		st, err := s.VMs.DrainStatus(ctx, vm.ID)
-		var ae *nexus.APIError
+		_, answered := domain.AsRemoteAnswer(err)
 		switch {
-		case errors.As(err, &ae):
+		case answered:
 			// The agent cannot answer; Nexus' verdict stands.
 		case err != nil:
 			return false, err
@@ -491,7 +489,7 @@ func (s *Service) CurrentImage(ctx context.Context, agent *domain.Agent) (string
 		return "", ErrNoVM
 	}
 	vm, err := s.VMs.GetVM(ctx, agent.NexusVMID)
-	if errors.Is(err, nexus.ErrVMNotFound) {
+	if errors.Is(err, domain.ErrVMNotFound) {
 		return "", fmt.Errorf("%w: %w (%s)", ErrRecoveryCheck, err, agent.NexusVMID)
 	}
 	if err != nil {

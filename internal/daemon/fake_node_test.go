@@ -28,6 +28,7 @@ func (e *fakeRemoteError) HTTPStatus() int { return e.status }
 func (e *fakeRemoteError) Refusal() (domain.RefusalCode, bool) {
 	return e.code, !e.unknown
 }
+func (e *fakeRemoteError) Answer() domain.RemoteAnswer { return domain.RemoteAnswer{Status: e.status} }
 
 // fakeNode is the credential API of a verified node.
 type fakeNode struct {

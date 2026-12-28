@@ -12,7 +12,6 @@ import (
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 	"github.com/Work-Fort/Hive/internal/replace"
 	"github.com/Work-Fort/Hive/internal/rollout"
 )
@@ -45,7 +44,7 @@ func newReplaceEnv(t *testing.T) *replaceEnv {
 
 	health := NewHealthService()
 	prov := NewProvisioningService(e.store, health, 10)
-	vms := &stillVM{vm: nexus.VM{ID: "vm1", State: nexus.StateRunning, Env: map[string]string{replace.AgentNameEnv: e.agentA.ID}}}
+	vms := &stillVM{vm: domain.VM{ID: "vm1", State: domain.VMStateRunning, Env: map[string]string{replace.AgentNameEnv: e.agentA.ID}}}
 	svc := replace.New(replace.Config{
 		Store: e.store, VMs: vms, Resolve: prov.Profiles().Resolve, Timing: replace.DefaultTiming(),
 		NewID: func() string { return NewID("rp") },
@@ -228,16 +227,16 @@ func TestREST_NexusVMID(t *testing.T) {
 // bootFailVM is a Nexus VM whose agent drains at once and fails to start with
 // whatever profile it gets, like a credential folder that is not mounted.
 type bootFailVM struct {
-	vm      nexus.VM
+	vm      domain.VM
 	drain   string
 	rev     int64
 	bootErr string
 	calls   []string
 }
 
-func (f *bootFailVM) GetVM(_ context.Context, id string) (*nexus.VM, error) {
+func (f *bootFailVM) GetVM(_ context.Context, id string) (*domain.VM, error) {
 	if id != f.vm.ID {
-		return nil, nexus.ErrVMNotFound
+		return nil, domain.ErrVMNotFound
 	}
 	vm := f.vm
 	return &vm, nil
@@ -254,10 +253,10 @@ func (f *bootFailVM) CancelDrain(context.Context, string) error {
 	return nil
 }
 
-func (f *bootFailVM) DrainStatus(context.Context, string) (*nexus.DrainStatus, error) {
+func (f *bootFailVM) DrainStatus(context.Context, string) (*domain.DrainStatus, error) {
 	ready, rev := f.bootErr == "", uint32(f.rev)
 	// Hive's own preflight passes: the credentials look mounted.
-	return &nexus.DrainStatus{State: f.drain, Ready: &ready, ProfileRevision: &rev, Error: f.bootErr,
+	return &domain.DrainStatus{State: f.drain, Ready: &ready, ProfileRevision: &rev, Error: f.bootErr,
 		AuthRefs: []string{"work", "gemini"}}, nil
 }
 
@@ -269,7 +268,7 @@ func (f *bootFailVM) Stop(context.Context, string, int) error {
 
 func (f *bootFailVM) Start(context.Context, string) error {
 	f.calls = append(f.calls, "start")
-	f.vm.State, f.vm.ExitReason, f.drain = nexus.StateRunning, "", "running"
+	f.vm.State, f.vm.ExitReason, f.drain = domain.VMStateRunning, "", "running"
 	f.bootErr = `credential_ref "gemini": folder is not mounted`
 	return nil
 }
@@ -279,7 +278,7 @@ func (f *bootFailVM) ResizeVM(_ context.Context, _ string, cores, memoryGiB int)
 	return nil
 }
 
-func (f *bootFailVM) SetImage(_ context.Context, _, image string, _ nexus.SetImageOptions) error {
+func (f *bootFailVM) SetImage(_ context.Context, _, image string, _ domain.SetImageOptions) error {
 	f.calls = append(f.calls, "image "+image)
 	f.vm.Image = image
 	return nil
@@ -293,11 +292,11 @@ func (f *bootFailVM) PatchEnv(context.Context, string, map[string]string, []stri
 func (f *bootFailVM) HasImage(context.Context, string, string) (bool, error) { return true, nil }
 
 func (f *bootFailVM) PatchShares(context.Context, string, []string, []string) error {
-	return nexus.ErrSharesUnsupported
+	return domain.ErrSharesUnsupported
 }
 
 func (f *bootFailVM) CheckPatchShares(context.Context, string, string) error {
-	return nexus.ErrSharesUnsupported
+	return domain.ErrSharesUnsupported
 }
 
 // newBootFailEnv has agent-alpha on a VM that cannot boot, the accounts openai
@@ -312,7 +311,7 @@ func newBootFailEnv(t *testing.T) (*dbPolicyEnv, *replace.Service, *Provisioning
 	}
 	health := NewHealthService()
 	prov := NewProvisioningService(e.store, health, 10)
-	vms := &bootFailVM{vm: nexus.VM{ID: "vm1", NodeID: "node-1", State: nexus.StateRunning, Image: "localhost/adjutant-openai:v1",
+	vms := &bootFailVM{vm: domain.VM{ID: "vm1", NodeID: "node-1", State: domain.VMStateRunning, Image: "localhost/adjutant-openai:v1",
 		Env: map[string]string{replace.AgentNameEnv: e.agentA.ID}}, drain: "running"}
 	timing := replace.Timing{Interval: time.Hour, DrainPoll: time.Millisecond, DrainTimeout: time.Second,
 		VerifyPoll: time.Millisecond, VerifyTimeout: time.Second, Retry: time.Millisecond, LockTTL: time.Minute}

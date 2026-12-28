@@ -15,7 +15,7 @@ var errQuota = &nexus.APIError{Op: "resize VM", Status: 403, Detail: "quota exce
 
 // stoppedAt stops vm1 with the given size and an image and environment that
 // need no change, so a wake only resizes and starts it.
-func (e *wakeEnv) stoppedAt(cores, memoryGiB int) *nexus.VM {
+func (e *wakeEnv) stoppedAt(cores, memoryGiB int) *domain.VM {
 	e.t.Helper()
 	vm := e.node.vms["vm1"]
 	vm.State, vm.ExitReason, vm.Image = "stopped", "stopped", openaiImage
@@ -139,7 +139,7 @@ func TestWake_ResizeRefusedStartsAtOldSize(t *testing.T) {
 			if res.Resize == nil || res.Resize.Failed == "" || !strings.Contains(res.Resize.Failed, refusal.(*nexus.APIError).Detail) {
 				t.Errorf("resize = %+v", res.Resize)
 			}
-			if vm.Cores != 8 || vm.MemoryGiB != 16 || vm.State != nexus.StateRunning {
+			if vm.Cores != 8 || vm.MemoryGiB != 16 || vm.State != domain.VMStateRunning {
 				t.Errorf("VM = %s, %d cores, %d GiB", vm.State, vm.Cores, vm.MemoryGiB)
 			}
 			for _, kv := range []string{"action=agent.wake", "resize_failed=", "Nexus refused"} {

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
 
 const (
@@ -497,7 +496,7 @@ func TestToolSet_SwitchOffWithClearedSet(t *testing.T) {
 		time.Sleep(time.Minute)
 		e.await(0, domain.SwitchOn, "an operator must set a generic image")
 		e.calls()
-		if e.vms.state() != nexus.StateRunning {
+		if e.vms.state() != domain.VMStateRunning {
 			t.Errorf("VM %s", e.vms.state())
 		}
 	})

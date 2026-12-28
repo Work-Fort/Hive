@@ -20,7 +20,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,21 +33,8 @@ import (
 	nexusv1 "github.com/Work-Fort/Proto/gen/go/workfort/nexus/v1"
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
+	"github.com/Work-Fort/Hive/internal/domain"
 )
-
-// StateRunning is the state of a VM whose main process runs. A draining VM is
-// still running.
-const StateRunning = "running"
-
-// StateStopped is the state of a VM that was stopped and is not stopping.
-const StateStopped = "stopped"
-
-// ErrVMNotFound is returned when Nexus has no VM with the registered ID.
-var ErrVMNotFound = errors.New("nexus has no VM with this ID")
-
-// ErrSharesUnsupported is returned by a Nexus that cannot change the shares of
-// an existing VM.
-var ErrSharesUnsupported = errors.New("this Nexus cannot change the shares of a VM; it needs v0.57.0 or later, with PATCH /v1/vms/{id}/shares")
 
 // The only commands Hive ever runs in a VM. Never build these from input.
 var (
@@ -66,131 +52,34 @@ const (
 	maxDetail           = 200
 )
 
-// VM is the part of a Nexus VM that Hive reads. Env may hold secrets.
-type VM struct {
-	ID       string `json:"id"`
-	NodeID   string `json:"node_id"`
-	Name     string `json:"name"`
-	State    string `json:"state"`
-	Draining bool   `json:"draining"`
-	// ExitReason says why the VM last stopped: exited, crashed or stopped.
-	ExitReason string            `json:"exit_reason"`
-	Image      string            `json:"image"`
-	Env        map[string]string `json:"env"`
-	Tags       []string          `json:"tags"`
-	// Shares are the names of the attached host shares, <share> or
-	// <share>/<folder>.
-	Shares []string `json:"shares"`
-	// StoppedTTLSec is how long Nexus keeps the stopped VM; 0 is forever.
-	StoppedTTLSec int `json:"stopped_ttl_sec"`
-	// Cores is the VM's CPU core limit; 0 is no limit.
-	Cores int `json:"cores,omitempty"`
-	// MemoryMiB is the VM's memory limit in MiB; 0 is no limit, or a Nexus
-	// that only reports MemoryGiB.
-	MemoryMiB int `json:"memory_mib,omitempty"`
-	// MemoryGiB is the memory limit in GiB, rounded up from MemoryMiB.
-	MemoryGiB int `json:"memory_gib,omitempty"`
-	// Health is Nexus' restart supervision of the VM; nil for Nexus releases
-	// that do not report it.
-	Health *Health `json:"health,omitempty"`
-	// RestartGaveUp is set when Nexus stopped restarting the VM.
-	RestartGaveUp bool `json:"restart_gave_up,omitempty"`
-	// Hold is the VM's Nexus hold (workfort.nexus.v1 VmHold); nil when the
-	// VM was never held or Nexus does not report holds.
-	Hold *VMHold `json:"hold,omitempty"`
-}
-
 // vmFromProto keeps the part of a workfort.nexus.v1 Vm that Hive reads.
-func vmFromProto(pb *nexusv1.Vm) *VM {
-	vm := &VM{
+func vmFromProto(pb *nexusv1.Vm) *domain.VM {
+	vm := &domain.VM{
 		ID: pb.GetId(), NodeID: pb.GetNodeId(), Name: pb.GetName(), State: pb.GetState(), Draining: pb.GetDraining(),
 		ExitReason: pb.GetExitReason(), Image: pb.GetImage(), Env: pb.GetEnv(), Tags: pb.GetTags(), Shares: pb.GetShares(),
 		StoppedTTLSec: int(pb.GetStoppedTtlSec()), Cores: int(pb.GetCores()), MemoryMiB: int(pb.GetMemoryMib()),
 		MemoryGiB: int(pb.GetMemoryGib()), RestartGaveUp: pb.GetRestartGaveUp(),
 	}
 	if h := pb.GetHealth(); h != nil {
-		vm.Health = &Health{State: h.GetState(), Restarts: int(h.GetRestarts()), GaveUp: h.GetGaveUp(), LastFailure: h.GetLastFailure()}
+		vm.Health = &domain.VMHealth{State: h.GetState(), Restarts: int(h.GetRestarts()), GaveUp: h.GetGaveUp(), LastFailure: h.GetLastFailure()}
 	}
 	if h := pb.GetHold(); h != nil {
-		vm.Hold = &VMHold{Held: h.GetHeld(), Generation: h.GetGeneration(), HoldID: h.GetHoldId(), Reason: h.GetReason()}
+		vm.Hold = &domain.VMHold{Held: h.GetHeld(), Generation: h.GetGeneration(), HoldID: h.GetHoldId(), Reason: h.GetReason()}
 	}
 	return vm
 }
 
-// VMHold is a Nexus VM hold. While held, Nexus starts nothing on the VM until
-// an explicit release; Hive never overrides it.
-type VMHold struct {
-	Held       bool   `json:"held"`
-	Generation uint32 `json:"generation"`
-	// HoldID is the caller's opaque ID; Flow passes its own hold ID.
-	HoldID string `json:"hold_id,omitempty"`
-	Reason string `json:"reason,omitempty"`
-}
-
-// Held reports whether Nexus holds the VM.
-func (vm *VM) Held() bool { return vm.Hold != nil && vm.Hold.Held }
-
-// CheckHeld is the check Nexus (v0.75.0 and later) sets on a 409 when it
-// refuses to start or resume a held VM.
-const CheckHeld = "held"
-
-// IsHoldRefusal reports whether Nexus refused a call because the VM is held:
-// a 409 with check "held". Nexus releases before v0.75.0 set no check; for
-// them it falls back to a 4xx whose detail has "held" or "hold" as a whole
-// word.
-func IsHoldRefusal(err error) bool {
-	var ae *APIError
-	if !errors.As(err, &ae) {
-		return false
+// drainStatusFromProto keeps the part of a workfort.adjutant.v1 DrainStatus
+// that Hive reads, with foreign text clipped. A missing ref list means that
+// none is mounted: the wire helpers leave out empty repeated fields, and every
+// Adjutant since v0.51.0 reports both.
+func drainStatusFromProto(pb *adjutantv1.DrainStatus) *domain.DrainStatus {
+	return &domain.DrainStatus{
+		State: pb.GetState(), ProfileRevision: pb.ProfileRevision, Ready: pb.Ready, Error: clip(pb.GetError()),
+		Healthy: pb.Healthy, UnhealthyReason: clip(pb.GetUnhealthyReason()), UnhealthyDetail: clip(pb.GetUnhealthyDetail()),
+		AuthRefs: pb.GetAuthRefs(), SecretRefs: pb.GetSecretRefs(),
 	}
-	if ae.Check != "" {
-		return ae.Status == http.StatusConflict && ae.Check == CheckHeld
-	}
-	return ae.Status >= 400 && ae.Status <= 499 && holdWord.MatchString(ae.Detail)
 }
-
-var holdWord = regexp.MustCompile(`(?i)\b(held|hold)\b`)
-
-// Health is how Nexus' restart supervision sees a VM.
-type Health struct {
-	State    string `json:"state,omitempty"`
-	Restarts int    `json:"restarts"`
-	// GaveUp is set when Nexus stopped restarting the VM after it kept failing.
-	GaveUp      bool   `json:"gave_up"`
-	LastFailure string `json:"last_failure,omitempty"`
-}
-
-// Asleep reports whether the VM was stopped on purpose and is down for good:
-// not running, not draining, and not one that Nexus may restart.
-func (vm *VM) Asleep() bool {
-	return vm.State == StateStopped && !vm.Draining && !vm.StoppedItself()
-}
-
-// DeletedWhenStopped reports whether Nexus would delete the VM some time after
-// it stopped.
-func (vm *VM) DeletedWhenStopped() bool {
-	return vm.StoppedTTLSec > 0 && !slices.Contains(vm.Tags, "do-not-reap")
-}
-
-// StoppedItself reports whether the VM is down without having been told to
-// stop. Nexus may then be about to restart it; Stop prevents that.
-func (vm *VM) StoppedItself() bool {
-	return vm.State != StateRunning && (vm.ExitReason == "exited" || vm.ExitReason == "crashed")
-}
-
-// DrainStatus is the output of `adjutant drain --status --json`, decoded
-// leniently with the wire helpers (unknown keys are ignored).
-//
-// Ready, ProfileRevision and Healthy are nil for Adjutant releases that cannot
-// report them. Error says why the agent could not start with its profile.
-// AuthRefs are the credential directories mounted under
-// ADJUTANT_AUTH_SHARE_DIR (default /run/workfort-auth) and SecretRefs the
-// secret files under ADJUTANT_SECRETS_DIR (default /run/secrets). A missing
-// list means that none is mounted: the wire helpers leave out empty repeated
-// fields, and every Adjutant since v0.51.0 reports both. UnhealthyReason says
-// why the agent is not healthy: start_failed, sign_in, provider_limit,
-// prompt_failed or starting.
-type DrainStatus = adjutantv1.DrainStatus
 
 // APIError is a non-2xx answer from Nexus. Transport failures are not.
 type APIError struct {
@@ -363,19 +252,19 @@ func vmPath(id, action string) string { return "/v1/vms/" + url.PathEscape(id) +
 
 // GetVM returns the VM with this ID. Nexus also resolves names, so an answer
 // for another ID counts as not found.
-func (c *Client) GetVM(ctx context.Context, id string) (*VM, error) {
+func (c *Client) GetVM(ctx context.Context, id string) (*domain.VM, error) {
 	var pb nexusv1.Vm
 	err := c.do(ctx, "get VM", http.MethodGet, vmPath(id, ""), false, nil, &pb)
 	var ae *APIError
 	if errors.As(err, &ae) && ae.Status == http.StatusNotFound {
-		return nil, ErrVMNotFound
+		return nil, domain.ErrVMNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
 	vm := vmFromProto(&pb)
 	if vm.ID != id {
-		return nil, ErrVMNotFound
+		return nil, domain.ErrVMNotFound
 	}
 	return vm, nil
 }
@@ -410,19 +299,18 @@ func (c *Client) CancelDrain(ctx context.Context, id string) error {
 }
 
 // DrainStatus reads the agent's drain state and boot result.
-func (c *Client) DrainStatus(ctx context.Context, id string) (*DrainStatus, error) {
+func (c *Client) DrainStatus(ctx context.Context, id string) (*domain.DrainStatus, error) {
 	out, err := c.exec(ctx, id, cmdDrainStatus)
 	if err != nil {
 		return nil, err
 	}
-	var st DrainStatus
+	// Output of `adjutant drain --status --json`, decoded leniently with the
+	// wire helpers (unknown keys are ignored).
+	var st adjutantv1.DrainStatus
 	if wire.Unmarshal([]byte(out), &st) != nil {
 		return nil, fmt.Errorf("%q printed no valid JSON", strings.Join(cmdDrainStatus, " "))
 	}
-	st.Error = clip(st.Error)
-	st.UnhealthyDetail = clip(st.UnhealthyDetail)
-	st.UnhealthyReason = clip(st.UnhealthyReason)
-	return &st, nil
+	return drainStatusFromProto(&st), nil
 }
 
 // Stop tells the VM to stop and returns once Nexus accepted that, without
@@ -448,17 +336,6 @@ func (c *Client) ResizeVM(ctx context.Context, id string, cores, memoryGiB int) 
 	return c.do(ctx, "resize VM", http.MethodPut, vmPath(id, "/resources"), false, map[string]int{"cores": cores, "memory_gib": memoryGiB}, nil)
 }
 
-// SetImageOptions are the optional parts of a workfort.nexus.v1
-// SetVmImageRequest.
-type SetImageOptions struct {
-	// AllowRoot lets the VM run from a root (USER 0) image, which Nexus
-	// refuses without it under vm-root-check=enforce; AllowRootReason must
-	// be set with it. When false, neither is sent and Nexus keeps the VM's
-	// setting.
-	AllowRoot       bool
-	AllowRootReason string
-}
-
 // setImageRequest is the body of PUT /v1/vms/{id}/image. allow_root is
 // left out unless set, so that Nexus keeps the VM's setting.
 type setImageRequest struct {
@@ -468,7 +345,7 @@ type setImageRequest struct {
 }
 
 // newSetImageRequest builds the body that SetImage sends.
-func newSetImageRequest(image string, opts SetImageOptions) setImageRequest {
+func newSetImageRequest(image string, opts domain.SetImageOptions) setImageRequest {
 	req := setImageRequest{Image: image}
 	if opts.AllowRoot {
 		req.AllowRoot, req.AllowRootReason = true, opts.AllowRootReason
@@ -477,7 +354,7 @@ func newSetImageRequest(image string, opts SetImageOptions) setImageRequest {
 }
 
 // SetImage recreates the stopped VM's container from image, keeping its drives.
-func (c *Client) SetImage(ctx context.Context, id, image string, opts SetImageOptions) error {
+func (c *Client) SetImage(ctx context.Context, id, image string, opts domain.SetImageOptions) error {
 	return c.do(ctx, "set image", http.MethodPut, vmPath(id, "/image"), false, newSetImageRequest(image, opts), nil)
 }
 
@@ -495,7 +372,7 @@ func (c *Client) PatchEnv(ctx context.Context, id string, set map[string]string,
 
 // PatchShares attaches and detaches single host shares of a stopped VM and
 // keeps the others. It applies at the next start. A Nexus without the endpoint
-// fails with ErrSharesUnsupported; one that says the VM is not stopped with
+// fails with domain.ErrSharesUnsupported; one that says the VM is not stopped with
 // HTTP 409.
 func (c *Client) PatchShares(ctx context.Context, id string, add, remove []string) error {
 	body := map[string]any{}
@@ -508,7 +385,7 @@ func (c *Client) PatchShares(ctx context.Context, id string, add, remove []strin
 	err := c.do(ctx, "patch shares", http.MethodPatch, vmPath(id, "/shares"), false, body, nil)
 	var ae *APIError
 	if errors.As(err, &ae) && (ae.Status == http.StatusNotFound || ae.Status == http.StatusMethodNotAllowed) {
-		return fmt.Errorf("%w: %w", ErrSharesUnsupported, err)
+		return fmt.Errorf("%w: %w", domain.ErrSharesUnsupported, err)
 	}
 	return err
 }
@@ -527,10 +404,9 @@ func (c *Client) CheckPatchShares(ctx context.Context, id, share string) error {
 	return err
 }
 
-// CreateVMRequest is the VM Hive creates to wake an agent. Owner is never
-// sent, so Nexus makes Hive's identity the owner, which its vm_scope needs.
-// Env may hold values that must not appear in errors.
-type CreateVMRequest struct {
+// createVMRequest is the body of POST /v1/vms. Its fields are those of
+// domain.CreateVMRequest, which converts to it. An owner is never sent.
+type createVMRequest struct {
 	Name           string            `json:"name"`
 	Tags           []string          `json:"tags,omitempty"`
 	Image          string            `json:"image,omitempty"`
@@ -545,16 +421,15 @@ type CreateVMRequest struct {
 	RestartPolicy  string            `json:"restart_policy,omitempty"`
 	Env            map[string]string `json:"env,omitempty"`
 	Shares         []string          `json:"shares,omitempty"`
-	// AllowRoot lets the VM run from a root (USER 0) image; AllowRootReason
-	// must be set with it. Both are left out when AllowRoot is false.
+	// Both are left out when AllowRoot is false.
 	AllowRoot       bool   `json:"allow_root,omitempty"`
 	AllowRootReason string `json:"allow_root_reason,omitempty"`
 }
 
 // CreateVM creates a stopped VM and returns it.
-func (c *Client) CreateVM(ctx context.Context, req CreateVMRequest) (*VM, error) {
+func (c *Client) CreateVM(ctx context.Context, req domain.CreateVMRequest) (*domain.VM, error) {
 	var pb nexusv1.Vm
-	if err := c.do(ctx, "create VM", http.MethodPost, "/v1/vms", false, req, &pb); err != nil {
+	if err := c.do(ctx, "create VM", http.MethodPost, "/v1/vms", false, createVMRequest(req), &pb); err != nil {
 		// The detail tells a full quota from other refusals, but Nexus may
 		// echo a rejected environment value: those are removed.
 		var ae *APIError

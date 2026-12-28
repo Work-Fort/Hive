@@ -8,14 +8,13 @@ import (
 	"net/http"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/flowruntime"
 )
 
 // FlowRuntimeClient is the API of Flow's local agent runtime (see
 // flowruntime.Client).
 type FlowRuntimeClient interface {
-	Start(ctx context.Context, req flowruntime.StartRequest) (*flowruntime.Answer, error)
-	Stop(ctx context.Context, req flowruntime.StopRequest) (*flowruntime.Answer, error)
+	Start(ctx context.Context, req domain.RuntimeStartRequest) (*domain.RuntimeAnswer, error)
+	Stop(ctx context.Context, req domain.RuntimeStopRequest) (*domain.RuntimeAnswer, error)
 }
 
 // FlowRuntime is the AgentRuntime of local mode: Flow's local runtime runs
@@ -37,22 +36,22 @@ func (r FlowRuntime) Start(ctx context.Context, agent *domain.Agent, spec *domai
 	if r.specBlocker(nil, spec) == WakeBlockerBackendUnconfigured {
 		return nil, "", &WakeError{Status: WakeRuntimeUnavailable, Err: errFlowNotConfigured}
 	}
-	a, err := r.Client.Start(ctx, flowruntime.StartRequest{AgentID: agent.ID, WakeSpec: flowruntime.SpecFrom(spec)})
+	a, err := r.Client.Start(ctx, domain.RuntimeStartRequest{AgentID: agent.ID, WakeSpec: spec})
 	if err != nil {
 		return nil, "", &WakeError{Status: WakeRuntimeUnavailable, Err: fmt.Errorf("Flow's agent runtime cannot be reached: %w", err)}
 	}
 	switch {
-	case a.OK() && a.Status == flowruntime.StatusStarted:
+	case a.OK() && a.Status == domain.RuntimeStarted:
 		return &WakeResult{Status: WakeWaking, AgentID: agent.ID}, "", nil
-	case a.OK() && a.Status == flowruntime.StatusAlreadyRunning:
+	case a.OK() && a.Status == domain.RuntimeAlreadyRunning:
 		return &WakeResult{Status: WakeAlreadyRunning, AgentID: agent.ID}, "", nil
-	case a.Status == flowruntime.StatusCapacityExceeded:
+	case a.Status == domain.RuntimeCapacityExceeded:
 		retry := a.RetryAfterSeconds
 		if retry <= 0 {
 			retry = DefaultRetryAfterSec
 		}
 		return nil, "", &WakeError{Status: WakeCapacityExceeded, RetryAfterSec: retry, Err: flowAnswerErr("Flow's agent runtime is full", a)}
-	case a.Status == flowruntime.StatusNotWakeable:
+	case a.Status == domain.RuntimeNotWakeable:
 		return nil, "", &WakeError{Status: WakeNotWakeable, Err: flowAnswerErr("Flow's agent runtime cannot run the agent", a)}
 	}
 	return nil, "", &WakeError{Status: WakeRuntimeUnavailable, Err: unexpectedFlowAnswer("start", a)}
@@ -63,7 +62,7 @@ func (r FlowRuntime) Stop(ctx context.Context, agent *domain.Agent) (*StopResult
 	if r.Client == nil {
 		return nil, &WakeError{Status: WakeRuntimeUnavailable, Err: errFlowNotConfigured}
 	}
-	a, err := r.Client.Stop(ctx, flowruntime.StopRequest{AgentID: agent.ID})
+	a, err := r.Client.Stop(ctx, domain.RuntimeStopRequest{AgentID: agent.ID})
 	if err != nil {
 		return nil, &WakeError{Status: WakeRuntimeUnavailable, Err: fmt.Errorf("Flow's agent runtime cannot be reached: %w", err)}
 	}
@@ -73,14 +72,14 @@ func (r FlowRuntime) Stop(ctx context.Context, agent *domain.Agent) (*StopResult
 	return &StopResult{WasRunning: a.WasRunning}, nil
 }
 
-func flowAnswerErr(msg string, a *flowruntime.Answer) error {
+func flowAnswerErr(msg string, a *domain.RuntimeAnswer) error {
 	if a.Detail != "" {
 		return fmt.Errorf("%s: %s", msg, a.Detail)
 	}
 	return errors.New(msg)
 }
 
-func unexpectedFlowAnswer(op string, a *flowruntime.Answer) error {
+func unexpectedFlowAnswer(op string, a *domain.RuntimeAnswer) error {
 	msg := fmt.Sprintf("Flow's agent runtime answered the %s with HTTP %d", op, a.HTTPStatus)
 	if a.Status != "" {
 		msg += fmt.Sprintf(" and status %q", a.Status)

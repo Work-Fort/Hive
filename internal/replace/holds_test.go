@@ -260,7 +260,7 @@ func TestHolds_NexusDenialDespiteFlowClear(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			e := newEnv(t)
 			e.withHolds(holdClear)
-			e.vms.vm.Hold = &nexus.VMHold{Held: true, Generation: 7, HoldID: "hld_n"}
+			e.vms.vm.Hold = &domain.VMHold{Held: true, Generation: 7, HoldID: "hld_n"}
 			e.request(domain.ReplacementSourceManual)
 			e.deferred("held", "Nexus holds VM vm1 (hold hld_n)")
 			e.calls()
@@ -341,7 +341,7 @@ func TestHolds_Wake(t *testing.T) {
 	t.Run("Nexus hold despite Flow clear", func(t *testing.T) {
 		e := newWakeEnv(t)
 		e.stopped()
-		e.node.vms["vm1"].Hold = &nexus.VMHold{Held: true, HoldID: "hld_n"}
+		e.node.vms["vm1"].Hold = &domain.VMHold{Held: true, HoldID: "hld_n"}
 		e.svc.Holds = &fakeHolds{answer: holdClear}
 		_, err := e.wake()
 		if we := e.refused(err, WakeHeld); we.HoldCheck != HoldCheckNexusHeld || we.HoldID != "hld_n" {

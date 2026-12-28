@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/flowruntime"
 	"github.com/Work-Fort/Hive/internal/replace"
 )
 
@@ -24,13 +23,13 @@ type fakeFlowRuntime struct {
 	wasRunning *bool
 	stopErr    error
 	startFails int
-	startFail  flowruntime.Answer
+	startFail  domain.RuntimeAnswer
 	onStop     func()
 	calls      []string
-	starts     []flowruntime.StartRequest
+	starts     []domain.RuntimeStartRequest
 }
 
-func (f *fakeFlowRuntime) Stop(_ context.Context, req flowruntime.StopRequest) (*flowruntime.Answer, error) {
+func (f *fakeFlowRuntime) Stop(_ context.Context, req domain.RuntimeStopRequest) (*domain.RuntimeAnswer, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "stop "+req.AgentID)
@@ -40,10 +39,10 @@ func (f *fakeFlowRuntime) Stop(_ context.Context, req flowruntime.StopRequest) (
 	if f.stopErr != nil {
 		return nil, f.stopErr
 	}
-	return &flowruntime.Answer{HTTPStatus: http.StatusOK, Status: "stopped", WasRunning: f.wasRunning}, nil
+	return &domain.RuntimeAnswer{HTTPStatus: http.StatusOK, Status: "stopped", WasRunning: f.wasRunning}, nil
 }
 
-func (f *fakeFlowRuntime) Start(ctx context.Context, req flowruntime.StartRequest) (*flowruntime.Answer, error) {
+func (f *fakeFlowRuntime) Start(ctx context.Context, req domain.RuntimeStartRequest) (*domain.RuntimeAnswer, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "start "+req.AgentID)
@@ -56,7 +55,7 @@ func (f *fakeFlowRuntime) Start(ctx context.Context, req flowruntime.StartReques
 		a := f.startFail
 		return &a, nil
 	}
-	return &flowruntime.Answer{HTTPStatus: http.StatusAccepted, Status: flowruntime.StatusStarted}, nil
+	return &domain.RuntimeAnswer{HTTPStatus: http.StatusAccepted, Status: domain.RuntimeStarted}, nil
 }
 
 type flowRestartEnv struct {
@@ -75,7 +74,7 @@ func newFlowRestartEnv(t *testing.T) *flowRestartEnv {
 	health := NewHealthService()
 	prov := NewProvisioningService(e.store, health, 10)
 	running := true
-	fake := &fakeFlowRuntime{wasRunning: &running, startFail: flowruntime.Answer{HTTPStatus: http.StatusInternalServerError, Detail: "no space left"}}
+	fake := &fakeFlowRuntime{wasRunning: &running, startFail: domain.RuntimeAnswer{HTTPStatus: http.StatusInternalServerError, Detail: "no space left"}}
 	holds := &agentHolds{answers: map[string]domain.HoldResult{}}
 	svc := replace.New(replace.Config{
 		Store: e.store, Runtime: replace.FlowRuntime{Client: fake},
@@ -211,7 +210,7 @@ func TestREST_FlowRestartRetriesOnlyStart(t *testing.T) {
 
 	// A refusal that a retry cannot change is not retried.
 	e.flow.calls = nil
-	e.flow.startFail = flowruntime.Answer{HTTPStatus: http.StatusUnprocessableEntity, Status: flowruntime.StatusNotWakeable, Detail: "no image"}
+	e.flow.startFail = domain.RuntimeAnswer{HTTPStatus: http.StatusUnprocessableEntity, Status: domain.RuntimeNotWakeable, Detail: "no image"}
 	e.expect(http.StatusBadGateway, http.MethodPut, "/v1/agents/w1/profile", "root-tok",
 		map[string]any{"account": "claude", "model": "m", "apply_immediately": true})
 	e.wantCalls("stop w1", "start w1")
