@@ -57,6 +57,14 @@ type GuardedWriter interface {
 	CreateAPIKey(ctx context.Context, k *APIKey) error
 	CreateAPIKeyWithAgent(ctx context.Context, k *APIKey, a *Agent) error
 	RevokeAPIKey(ctx context.Context, id string, revokedAt time.Time) error
+
+	UpdatePolicyBundle(ctx context.Context, b *PolicyBundle, guard BundleGuard) (int64, error)
+	CreateBundleAssignment(ctx context.Context, a *BundleAssignment, guard BundleGuard) (int64, error)
+	UpdateBundleAssignment(ctx context.Context, a *BundleAssignment, guard BundleGuard) (int64, error)
+	DeleteBundleAssignment(ctx context.Context, id string, guard BundleGuard) (int64, error)
+
+	BeginAgentEnrollment(ctx context.Context, call ProvisioningCall, e *AgentEnrollment) (out *AgentEnrollment, replayed bool, err error)
+	RevokeEnrollment(ctx context.Context, call ProvisioningCall, id string) (*AgentEnrollment, error)
 }
 
 // GuardedTx reads and writes in one transaction.

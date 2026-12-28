@@ -17,6 +17,7 @@ import (
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/policy"
 )
 
 var enrollmentStatuses = map[domain.EnrollmentStatus]hivev1.AgentEnrollmentStatus{
@@ -203,6 +204,8 @@ func (p *provisioner) enroll(ctx context.Context, req *hivev1.EnrollAgentIdentit
 	if err != nil {
 		return nil, err
 	}
+	// This spares the node a call that is refused, and covers repeated calls.
+	// What decides for a new enrollment is the check with the write.
 	if err := p.mayManageCredential(d, agent.ID); err != nil {
 		return nil, err
 	}
@@ -256,7 +259,11 @@ func (p *provisioner) enroll(ctx context.Context, req *hivev1.EnrollAgentIdentit
 	if e.Mode != domain.EnrollmentHostCSR && req.GetSecretsDriveId() != "" {
 		return nil, refuse(codeInvalid, "secrets_drive_id must be empty: Hive doesn't enroll agents on nodes.")
 	}
-	e, replayed, err := p.store.BeginAgentEnrollment(ctx, call, e)
+	var replayed bool
+	err = p.credentialWrite(ctx, d, agent.ID, func(w domain.GuardedWriter) (err error) {
+		e, replayed, err = w.BeginAgentEnrollment(ctx, call, e)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -270,17 +277,37 @@ func (p *provisioner) mayManageCredential(d *delegation, agentID string) error {
 	if err := p.may(d, "agent:manage"); err != nil {
 		return err
 	}
-	if !p.authz.PolicyActive() || p.authz.HasCapability(d.ctx, "policy:admin") {
+	if !p.authz.isDelegated(d.ctx) {
 		return nil
 	}
 	guard, err := p.authz.CurrentGuard(d.ctx)
 	if err != nil {
 		return err
 	}
+	return refusePrivilegedAgent(guard, agentID)
+}
+
+func refusePrivilegedAgent(guard *policy.Guard, agentID string) error {
 	if guard.IsPrivilegedPrincipal(agentID) {
 		return denied()
 	}
 	return nil
+}
+
+// credentialWrite runs a write to the agent's credential. Unless the person
+// holds policy:admin it runs in a guarded write, so the agent can't get
+// protected rights between the check and the write. ctx bounds the write, d
+// says who asks. write must use only w.
+func (p *provisioner) credentialWrite(ctx context.Context, d *delegation, agentID string, write func(w domain.GuardedWriter) error) error {
+	if !p.authz.isDelegated(d.ctx) {
+		return write(p.store)
+	}
+	return p.authz.guardedWrite(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
+		if err := refusePrivilegedAgent(guard, agentID); err != nil {
+			return err
+		}
+		return write(tx)
+	})
 }
 
 func (p *provisioner) enrollmentStatus(ctx context.Context, req *hivev1.GetAgentEnrollmentRequest) (*domain.AgentEnrollment, error) {
@@ -319,12 +346,16 @@ func (p *provisioner) revokeEnrollment(ctx context.Context, req *hivev1.RevokeAg
 	if err != nil {
 		return nil, err
 	}
-	if err := p.mayManageCredential(d, e.AgentID); err != nil {
+	if err := p.may(d, "agent:manage"); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), provisioningTimeout)
 	defer cancel()
-	if e, err = p.store.RevokeEnrollment(ctx, call, e.ID); err != nil {
+	err = p.credentialWrite(ctx, d, e.AgentID, func(w domain.GuardedWriter) (err error) {
+		e, err = w.RevokeEnrollment(ctx, call, e.ID)
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
 	auditDelegated(d, call, e.ID, false, "agent_id", e.AgentID, "cert_serial", e.CertSerial)

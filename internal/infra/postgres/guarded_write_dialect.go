@@ -63,6 +63,11 @@ func lockGuardTables(ctx context.Context, tx *sql.Tx) error {
 	if err := lockDirectory(ctx, tx); err != nil {
 		return err
 	}
+	// Bundle writers likewise lock the bundles revision before they write
+	// their tables. No writer but this one takes both rows.
+	if _, err := tx.ExecContext(ctx, "SELECT revision FROM policy_bundles_meta WHERE id = 1"+policyForUpdate); err != nil {
+		return fmt.Errorf("lock bundles revision: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, "LOCK TABLE "+guardTables+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 		return fmt.Errorf("lock guard tables: %w", err)
 	}

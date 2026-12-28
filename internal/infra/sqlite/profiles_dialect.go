@@ -50,7 +50,10 @@ func isForeignKeyViolation(err error) bool {
 // would otherwise take it for text.
 const timestampParam = "?"
 
-const profileForUpdate = ""
+const (
+	profileForUpdate      = ""
+	profileForNoKeyUpdate = ""
+)
 
 // credentialInventoryLock is empty: SQLite serializes writers itself.
 const credentialInventoryLock = ""

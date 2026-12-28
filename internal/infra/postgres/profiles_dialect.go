@@ -53,7 +53,12 @@ func isForeignKeyViolation(err error) bool {
 // would otherwise take it for text.
 const timestampParam = "CAST(? AS TIMESTAMPTZ)"
 
-const profileForUpdate = " FOR UPDATE"
+const (
+	profileForUpdate = " FOR UPDATE"
+	// profileForNoKeyUpdate holds back changes of the row, but not foreign keys
+	// to it.
+	profileForNoKeyUpdate = " FOR NO KEY UPDATE"
+)
 
 // credentialInventoryLock blocks concurrent writers, not readers.
 const credentialInventoryLock = "LOCK TABLE credential_inventory IN SHARE ROW EXCLUSIVE MODE"

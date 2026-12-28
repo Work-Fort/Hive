@@ -57,11 +57,11 @@ func (s *Store) withBundlesTx(ctx context.Context, rec bundlesRecord, fn func(tx
 // the write.
 func (s *Store) withBundlesTxRev(ctx context.Context, rec bundlesRecord, fn func(tx *sql.Tx, current int64) error) (domain.BundlesRevision, error) {
 	var out domain.BundlesRevision
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, end, err := s.begin(ctx, nil)
 	if err != nil {
 		return out, fmt.Errorf("begin bundles tx: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer end.Rollback() //nolint:errcheck
 	var current int64
 	if err := tx.QueryRowContext(ctx, "SELECT revision FROM policy_bundles_meta WHERE id = 1"+policyForUpdate).Scan(&current); err != nil {
 		return out, fmt.Errorf("lock bundles revision: %w", err)
@@ -89,7 +89,7 @@ func (s *Store) withBundlesTxRev(ctx context.Context, rec bundlesRecord, fn func
 	if err != nil {
 		return out, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := end.Commit(); err != nil {
 		return out, fmt.Errorf("commit bundles tx: %w", err)
 	}
 	return out, nil
