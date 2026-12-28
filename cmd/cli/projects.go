@@ -196,9 +196,9 @@ func newProjectsCmd() *cobra.Command {
 			"would assign them. Hive never assigns projects by itself: check each group (agents\n" +
 			"that work across projects, such as workfort-lead or infrastructure-*, should stay\n" +
 			"without one) and run only the commands you confirm.\n\n" +
-			"Without --team it reads the agents of every team, which needs agent:read or\n" +
-			"agent:manage across all teams. With --team <team-id> it reads only that team's\n" +
-			"agents and projects, so agent:read or agent:manage on that team is enough.",
+			"Without --team it covers the agents of every team on which you hold agent:read or\n" +
+			"agent:manage (across all teams: every agent). With --team <team-id> it reads only\n" +
+			"that team's agents and projects.",
 		Example: "  hive project suggest\n" +
 			"  hive project suggest --team tm_abc123",
 		Args: cobra.NoArgs,

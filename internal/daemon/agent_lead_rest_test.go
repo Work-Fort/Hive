@@ -62,7 +62,11 @@ func TestDBPolicy_AgentReadCapability(t *testing.T) {
 	a := "agent-tok"
 	e.expect(http.StatusOK, http.MethodGet, "/v1/agents?team_id="+e.teamA.ID, a, nil)
 	e.expect(http.StatusForbidden, http.MethodGet, "/v1/agents?team_id="+teamB.ID, a, nil)
-	e.expect(http.StatusForbidden, http.MethodGet, "/v1/agents", a, nil)
+	for _, got := range decodeJSON[[]agentResponse](t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents", a, nil)) {
+		if got.TeamID != e.teamA.ID {
+			t.Errorf("agentA's list has %s of team %q, want its own team only", got.ID, got.TeamID)
+		}
+	}
 	e.expect(http.StatusOK, http.MethodGet, "/v1/agents/"+e.opsName, a, nil)
 	e.expect(http.StatusForbidden, http.MethodGet, "/v1/agents/"+other.ID, a, nil)
 	e.expect(http.StatusOK, http.MethodGet, "/v1/agents/me", a, nil)
