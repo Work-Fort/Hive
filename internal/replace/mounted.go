@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
+	"github.com/Work-Fort/Hive/internal/domain"
 )
 
 // mountedMaxAge is how long a cached drain status of a VM is served without a
@@ -37,7 +37,7 @@ type mountedCache struct {
 
 type mountedEntry struct {
 	fp         string
-	st         *nexus.DrainStatus
+	st         *domain.DrainStatus
 	at         time.Time
 	refreshing bool
 }
@@ -59,7 +59,7 @@ func (c *mountedCache) init() {
 // whether it was a hit, a miss or stale. On a stale entry it starts refresh in
 // the background once per VM. On a miss it returns nil: the caller reads the
 // status and calls put.
-func (c *mountedCache) get(vm *nexus.VM, fp string, refresh func() *nexus.DrainStatus) (*nexus.DrainStatus, string) {
+func (c *mountedCache) get(vm *domain.VM, fp string, refresh func() *domain.DrainStatus) (*domain.DrainStatus, string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.init()
@@ -95,14 +95,14 @@ func (c *mountedCache) begin() uint64 {
 
 // put stores st for VM vmID with fingerprint fp, unless st is nil or Hive
 // changed a VM since the read started (epoch).
-func (c *mountedCache) put(vmID, fp string, st *nexus.DrainStatus, epoch uint64) {
+func (c *mountedCache) put(vmID, fp string, st *domain.DrainStatus, epoch uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.init()
 	c.storeLocked(vmID, fp, st, epoch)
 }
 
-func (c *mountedCache) storeLocked(vmID, fp string, st *nexus.DrainStatus, epoch uint64) {
+func (c *mountedCache) storeLocked(vmID, fp string, st *domain.DrainStatus, epoch uint64) {
 	if st == nil || epoch != c.epoch {
 		return
 	}
@@ -120,7 +120,7 @@ func (c *mountedCache) forget(vmID string) {
 // vmFingerprint sums the fields of vm that change when it restarts or is
 // reconfigured: image, environment, shares, Nexus' restart count and why it
 // last stopped. Nexus reports no start time or generation for a VM.
-func vmFingerprint(vm *nexus.VM) string {
+func vmFingerprint(vm *domain.VM) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "image=%q\n", vm.Image)
 	for _, k := range slices.Sorted(maps.Keys(vm.Env)) {
@@ -180,7 +180,7 @@ func (v forgettingVMs) ResizeVM(ctx context.Context, id string, cores, memoryGiB
 	return v.VMs.ResizeVM(ctx, id, cores, memoryGiB)
 }
 
-func (v forgettingVMs) SetImage(ctx context.Context, id, image string, opts nexus.SetImageOptions) error {
+func (v forgettingVMs) SetImage(ctx context.Context, id, image string, opts domain.SetImageOptions) error {
 	v.c.forget(id)
 	defer v.c.forget(id)
 	return v.VMs.SetImage(ctx, id, image, opts)

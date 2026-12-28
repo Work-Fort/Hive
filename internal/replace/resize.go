@@ -5,11 +5,10 @@ import (
 	"context"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
 
 // vmSize returns the VM's size as Nexus reports it, and its memory in MiB.
-func vmSize(vm *nexus.VM) (size domain.VMSize, memoryMiB int) {
+func vmSize(vm *domain.VM) (size domain.VMSize, memoryMiB int) {
 	memoryMiB, gib := vm.MemoryMiB, vm.MemoryGiB
 	switch {
 	case memoryMiB == 0:
@@ -26,7 +25,7 @@ func vmSize(vm *nexus.VM) (size domain.VMSize, memoryMiB int) {
 // the spec leaves at 0 keeps the VM's current value, since 0 means "no
 // limit" to Nexus. exact is false when the VM's memory is no whole number of
 // GiB and the spec leaves it unset: a resize would round it.
-func specSize(spec *domain.AgentWakeSpec, vm *nexus.VM) (from, to domain.VMSize, ok, exact bool) {
+func specSize(spec *domain.AgentWakeSpec, vm *domain.VM) (from, to domain.VMSize, ok, exact bool) {
 	if spec == nil || (spec.Cores <= 0 && spec.MemoryGiB <= 0) {
 		return domain.VMSize{}, domain.VMSize{}, false, true
 	}
@@ -47,7 +46,7 @@ func specSize(spec *domain.AgentWakeSpec, vm *nexus.VM) (from, to domain.VMSize,
 // differs. It never fails: when Nexus refuses (quota, policy limit, 409), the
 // VM starts at its old size and the result's Failed says why. It returns nil
 // when nothing was to be resized. scrub cleans Nexus's reason.
-func (s *Service) resizeToSpec(ctx context.Context, vms VMs, agentID string, spec *domain.AgentWakeSpec, vm *nexus.VM, scrub func(string) string) *domain.VMResize {
+func (s *Service) resizeToSpec(ctx context.Context, vms VMs, agentID string, spec *domain.AgentWakeSpec, vm *domain.VM, scrub func(string) string) *domain.VMResize {
 	from, to, ok, exact := specSize(spec, vm)
 	if !ok {
 		return nil

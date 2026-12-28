@@ -8,6 +8,8 @@ import (
 
 	nexusv1 "github.com/Work-Fort/Proto/gen/go/workfort/nexus/v1"
 	"google.golang.org/protobuf/encoding/protojson"
+
+	"github.com/Work-Fort/Hive/internal/domain"
 )
 
 const createdVM = `{"id":"vm1","name":"dev","state":"created"}`
@@ -32,14 +34,14 @@ func sentBody(t *testing.T, route string, rep reply, call func(*Client) error) s
 
 func TestSetImageWithoutAllowRootIsUnchanged(t *testing.T) {
 	body := sentBody(t, "PUT /v1/vms/vm1/image", reply{200, createdVM}, func(c *Client) error {
-		return c.SetImage(context.Background(), "vm1", "ghcr.io/x/a:1", SetImageOptions{})
+		return c.SetImage(context.Background(), "vm1", "ghcr.io/x/a:1", domain.SetImageOptions{})
 	})
 	if body != `{"image":"ghcr.io/x/a:1"}` {
 		t.Errorf("body = %s", body)
 	}
 	// A reason without allow_root is never sent either.
 	body = sentBody(t, "PUT /v1/vms/vm1/image", reply{200, createdVM}, func(c *Client) error {
-		return c.SetImage(context.Background(), "vm1", "ghcr.io/x/a:1", SetImageOptions{AllowRootReason: "x"})
+		return c.SetImage(context.Background(), "vm1", "ghcr.io/x/a:1", domain.SetImageOptions{AllowRootReason: "x"})
 	})
 	if body != `{"image":"ghcr.io/x/a:1"}` {
 		t.Errorf("body with a stray reason = %s", body)
@@ -48,7 +50,7 @@ func TestSetImageWithoutAllowRootIsUnchanged(t *testing.T) {
 
 func TestSetImageAllowRootContract(t *testing.T) {
 	body := sentBody(t, "PUT /v1/vms/vm1/image", reply{200, createdVM}, func(c *Client) error {
-		return c.SetImage(context.Background(), "vm1", "ghcr.io/x/a:1", SetImageOptions{AllowRoot: true, AllowRootReason: "starts as root"})
+		return c.SetImage(context.Background(), "vm1", "ghcr.io/x/a:1", domain.SetImageOptions{AllowRoot: true, AllowRootReason: "starts as root"})
 	})
 	if body != `{"image":"ghcr.io/x/a:1","allow_root":true,"allow_root_reason":"starts as root"}` {
 		t.Errorf("body = %s", body)
@@ -69,7 +71,7 @@ func TestSetImageAllowRootContract(t *testing.T) {
 }
 
 func TestCreateVMWithoutAllowRootIsUnchanged(t *testing.T) {
-	req := CreateVMRequest{Name: "dev", Tags: []string{"agent"}, Image: "ghcr.io/x/a:1", Cores: 2, MemoryGiB: 4, StoppedTTLSec: 600}
+	req := domain.CreateVMRequest{Name: "dev", Tags: []string{"agent"}, Image: "ghcr.io/x/a:1", Cores: 2, MemoryGiB: 4, StoppedTTLSec: 600}
 	body := sentBody(t, "POST /v1/vms", reply{201, createdVM}, func(c *Client) error {
 		_, err := c.CreateVM(context.Background(), req)
 		return err
@@ -81,7 +83,7 @@ func TestCreateVMWithoutAllowRootIsUnchanged(t *testing.T) {
 }
 
 func TestCreateVMAllowRootContract(t *testing.T) {
-	req := CreateVMRequest{Name: "dev", Tags: []string{"agent"}, Image: "ghcr.io/x/a:1", Cores: 2, MemoryGiB: 4,
+	req := domain.CreateVMRequest{Name: "dev", Tags: []string{"agent"}, Image: "ghcr.io/x/a:1", Cores: 2, MemoryGiB: 4,
 		StoppedTTLSec: 600, RunsAs: "agent", RestartPolicy: "always", Env: map[string]string{"A": "b"},
 		Shares: []string{"models"}, AllowRoot: true, AllowRootReason: "starts as root"}
 	body := sentBody(t, "POST /v1/vms", reply{201, createdVM}, func(c *Client) error {

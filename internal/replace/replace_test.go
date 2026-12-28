@@ -38,13 +38,13 @@ const (
 // imageCall is one SetImage call of a fakeVMs.
 type imageCall struct {
 	image string
-	opts  nexus.SetImageOptions
+	opts  domain.SetImageOptions
 }
 
 type fakeVMs struct {
 	mu        sync.Mutex
 	imageOpts []imageCall
-	vm        nexus.VM
+	vm        domain.VM
 	gone      bool
 	container bool // PUT /image deletes it before creating the new one
 	drain     string
@@ -87,7 +87,7 @@ func (f *fakeVMs) call(op, id string) (func(), error) {
 		f.calls = append(f.calls, op)
 	}
 	if id != f.vm.ID || f.gone {
-		return f.mu.Unlock, nexus.ErrVMNotFound
+		return f.mu.Unlock, domain.ErrVMNotFound
 	}
 	if err := f.fail[op]; err != nil {
 		if n, limited := f.failTimes[op]; limited {
@@ -103,7 +103,7 @@ func (f *fakeVMs) call(op, id string) (func(), error) {
 
 var errState = &nexus.APIError{Op: "op", Status: 409, Detail: "invalid state transition"}
 
-func (f *fakeVMs) GetVM(_ context.Context, id string) (*nexus.VM, error) {
+func (f *fakeVMs) GetVM(_ context.Context, id string) (*domain.VM, error) {
 	done, err := f.call("get", id)
 	defer done()
 	if err != nil {
@@ -145,7 +145,7 @@ func (f *fakeVMs) CancelDrain(_ context.Context, id string) error {
 	return err
 }
 
-func (f *fakeVMs) DrainStatus(_ context.Context, id string) (*nexus.DrainStatus, error) {
+func (f *fakeVMs) DrainStatus(_ context.Context, id string) (*domain.DrainStatus, error) {
 	done, err := f.exec("status", id)
 	defer done()
 	if err != nil {
@@ -156,7 +156,7 @@ func (f *fakeVMs) DrainStatus(_ context.Context, id string) (*nexus.DrainStatus,
 			f.drain, f.polls = "drained", 0
 		}
 	}
-	st := &nexus.DrainStatus{State: f.drain, Error: f.bootError, AuthRefs: f.authRefs, SecretRefs: f.secretRefs, UnhealthyReason: f.unhealthy}
+	st := &domain.DrainStatus{State: f.drain, Error: f.bootError, AuthRefs: f.authRefs, SecretRefs: f.secretRefs, UnhealthyReason: f.unhealthy}
 	if f.unhealthy != "" {
 		healthy := false
 		st.Healthy = &healthy
@@ -209,7 +209,7 @@ func (f *fakeVMs) Start(_ context.Context, id string) error {
 	return nil
 }
 
-func (f *fakeVMs) SetImage(_ context.Context, id, image string, opts nexus.SetImageOptions) error {
+func (f *fakeVMs) SetImage(_ context.Context, id, image string, opts domain.SetImageOptions) error {
 	f.mu.Lock()
 	f.imageOpts = append(f.imageOpts, imageCall{image, opts})
 	if f.vm.State == "running" {
@@ -261,7 +261,7 @@ func (f *fakeVMs) PatchShares(_ context.Context, id string, add, remove []string
 	case err != nil:
 		return err
 	case f.oldNexus:
-		return nexus.ErrSharesUnsupported
+		return domain.ErrSharesUnsupported
 	case f.vm.State == "running":
 		return errState
 	}
@@ -281,7 +281,7 @@ func (f *fakeVMs) CheckPatchShares(_ context.Context, id, _ string) error {
 	done, err := f.call("probe", id)
 	defer done()
 	if err == nil && f.oldNexus {
-		err = nexus.ErrSharesUnsupported
+		err = domain.ErrSharesUnsupported
 	}
 	return err
 }
@@ -331,7 +331,7 @@ func newEnv(t *testing.T) *env {
 	}
 	e.prof = &domain.ResolvedProfile{Runtime: "adjutant-openai", ProfileRevision: 5}
 	e.vms = &fakeVMs{
-		vm: nexus.VM{ID: "vm1", NodeID: "node-1", Name: "allot", State: "running", Image: acpImage,
+		vm: domain.VM{ID: "vm1", NodeID: "node-1", Name: "allot", State: "running", Image: acpImage,
 			Env: map[string]string{AgentNameEnv: "dev", FlowHoldTargetEnv: "agent:dev", "TOKEN": oldSecret, "KEEP": "unrelated-secret"}},
 		container: true, drain: "running", ready: true, rev: 4, bootRev: 5, polls: 2, stopPolls: 2,
 		images: []string{acpImage, openaiImage, openaiAllotImage}, fail: map[string]error{}, failTimes: map[string]int{}, brokenBoot: map[string]bool{},
@@ -1386,7 +1386,7 @@ func putAllowRootSpec(t *testing.T, store Store) {
 	}
 }
 
-var allowRootOpts = nexus.SetImageOptions{AllowRoot: true, AllowRootReason: "adjutant starts as root"}
+var allowRootOpts = domain.SetImageOptions{AllowRoot: true, AllowRootReason: "adjutant starts as root"}
 
 // A replacement sends the wake spec's allow_root with the target image, and
 // nothing with the previous image on a rollback, so Nexus keeps the VM's
@@ -1399,8 +1399,8 @@ func TestReplace_SendsAllowRootWithTargetImageOnly(t *testing.T) {
 		want   []imageCall
 	}{
 		"applied":            {spec: true, want: []imageCall{{openaiImage, allowRootOpts}}},
-		"rolled back":        {spec: true, broken: true, want: []imageCall{{openaiImage, allowRootOpts}, {acpImage, nexus.SetImageOptions{}}}},
-		"without allow_root": {want: []imageCall{{openaiImage, nexus.SetImageOptions{}}}},
+		"rolled back":        {spec: true, broken: true, want: []imageCall{{openaiImage, allowRootOpts}, {acpImage, domain.SetImageOptions{}}}},
+		"without allow_root": {want: []imageCall{{openaiImage, domain.SetImageOptions{}}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

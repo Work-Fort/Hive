@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
 
 const externalImage = "localhost/adjutant-acp-external:v9"
@@ -29,7 +28,7 @@ func newRecoveryEnv(t *testing.T, vmImage string) *recEnv {
 	e := newEnv(t)
 	e.prof.Runtime = "adjutant-acp"
 	e.vms.vm.Image = vmImage
-	e.vms.vm.Health = &nexus.Health{GaveUp: true, Restarts: 5}
+	e.vms.vm.Health = &domain.VMHealth{GaveUp: true, Restarts: 5}
 	e.vms.ready, e.vms.unhealthy, e.vms.rev, e.vms.bootRev = false, ReasonStartFailed, 5, 10
 	e.vms.images = append(e.vms.images, externalImage)
 	p := &fakeProfiles{e: e, own: &domain.ProfileSpec{Account: "broken"}}

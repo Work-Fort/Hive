@@ -32,14 +32,6 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
-// Statuses Flow answers a start with.
-const (
-	StatusStarted          = "started"
-	StatusAlreadyRunning   = "already_running"
-	StatusCapacityExceeded = "capacity_exceeded"
-	StatusNotWakeable      = "not_wakeable"
-)
-
 const (
 	requestTimeout   = 60 * time.Second
 	maxResponseBytes = 1 << 20
@@ -90,36 +82,17 @@ func SpecFrom(w *domain.AgentWakeSpec) *WakeSpec {
 	}
 }
 
-// StartRequest is the body of POST /v1/runtime/agents/{id}/start.
-type StartRequest struct {
+// stopRequest is the body of POST /v1/runtime/agents/{id}/stop.
+type stopRequest struct {
+	AgentID string `json:"agent_id"`
+}
+
+// startRequest is the body of POST /v1/runtime/agents/{id}/start.
+type startRequest struct {
 	AgentID string `json:"agent_id"`
 	// WakeSpec is null when the agent has none.
 	WakeSpec *WakeSpec `json:"wake_spec"`
 }
-
-// StopRequest is the body of POST /v1/runtime/agents/{id}/stop.
-type StopRequest struct {
-	AgentID string `json:"agent_id"`
-}
-
-// Answer is Flow's answer to a start or stop, whatever its HTTP status.
-type Answer struct {
-	// HTTPStatus is the HTTP status code of the answer.
-	HTTPStatus int
-	// Status is the status field of the body; empty when the body has none.
-	Status string
-	// RetryAfterSeconds is retry_after_seconds of the body, else the
-	// Retry-After header; 0 when neither is set.
-	RetryAfterSeconds int
-	// Detail is Flow's error or detail message, clipped.
-	Detail string
-	// WasRunning is set by a stop only: whether the agent ran when the stop
-	// was requested. Nil when Flow did not say (an older Flow).
-	WasRunning *bool
-}
-
-// OK reports whether Flow answered 2xx.
-func (a *Answer) OK() bool { return a.HTTPStatus >= 200 && a.HTTPStatus <= 299 }
 
 // Config configures a Client.
 type Config struct {
@@ -180,16 +153,16 @@ func New(cfg Config) (*Client, error) {
 
 // Start asks Flow to run the agent. An error is a transport failure: Flow
 // could not be asked or its answer could not be read.
-func (c *Client) Start(ctx context.Context, req StartRequest) (*Answer, error) {
-	return c.post(ctx, "start", req.AgentID, req)
+func (c *Client) Start(ctx context.Context, req domain.RuntimeStartRequest) (*domain.RuntimeAnswer, error) {
+	return c.post(ctx, "start", req.AgentID, startRequest{AgentID: req.AgentID, WakeSpec: SpecFrom(req.WakeSpec)})
 }
 
 // Stop asks Flow to stop the agent.
-func (c *Client) Stop(ctx context.Context, req StopRequest) (*Answer, error) {
-	return c.post(ctx, "stop", req.AgentID, req)
+func (c *Client) Stop(ctx context.Context, req domain.RuntimeStopRequest) (*domain.RuntimeAnswer, error) {
+	return c.post(ctx, "stop", req.AgentID, stopRequest(req))
 }
 
-func (c *Client) post(ctx context.Context, op, agentID string, body any) (*Answer, error) {
+func (c *Client) post(ctx context.Context, op, agentID string, body any) (*domain.RuntimeAnswer, error) {
 	b, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("flow runtime %s: encode request", op)
@@ -225,7 +198,7 @@ func (c *Client) post(ctx context.Context, op, agentID string, body any) (*Answe
 	if err != nil {
 		return nil, fmt.Errorf("flow runtime %s: read response: %w", op, err)
 	}
-	a := &Answer{HTTPStatus: resp.StatusCode}
+	a := &domain.RuntimeAnswer{HTTPStatus: resp.StatusCode}
 	if len(bytes.TrimSpace(raw)) > 0 {
 		// A runtime answer, or a problem body (detail) for errors Flow
 		// answers before it reaches the runtime. Both are read with the

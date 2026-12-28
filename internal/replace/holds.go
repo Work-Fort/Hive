@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
 
 // Holds looks up an agent's open hold in Flow (see flow.HoldClient). Hive
@@ -84,7 +83,7 @@ func (s *Service) checkHold(ctx context.Context, agentID, what string) error {
 }
 
 // nexusHeld returns a *HoldBlock when Nexus holds vm.
-func nexusHeld(vm *nexus.VM) error {
+func nexusHeld(vm *domain.VM) error {
 	if vm == nil || !vm.Held() {
 		return nil
 	}
@@ -98,7 +97,7 @@ func nexusHeld(vm *nexus.VM) error {
 // nexusRefusal turns a Nexus refusal because of a VM hold into a *HoldBlock;
 // other errors are returned as they are.
 func nexusRefusal(err error, what string) error {
-	if err == nil || !nexus.IsHoldRefusal(err) {
+	if err == nil || !domain.IsHoldRefusal(err) {
 		return err
 	}
 	return &HoldBlock{Check: HoldCheckNexusHeld, Detail: fmt.Sprintf("Nexus refused to %s because the VM is held: %v", what, err)}

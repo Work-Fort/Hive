@@ -8,7 +8,6 @@ import (
 	"github.com/charmbracelet/log"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
 
 // recordApplied stores that the agent runs revision rev with runtime and the
@@ -45,7 +44,7 @@ func (s *Service) ObserveApplied(ctx context.Context, agent *domain.Agent, prof 
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	vm, err := s.VMs.GetVM(ctx, agent.NexusVMID)
-	if err != nil || vm.State != nexus.StateRunning || vm.Draining || CheckVMAgent(vm, agent.ID) != nil {
+	if err != nil || vm.State != domain.VMStateRunning || vm.Draining || CheckVMAgent(vm, agent.ID) != nil {
 		return nil
 	}
 	st, err := s.VMs.DrainStatus(ctx, vm.ID)

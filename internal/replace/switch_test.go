@@ -24,19 +24,19 @@ func (c cluster) at(id string) *fakeVMs {
 	}
 	return &fakeVMs{gone: true}
 }
-func (c cluster) GetVM(ctx context.Context, id string) (*nexus.VM, error) {
+func (c cluster) GetVM(ctx context.Context, id string) (*domain.VM, error) {
 	return c.at(id).GetVM(ctx, id)
 }
 func (c cluster) Drain(ctx context.Context, id string) error { return c.at(id).Drain(ctx, id) }
 func (c cluster) CancelDrain(ctx context.Context, id string) error {
 	return c.at(id).CancelDrain(ctx, id)
 }
-func (c cluster) DrainStatus(ctx context.Context, id string) (*nexus.DrainStatus, error) {
+func (c cluster) DrainStatus(ctx context.Context, id string) (*domain.DrainStatus, error) {
 	return c.at(id).DrainStatus(ctx, id)
 }
 func (c cluster) Stop(ctx context.Context, id string, g int) error { return c.at(id).Stop(ctx, id, g) }
 func (c cluster) Start(ctx context.Context, id string) error       { return c.at(id).Start(ctx, id) }
-func (c cluster) SetImage(ctx context.Context, id, image string, opts nexus.SetImageOptions) error {
+func (c cluster) SetImage(ctx context.Context, id, image string, opts domain.SetImageOptions) error {
 	return c.at(id).SetImage(ctx, id, image, opts)
 }
 func (c cluster) PatchEnv(ctx context.Context, id string, set map[string]string, unset []string) error {
@@ -799,7 +799,7 @@ func TestSwitch_SendsAllowRootWithTargetImageOnly(t *testing.T) {
 					}
 				case acpImage:
 					restored = true
-					if c.opts != (nexus.SetImageOptions{}) {
+					if c.opts != (domain.SetImageOptions{}) {
 						t.Errorf("restore sent %+v", c.opts)
 					}
 				}

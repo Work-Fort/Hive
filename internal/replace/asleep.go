@@ -8,7 +8,6 @@ import (
 	"slices"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
 
 // AsleepNote is the outcome of a replacement that switched a sleeping agent.
@@ -16,7 +15,7 @@ const AsleepNote = "Switched while asleep; it starts on the new account at its n
 
 // checkAsleep is check for a VM that was stopped on purpose. It needs no
 // running agent: it only validates what the update will use.
-func (s *Service) checkAsleep(ctx context.Context, r *domain.AgentReplacement, agent *domain.Agent, prof *domain.ResolvedProfile, vm *nexus.VM) (satisfied, asleep bool, err error) {
+func (s *Service) checkAsleep(ctx context.Context, r *domain.AgentReplacement, agent *domain.Agent, prof *domain.ResolvedProfile, vm *domain.VM) (satisfied, asleep bool, err error) {
 	image, fromSet, err := s.target(ctx, agent, r.TargetRuntime, vm)
 	if err != nil {
 		return false, false, err

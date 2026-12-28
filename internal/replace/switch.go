@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
 
 // ErrSwitchRefused is returned when an agent must not be switched off.
@@ -104,7 +103,7 @@ func (s *Service) checkSwitchOff(ctx context.Context, agent *domain.Agent) error
 	defer cancel()
 	vm, err := s.VMs.GetVM(ctx, agent.NexusVMID)
 	switch {
-	case errors.Is(err, nexus.ErrVMNotFound):
+	case errors.Is(err, domain.ErrVMNotFound):
 		return fmt.Errorf("%w: %w", ErrSwitchRefused, err)
 	case err != nil:
 		return nil
@@ -126,7 +125,7 @@ func (s *Service) checkSwitchOn(ctx context.Context, agent *domain.Agent) error 
 }
 
 // checkStop returns an error unless Hive may stop vm and keep it stopped.
-func checkStop(vm *nexus.VM, agentID string) error {
+func checkStop(vm *domain.VM, agentID string) error {
 	if err := CheckVMAgent(vm, agentID); err != nil {
 		return err
 	}
@@ -178,7 +177,7 @@ func (s *Service) runSwitches(ctx context.Context) {
 type switchWork struct {
 	*domain.Agent
 	step domain.SwitchStep
-	vm   *nexus.VM // nil while unknown or gone
+	vm   *domain.VM // nil while unknown or gone
 	// foreign is set while someone else holds the agent's lock.
 	foreign bool
 
@@ -249,7 +248,7 @@ func (s *Service) stepSwitch(ctx context.Context, w *switchWork) (time.Duration,
 		return 0, s.giveUp(ctx, w, ErrNoVM.Error())
 	}
 	w.vm, err = s.VMs.GetVM(ctx, w.NexusVMID)
-	if errors.Is(err, nexus.ErrVMNotFound) {
+	if errors.Is(err, domain.ErrVMNotFound) {
 		return 0, s.giveUp(ctx, w, fmt.Sprintf("%s (%s)", err, w.NexusVMID))
 	}
 	if err != nil {
@@ -293,11 +292,11 @@ func (s *Service) stepSwitch(ctx context.Context, w *switchWork) (time.Duration,
 	return retry, fmt.Errorf("unknown switch step %q", w.step)
 }
 
-func (w *switchWork) running() bool { return w.vm.State == nexus.StateRunning && !w.vm.Draining }
+func (w *switchWork) running() bool { return w.vm.State == domain.VMStateRunning && !w.vm.Draining }
 
 // idle reports whether stopping the agent cuts off nothing: one that says it is
 // not ready has no turn to lose.
-func idle(st *nexus.DrainStatus) bool {
+func idle(st *domain.DrainStatus) bool {
 	return st.State == stateDrained || (st.Ready != nil && !*st.Ready)
 }
 
@@ -375,7 +374,7 @@ func (s *Service) switchStop(ctx context.Context, w *switchWork) (time.Duration,
 		return retry, nil
 	}
 	switch {
-	case w.vm.State != nexus.StateRunning:
+	case w.vm.State != domain.VMStateRunning:
 		if w.held {
 			return 0, s.settle(ctx, w, domain.SwitchOff, "")
 		}
@@ -477,11 +476,11 @@ func (s *Service) switchUpdate(ctx context.Context, w *switchWork) (time.Duratio
 			return s.retryOrGiveUp(ctx, w, "its wake spec could not be read", err)
 		}
 		if err := s.mut().SetImage(ctx, w.vm.ID, image, opts); err != nil {
-			var ae *nexus.APIError
-			if w.failures >= maxAttempts-1 && errors.As(err, &ae) {
+			_, answered := domain.AsRemoteAnswer(err)
+			if w.failures >= maxAttempts-1 && answered {
 				// Nexus deletes the old container first, so without this the VM
 				// could not even start on its old image.
-				if err := s.mut().SetImage(ctx, w.vm.ID, w.vm.Image, nexus.SetImageOptions{}); err != nil {
+				if err := s.mut().SetImage(ctx, w.vm.ID, w.vm.Image, domain.SetImageOptions{}); err != nil {
 					s.log().Warn("switch: restore image", "agent_id", w.ID, "err", s.scrubSwitch(w, err.Error()))
 				}
 			}
@@ -561,8 +560,7 @@ func (s *Service) switchVerify(ctx context.Context, w *switchWork) (time.Duratio
 // attempts: while it cannot be reached, Hive waits.
 func (s *Service) retryOrGiveUp(ctx context.Context, w *switchWork, what string, err error) (time.Duration, error) {
 	s.log().Warn("switch: request failed", "agent_id", w.ID, "step", w.step, "err", s.scrubSwitch(w, err.Error()))
-	var ae *nexus.APIError
-	if errors.As(err, &ae) {
+	if _, ok := domain.AsRemoteAnswer(err); ok {
 		if w.failures++; w.failures >= maxAttempts {
 			return 0, s.giveUp(ctx, w, what+": "+err.Error())
 		}
@@ -583,7 +581,7 @@ func (s *Service) giveUp(ctx context.Context, w *switchWork, reason string) erro
 		return s.settle(ctx, w, domain.SwitchOff, "It is off, but cannot be started again: "+reason)
 	}
 	msg, step := "It was not switched off: "+reason, domain.SwitchOn
-	if w.vm != nil && w.vm.State != nexus.StateRunning {
+	if w.vm != nil && w.vm.State != domain.VMStateRunning {
 		step = domain.SwitchFailed
 	} else if w.vm != nil && w.step != domain.SwitchQueued && CheckVMAgent(w.vm, w.ID) == nil {
 		if err := s.mut().CancelDrain(ctx, w.vm.ID); err != nil {

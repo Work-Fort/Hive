@@ -29,12 +29,12 @@ type wakeNode struct {
 	calls     []string
 }
 
-func (w *wakeNode) GetVM(ctx context.Context, id string) (*nexus.VM, error) {
+func (w *wakeNode) GetVM(ctx context.Context, id string) (*domain.VM, error) {
 	if w.getErr != nil {
 		return nil, w.getErr
 	}
 	if w.gone && id == w.vm.ID {
-		return nil, nexus.ErrVMNotFound
+		return nil, domain.ErrVMNotFound
 	}
 	return w.stillVM.GetVM(ctx, id)
 }
@@ -42,7 +42,7 @@ func (w *wakeNode) GetVM(ctx context.Context, id string) (*nexus.VM, error) {
 func (w *wakeNode) Start(_ context.Context, id string) error {
 	w.calls = append(w.calls, "start "+id)
 	if id == w.vm.ID {
-		w.vm.State = nexus.StateRunning
+		w.vm.State = domain.VMStateRunning
 	}
 	return nil
 }
@@ -58,12 +58,12 @@ func (w *wakeNode) PatchEnv(_ context.Context, id string, set map[string]string,
 
 func (w *wakeNode) HasImage(context.Context, string, string) (bool, error) { return true, nil }
 
-func (w *wakeNode) CreateVM(_ context.Context, req nexus.CreateVMRequest) (*nexus.VM, error) {
+func (w *wakeNode) CreateVM(_ context.Context, req domain.CreateVMRequest) (*domain.VM, error) {
 	w.calls = append(w.calls, "create "+req.Name)
 	if w.createErr != nil {
 		return nil, w.createErr
 	}
-	return &nexus.VM{ID: "vm-new", Name: req.Name, State: "created", Image: req.Image, Env: req.Env}, nil
+	return &domain.VM{ID: "vm-new", Name: req.Name, State: "created", Image: req.Image, Env: req.Env}, nil
 }
 
 func (w *wakeNode) AttachDrive(_ context.Context, d, vm string, _ bool) error {

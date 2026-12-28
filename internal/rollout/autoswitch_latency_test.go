@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 	"github.com/Work-Fort/Hive/internal/replace"
 	"github.com/Work-Fort/Hive/internal/rollout"
 )
@@ -54,7 +53,7 @@ func (n *slowNexus) waitFor(ctx context.Context, latency time.Duration) error {
 	}
 }
 
-func (n *slowNexus) GetVM(ctx context.Context, id string) (*nexus.VM, error) {
+func (n *slowNexus) GetVM(ctx context.Context, id string) (*domain.VM, error) {
 	if err := n.wait(ctx); err != nil {
 		return nil, err
 	}
@@ -62,10 +61,10 @@ func (n *slowNexus) GetVM(ctx context.Context, id string) (*nexus.VM, error) {
 	if n.broken[agent] {
 		return nil, errors.New("nexus: 502")
 	}
-	return &nexus.VM{ID: id, State: nexus.StateRunning, Env: map[string]string{replace.AgentNameEnv: agent}, Shares: n.shares}, nil
+	return &domain.VM{ID: id, State: domain.VMStateRunning, Env: map[string]string{replace.AgentNameEnv: agent}, Shares: n.shares}, nil
 }
 
-func (n *slowNexus) DrainStatus(ctx context.Context, id string) (*nexus.DrainStatus, error) {
+func (n *slowNexus) DrainStatus(ctx context.Context, id string) (*domain.DrainStatus, error) {
 	n.execs.Add(1)
 	latency := n.execLatency
 	if latency == 0 {
@@ -80,7 +79,7 @@ func (n *slowNexus) DrainStatus(ctx context.Context, id string) (*nexus.DrainSta
 	if !ok {
 		refs = []string{"one", "two"}
 	}
-	return &nexus.DrainStatus{State: "running", AuthRefs: refs, SecretRefs: []string{}}, nil
+	return &domain.DrainStatus{State: "running", AuthRefs: refs, SecretRefs: []string{}}, nil
 }
 
 // autoSwitchFleet adds n agents on claude-work, each with VM vm-<id> and the

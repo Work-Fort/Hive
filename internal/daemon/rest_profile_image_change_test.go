@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
+	"github.com/Work-Fort/Hive/internal/domain"
 )
 
 type imageChangeAnswer struct {
@@ -59,7 +59,7 @@ func TestREST_RuntimeChangeReplacesAwakeAgent(t *testing.T) {
 		t.Fatalf("replacement = %s %s", state, msg)
 	}
 	e.wantShares("w1", "models", "workfort-auth/chatgpt")
-	if e.nexus.vms["vm-w1"].State != nexus.StateRunning {
+	if e.nexus.vms["vm-w1"].State != domain.VMStateRunning {
 		t.Errorf("vm state = %s", e.nexus.vms["vm-w1"].State)
 	}
 	// A same-runtime change queues nothing more: the agent picks it up at its
@@ -77,7 +77,7 @@ func TestREST_RuntimeChangeReplacesAwakeAgent(t *testing.T) {
 func TestREST_RuntimeChangeSwitchesSleepingAgent(t *testing.T) {
 	e := newAccountSharesEnv(t)
 	vm := e.nexus.vms["vm-w1"]
-	vm.State, vm.ExitReason = nexus.StateStopped, "stopped"
+	vm.State, vm.ExitReason = domain.VMStateStopped, "stopped"
 	if got := e.saveAccount("w1", "chatgpt"); !got.ReplacementQueued {
 		t.Fatalf("save = %+v", got)
 	}
@@ -86,7 +86,7 @@ func TestREST_RuntimeChangeSwitchesSleepingAgent(t *testing.T) {
 	if state != "applied" || msg == "" {
 		t.Fatalf("replacement = %s %q", state, msg)
 	}
-	if vm.State != nexus.StateStopped {
+	if vm.State != domain.VMStateStopped {
 		t.Errorf("the sleeping agent was woken: %s", vm.State)
 	}
 	e.wantShares("w1", "models", "workfort-auth/chatgpt")

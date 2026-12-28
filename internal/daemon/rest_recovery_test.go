@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
 
 // unhealthyVM is a VM that Nexus gave up restarting and whose Adjutant
@@ -20,12 +19,12 @@ type unhealthyVM struct {
 	images []string
 }
 
-func (u *unhealthyVM) DrainStatus(_ context.Context, id string) (*nexus.DrainStatus, error) {
+func (u *unhealthyVM) DrainStatus(_ context.Context, id string) (*domain.DrainStatus, error) {
 	if id != u.vm.ID {
-		return nil, nexus.ErrVMNotFound
+		return nil, domain.ErrVMNotFound
 	}
 	healthy, ready := u.reason == "", u.reason == ""
-	return &nexus.DrainStatus{State: "running", Ready: &ready, Healthy: &healthy, UnhealthyReason: u.reason}, nil
+	return &domain.DrainStatus{State: "running", Ready: &ready, Healthy: &healthy, UnhealthyReason: u.reason}, nil
 }
 
 func (u *unhealthyVM) HasImage(_ context.Context, _, ref string) (bool, error) {
@@ -42,7 +41,7 @@ func newRecoveryEnv(t *testing.T) (*replaceEnv, *unhealthyVM) {
 	e := newReplaceEnv(t)
 	u := &unhealthyVM{stillVM: *e.nexus, reason: "start_failed", images: []string{"img:v1"}}
 	u.vm.Image, u.vm.NodeID = "img:v2", "node-1"
-	u.vm.Health = &nexus.Health{GaveUp: true, Restarts: 5}
+	u.vm.Health = &domain.VMHealth{GaveUp: true, Restarts: 5}
 	e.nexus.vm = u.vm
 	e.svc.VMs = u
 	return e, u

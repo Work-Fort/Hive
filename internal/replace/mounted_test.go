@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
 
 // mountedEnv is an env with a switched-on agent whose profile needs
@@ -83,12 +82,12 @@ func TestMountedCache_Hit(t *testing.T) {
 
 func TestMountedCache_MissOnFingerprintChange(t *testing.T) {
 	t.Parallel()
-	for name, change := range map[string]func(vm *nexus.VM){
-		"shares":   func(vm *nexus.VM) { vm.Shares = []string{"auth/claude-work"} },
-		"image":    func(vm *nexus.VM) { vm.Image = openaiImage },
-		"env":      func(vm *nexus.VM) { vm.Env["NEW"] = "x" },
-		"restarts": func(vm *nexus.VM) { vm.Health = &nexus.Health{Restarts: 1} },
-		"exit":     func(vm *nexus.VM) { vm.ExitReason = "crashed" },
+	for name, change := range map[string]func(vm *domain.VM){
+		"shares":   func(vm *domain.VM) { vm.Shares = []string{"auth/claude-work"} },
+		"image":    func(vm *domain.VM) { vm.Image = openaiImage },
+		"env":      func(vm *domain.VM) { vm.Env["NEW"] = "x" },
+		"restarts": func(vm *domain.VM) { vm.Health = &domain.VMHealth{Restarts: 1} },
+		"exit":     func(vm *domain.VM) { vm.ExitReason = "crashed" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -123,7 +122,7 @@ func TestMountedCache_ForgetOnHiveChange(t *testing.T) {
 		"start":        func(v VMs) error { return v.Start(ctx, "vm1") },
 		"drain":        func(v VMs) error { return v.Drain(ctx, "vm1") },
 		"cancel drain": func(v VMs) error { return v.CancelDrain(ctx, "vm1") },
-		"image":        func(v VMs) error { return v.SetImage(ctx, "vm1", acpImage, nexus.SetImageOptions{}) },
+		"image":        func(v VMs) error { return v.SetImage(ctx, "vm1", acpImage, domain.SetImageOptions{}) },
 		"env":          func(v VMs) error { return v.PatchEnv(ctx, "vm1", nil, nil) },
 		"shares":       func(v VMs) error { return v.PatchShares(ctx, "vm1", nil, nil) },
 	} {
@@ -153,11 +152,11 @@ func TestMountedCache_ForgetOnHiveChange(t *testing.T) {
 func TestMountedCache_PutAfterForget(t *testing.T) {
 	t.Parallel()
 	var c mountedCache
-	vm := &nexus.VM{ID: "vm1"}
+	vm := &domain.VM{ID: "vm1"}
 	fp := vmFingerprint(vm)
 	epoch := c.begin()
 	c.forget("vm1")
-	c.put("vm1", fp, &nexus.DrainStatus{}, epoch)
+	c.put("vm1", fp, &domain.DrainStatus{}, epoch)
 	if _, res := c.get(vm, fp, nil); res != cacheMiss {
 		t.Errorf("get = %s, want miss", res)
 	}

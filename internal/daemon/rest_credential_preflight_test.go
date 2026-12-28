@@ -9,19 +9,18 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 	"github.com/Work-Fort/Hive/internal/replace"
-	"google.golang.org/protobuf/proto"
 )
 
 // refsVM is a still VM whose Adjutant reports the mounted credentials.
 type refsVM struct {
 	stillVM
-	st *nexus.DrainStatus
+	st *domain.DrainStatus
 }
 
-func (v *refsVM) DrainStatus(_ context.Context, _ string) (*nexus.DrainStatus, error) {
-	return proto.Clone(v.st).(*nexus.DrainStatus), nil
+func (v *refsVM) DrainStatus(_ context.Context, _ string) (*domain.DrainStatus, error) {
+	st := *v.st
+	return &st, nil
 }
 
 // newPreflightEnv is newReplaceEnv with the credential preflight wired as in
@@ -35,8 +34,8 @@ func newPreflightEnv(t *testing.T) (*replaceEnv, *refsVM) {
 	prov := NewProvisioningService(e.store, health, 10)
 	ready, rev := true, uint32(0)
 	vms := &refsVM{
-		stillVM: stillVM{vm: nexus.VM{ID: "vm1", State: nexus.StateRunning, Env: map[string]string{replace.AgentNameEnv: e.agentA.ID}}},
-		st:      &nexus.DrainStatus{State: "running", Ready: &ready, ProfileRevision: &rev, AuthRefs: []string{}, SecretRefs: []string{}},
+		stillVM: stillVM{vm: domain.VM{ID: "vm1", State: domain.VMStateRunning, Env: map[string]string{replace.AgentNameEnv: e.agentA.ID}}},
+		st:      &domain.DrainStatus{State: "running", Ready: &ready, ProfileRevision: &rev, AuthRefs: []string{}, SecretRefs: []string{}},
 	}
 	svc := replace.New(replace.Config{
 		Store: e.store, VMs: vms, Resolve: prov.Profiles().Resolve, Timing: replace.DefaultTiming(),

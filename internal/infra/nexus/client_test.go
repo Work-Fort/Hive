@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Work-Fort/Hive/internal/domain"
 )
 
 type reply struct {
@@ -96,12 +98,12 @@ func TestGetVM(t *testing.T) {
 		t.Errorf("vm = %+v, %v", vm, err)
 	}
 	for _, id := range []string{"missing", "dev"} {
-		if _, err := c.GetVM(ctx, id); !errors.Is(err, ErrVMNotFound) {
+		if _, err := c.GetVM(ctx, id); !errors.Is(err, domain.ErrVMNotFound) {
 			t.Errorf("%s: err = %v", id, err)
 		}
 	}
 	var ae *APIError
-	if _, err := c.GetVM(ctx, "down"); !errors.As(err, &ae) || ae.Status != 503 || errors.Is(err, ErrVMNotFound) {
+	if _, err := c.GetVM(ctx, "down"); !errors.As(err, &ae) || ae.Status != 503 || errors.Is(err, domain.ErrVMNotFound) {
 		t.Errorf("down: err = %v", err)
 	}
 }
@@ -208,7 +210,7 @@ func TestWakeCalls(t *testing.T) {
 		"DELETE /v1/vms/vm9":              {204, ``},
 	})
 	ctx := context.Background()
-	vm, err := c.CreateVM(ctx, CreateVMRequest{Name: "dev", Tags: []string{"agent"}, Image: "img:v1", Cores: 2, MemoryGiB: 4,
+	vm, err := c.CreateVM(ctx, domain.CreateVMRequest{Name: "dev", Tags: []string{"agent"}, Image: "img:v1", Cores: 2, MemoryGiB: 4,
 		StoppedTTLSec: 600, Env: map[string]string{"ADJUTANT_AGENT_NAME": "dev"}})
 	if err != nil || vm.ID != "vm9" {
 		t.Fatalf("create = %+v, %v", vm, err)
@@ -256,7 +258,7 @@ func TestCreateVMErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = c.CreateVM(context.Background(), CreateVMRequest{Name: "dev", Env: map[string]string{"TOKEN": "hunter22"}})
+	_, err = c.CreateVM(context.Background(), domain.CreateVMRequest{Name: "dev", Env: map[string]string{"TOKEN": "hunter22"}})
 	var ae *APIError
 	if !errors.As(err, &ae) || ae.Status != 403 || ae.RetryAfter != 17 || !strings.Contains(ae.Detail, "quota exceeded") {
 		t.Fatalf("err = %#v", err)
@@ -300,12 +302,12 @@ func TestPatchShares(t *testing.T) {
 	} {
 		c, _ := serve(t, map[string]reply{"PATCH /v1/vms/vm1/shares": {status, `{"detail":"no"}`}})
 		err := c.CheckPatchShares(ctx, "vm1", "auth/new")
-		if (err == nil) != want.supported || errors.Is(err, ErrSharesUnsupported) != want.unsupported {
+		if (err == nil) != want.supported || errors.Is(err, domain.ErrSharesUnsupported) != want.unsupported {
 			t.Errorf("check with HTTP %d: %v", status, err)
 		}
 		err = c.PatchShares(ctx, "vm1", []string{"auth/new"}, nil)
 		var ae *APIError
-		if !errors.As(err, &ae) || ae.Status != status || errors.Is(err, ErrSharesUnsupported) != want.unsupported {
+		if !errors.As(err, &ae) || ae.Status != status || errors.Is(err, domain.ErrSharesUnsupported) != want.unsupported {
 			t.Errorf("patch with HTTP %d: %v", status, err)
 		}
 	}
@@ -322,7 +324,7 @@ func TestIsHoldRefusal(t *testing.T) {
 		"holder mismatch":            false,
 		"":                           false,
 	} {
-		if got := IsHoldRefusal(&APIError{Status: http.StatusConflict, Detail: detail}); got != want {
+		if got := domain.IsHoldRefusal(&APIError{Status: http.StatusConflict, Detail: detail}); got != want {
 			t.Errorf("IsHoldRefusal(409 %q) = %v, want %v", detail, got, want)
 		}
 	}
@@ -338,14 +340,14 @@ func TestIsHoldRefusal(t *testing.T) {
 		{"400 other check", &APIError{Status: http.StatusBadRequest, Check: "quota", Detail: "on hold"}, false},
 		{"500 check held", &APIError{Status: http.StatusInternalServerError, Check: "held"}, false},
 	} {
-		if got := IsHoldRefusal(tc.err); got != tc.want {
+		if got := domain.IsHoldRefusal(tc.err); got != tc.want {
 			t.Errorf("%s: IsHoldRefusal = %v, want %v", tc.name, got, tc.want)
 		}
 	}
-	if IsHoldRefusal(&APIError{Status: http.StatusInternalServerError, Detail: "vm is held"}) {
+	if domain.IsHoldRefusal(&APIError{Status: http.StatusInternalServerError, Detail: "vm is held"}) {
 		t.Error("a 500 is not a hold refusal")
 	}
-	if IsHoldRefusal(errors.New("vm is held")) {
+	if domain.IsHoldRefusal(errors.New("vm is held")) {
 		t.Error("a non-API error is not a hold refusal")
 	}
 }
@@ -359,8 +361,8 @@ func TestStartHeldRefusalDecodesCheck(t *testing.T) {
 	} {
 		c, _ := serve(t, map[string]reply{"POST /v1/vms/vm1/start": {http.StatusConflict, body}})
 		err := c.Start(ctx, "vm1")
-		if got := IsHoldRefusal(err); got != want {
-			t.Errorf("start answered %s: IsHoldRefusal(%v) = %v, want %v", body, err, got, want)
+		if got := domain.IsHoldRefusal(err); got != want {
+			t.Errorf("start answered %s: domain.IsHoldRefusal(%v) = %v, want %v", body, err, got, want)
 		}
 	}
 	c, _ := serve(t, map[string]reply{"POST /v1/vms/vm1/start": {http.StatusConflict, `{"detail":"x","code":"held","check":"held"}`}})

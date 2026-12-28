@@ -24,13 +24,13 @@ import (
 // fakeNode behaves like one Nexus node for wakes.
 type fakeNode struct {
 	VMs     // drain calls are never made by a wake
-	vms     map[string]*nexus.VM
+	vms     map[string]*domain.VM
 	images  []string
 	calls   []string
 	fail    map[string]error // by operation
-	created []nexus.CreateVMRequest
+	created []domain.CreateVMRequest
 	// imageOpts are the options of each SetImage call.
-	imageOpts []nexus.SetImageOptions
+	imageOpts []domain.SetImageOptions
 	onCall    func(op string) // runs before each change
 }
 
@@ -47,10 +47,10 @@ func (f *fakeNode) failed(op string) error {
 	return nil
 }
 
-func (f *fakeNode) GetVM(_ context.Context, id string) (*nexus.VM, error) {
+func (f *fakeNode) GetVM(_ context.Context, id string) (*domain.VM, error) {
 	vm, ok := f.vms[id]
 	if !ok {
-		return nil, nexus.ErrVMNotFound
+		return nil, domain.ErrVMNotFound
 	}
 	c := *vm
 	c.Env = maps.Clone(vm.Env)
@@ -61,7 +61,7 @@ func (f *fakeNode) Start(_ context.Context, id string) error {
 	if err := f.failed("start " + id); err != nil {
 		return err
 	}
-	f.vms[id].State, f.vms[id].ExitReason = nexus.StateRunning, ""
+	f.vms[id].State, f.vms[id].ExitReason = domain.VMStateRunning, ""
 	return nil
 }
 
@@ -73,7 +73,7 @@ func (f *fakeNode) Stop(_ context.Context, id string, _ int) error {
 	return nil
 }
 
-func (f *fakeNode) SetImage(_ context.Context, id, image string, opts nexus.SetImageOptions) error {
+func (f *fakeNode) SetImage(_ context.Context, id, image string, opts domain.SetImageOptions) error {
 	f.imageOpts = append(f.imageOpts, opts)
 	if err := f.failed("image " + id + " " + image); err != nil {
 		return err
@@ -103,12 +103,12 @@ func (f *fakeNode) HasImage(_ context.Context, _, ref string) (bool, error) {
 	return slices.Contains(f.images, ref), nil
 }
 
-func (f *fakeNode) CreateVM(_ context.Context, req nexus.CreateVMRequest) (*nexus.VM, error) {
+func (f *fakeNode) CreateVM(_ context.Context, req domain.CreateVMRequest) (*domain.VM, error) {
 	if err := f.failed("create " + req.Name); err != nil {
 		return nil, err
 	}
 	f.created = append(f.created, req)
-	vm := &nexus.VM{ID: "vm-new", NodeID: "node-1", Name: req.Name, State: "created", Image: req.Image,
+	vm := &domain.VM{ID: "vm-new", NodeID: "node-1", Name: req.Name, State: "created", Image: req.Image,
 		Env: maps.Clone(req.Env), Tags: req.Tags, StoppedTTLSec: req.StoppedTTLSec}
 	f.vms[vm.ID] = vm
 	return vm, nil
@@ -157,7 +157,7 @@ func newWakeEnv(t *testing.T) *wakeEnv {
 	}
 	e := &wakeEnv{t: t, store: store, logs: &bytes.Buffer{}}
 	e.node = &fakeNode{
-		vms: map[string]*nexus.VM{"vm1": {ID: "vm1", NodeID: "node-1", State: nexus.StateRunning, Image: acpImage,
+		vms: map[string]*domain.VM{"vm1": {ID: "vm1", NodeID: "node-1", State: domain.VMStateRunning, Image: acpImage,
 			Env: map[string]string{AgentNameEnv: "dev", FlowHoldTargetEnv: "agent:dev"}}},
 		images: []string{acpImage, openaiImage}, fail: map[string]error{},
 	}
@@ -541,7 +541,7 @@ func TestWake_VMOnAnotherNode(t *testing.T) {
 	e.spec()
 	e.verified(openaiImage)
 	// The spec's node does not have vm1, but the cluster does.
-	other := &fakeNode{vms: map[string]*nexus.VM{}, images: []string{openaiImage}, fail: map[string]error{}}
+	other := &fakeNode{vms: map[string]*domain.VM{}, images: []string{openaiImage}, fail: map[string]error{}}
 	e.svc.Node = func(string) (WakeVMs, error) { return other, nil }
 	res, err := e.wake()
 	if err != nil || res.Status != WakeAlreadyRunning || res.NexusVMID != "vm1" || res.Recreated {
@@ -598,7 +598,7 @@ func TestWake_ExistingVMForgetsMountedCache(t *testing.T) {
 			after := *vm
 			after.Image, after.Env = openaiImage, map[string]string{AgentNameEnv: "dev", FlowHoldTargetEnv: "agent:dev", "TOKEN": newSecret}
 			c := &e.svc.mounted
-			c.put("vm1", vmFingerprint(&after), &nexus.DrainStatus{}, c.begin())
+			c.put("vm1", vmFingerprint(&after), &domain.DrainStatus{}, c.begin())
 			res, err := e.wake()
 			if err != nil || res.Status != WakeWaking || res.Recreated {
 				t.Fatalf("wake = %+v, %v", res, err)
@@ -642,11 +642,11 @@ func TestWake_RecreateSendsAllowRoot(t *testing.T) {
 func TestWake_ExistingVMImageSendsAllowRoot(t *testing.T) {
 	for name, tc := range map[string]struct {
 		spec func(*wakeEnv)
-		want nexus.SetImageOptions
+		want domain.SetImageOptions
 	}{
-		"allow_root":      {func(e *wakeEnv) { e.spec(withAllowRoot) }, nexus.SetImageOptions{AllowRoot: true, AllowRootReason: "adjutant starts as root"}},
-		"spec without it": {func(e *wakeEnv) { e.spec() }, nexus.SetImageOptions{}},
-		"no spec":         {func(*wakeEnv) {}, nexus.SetImageOptions{}},
+		"allow_root":      {func(e *wakeEnv) { e.spec(withAllowRoot) }, domain.SetImageOptions{AllowRoot: true, AllowRootReason: "adjutant starts as root"}},
+		"spec without it": {func(e *wakeEnv) { e.spec() }, domain.SetImageOptions{}},
+		"no spec":         {func(*wakeEnv) {}, domain.SetImageOptions{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newWakeEnv(t)
@@ -655,7 +655,7 @@ func TestWake_ExistingVMImageSendsAllowRoot(t *testing.T) {
 			if _, err := e.wake(); err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(e.node.imageOpts, []nexus.SetImageOptions{tc.want}) {
+			if !slices.Equal(e.node.imageOpts, []domain.SetImageOptions{tc.want}) {
 				t.Errorf("image options = %+v, want %+v", e.node.imageOpts, tc.want)
 			}
 		})

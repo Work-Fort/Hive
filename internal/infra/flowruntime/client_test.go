@@ -31,14 +31,14 @@ func TestClient_StartSendsTokenAndReadsAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := c.Start(context.Background(), StartRequest{AgentID: "a/b"})
+	a, err := c.Start(context.Background(), domain.RuntimeStartRequest{AgentID: "a/b"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if auth != "Bearer tok-1" || path != "/v1/runtime/agents/a%2Fb/start" {
 		t.Errorf("auth=%q path=%q", auth, path)
 	}
-	if a.OK() || a.HTTPStatus != 503 || a.Status != StatusCapacityExceeded || a.RetryAfterSeconds != 9 || a.Detail != "full" {
+	if a.OK() || a.HTTPStatus != 503 || a.Status != domain.RuntimeCapacityExceeded || a.RetryAfterSeconds != 9 || a.Detail != "full" {
 		t.Errorf("answer = %+v", a)
 	}
 }
@@ -53,7 +53,7 @@ func TestClient_StartSendsConfiguredToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Start(context.Background(), StartRequest{AgentID: "a"}); err != nil || auth != "Bearer tok-2" {
+	if _, err := c.Start(context.Background(), domain.RuntimeStartRequest{AgentID: "a"}); err != nil || auth != "Bearer tok-2" {
 		t.Errorf("auth=%q, %v", auth, err)
 	}
 }
@@ -94,7 +94,7 @@ func TestClient_ReadsWireAnswers(t *testing.T) {
 		retryAfter int
 		detail     string
 	}{
-		{`{"status":"capacity_exceeded","retry_after_seconds":"5","container_id":"c1","newer":{"x":1}}`, StatusCapacityExceeded, 5, ""},
+		{`{"status":"capacity_exceeded","retry_after_seconds":"5","container_id":"c1","newer":{"x":1}}`, domain.RuntimeCapacityExceeded, 5, ""},
 		{`{"title":"Conflict","status":409,"detail":"agent is busy"}`, "", 0, "agent is busy"},
 		{`not json`, "", 0, ""},
 	} {
@@ -106,7 +106,7 @@ func TestClient_ReadsWireAnswers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a, err := cl.Start(context.Background(), StartRequest{AgentID: "a"})
+		a, err := cl.Start(context.Background(), domain.RuntimeStartRequest{AgentID: "a"})
 		srv.Close()
 		if err != nil {
 			t.Fatal(err)
@@ -144,7 +144,7 @@ func TestStopWasRunning(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a, err := c.Stop(context.Background(), StopRequest{AgentID: "a"})
+		a, err := c.Stop(context.Background(), domain.RuntimeStopRequest{AgentID: "a"})
 		srv.Close()
 		if err != nil || (a.WasRunning == nil) != (want == nil) || (want != nil && *a.WasRunning != *want) {
 			t.Errorf("%s: answer = %+v, %v", body, a, err)

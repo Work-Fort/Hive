@@ -11,8 +11,10 @@
 #                below still prohibits leaking the concrete type into function
 #                signatures even in test files.
 #                It also keeps internal/domain on the standard library, and
-#                internal/daemon and internal/rollout off the Nexus and Flow
-#                adapters and the Nexus wire types.
+#                internal/daemon, internal/replace and internal/rollout off
+#                the Nexus and Flow adapters and the Nexus wire types.
+#                TestNothingGoesAroundThePorts (internal/domain) checks these
+#                and more import boundaries for the whole repository.
 #
 #   forbidigo  — prevents *sqlite.Store and *postgres.Store from appearing in
 #                any Go source outside internal/infra/. Within infra, the
@@ -72,19 +74,20 @@ linters:
           list-mode: strict
           allow:
             - $gostd
-        # The daemon and rollouts reach Nexus and Flow through ports with
+        # The daemon, replacements and rollouts reach Nexus and Flow through ports with
         # domain types; the adapters translate to the wire types.
         nexus-flow-boundary:
           files:
             - "**/internal/daemon/*.go"
+            - "**/internal/replace/*.go"
             - "**/internal/rollout/*.go"
             - "!**/*_test.go"
           list-mode: lax
           deny:
             - pkg: github.com/Work-Fort/Hive/internal/infra/nexus
-              desc: Use a port with domain types; see internal/domain/node_drives.go and remote_errors.go.
-            - pkg: github.com/Work-Fort/Hive/internal/infra/flow$
-              desc: Use a port with domain types; see internal/domain/holds.go.
+              desc: Use a port with domain types; see internal/domain/vms.go, node_drives.go and remote_errors.go.
+            - pkg: github.com/Work-Fort/Hive/internal/infra/flow
+              desc: Use a port with domain types; see internal/domain/holds.go and agent_runtime.go.
             - pkg: github.com/Work-Fort/Proto/gen/go/workfort/nexus
               desc: Translate Nexus wire types in internal/infra/nexus.
 
