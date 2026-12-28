@@ -70,11 +70,11 @@ func (s boolScan) Scan(v any) error {
 }
 
 func (s *Store) withPolicyTx(ctx context.Context, fn func(tx *sql.Tx) error) (int64, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, end, err := s.begin(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("begin policy tx: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer end.Rollback() //nolint:errcheck
 	if err := fn(tx); err != nil {
 		return 0, err
 	}
@@ -84,7 +84,7 @@ func (s *Store) withPolicyTx(ctx context.Context, fn func(tx *sql.Tx) error) (in
 		policyTS(time.Now().UTC())).Scan(&rev); err != nil {
 		return 0, fmt.Errorf("bump policy revision: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
+	if err := end.Commit(); err != nil {
 		return 0, fmt.Errorf("commit policy tx: %w", err)
 	}
 	return rev, nil
@@ -99,11 +99,11 @@ func (s *Store) GetPolicyRevision(ctx context.Context) (int64, error) {
 }
 
 func (s *Store) GetPolicySnapshot(ctx context.Context) (*domain.PolicySnapshot, error) {
-	tx, err := s.db.BeginTx(ctx, policySnapshotTxOptions())
+	tx, end, err := s.begin(ctx, policySnapshotTxOptions())
 	if err != nil {
 		return nil, fmt.Errorf("begin policy snapshot tx: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer end.Rollback() //nolint:errcheck
 	snap := &domain.PolicySnapshot{}
 	if err := tx.QueryRowContext(ctx, "SELECT revision FROM policy_meta WHERE id = 1").Scan(&snap.Revision); err != nil {
 		return nil, fmt.Errorf("get policy revision: %w", err)
@@ -114,7 +114,7 @@ func (s *Store) GetPolicySnapshot(ctx context.Context) (*domain.PolicySnapshot, 
 	if snap.Rules, err = listPolicyRules(ctx, tx); err != nil {
 		return nil, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := end.Commit(); err != nil {
 		return nil, fmt.Errorf("commit policy snapshot tx: %w", err)
 	}
 	return snap, nil

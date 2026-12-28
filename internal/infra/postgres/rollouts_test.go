@@ -111,10 +111,10 @@ func TestAccountRolloutMigrationDown(t *testing.T) {
 	if err := goose.SetDialect(gooseDialect); err != nil {
 		t.Fatal(err)
 	}
-	if err := goose.DownTo(s.db, "migrations", 21); err != nil {
+	if err := goose.DownTo(s.pool, "migrations", 21); err != nil {
 		t.Fatalf("down: %v", err)
 	}
-	if err := goose.Up(s.db, "migrations"); err != nil {
+	if err := goose.Up(s.pool, "migrations"); err != nil {
 		t.Fatalf("up: %v", err)
 	}
 }

@@ -49,18 +49,18 @@ func bumpDirectory(ctx context.Context, tx *sql.Tx) error {
 
 // withDirectoryTx runs fn in a transaction that bumps the directory revision.
 func (s *Store) withDirectoryTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, end, err := s.begin(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer end.Rollback() //nolint:errcheck
 	if err := bumpDirectory(ctx, tx); err != nil {
 		return err
 	}
 	if err := fn(tx); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := end.Commit(); err != nil {
 		return fmt.Errorf("commit team directory change: %w", err)
 	}
 	return nil
@@ -384,11 +384,11 @@ func (s *Store) RemoveTeamMember(ctx context.Context, teamID string, kind domain
 }
 
 func (s *Store) GetTeamDirectory(ctx context.Context) (*domain.TeamDirectory, error) {
-	tx, err := s.db.BeginTx(ctx, policySnapshotTxOptions())
+	tx, end, err := s.begin(ctx, policySnapshotTxOptions())
 	if err != nil {
 		return nil, fmt.Errorf("begin directory snapshot: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer end.Rollback() //nolint:errcheck
 
 	dir := &domain.TeamDirectory{}
 	if err := tx.QueryRowContext(ctx,
@@ -438,6 +438,9 @@ func (s *Store) GetTeamDirectory(ctx context.Context) (*domain.TeamDirectory, er
 	}
 	for _, t := range teams {
 		dir.Teams = append(dir.Teams, domain.DirectoryTeam{Team: *t, Members: byTeam[t.ID], Projects: projectsByTeam[t.ID]})
+	}
+	if err := end.Commit(); err != nil {
+		return nil, fmt.Errorf("commit directory snapshot: %w", err)
 	}
 	return dir, nil
 }

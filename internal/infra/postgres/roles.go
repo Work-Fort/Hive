@@ -140,11 +140,11 @@ func (s *Store) UpdateRole(ctx context.Context, id, name, parentID string) error
 }
 
 func (s *Store) DeleteRole(ctx context.Context, id string, actor domain.Actor) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, end, err := s.begin(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback()
+	defer end.Rollback()
 
 	var count int
 	if err := tx.QueryRowContext(ctx,
@@ -179,7 +179,7 @@ func (s *Store) DeleteRole(ctx context.Context, id string, actor domain.Actor) e
 	if n == 0 {
 		return fmt.Errorf("%w: role %q", domain.ErrNotFound, id)
 	}
-	return tx.Commit()
+	return end.Commit()
 }
 
 // GetRoleChain returns the inheritance chain from the given role to the root,

@@ -158,7 +158,7 @@ func TestAccountSignIn_MigrationDownUp(t *testing.T) {
 	if err := goose.SetDialect(gooseDialect); err != nil {
 		t.Fatal(err)
 	}
-	if err := goose.DownTo(s.db, "migrations", 26); err != nil {
+	if err := goose.DownTo(s.pool, "migrations", 26); err != nil {
 		t.Fatalf("migrate down to 26: %v", err)
 	}
 	if _, err := s.db.Exec("SELECT keeper FROM provider_accounts"); err == nil {
@@ -167,7 +167,7 @@ func TestAccountSignIn_MigrationDownUp(t *testing.T) {
 	if _, err := s.db.Exec("SELECT account FROM account_sign_ins"); err == nil {
 		t.Fatal("account_sign_ins survived the down migration")
 	}
-	if err := goose.Up(s.db, "migrations"); err != nil {
+	if err := goose.Up(s.pool, "migrations"); err != nil {
 		t.Fatalf("migrate up: %v", err)
 	}
 	if a, err := s.GetProviderAccount(ctx, "gpt"); err != nil || a.Keeper != "" {

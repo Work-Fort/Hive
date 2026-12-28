@@ -211,21 +211,14 @@ func (p *policyAPI) authorizeWrite(ctx context.Context) (bool, error) {
 	return p.authz.HasCapability(ctx, "policy:admin"), nil
 }
 
-// guard builds the two-tier boundary guard from the current DB snapshot.
-// Guard checks and the subsequent store write are not one transaction: a
-// super-admin promoting a principal concurrently with a delegated-admin write
-// can race it (TOCTOU). Accepted for now: the window is small and only
-// policy:admin can create the privileged state that would close it.
-func (p *policyAPI) guard(ctx context.Context) (*policy.Guard, error) {
-	snap, err := p.store.GetPolicySnapshot(ctx)
-	if err != nil {
-		return nil, mapDomainErr(err)
+// write runs fn, which checks and makes a change of the policy, in one guarded
+// write, and then applies the new policy. The guard is over the policy before
+// the change.
+func (p *policyAPI) write(ctx context.Context, fn func(tx domain.GuardedTx, guard *policy.Guard) error) error {
+	if err := p.authz.guardedWrite(ctx, fn); err != nil {
+		return mapDomainErr(err)
 	}
-	guard, err := p.authz.PolicyGuard(ctx, snap)
-	if err != nil {
-		return nil, mapDomainErr(err)
-	}
-	return guard, nil
+	return p.refresh(ctx)
 }
 
 func (p *policyAPI) refresh(ctx context.Context) error {
@@ -239,6 +232,20 @@ func (p *policyAPI) refresh(ctx context.Context) error {
 
 func forbiddenAdmin(reason string) error {
 	return huma.NewError(http.StatusForbidden, "requires policy:admin: "+reason)
+}
+
+// checkGroupWrite refuses changing a protected group, or adding or removing
+// members who are admins.
+func checkGroupWrite(guard *policy.Guard, group string, members ...string) error {
+	if guard.IsProtectedGroup(group) {
+		return forbiddenAdmin("group " + group + " is protected")
+	}
+	for _, m := range members {
+		if guard.IsPrivilegedPrincipal(m) {
+			return forbiddenAdmin("principal " + m + " is protected")
+		}
+	}
+	return nil
 }
 
 func groupToResponse(g domain.PolicyGroup, guard *policy.Guard) policyGroupResponse {
@@ -358,42 +365,37 @@ func trimNonEmpty(in []string) []string {
 	return out
 }
 
-// requireExplicitKeyScopes rejects unscoped keys minted by callers without
-// policy:admin. An unscoped key carries every capability its principal holds
+// checkKeyScopes refuses key scopes that take policy:admin: protected ones, and
+// none at all. An unscoped key carries every capability its principal holds
 // at use time, so a key minted for a non-privileged agent would silently gain
 // policy:admin / policy:manage if that agent were later promoted. Requiring
 // explicit, non-privileged scopes pins the key's power at mint time.
-func requireExplicitKeyScopes(ctx context.Context, authz *AuthzService, scopes []string) error {
-	if len(scopes) > 0 || authz.HasCapability(ctx, "policy:admin") {
-		return nil
+func checkKeyScopes(scopes []string) error {
+	if len(scopes) == 0 {
+		return forbiddenAdmin("unscoped key")
 	}
-	return forbiddenAdmin("unscoped key")
+	return refusePrivilegedScopes(scopes)
 }
 
-// authorizeAPIKeyIssue decides who may issue a key for principal. Only
-// policy:admin may in general; other callers (with agent:manage) may in two
-// cases, both only with explicit, unprivileged scopes and for a principal that
+// checkAPIKeyIssue decides who may issue a key for principal without
+// policy:admin (but with agent:manage). There are two cases, both only with
+// explicit, unprivileged scopes (checkKeyScopes) and for a principal that
 // authorizeAPIKeyPrincipal accepts:
 //   - a local worker, in local mode;
 //   - the first key ever (revoked keys count) of an agent without any rights.
-func authorizeAPIKeyIssue(ctx context.Context, store domain.Store, authz *AuthzService, principal string, scopes []string) error {
-	if authz.HasCapability(ctx, "policy:admin") {
-		return nil
-	}
-	if err := requireExplicitKeyScopes(ctx, authz, scopes); err != nil {
+//
+// It runs in the transaction that stores the key.
+func checkAPIKeyIssue(ctx context.Context, r domain.GuardReader, authz *AuthzService, guard *policy.Guard, principal string, scopes []string) error {
+	if err := checkKeyScopes(scopes); err != nil {
 		return err
 	}
-	guard, err := authz.CurrentGuard(ctx)
-	if err != nil {
-		return mapDomainErr(err)
-	}
-	if err := authorizeAPIKeyPrincipal(ctx, store, authz, guard, principal, scopes); err != nil {
+	if err := authorizeAPIKeyPrincipal(ctx, r, authz, guard, principal, scopes); err != nil {
 		return err
 	}
 	if authz.isLocalWorker(principal) {
 		return nil
 	}
-	keys, err := store.ListAPIKeys(ctx, principal)
+	keys, err := r.ListAPIKeys(ctx, principal)
 	if err != nil {
 		return mapDomainErr(err)
 	}
@@ -414,16 +416,14 @@ func authorizeAPIKeyIssue(ctx context.Context, store domain.Store, authz *AuthzS
 // and OIDC-group-only admins count as privileged. Local workers need not be
 // registered yet: creating their first key registers them.
 //
-// The check runs against the policy snapshot at request time and is not in
-// the same transaction as the key write, so a concurrent promotion of the
-// principal can race it (TOCTOU). That is acceptable because non-admin keys
-// must carry explicit non-privileged scopes (requireExplicitKeyScopes), which
-// caps what such a key can ever do regardless of later promotions.
-func authorizeAPIKeyPrincipal(ctx context.Context, store domain.Store, authz *AuthzService, guard *policy.Guard, principal string, scopes []string) error {
+// Issuing and revoking a key run it in the transaction of the write. A later
+// promotion of the principal gives its keys nothing: they have explicit
+// non-privileged scopes (checkKeyScopes).
+func authorizeAPIKeyPrincipal(ctx context.Context, r domain.GuardReader, authz *AuthzService, guard *policy.Guard, principal string, scopes []string) error {
 	if err := refusePrivilegedScopes(scopes); err != nil {
 		return err
 	}
-	if _, err := store.GetAgent(ctx, principal); err != nil && !(errors.Is(err, domain.ErrNotFound) && authz.isLocalWorker(principal)) {
+	if _, err := r.GetAgent(ctx, principal); err != nil && !(errors.Is(err, domain.ErrNotFound) && authz.isLocalWorker(principal)) {
 		if errors.Is(err, domain.ErrNotFound) {
 			return forbiddenAdmin(fmt.Sprintf("principal %q is not a registered agent", principal))
 		}
@@ -449,7 +449,7 @@ func refusePrivilegedScopes(scopes []string) error {
 	return nil
 }
 
-// authorizeAPIKeyAccess guards reading or revoking key.
+// authorizeAPIKeyAccess guards reading key.
 func authorizeAPIKeyAccess(ctx context.Context, store domain.Store, authz *AuthzService, key *domain.APIKey) error {
 	if authz.HasCapability(ctx, "policy:admin") {
 		return nil
@@ -611,34 +611,32 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if err := validateGroupName(name); err != nil {
 			return nil, err
 		}
-		guard, err := p.guard(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if !isAdmin {
-			if in.Body.Protected {
-				return nil, forbiddenAdmin("cannot create a protected group")
-			}
-			if guard.IsProtectedGroup(name) {
-				return nil, forbiddenAdmin("group " + name + " is protected")
-			}
-		}
 		g := &domain.PolicyGroup{Name: name, Description: in.Body.Description, Protected: in.Body.Protected, Members: trimNonEmpty(in.Body.Members)}
 		for _, m := range g.Members {
 			if err := policy.ValidateGroupMember(m); err != nil {
 				return nil, huma.Error400BadRequest(err.Error())
 			}
-			if !isAdmin && guard.IsPrivilegedPrincipal(m) {
-				return nil, forbiddenAdmin("principal " + m + " is protected")
+		}
+		if !isAdmin && g.Protected {
+			return nil, forbiddenAdmin("cannot create a protected group")
+		}
+		var resp policyGroupResponse
+		err = p.write(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
+			if !isAdmin {
+				if err := checkGroupWrite(guard, name, g.Members...); err != nil {
+					return err
+				}
 			}
-		}
-		if err := store.CreatePolicyGroup(ctx, g); err != nil {
-			return nil, mapDomainErr(err)
-		}
-		if err := p.refresh(ctx); err != nil {
+			if err := tx.CreatePolicyGroup(ctx, g); err != nil {
+				return err
+			}
+			resp = groupToResponse(*g, guard)
+			return nil
+		})
+		if err != nil {
 			return nil, err
 		}
-		return &PolicyGroupOutput{Body: groupToResponse(*g, guard)}, nil
+		return &PolicyGroupOutput{Body: resp}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -649,35 +647,36 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if err != nil {
 			return nil, err
 		}
-		guard, err := p.guard(ctx)
+		var resp policyGroupResponse
+		err = p.write(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
+			g, err := tx.GetPolicyGroup(ctx, in.Name)
+			if err != nil {
+				return err
+			}
+			if !isAdmin {
+				if err := checkGroupWrite(guard, in.Name); err != nil {
+					return err
+				}
+				if in.Body.Protected != nil && *in.Body.Protected != g.Protected {
+					return forbiddenAdmin("cannot change the protected flag")
+				}
+			}
+			if in.Body.Description != nil {
+				g.Description = *in.Body.Description
+			}
+			if in.Body.Protected != nil {
+				g.Protected = *in.Body.Protected
+			}
+			if err := tx.UpdatePolicyGroup(ctx, g); err != nil {
+				return err
+			}
+			resp = groupToResponse(*g, guard)
+			return nil
+		})
 		if err != nil {
 			return nil, err
 		}
-		existing, err := store.GetPolicyGroup(ctx, in.Name)
-		if err != nil {
-			return nil, mapDomainErr(err)
-		}
-		if !isAdmin {
-			if guard.IsProtectedGroup(in.Name) {
-				return nil, forbiddenAdmin("group " + in.Name + " is protected")
-			}
-			if in.Body.Protected != nil && *in.Body.Protected != existing.Protected {
-				return nil, forbiddenAdmin("cannot change the protected flag")
-			}
-		}
-		if in.Body.Description != nil {
-			existing.Description = *in.Body.Description
-		}
-		if in.Body.Protected != nil {
-			existing.Protected = *in.Body.Protected
-		}
-		if err := store.UpdatePolicyGroup(ctx, existing); err != nil {
-			return nil, mapDomainErr(err)
-		}
-		if err := p.refresh(ctx); err != nil {
-			return nil, err
-		}
-		return &PolicyGroupOutput{Body: groupToResponse(*existing, guard)}, nil
+		return &PolicyGroupOutput{Body: resp}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -688,19 +687,14 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if err != nil {
 			return nil, err
 		}
-		if !isAdmin {
-			guard, err := p.guard(ctx)
-			if err != nil {
-				return nil, err
+		return nil, p.write(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
+			if !isAdmin {
+				if err := checkGroupWrite(guard, in.Name); err != nil {
+					return err
+				}
 			}
-			if guard.IsProtectedGroup(in.Name) {
-				return nil, forbiddenAdmin("group " + in.Name + " is protected")
-			}
-		}
-		if err := store.DeletePolicyGroup(ctx, in.Name); err != nil {
-			return nil, mapDomainErr(err)
-		}
-		return nil, p.refresh(ctx)
+			return tx.DeletePolicyGroup(ctx, in.Name)
+		})
 	})
 
 	huma.Register(api, huma.Operation{
@@ -715,27 +709,27 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if err := policy.ValidateGroupMember(principal); err != nil {
 			return nil, huma.Error400BadRequest(err.Error())
 		}
-		guard, err := p.guard(ctx)
+		var resp policyGroupResponse
+		err = p.write(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
+			if !isAdmin {
+				if err := checkGroupWrite(guard, in.Name, principal); err != nil {
+					return err
+				}
+			}
+			if err := tx.AddPolicyGroupMember(ctx, in.Name, principal); err != nil {
+				return err
+			}
+			g, err := tx.GetPolicyGroup(ctx, in.Name)
+			if err != nil {
+				return err
+			}
+			resp = groupToResponse(*g, guard)
+			return nil
+		})
 		if err != nil {
 			return nil, err
 		}
-		if !isAdmin && guard.IsProtectedGroup(in.Name) {
-			return nil, forbiddenAdmin("group " + in.Name + " is protected")
-		}
-		if !isAdmin && guard.IsPrivilegedPrincipal(principal) {
-			return nil, forbiddenAdmin("principal " + principal + " is protected")
-		}
-		if err := store.AddPolicyGroupMember(ctx, in.Name, principal); err != nil {
-			return nil, mapDomainErr(err)
-		}
-		if err := p.refresh(ctx); err != nil {
-			return nil, err
-		}
-		g, err := store.GetPolicyGroup(ctx, in.Name)
-		if err != nil {
-			return nil, mapDomainErr(err)
-		}
-		return &PolicyGroupOutput{Body: groupToResponse(*g, guard)}, nil
+		return &PolicyGroupOutput{Body: resp}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -750,22 +744,14 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if principal == "" {
 			return nil, huma.Error400BadRequest("principal must not be empty")
 		}
-		if !isAdmin {
-			guard, err := p.guard(ctx)
-			if err != nil {
-				return nil, err
+		return nil, p.write(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
+			if !isAdmin {
+				if err := checkGroupWrite(guard, in.Name, principal); err != nil {
+					return err
+				}
 			}
-			if guard.IsProtectedGroup(in.Name) {
-				return nil, forbiddenAdmin("group " + in.Name + " is protected")
-			}
-			if guard.IsPrivilegedPrincipal(principal) {
-				return nil, forbiddenAdmin("principal " + principal + " is protected")
-			}
-		}
-		if err := store.RemovePolicyGroupMember(ctx, in.Name, principal); err != nil {
-			return nil, mapDomainErr(err)
-		}
-		return nil, p.refresh(ctx)
+			return tx.RemovePolicyGroupMember(ctx, in.Name, principal)
+		})
 	})
 
 	// --- rules ---
@@ -817,20 +803,16 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if err != nil {
 			return nil, err
 		}
-		if !isAdmin {
-			guard, err := p.guard(ctx)
-			if err != nil {
-				return nil, err
-			}
-			if needs, why := guard.RuleRequiresAdmin(rule.Team, rule.Principals, rule.Capabilities); needs {
-				return nil, forbiddenAdmin(why)
-			}
-		}
 		rule.ID = policy.NewRuleID()
-		if err := store.CreatePolicyRule(ctx, &rule); err != nil {
-			return nil, mapDomainErr(err)
-		}
-		if err := p.refresh(ctx); err != nil {
+		err = p.write(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
+			if !isAdmin {
+				if needs, why := guard.RuleRequiresAdmin(rule.Team, rule.Principals, rule.Capabilities); needs {
+					return forbiddenAdmin(why)
+				}
+			}
+			return tx.CreatePolicyRule(ctx, &rule)
+		})
+		if err != nil {
 			return nil, err
 		}
 		return &PolicyRuleOutput{Body: ruleToResponse(rule)}, nil
@@ -848,28 +830,24 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if err != nil {
 			return nil, err
 		}
-		existing, err := store.GetPolicyRule(ctx, in.ID)
-		if err != nil {
-			return nil, mapDomainErr(err)
-		}
-		if !isAdmin {
-			guard, err := p.guard(ctx)
+		err = p.write(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
+			existing, err := tx.GetPolicyRule(ctx, in.ID)
 			if err != nil {
-				return nil, err
+				return err
 			}
-			if needs, why := guard.RuleRequiresAdmin(existing.Team, existing.Principals, existing.Capabilities); needs {
-				return nil, forbiddenAdmin("existing " + why)
+			if !isAdmin {
+				if needs, why := guard.RuleRequiresAdmin(existing.Team, existing.Principals, existing.Capabilities); needs {
+					return forbiddenAdmin("existing " + why)
+				}
+				if needs, why := guard.RuleRequiresAdmin(rule.Team, rule.Principals, rule.Capabilities); needs {
+					return forbiddenAdmin(why)
+				}
 			}
-			if needs, why := guard.RuleRequiresAdmin(rule.Team, rule.Principals, rule.Capabilities); needs {
-				return nil, forbiddenAdmin(why)
-			}
-		}
-		rule.ID = existing.ID
-		rule.CreatedAt = existing.CreatedAt
-		if err := store.UpdatePolicyRule(ctx, &rule); err != nil {
-			return nil, mapDomainErr(err)
-		}
-		if err := p.refresh(ctx); err != nil {
+			rule.ID = existing.ID
+			rule.CreatedAt = existing.CreatedAt
+			return tx.UpdatePolicyRule(ctx, &rule)
+		})
+		if err != nil {
 			return nil, err
 		}
 		return &PolicyRuleOutput{Body: ruleToResponse(rule)}, nil
@@ -883,23 +861,18 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if err != nil {
 			return nil, err
 		}
-		existing, err := store.GetPolicyRule(ctx, in.ID)
-		if err != nil {
-			return nil, mapDomainErr(err)
-		}
-		if !isAdmin {
-			guard, err := p.guard(ctx)
+		return nil, p.write(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
+			existing, err := tx.GetPolicyRule(ctx, in.ID)
 			if err != nil {
-				return nil, err
+				return err
 			}
-			if needs, why := guard.RuleRequiresAdmin(existing.Team, existing.Principals, existing.Capabilities); needs {
-				return nil, forbiddenAdmin(why)
+			if !isAdmin {
+				if needs, why := guard.RuleRequiresAdmin(existing.Team, existing.Principals, existing.Capabilities); needs {
+					return forbiddenAdmin(why)
+				}
 			}
-		}
-		if err := store.DeletePolicyRule(ctx, in.ID); err != nil {
-			return nil, mapDomainErr(err)
-		}
-		return nil, p.refresh(ctx)
+			return tx.DeletePolicyRule(ctx, in.ID)
+		})
 	})
 
 	// --- import ---

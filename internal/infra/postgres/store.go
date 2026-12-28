@@ -16,7 +16,10 @@ var embedMigrations embed.FS
 
 // Store implements domain.Store using PostgreSQL.
 type Store struct {
-	db *sql.DB
+	db   conn
+	pool *sql.DB
+	// guarded is set on the Store that a guarded write hands out.
+	guarded *guardedTx
 }
 
 // Open creates a new PostgreSQL store, running migrations.
@@ -37,7 +40,7 @@ func Open(dsn string) (*Store, error) {
 		return nil, fmt.Errorf("run migrations: %w", err)
 	}
 
-	return &Store{db: db}, nil
+	return &Store{db: db, pool: db}, nil
 }
 
 // migrationLockID is an arbitrary advisory lock key.
@@ -58,10 +61,10 @@ func migrate(db *sql.DB) error {
 
 // Ping verifies that the PostgreSQL connection is alive.
 func (s *Store) Ping(ctx context.Context) error {
-	return s.db.PingContext(ctx)
+	return s.pool.PingContext(ctx)
 }
 
 // Close closes the database connection.
 func (s *Store) Close() error {
-	return s.db.Close()
+	return s.pool.Close()
 }

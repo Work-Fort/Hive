@@ -17,6 +17,7 @@ import (
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/policy"
 	"github.com/Work-Fort/Hive/internal/replace"
 )
 
@@ -214,17 +215,11 @@ func (p *provisioner) team(ctx context.Context, req *hivev1.ProvisionTeamRequest
 		return nil, err
 	}
 	// Joining a team that the policy gives protected rights takes policy:admin.
-	guard, err := p.authz.delegatedGuard(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if guard != nil {
-		if err := refusePrivilegedTarget(guard, "team:"+team.Slug); err != nil {
-			return nil, err
-		}
+	check := func(_ domain.GuardReader, guard *policy.Guard) error {
+		return refusePrivilegedTarget(guard, "team:"+team.Slug)
 	}
 	first := &domain.TeamMember{Kind: domain.MemberKindUser, Principal: id.Subject, Username: id.CanonicalName()}
-	op, replayed, err := p.store.ProvisionTeam(ctx, call, team, first, func() ([]byte, error) {
+	encode := func() ([]byte, error) {
 		record, err := asRecord(teamToResponse(team), &hivev1.TeamRecord{})
 		if err != nil {
 			return nil, err
@@ -232,6 +227,12 @@ func (p *provisioner) team(ctx context.Context, req *hivev1.ProvisionTeamRequest
 		return wire.Marshal(&hivev1.ProvisionTeamResponse{Team: record, FirstMember: &hivev1.TeamMember{
 			Kind: string(first.Kind), Principal: first.Principal, Username: first.Username, CanHoldHandle: first.CanHoldHandle, Explicit: true,
 		}})
+	}
+	var op *domain.ProvisioningOperation
+	var replayed bool
+	err = p.authz.delegatedWrite(ctx, check, func(w domain.GuardedWriter) (err error) {
+		op, replayed, err = w.ProvisionTeam(ctx, call, team, first, encode)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -369,17 +370,13 @@ func (p *provisioner) agent(ctx context.Context, req *hivev1.ProvisionAgentReque
 	case in.GetName() == "":
 		return nil, refuse(codeInvalid, "agent.name is required.")
 	}
-	if err := authorizeNewAgentID(d.ctx, p.authz, in.GetId()); err != nil {
+	if err := validateNewAgentID(p.authz, in.GetId()); err != nil {
 		return nil, err
 	}
 	if err := checkNewAgentIDFormat(in.GetId()); err != nil {
 		return nil, err
 	}
-	team, err := p.store.GetTeam(ctx, d.teamID)
-	if err != nil {
-		return nil, err
-	}
-	if err := authorizeAgentPlacement(d.ctx, p.authz, in.GetName(), team); err != nil {
+	if _, err := p.store.GetTeam(ctx, d.teamID); err != nil {
 		return nil, err
 	}
 	agent := &domain.Agent{
@@ -395,11 +392,8 @@ func (p *provisioner) agent(ctx context.Context, req *hivev1.ProvisionAgentReque
 		seen[r.GetRoleId()] = true
 		roles = append(roles, domain.AgentRole{AgentID: agent.ID, RoleID: r.GetRoleId(), Priority: int(r.GetPriority())})
 	}
-	if err := authorizeAgentRoles(d.ctx, p.store, p.authz, agent, roles); err != nil {
-		return nil, err
-	}
 	place := domain.ProjectPlacement{ProjectID: req.GetProjectId(), HoldsHandle: req.GetCanHoldProjectHandle(), IsLead: req.GetIsProjectLead()}
-	op, replayed, err := p.store.ProvisionAgent(ctx, call, agent, place, roles, func() ([]byte, error) {
+	encode := func() ([]byte, error) {
 		record, err := asRecord(agentToResponse(agent), &hivev1.AgentRecord{})
 		if err != nil {
 			return nil, err
@@ -408,6 +402,16 @@ func (p *provisioner) agent(ctx context.Context, req *hivev1.ProvisionAgentReque
 			record.Roles = append(record.Roles, &hivev1.AgentRoleAssignment{AgentId: agent.ID, RoleId: r.RoleID, Priority: int32(r.Priority)}) //nolint:gosec // came from an int32
 		}
 		return wire.Marshal(&hivev1.ProvisionAgentResponse{Agent: record, Revision: 1, ProjectLeadAssigned: place.IsLead})
+	}
+	var op *domain.ProvisioningOperation
+	var replayed bool
+	delegated := p.authz.isDelegated(d.ctx)
+	err = p.authz.guardedWrite(ctx, func(tx domain.GuardedTx, guard *policy.Guard) (err error) {
+		if err := checkNewAgent(ctx, tx, guard, delegated, agent, roles); err != nil {
+			return err
+		}
+		op, replayed, err = tx.ProvisionAgent(ctx, call, agent, place, roles, encode)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -479,15 +483,21 @@ func (p *provisioner) cleanupAgent(ctx context.Context, req *hivev1.ConditionalD
 	if err := p.may(d, "agent:manage", "team:manage"); err != nil {
 		return nil, err
 	}
-	if agent != nil {
-		if err := authorizeAgentDelete(d.ctx, p.authz, agent); err != nil {
-			return nil, err
-		}
-	}
 	// A caller that goes away must not leave the agent half removed.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), provisioningTimeout)
 	defer cancel()
-	op, drives, gone, err := p.store.FenceAgentCleanup(ctx, call, target, provisioningLease)
+	var op *domain.ProvisioningOperation
+	var drives []domain.ProvisionedDrive
+	var gone bool
+	fence := func(w domain.GuardedWriter) (err error) {
+		op, drives, gone, err = w.FenceAgentCleanup(ctx, call, target, provisioningLease)
+		return err
+	}
+	if agent != nil {
+		err = p.authz.delegatedWrite(d.ctx, checkAgentDelete(agent.ID), fence)
+	} else {
+		err = fence(p.store)
+	}
 	if err != nil {
 		return nil, err
 	}

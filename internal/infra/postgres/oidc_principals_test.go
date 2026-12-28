@@ -75,13 +75,13 @@ func TestOIDCPrincipalsMigration(t *testing.T) {
 	if err := goose.SetDialect(gooseDialect); err != nil {
 		t.Fatal(err)
 	}
-	if err := goose.DownTo(s.db, "migrations", 27); err != nil {
+	if err := goose.DownTo(s.pool, "migrations", 27); err != nil {
 		t.Fatalf("down to 27: %v", err)
 	}
 	if _, err := s.ListOIDCPrincipals(ctx); err == nil {
 		t.Fatal("oidc_principals still present after down migration")
 	}
-	if err := goose.Up(s.db, "migrations"); err != nil {
+	if err := goose.Up(s.pool, "migrations"); err != nil {
 		t.Fatalf("up: %v", err)
 	}
 	if err := s.UpsertOIDCPrincipal(ctx, &domain.OIDCPrincipal{Subject: "sub-x", Username: "x"}); err != nil {
@@ -104,7 +104,7 @@ func TestOIDCPrincipalDisplayNameMigration(t *testing.T) {
 	if err := s.UpsertOIDCPrincipal(ctx, &domain.OIDCPrincipal{Subject: "sub-d", Username: "dee", DisplayName: "Dee D", LastSeenAt: t0}); err != nil {
 		t.Fatal(err)
 	}
-	if err := goose.DownTo(s.db, "migrations", 31); err != nil {
+	if err := goose.DownTo(s.pool, "migrations", 31); err != nil {
 		t.Fatalf("down to 31: %v", err)
 	}
 	if _, err := s.ListOIDCPrincipals(ctx); err == nil {
@@ -114,7 +114,7 @@ func TestOIDCPrincipalDisplayNameMigration(t *testing.T) {
 	if err := s.db.QueryRowContext(ctx, "SELECT username FROM oidc_principals WHERE subject = 'sub-d'").Scan(&username); err != nil || username != "dee" {
 		t.Fatalf("row after down = %q, %v", username, err)
 	}
-	if err := goose.Up(s.db, "migrations"); err != nil {
+	if err := goose.Up(s.pool, "migrations"); err != nil {
 		t.Fatalf("up: %v", err)
 	}
 	got, err := s.ListOIDCPrincipals(ctx)
