@@ -51,6 +51,7 @@ Config hierarchy: CLI flags > env vars (`HIVE_*`) > workspace walk-up (`.hive/co
 /v1/document-revisions/purge  POST: remove the title and content of old versions (history:purge)
 /v1/documents/deleted         Deleted documents the caller could read while they existed (?level=&owner=&cursor=&limit=), newest deletion first
 /v1/me/preferences            The caller's own namespaced preferences (GET all; GET/PATCH/PUT/DELETE /{namespace})
+/v1/usage/snapshot            Range of the number of configured agents, for opt-in telemetry (global usage:read)
 /mcp                          MCP server (JSON-RPC 2.0, OIDC Bearer JWT, hvk_ scoped API key, or mTLS client certificate)
 /v1/health                    Health check (unauthenticated)
 /ui/health                    Pylon/Scope UI manifest (200 with -tags ui, 267 headless; unauthenticated)
@@ -495,6 +496,7 @@ Seeded permissions:
 | `agent:configure` | Team Leads: set worker profiles (select existing accounts/presets, adjust settings, apply immediately) of agents whose `lead_id` is the caller; read the catalog without `base_url`/`credential_ref` |
 | `agent:auto-switch` | Flow's service identity: `GET /v1/auto-switch/agents` and `POST /v1/auto-switch`, and only for agents whose profile has `auto_switch.enabled` (the setting itself needs `agent:manage` or `agent:configure` to change). `agent:manage` allows the two calls too. Granted by @infrastructure to Flow's identity after release |
 | `catalog:report` | Model reporters (the catalog refresh job): list the provider accounts (`GET /v1/catalog/accounts`, without `base_url`/`credential_ref`/`keeper`) and read and report each account's models (`GET`/`PUT /v1/catalog/accounts/{account}/models`). Global only: a grant on a team other than `*` allows nothing. Grants no profiles, presets, account changes or sign-ins |
+| `usage:read` | The opt-in telemetry sender: `GET /v1/usage/snapshot`, the range of the number of configured agents, never IDs, names or exact counts. Read-only and global only: a grant on a team other than `*` allows nothing. Does not include `agent:read`, nor the other way round |
 | `profile:resolve` | Dispatchers (Flow's service identity): `POST /v1/profiles/resolve-candidates`, the routing candidates of an agent including `credential_ref` and `base_url`; read-only, grants no agent management |
 | `team:read` | Read teams, team members and the team directory |
 | `team:memory:write` | Create, change and delete the shared memory of target teams (implied by `team:manage`). Members need no permission to read it |

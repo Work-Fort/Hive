@@ -497,6 +497,7 @@ type Store interface {
 	TeamStore
 	RoleStore
 	AgentStore
+	UsageStore
 	DocumentStore
 	ProjectStore
 	TaskStore

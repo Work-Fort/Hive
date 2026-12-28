@@ -50,6 +50,11 @@ var KnownCapabilities = map[string]struct{}{
 	// counts. It allows nothing else: no profiles, presets, account changes
 	// or sign-ins.
 	"catalog:report": {},
+	// usage:read lets a caller (the opt-in telemetry sender) read how much
+	// Hive is used, as ranges only (GET /v1/usage/snapshot). Read-only and
+	// Fort-wide: only a global grant (team "*") counts. It lists no agents
+	// and doesn't include agent:read, which doesn't include it either.
+	"usage:read": {},
 	// profile:resolve lets dispatchers (Flow) read an agent's routing
 	// candidates, including credential refs, without managing agents.
 	"profile:resolve": {},
