@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/flow"
 	"github.com/Work-Fort/Hive/internal/infra/flowruntime"
 	"github.com/Work-Fort/Hive/internal/replace"
 )
@@ -77,7 +76,7 @@ func newFlowRestartEnv(t *testing.T) *flowRestartEnv {
 	prov := NewProvisioningService(e.store, health, 10)
 	running := true
 	fake := &fakeFlowRuntime{wasRunning: &running, startFail: flowruntime.Answer{HTTPStatus: http.StatusInternalServerError, Detail: "no space left"}}
-	holds := &agentHolds{answers: map[string]flow.HoldResult{}}
+	holds := &agentHolds{answers: map[string]domain.HoldResult{}}
 	svc := replace.New(replace.Config{
 		Store: e.store, Runtime: replace.FlowRuntime{Client: fake},
 		Timing: replace.Timing{LockTTL: time.Minute, StartRetry: time.Millisecond},
@@ -246,7 +245,7 @@ func TestFlowRestartSurvivesCanceledCaller(t *testing.T) {
 }
 
 func TestREST_FlowRestartHeldAgent(t *testing.T) {
-	for _, state := range []flow.HoldResult{{State: flow.HoldHeld}, {State: flow.HoldUnavailable, Err: errors.New("HTTP 503")}} {
+	for _, state := range []domain.HoldResult{{State: domain.HoldHeld}, {State: domain.HoldUnavailable, Err: errors.New("HTTP 503")}} {
 		e := newFlowRestartEnv(t)
 		e.holds.set("w1", state)
 		v := e.put("w1", "chatgpt", true)
@@ -262,7 +261,7 @@ func TestREST_FlowRestartHeldAgent(t *testing.T) {
 // The hold is checked again right before the stop.
 func TestFlowRestartRechecksHold(t *testing.T) {
 	e := newFlowRestartEnv(t)
-	e.holds.set("w1", flow.HoldResult{State: flow.HoldHeld})
+	e.holds.set("w1", domain.HoldResult{State: domain.HoldHeld})
 	note, err := e.prov.Profiles().flowRestart(context.Background(), "w1")
 	if err != nil || !strings.Contains(note, "was not restarted") {
 		t.Errorf("restart = %q, %v", note, err)
@@ -298,7 +297,7 @@ func TestREST_FlowStagedChangeStaysPending(t *testing.T) {
 func TestREST_FlowTeamProfile(t *testing.T) {
 	e := newFlowRestartEnv(t)
 	e.expect(http.StatusOK, http.MethodDelete, "/v1/agents/w1/profile", "root-tok", nil)
-	e.holds.set("w1", flow.HoldResult{State: flow.HoldHeld})
+	e.holds.set("w1", domain.HoldResult{State: domain.HoldHeld})
 	path := "/v1/teams/" + e.teamA.ID + "/profile"
 	out := decodeJSON[teamProfileResponse](t, e.expect(http.StatusOK, http.MethodPut, path, "root-tok",
 		map[string]any{"account": "chatgpt", "model": "m", "apply_immediately": true}))
@@ -309,7 +308,7 @@ func TestREST_FlowTeamProfile(t *testing.T) {
 		t.Errorf("flow calls = %v", e.flow.calls)
 	}
 
-	e.holds.set("w1", flow.HoldResult{State: flow.HoldClear})
+	e.holds.set("w1", domain.HoldResult{State: domain.HoldClear})
 	e.flow.calls, e.flow.startFails = nil, 100
 	out = decodeJSON[teamProfileResponse](t, e.expect(http.StatusOK, http.MethodPut, path, "root-tok",
 		map[string]any{"account": "agy", "model": "m", "apply_immediately": true}))

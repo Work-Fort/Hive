@@ -9,30 +9,27 @@ import (
 	"sync"
 	"testing"
 
-	flowv1 "github.com/Work-Fort/Proto/gen/go/workfort/flow/v1"
-
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/flow"
 )
 
 // agentHolds answers hold lookups like Flow, per agent; others are clear.
 type agentHolds struct {
 	mu      sync.Mutex
-	answers map[string]flow.HoldResult
+	answers map[string]domain.HoldResult
 	lookups []string
 }
 
-func (h *agentHolds) ActiveHold(_ context.Context, agentID string) flow.HoldResult {
+func (h *agentHolds) ActiveHold(_ context.Context, agentID string) domain.HoldResult {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.lookups = append(h.lookups, agentID)
 	if r, ok := h.answers[agentID]; ok {
 		return r
 	}
-	return flow.HoldResult{State: flow.HoldClear}
+	return domain.HoldResult{State: domain.HoldClear}
 }
 
-func (h *agentHolds) set(agentID string, r flow.HoldResult) {
+func (h *agentHolds) set(agentID string, r domain.HoldResult) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.answers[agentID] = r
@@ -45,7 +42,7 @@ func (h *agentHolds) set(agentID string, r flow.HoldResult) {
 func TestREST_TeamProfileSkipsHeldAgents(t *testing.T) {
 	e := newReplaceEnv(t)
 	ctx := context.Background()
-	holds := &agentHolds{answers: map[string]flow.HoldResult{}}
+	holds := &agentHolds{answers: map[string]domain.HoldResult{}}
 	e.svc.Holds = holds
 	e.provisioning.Profiles().OnRestartHold(e.svc.RestartHoldSkip)
 
@@ -60,11 +57,10 @@ func TestREST_TeamProfileSkipsHeldAgents(t *testing.T) {
 		e.expect(http.StatusCreated, http.MethodPost, "/v1/catalog/accounts", "root-tok",
 			map[string]any{"name": name, "kind": "claude-acp", "credential_ref": "work"})
 	}
-	holds.set(e.agentA.ID, flow.HoldResult{State: flow.HoldHeld, Hold: &flowv1.Hold{
-		HoldId: "hld_alpha", Generation: 2, State: "holding", Reason: "check its work",
-		Target: &flowv1.HoldTarget{Kind: "agent", Id: e.agentA.ID},
+	holds.set(e.agentA.ID, domain.HoldResult{State: domain.HoldHeld, Hold: &domain.Hold{
+		ID: "hld_alpha", Generation: 2, State: "holding", Reason: "check its work",
 	}})
-	holds.set(beta.ID, flow.HoldResult{State: flow.HoldUnavailable, Err: errors.New("Flow answered HTTP 503")})
+	holds.set(beta.ID, domain.HoldResult{State: domain.HoldUnavailable, Err: errors.New("Flow answered HTTP 503")})
 
 	path := "/v1/teams/" + e.teamA.ID + "/profile"
 	out := decodeJSON[teamProfileResponse](t, e.expect(http.StatusOK, http.MethodPut, path, "root-tok",
@@ -112,7 +108,7 @@ func TestREST_TeamProfileSkipsHeldAgents(t *testing.T) {
 	}
 
 	// Released: the next change restarts alpha. Nothing restarted it before.
-	holds.set(e.agentA.ID, flow.HoldResult{State: flow.HoldClear})
+	holds.set(e.agentA.ID, domain.HoldResult{State: domain.HoldClear})
 	if replacements(e.agentA.ID) != 0 {
 		t.Fatal("a released agent was restarted without a fresh change")
 	}

@@ -8,14 +8,13 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/flow"
 	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
 
 // Holds looks up an agent's open hold in Flow (see flow.HoldClient). Hive
 // never stores, creates or releases a hold.
 type Holds interface {
-	ActiveHold(ctx context.Context, agentID string) flow.HoldResult
+	ActiveHold(ctx context.Context, agentID string) domain.HoldResult
 }
 
 // Wake statuses of a wake that a hold kept from happening.
@@ -75,9 +74,9 @@ func (s *Service) checkHold(ctx context.Context, agentID, what string) error {
 	}
 	res := s.Holds.ActiveHold(ctx, agentID)
 	switch res.State {
-	case flow.HoldClear:
+	case domain.HoldClear:
 		return nil
-	case flow.HoldHeld:
+	case domain.HoldHeld:
 		return &HoldBlock{Check: HoldCheckHeld, HoldID: res.HoldID(), Detail: res.Describe()}
 	}
 	s.log().Warn("hold check: Flow could not say whether the agent is held; deferring", "agent_id", agentID, "step", what, "err", res.Err)

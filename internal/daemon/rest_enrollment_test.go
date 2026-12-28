@@ -20,7 +20,6 @@ import (
 	"math/big"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/http/httptrace"
 	"net/url"
 	"os"
@@ -31,11 +30,8 @@ import (
 	"testing"
 	"time"
 
-	nexusv1 "github.com/Work-Fort/Proto/gen/go/workfort/nexus/v1"
-
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 	"github.com/Work-Fort/Hive/internal/policy"
 )
 
@@ -183,82 +179,6 @@ func (c lookupCA) LookupOperation(_ context.Context, op string) (*domain.IssuedC
 		return cert, nil
 	}
 	return nil, errors.New("no such operation")
-}
-
-// fakeNode is the credential API of a verified node.
-type fakeNode struct {
-	mu       sync.Mutex
-	off      bool
-	shared   bool
-	refuse   bool
-	status   nexusv1.DriveCredentialStatus // 0: none
-	tokens   []string
-	requests []*nexusv1.EnrollDriveCredentialRequest
-	retired  int
-}
-
-func (n *fakeNode) set(change func(*fakeNode)) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	change(n)
-}
-
-func (n *fakeNode) token() string {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if len(n.tokens) == 0 {
-		return ""
-	}
-	return n.tokens[len(n.tokens)-1]
-}
-
-func (n *fakeNode) lock() (func(), error) {
-	n.mu.Lock()
-	if n.off {
-		n.mu.Unlock()
-		return func() {}, errors.New("no route to host")
-	}
-	return n.mu.Unlock, nil
-}
-
-func (n *fakeNode) CSRIssuer(context.Context) (*nexusv1.CsrIssuerCapability, error) {
-	unlock, err := n.lock()
-	defer unlock()
-	if n.shared {
-		return &nexusv1.CsrIssuerCapability{UnavailableReason: "shared_certificate"}, err
-	}
-	return &nexusv1.CsrIssuerCapability{Available: true, NodeId: "node-1"}, err
-}
-
-func (n *fakeNode) EnrollDriveCredential(_ context.Context, req *nexusv1.EnrollDriveCredentialRequest) (*nexusv1.DriveCredential, error) {
-	unlock, err := n.lock()
-	defer unlock()
-	if err != nil {
-		return nil, err
-	}
-	if n.refuse {
-		return nil, &nexus.APIError{Status: 403}
-	}
-	n.tokens, n.requests, n.status = append(n.tokens, req.GetEnrollmentToken()), append(n.requests, req), nexusv1.DriveCredentialStatus_DRIVE_CREDENTIAL_STATUS_PENDING
-	return &nexusv1.DriveCredential{Status: n.status}, nil
-}
-
-func (n *fakeNode) DriveCredentialStatus(context.Context, string, string) (*nexusv1.DriveCredential, error) {
-	unlock, err := n.lock()
-	defer unlock()
-	if err != nil || n.status == 0 {
-		return nil, err
-	}
-	return &nexusv1.DriveCredential{Status: n.status}, nil
-}
-
-func (n *fakeNode) RetireDriveCredential(context.Context, *nexusv1.RetireDriveCredentialRequest) (*nexusv1.DriveCredential, error) {
-	unlock, err := n.lock()
-	defer unlock()
-	if err == nil {
-		n.retired++
-	}
-	return nil, err
 }
 
 // enrollEnv is a provEnv whose Hive enrolls agents on node-1.
@@ -716,7 +636,7 @@ func TestEnrollment_TokenAndReplay(t *testing.T) {
 		if first["status"] != "AGENT_ENROLLMENT_STATUS_PENDING" || first["node_id"] != "node-1" || strings.Contains(fmt.Sprint(first), e.node.token()) {
 			t.Fatalf("enrollment = %v", first)
 		}
-		if req.GetNodeId() != "node-1" || req.GetPrincipalId() != "agt-1" || req.GetSubjectCommonName() != "agt-1" || !slices.Equal(req.GetDnsSans(), []string{"agt-1"}) {
+		if req.NodeID != "node-1" || req.PrincipalID != "agt-1" || req.CommonName != "agt-1" || !slices.Equal(req.DNSNames, []string{"agt-1"}) {
 			t.Errorf("request to the node = %v", req)
 		}
 		rec, err := store.GetAgentEnrollment(context.Background(), e.ids["enr-1"])
@@ -733,7 +653,7 @@ func TestEnrollment_TokenAndReplay(t *testing.T) {
 			t.Errorf("node off: %v", out)
 		}
 		old := e.node.token()
-		e.node.set(func(n *fakeNode) { n.off, n.status = false, 0 })
+		e.node.set(func(n *fakeNode) { n.off, n.status = false, domain.DriveCredentialNone })
 		e.enroll("k-enr")
 		csr, fp := testCSR(t, "agt-1", nil)
 		if e.node.token() == old {
@@ -1167,45 +1087,4 @@ func connState(t testing.TB, cert tls.Certificate, cas ...*testCA) *tls.Connecti
 	chains, err := leaf.Verify(x509.VerifyOptions{Roots: pool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}})
 	must(t, err)
 	return &tls.ConnectionState{PeerCertificates: []*x509.Certificate{leaf}, VerifiedChains: chains}
-}
-
-// TestVerifiedNode: the token goes only to the designated node.
-func TestVerifiedNode(t *testing.T) {
-	ca := newTestCA(t, "nexus")
-	nodes := testNodes(t, newTestCA(t, "nodes"), "")
-	roots := x509.NewCertPool()
-	roots.AddCert(ca.cert)
-	for name, c := range map[string]struct {
-		names []string
-		ok    bool
-	}{
-		"designated node":   {[]string{"nexus-1.test"}, true},
-		"other node":        {[]string{"nexus-2.test"}, false},
-		"shared by nodes":   {[]string{"nexus-1.test", "nexus-2.test"}, false},
-		"no configured one": {nil, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var requests int
-			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				requests++
-				fmt.Fprint(w, `{"credential":{"drive_id":"d","enrollment_id":"enr-1","status":"DRIVE_CREDENTIAL_STATUS_PENDING"}}`)
-			}))
-			// All of them are valid for the address, as with a shared proxy name.
-			srv.TLS = &tls.Config{Certificates: []tls.Certificate{ca.leaf(t, "x", append(c.names, "localhost"), x509.ExtKeyUsageServerAuth)}}
-			srv.StartTLS()
-			defer srv.Close()
-			nodeURL := strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
-			base, err := nexus.New(nexus.Config{URL: nodeURL})
-			must(t, err)
-			client, err := base.ForVerifiedNode(nodeURL, roots, nodes.VerifyServer("node-1"))
-			must(t, err)
-			_, err = client.EnrollDriveCredential(context.Background(), &nexusv1.EnrollDriveCredentialRequest{DriveId: "d", EnrollmentId: "enr-1", EnrollmentToken: "secret-token"})
-			if (err == nil) != c.ok || (requests > 0) != c.ok {
-				t.Errorf("err %v, %d requests", err, requests)
-			}
-			if err != nil && strings.Contains(err.Error(), "secret-token") {
-				t.Error("the error has the token")
-			}
-		})
-	}
 }

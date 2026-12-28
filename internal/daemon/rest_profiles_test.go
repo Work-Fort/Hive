@@ -587,7 +587,7 @@ func TestCatalogContextProvisioning(t *testing.T) {
 		if got.ContextWindow != tc.want || got.MemoryBudgetTokens != domain.MemoryBudget(tc.want, domain.DefaultMemoryShare) {
 			t.Errorf("%+v: window %d, budget %d", tc, got.ContextWindow, got.MemoryBudgetTokens)
 		}
-		c := got.Profile.ModelContext
+		c := modelContextProto(got.Profile.ModelContext)
 		if c.GetContextWindow() != 272000 || c.GetMaxContextWindow() != 872000 || c.GetAutoCompactTokenLimit() != 320000 || c.GetEffectiveContextWindowPercent() != 95 {
 			t.Fatalf("metadata: %v", c)
 		}

@@ -14,6 +14,8 @@ import (
 
 	nexusv1 "github.com/Work-Fort/Proto/gen/go/workfort/nexus/v1"
 	"github.com/Work-Fort/Proto/wire"
+
+	"github.com/Work-Fort/Hive/internal/domain"
 )
 
 // ForVerifiedNode is ForNode for calls that carry an enrollment token: nothing
@@ -66,44 +68,60 @@ func (c *Client) credential(ctx context.Context, op, method, path string, body a
 
 // EnrollDriveCredential has the node make a key on the drive and get its
 // certificate. Use it only on a client of ForVerifiedNode.
-func (c *Client) EnrollDriveCredential(ctx context.Context, req *nexusv1.EnrollDriveCredentialRequest) (*nexusv1.DriveCredential, error) {
-	body, err := wire.Marshal(req)
+func (c *Client) EnrollDriveCredential(ctx context.Context, e domain.DriveEnrollment) error {
+	body, err := wire.Marshal(&nexusv1.EnrollDriveCredentialRequest{
+		IdempotencyKey: e.IdempotencyKey, DriveId: e.DriveID, EnrollmentId: e.EnrollmentID, NodeId: e.NodeID, PrincipalId: e.PrincipalID,
+		SubjectCommonName: e.CommonName, DnsSans: e.DNSNames, EnrollmentToken: e.Token,
+	})
 	if err != nil {
-		return nil, errors.New("nexus enroll drive credential: encode request")
+		return errors.New("nexus enroll drive credential: encode request")
 	}
-	return c.credential(ctx, "enroll drive credential", http.MethodPost, credentialPath(req.GetDriveId()), json.RawMessage(body),
-		req.GetDriveId(), req.GetEnrollmentId(), &nexusv1.EnrollDriveCredentialResponse{})
+	_, err = c.credential(ctx, "enroll drive credential", http.MethodPost, credentialPath(e.DriveID), json.RawMessage(body),
+		e.DriveID, e.EnrollmentID, &nexusv1.EnrollDriveCredentialResponse{})
+	return err
 }
 
-// DriveCredentialStatus returns the credential, nil when the node has none for
-// the enrollment.
-func (c *Client) DriveCredentialStatus(ctx context.Context, driveID, enrollmentID string) (*nexusv1.DriveCredential, error) {
+// DriveCredentialStatus returns the state of the credential,
+// DriveCredentialNone when the node has none for the enrollment.
+func (c *Client) DriveCredentialStatus(ctx context.Context, driveID, enrollmentID string) (domain.DriveCredentialState, error) {
 	cred, err := c.credential(ctx, "drive credential status", http.MethodGet, credentialPath(driveID)+"?enrollment_id="+url.QueryEscape(enrollmentID), nil,
 		driveID, enrollmentID, &nexusv1.GetDriveCredentialStatusResponse{})
 	var ae *APIError
 	if errors.As(err, &ae) && ae.Status == http.StatusNotFound {
-		return nil, nil
+		return domain.DriveCredentialNone, nil
 	}
-	return cred, err
+	if err != nil {
+		return domain.DriveCredentialNone, err
+	}
+	switch cred.GetStatus() {
+	case nexusv1.DriveCredentialStatus_DRIVE_CREDENTIAL_STATUS_PENDING:
+		return domain.DriveCredentialPending, nil
+	case nexusv1.DriveCredentialStatus_DRIVE_CREDENTIAL_STATUS_FAILED, nexusv1.DriveCredentialStatus_DRIVE_CREDENTIAL_STATUS_RETIRED,
+		nexusv1.DriveCredentialStatus_DRIVE_CREDENTIAL_STATUS_UNKNOWN_OUTCOME:
+		return domain.DriveCredentialStopped, nil
+	}
+	return domain.DriveCredentialOther, nil
 }
 
 // RetireDriveCredential has the node stop renewing the credential and remove
 // it from the drive.
-func (c *Client) RetireDriveCredential(ctx context.Context, req *nexusv1.RetireDriveCredentialRequest) (*nexusv1.DriveCredential, error) {
-	body, err := wire.Marshal(req)
+func (c *Client) RetireDriveCredential(ctx context.Context, r domain.DriveRetirement) error {
+	body, err := wire.Marshal(&nexusv1.RetireDriveCredentialRequest{IdempotencyKey: r.IdempotencyKey, DriveId: r.DriveID, EnrollmentId: r.EnrollmentID})
 	if err != nil {
-		return nil, errors.New("nexus retire drive credential: encode request")
+		return errors.New("nexus retire drive credential: encode request")
 	}
-	return c.credential(ctx, "retire drive credential", http.MethodPost, credentialPath(req.GetDriveId())+"/retire", json.RawMessage(body),
-		req.GetDriveId(), req.GetEnrollmentId(), &nexusv1.RetireDriveCredentialResponse{})
+	_, err = c.credential(ctx, "retire drive credential", http.MethodPost, credentialPath(r.DriveID)+"/retire", json.RawMessage(body),
+		r.DriveID, r.EnrollmentID, &nexusv1.RetireDriveCredentialResponse{})
+	return err
 }
 
-// CSRIssuer says whether the node can enroll drive credentials. Nil from an
-// older Nexus.
-func (c *Client) CSRIssuer(ctx context.Context) (*nexusv1.CsrIssuerCapability, error) {
+// CSRIssuer says whether the node can enroll drive credentials. An older Nexus
+// doesn't say it, which counts as unavailable.
+func (c *Client) CSRIssuer(ctx context.Context) (domain.NodeCSRIssuer, error) {
 	var out nexusv1.NodeStatus
 	if err := c.do(ctx, "node status", http.MethodGet, "/v1/node/status", false, nil, &out); err != nil {
-		return nil, err
+		return domain.NodeCSRIssuer{}, err
 	}
-	return out.GetCsrIssuer(), nil
+	i := out.GetCsrIssuer()
+	return domain.NodeCSRIssuer{Available: i.GetAvailable(), NodeID: i.GetNodeId(), UnavailableReason: i.GetUnavailableReason()}, nil
 }

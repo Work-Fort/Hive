@@ -17,8 +17,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-
-	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
 )
 
 // ErrInvalidProfile is returned when a provider account, preset or worker
@@ -233,12 +231,38 @@ func (m *DiscoveredModel) Unavailable() bool { return m != nil && m.UnavailableS
 // MaxModelFeatures caps the features of one discovered model.
 const MaxModelFeatures = 32
 
+// ModelContextMetadata is what the provider reports about a model's context
+// window; nil fields are not known. Its JSON is part of the provisioning
+// response and must stay that of the workfort.hive.v1 ModelContextMetadata.
+type ModelContextMetadata struct {
+	ContextWindow                 *int64 `json:"context_window,omitempty"`
+	MaxContextWindow              *int64 `json:"max_context_window,omitempty"`
+	AutoCompactTokenLimit         *int64 `json:"auto_compact_token_limit,omitempty"`
+	EffectiveContextWindowPercent *int32 `json:"effective_context_window_percent,omitempty"`
+}
+
+// GetContextWindow returns the default window, 0 when unknown. Safe on nil.
+func (c *ModelContextMetadata) GetContextWindow() int64 {
+	if c == nil || c.ContextWindow == nil {
+		return 0
+	}
+	return *c.ContextWindow
+}
+
+// GetMaxContextWindow returns the largest window, 0 when unknown. Safe on nil.
+func (c *ModelContextMetadata) GetMaxContextWindow() int64 {
+	if c == nil || c.MaxContextWindow == nil {
+		return 0
+	}
+	return *c.MaxContextWindow
+}
+
 // ModelContext keeps provider facts separate from the selected window.
-func (m *DiscoveredModel) ModelContext() *hivev1.ModelContextMetadata {
+func (m *DiscoveredModel) ModelContext() *ModelContextMetadata {
 	if m == nil {
 		return nil
 	}
-	c := &hivev1.ModelContextMetadata{MaxContextWindow: m.MaxContextWindow, AutoCompactTokenLimit: m.AutoCompactTokenLimit, EffectiveContextWindowPercent: m.EffectiveContextWindowPercent}
+	c := &ModelContextMetadata{MaxContextWindow: m.MaxContextWindow, AutoCompactTokenLimit: m.AutoCompactTokenLimit, EffectiveContextWindowPercent: m.EffectiveContextWindowPercent}
 	if m.ContextWindowKnown || m.ContextWindow > 0 {
 		c.ContextWindow = &m.ContextWindow
 	}
@@ -401,15 +425,15 @@ type AppliedProfile struct {
 // ResolvedProfile is the effective profile delivered to a runtime in the
 // provisioning response (frozen contract, #adjutant#237).
 type ResolvedProfile struct {
-	ModelContext  *hivev1.ModelContextMetadata `json:"model_context,omitempty"`
-	Account       string                       `json:"account"`
-	AccountKind   string                       `json:"account_kind"`
-	Runtime       string                       `json:"runtime"`
-	Harness       string                       `json:"harness"`
-	Provider      string                       `json:"provider"`
-	Model         string                       `json:"model"`
-	BaseURL       string                       `json:"base_url,omitempty"`
-	CredentialRef string                       `json:"credential_ref,omitempty"`
+	ModelContext  *ModelContextMetadata `json:"model_context,omitempty"`
+	Account       string                `json:"account"`
+	AccountKind   string                `json:"account_kind"`
+	Runtime       string                `json:"runtime"`
+	Harness       string                `json:"harness"`
+	Provider      string                `json:"provider"`
+	Model         string                `json:"model"`
+	BaseURL       string                `json:"base_url,omitempty"`
+	CredentialRef string                `json:"credential_ref,omitempty"`
 	// CredentialSource is where the account's credential_ref is resolved
 	// (CredentialSourceOfAccount); internal, not delivered.
 	CredentialSource         string         `json:"-"`

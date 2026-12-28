@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-
-	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
 )
 
 // TaskStatus represents the lifecycle state of a task.
@@ -392,8 +390,8 @@ type ProvisioningResponse struct {
 	// each with the opaque reference to its credential (never the secret).
 	// Absent when the agent has no grant. Separate from Profile: model
 	// selection and auto-switch never use them.
-	// Each is a workfort.hive.v1 ToolBinding.
-	ToolBindings []*hivev1.ToolBinding `json:"tool_bindings,omitempty"`
+	// Each has the JSON of a workfort.hive.v1 ToolBinding.
+	ToolBindings []ToolBinding `json:"tool_bindings,omitempty"`
 	// Wakeable is true only when POST /v1/agents/{id}/wake could bring the
 	// agent back after its VM stops (switched on, a usable wake spec, a
 	// configured wake backend). Holds are left out: they are temporary. A

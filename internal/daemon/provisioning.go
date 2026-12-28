@@ -13,7 +13,6 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/metrics"
 	"github.com/Work-Fort/Hive/internal/replace"
-	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
 	"github.com/charmbracelet/log"
 )
 
@@ -363,7 +362,7 @@ func (ps *ProvisioningService) resolve(ctx context.Context, agentID string, opt 
 
 		Handoff:               handoff,
 		ShutdownHandoffPrompt: shutdownPrompt,
-		ToolBindings:          domain.ToolBindingsProto(toolBindings),
+		ToolBindings:          toolBindings,
 		Wakeable:              wakeBlocker == "",
 		WakeBlocker:           wakeBlocker,
 	}, nil
@@ -586,7 +585,7 @@ func (ps *ProvisioningService) selectMemory(ctx context.Context, agent *domain.A
 	// overrides), then the matched preset and provider default. Never use a
 	// different model's limits when the harness switches models.
 	sel.window = opt.ContextWindow
-	var metadata *hivev1.ModelContextMetadata
+	var metadata *domain.ModelContextMetadata
 	if profileModel {
 		metadata = profile.ModelContext
 		if sel.window <= 0 {

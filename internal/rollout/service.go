@@ -11,7 +11,6 @@ import (
 	"github.com/charmbracelet/log"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/flow"
 )
 
 // Store is the persistence used by the Service.
@@ -65,7 +64,7 @@ type Sleeper interface {
 // Holds looks up an agent's open hold in Flow (see flow.HoldClient). Hive
 // never stores, creates or releases a hold.
 type Holds interface {
-	ActiveHold(ctx context.Context, agentID string) flow.HoldResult
+	ActiveHold(ctx context.Context, agentID string) domain.HoldResult
 }
 
 // Config configures a Service.
@@ -643,9 +642,9 @@ func (s *Service) holdSkip(ctx context.Context, agent *domain.Agent) *domain.Hol
 	res := s.Holds.ActiveHold(ctx, agent.ID)
 	skip := &domain.HoldSkip{AgentID: agent.ID, AgentName: agent.Name, Detail: res.Describe()}
 	switch res.State {
-	case flow.HoldClear:
+	case domain.HoldClear:
 		return nil
-	case flow.HoldHeld:
+	case domain.HoldHeld:
 		skip.Check, skip.HoldID = domain.HoldCheckHeld, res.HoldID()
 	default:
 		skip.Check = domain.HoldCheckUnavailable

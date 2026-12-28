@@ -9,12 +9,15 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/charmbracelet/log"
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
@@ -114,6 +117,8 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 
 	// Huma API — registers /openapi and /docs automatically on the mux.
 	humaCfg := huma.DefaultConfig("Hive API", "1.0.0")
+	// Both types have the same name and JSON; the schema is the message's.
+	humaCfg.Components.Schemas.RegisterTypeAlias(reflect.TypeFor[domain.ModelContextMetadata](), reflect.TypeFor[hivev1.ModelContextMetadata]())
 	api := humago.New(mux, humaCfg)
 
 	authz := NewAuthzServiceWithOptions(cfg.Store, AuthzOptions{

@@ -18,11 +18,9 @@ import (
 
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
-	nexusv1 "github.com/Work-Fort/Proto/gen/go/workfort/nexus/v1"
 	"github.com/Work-Fort/Proto/wire"
 
 	"github.com/Work-Fort/Hive/internal/domain"
-	"github.com/Work-Fort/Hive/internal/infra/nexus"
 )
 
 const (
@@ -34,10 +32,11 @@ const (
 	provisioningLease = time.Minute
 )
 
-// NexusDrives is the keyed drive API of a Nexus node (*nexus.Client).
+// NexusDrives is the keyed drive API of a Nexus node. Its errors follow
+// domain.RemoteAPIError.
 type NexusDrives interface {
-	CreateDrive(ctx context.Context, req *nexusv1.CreateDriveRequest) (*nexusv1.CreateDriveResponse, error)
-	ConditionalDeleteDrive(ctx context.Context, req *nexusv1.ConditionalDeleteDriveRequest) (*nexusv1.ConditionalDeleteDriveResponse, error)
+	CreateDrive(ctx context.Context, d domain.NewDrive) (domain.CreatedDrive, error)
+	ConditionalDeleteDrive(ctx context.Context, d domain.DriveDeletion) error
 }
 
 // ProvisioningNode is a Nexus node that provisioned agents may use.
@@ -349,21 +348,25 @@ func (p *provisioner) createDrive(ctx context.Context, opID string, d *domain.Pr
 		log.Error("provision drive: node can't be used", "err", err)
 		return true, refuse(codeUnavailable, "The Nexus node can't be used.")
 	}
-	res, err := client.CreateDrive(ctx, &nexusv1.CreateDriveRequest{
+	res, err := client.CreateDrive(ctx, domain.NewDrive{
 		Name: d.Name, Size: d.Size, MountPath: d.MountPath, Tags: []string{domain.WakeSpecAgentTag}, IdempotencyKey: d.ChildKey,
 	})
 	if err != nil {
 		log.Warn("provision drive", "agent_id", d.AgentID, "role", d.Role, "operation_id", opID, "err", err)
-		code, ok := nexus.Refused(err)
-		switch {
-		case !ok:
+		reason, ok := domain.Refused(err)
+		if !ok {
 			return false, refuseOperation(codeUnknown, opID, "Nexus's answer is not known. Repeat the call with the same key.")
-		case code == codeNameTaken || code == codeLimit || code == codeUnavailable:
-			return true, refuse(code, "Nexus refused drive %s.", d.Role)
 		}
-		return true, refuse(codeUnavailable, "Nexus refused drive %s.", d.Role)
+		code := codeUnavailable
+		switch reason {
+		case domain.RefusalNameTaken:
+			code = codeNameTaken
+		case domain.RefusalLimitExceeded:
+			code = codeLimit
+		}
+		return true, refuse(code, "Nexus refused drive %s.", d.Role)
 	}
-	d.DriveID, d.CreateRevision, d.State = res.GetDrive().GetId(), res.GetRevision(), domain.DriveCreated
+	d.DriveID, d.CreateRevision, d.State = res.ID, res.Revision, domain.DriveCreated
 	if err := p.store.RecordProvisionedDrive(ctx, *d); err != nil {
 		log.Error("record provisioned drive", "agent_id", d.AgentID, "role", d.Role, "err", err)
 		return false, refuseOperation(codeUnknown, opID, "The drive was not recorded. Repeat the call with the same key.")
@@ -429,29 +432,29 @@ func (p *provisioner) deleteDrive(ctx context.Context, opID, key string, d domai
 	if err != nil {
 		return 0, unknown
 	}
-	_, err = client.ConditionalDeleteDrive(ctx, &nexusv1.ConditionalDeleteDriveRequest{
-		IdempotencyKey: key, DriveId: d.DriveID, ExpectedIdempotencyKey: d.ChildKey, ExpectedRevision: d.CreateRevision,
+	err = client.ConditionalDeleteDrive(ctx, domain.DriveDeletion{
+		IdempotencyKey: key, DriveID: d.DriveID, ExpectedIdempotencyKey: d.ChildKey, ExpectedRevision: d.CreateRevision,
 	})
 	if err == nil {
 		return commonv1.RetentionReason_RETENTION_REASON_UNSPECIFIED, nil
 	}
 	log.Warn("remove provisioned drive", "agent_id", d.AgentID, "role", d.Role, "operation_id", opID, "err", err)
-	code, ok := nexus.Refused(err)
+	code, ok := domain.Refused(err)
 	if !ok {
 		return 0, unknown
 	}
-	var ae *nexus.APIError
+	status := domain.RemoteStatus(err)
 	switch {
-	case code == codeInUse:
+	case code == domain.RefusalInUse:
 		return commonv1.RetentionReason_RETENTION_REASON_IN_USE, nil
-	case code == codeChanged:
+	case code == domain.RefusalChanged:
 		return commonv1.RetentionReason_RETENTION_REASON_CHANGED, nil
-	case code == codeDenied:
+	case code == domain.RefusalDenied:
 		return commonv1.RetentionReason_RETENTION_REASON_NOT_AUTHORIZED, nil
-	case errors.As(err, &ae) && (ae.Status == http.StatusNotFound || ae.Status == http.StatusMethodNotAllowed):
+	case status == http.StatusNotFound || status == http.StatusMethodNotAllowed:
 		// An older Nexus: never fall back to an unconditional delete.
 		return commonv1.RetentionReason_RETENTION_REASON_CLEANUP_UNSUPPORTED, nil
-	case errors.As(err, &ae) && (ae.Status == http.StatusForbidden || ae.Status == http.StatusUnauthorized):
+	case status == http.StatusForbidden || status == http.StatusUnauthorized:
 		return commonv1.RetentionReason_RETENTION_REASON_NOT_AUTHORIZED, nil
 	}
 	return commonv1.RetentionReason_RETENTION_REASON_OUTCOME_UNKNOWN, nil

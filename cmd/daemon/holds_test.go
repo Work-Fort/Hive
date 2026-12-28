@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/viper"
 
-	"github.com/Work-Fort/Hive/internal/infra/flow"
+	"github.com/Work-Fort/Hive/internal/domain"
 )
 
 func TestNewHolds(t *testing.T) {
@@ -33,7 +33,7 @@ func TestNewHolds(t *testing.T) {
 	if err != nil || h == nil {
 		t.Fatalf("newHolds = %v, %v", h, err)
 	}
-	if got := h.ActiveHold(context.Background(), "a1"); got.State != flow.HoldClear {
+	if got := h.ActiveHold(context.Background(), "a1"); got.State != domain.HoldClear {
 		t.Fatalf("lookup = %+v", got)
 	}
 

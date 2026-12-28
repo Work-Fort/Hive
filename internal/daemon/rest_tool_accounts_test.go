@@ -260,7 +260,7 @@ func TestREST_ToolAccountsIsolatedFromModels(t *testing.T) {
 		after.Model != before.Model {
 		t.Errorf("model selection changed: before %+v, after %+v", before.Profile, after.Profile)
 	}
-	if len(after.ToolBindings) != 1 || after.ToolBindings[0].GetToolAccountId() != acct.GetId() {
+	if len(after.ToolBindings) != 1 || after.ToolBindings[0].ToolAccountID != acct.GetId() {
 		t.Errorf("tool bindings = %+v", after.ToolBindings)
 	}
 }

@@ -132,7 +132,7 @@ func TestCompleteReportKeepsMetadataAndHiddenPresetRoundTrips(t *testing.T) {
 	if err != nil || len(ms) != 1 {
 		t.Fatalf("list = %v, %v", ms, err)
 	}
-	if m := ms[0]; m.DisplayName != "M" || m.ModelContext().GetContextWindow() != 500000 || m.ModelContext().GetMaxContextWindow() != 872000 || m.ModelContext().GetAutoCompactTokenLimit() != 320000 || m.ModelContext().GetEffectiveContextWindowPercent() != 95 || m.DefaultSettings["temperature"] != 0.5 || len(m.Features) != 1 {
+	if m := ms[0]; m.DisplayName != "M" || m.ModelContext().GetContextWindow() != 500000 || m.ModelContext().GetMaxContextWindow() != 872000 || *m.ModelContext().AutoCompactTokenLimit != 320000 || *m.ModelContext().EffectiveContextWindowPercent != 95 || m.DefaultSettings["temperature"] != 0.5 || len(m.Features) != 1 {
 		t.Fatalf("complete wiped metadata: %+v", m)
 	}
 	if _, err := s.ReportDiscoveredModels(ctx, "claude-work", []domain.DiscoveredModel{{ModelID: "m"}}, 100, false); err != nil {

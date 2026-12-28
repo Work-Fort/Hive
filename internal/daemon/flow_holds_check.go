@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"syscall"
 
-	"github.com/Work-Fort/Hive/internal/infra/flow"
+	"github.com/Work-Fort/Hive/internal/domain"
 )
 
 // FlowHoldsCheckName is the health check that proves Hive can read holds
@@ -22,7 +22,7 @@ const FlowHoldsProbeAgent = "hive-health-probe"
 
 // HoldLookup is the read-only Flow hold lookup the flow_holds check uses.
 type HoldLookup interface {
-	ActiveHold(ctx context.Context, agentID string) flow.HoldResult
+	ActiveHold(ctx context.Context, agentID string) domain.HoldResult
 }
 
 // FlowHoldsCheck returns a health check that makes one read-only hold lookup
@@ -33,7 +33,7 @@ func FlowHoldsCheck(holds HoldLookup) CheckFunc {
 	return func(ctx context.Context) CheckResult {
 		r := holds.ActiveHold(ctx, FlowHoldsProbeAgent)
 		switch {
-		case r.State == flow.HoldClear || r.State == flow.HoldHeld:
+		case r.State == domain.HoldClear || r.State == domain.HoldHeld:
 			return CheckResult{Severity: SeverityOK, Message: "Hive can read holds from Flow"}
 		case r.HTTPStatus == http.StatusForbidden:
 			return CheckResult{Severity: SeverityError, Message: "Flow refused the hold lookup (HTTP 403): Hive's service identity needs the agent_control:read grant in Flow's policy"}

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # golangci-lint v2 configuration for hive.
 #
-# Two rules enforce the hexagonal architecture boundary:
+# Two linters enforce the hexagonal architecture boundary:
 #
 #   depguard   — prevents non-infra, non-cmd *production* code from importing
 #                concrete adapter packages (internal/infra/sqlite,
@@ -10,6 +10,9 @@
 #                endorsed in-memory-store testing pattern). The forbidigo rule
 #                below still prohibits leaking the concrete type into function
 #                signatures even in test files.
+#                It also keeps internal/domain on the standard library, and
+#                internal/daemon and internal/rollout off the Nexus and Flow
+#                adapters and the Nexus wire types.
 #
 #   forbidigo  — prevents *sqlite.Store and *postgres.Store from appearing in
 #                any Go source outside internal/infra/. Within infra, the
@@ -60,6 +63,30 @@ linters:
                 Production code outside internal/infra/ and cmd/ must not depend
                 on the Postgres adapter. Accept domain.Store as a parameter
                 instead.
+        # internal/domain is standard library only: no wire types, adapters or
+        # frameworks. strict mode denies everything that isn't allowed.
+        domain-stdlib-only:
+          files:
+            - "**/internal/domain/*.go"
+            - "!**/*_test.go"
+          list-mode: strict
+          allow:
+            - $gostd
+        # The daemon and rollouts reach Nexus and Flow through ports with
+        # domain types; the adapters translate to the wire types.
+        nexus-flow-boundary:
+          files:
+            - "**/internal/daemon/*.go"
+            - "**/internal/rollout/*.go"
+            - "!**/*_test.go"
+          list-mode: lax
+          deny:
+            - pkg: github.com/Work-Fort/Hive/internal/infra/nexus
+              desc: Use a port with domain types; see internal/domain/node_drives.go and remote_errors.go.
+            - pkg: github.com/Work-Fort/Hive/internal/infra/flow$
+              desc: Use a port with domain types; see internal/domain/holds.go.
+            - pkg: github.com/Work-Fort/Proto/gen/go/workfort/nexus
+              desc: Translate Nexus wire types in internal/infra/nexus.
 
     forbidigo:
       # Forbid the qualified concrete types *sqlite.Store and *postgres.Store
