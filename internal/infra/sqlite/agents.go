@@ -329,6 +329,13 @@ func deleteAgentTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Acto
 		return fmt.Errorf("%w: agent is being switched on or off", domain.ErrHasDependencies)
 	}
 
+	// Lock the agent and its direct reports before the deletes below lock its
+	// agent_authz row (see lockAgent). The lock also keeps out new references to
+	// the agent, such as documents.
+	if _, err := tx.ExecContext(ctx, policySQL("SELECT id FROM agents WHERE id = ? OR lead_id = ? ORDER BY id"+policyForUpdate), id, id); err != nil {
+		return fmt.Errorf("lock agent and direct reports: %w", err)
+	}
+
 	// Detach direct reports explicitly (rather than relying on the FK's
 	// ON DELETE SET NULL) so updated_at is bumped consistently.
 	if _, err := tx.ExecContext(ctx,
@@ -346,9 +353,6 @@ func deleteAgentTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Acto
 		return err
 	}
 	if err := fenceAgentEnrollments(ctx, tx, id); err != nil {
-		return err
-	}
-	if err := lockOwner(ctx, tx, "agents", "id", id); err != nil {
 		return err
 	}
 	if _, err := deleteDocuments(ctx, tx, actor, "d.agent_id = ?", id); err != nil {
@@ -375,6 +379,9 @@ func (s *Store) SetAgentRoles(ctx context.Context, agentID string, roles []domai
 	}
 	defer end.Rollback() //nolint:errcheck
 
+	if err := lockAgent(ctx, tx, agentID); err != nil {
+		return err
+	}
 	current, err := agentRolePriorities(ctx, tx, agentID)
 	if err != nil {
 		return err

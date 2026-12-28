@@ -56,6 +56,9 @@ func handoffFixture(t *testing.T) *Store {
 		d.Title, d.Content = d.ID, "text"
 		must(s.CreateDocument(ctx, &d, domain.ActorNamed("test")))
 	}
+	for _, id := range []string{"a1", "a2"} {
+		must(s.CreateAPIKey(ctx, &domain.APIKey{ID: "ak-" + id, Name: id, Principal: id, KeyPrefix: "p", KeyHash: "h-" + id}))
+	}
 	return s
 }
 
@@ -294,6 +297,12 @@ func TestAgentHandoffRevocation(t *testing.T) {
 		{"project memory deleted", both, func(s *Store) error { return s.DeleteDocument(ctx, "doc-project", actor) }},
 		{"role document deleted", both, func(s *Store) error { return s.DeleteDocument(ctx, "doc-role", actor) }},
 		{"own memory deleted", onlyA1, func(s *Store) error { return s.DeleteDocument(ctx, "doc-own", actor) }},
+		{"api key revoked", onlyA1, func(s *Store) error { return s.RevokeAPIKey(ctx, "ak-a1", time.Now()) }},
+		{"api key scopes changed", onlyA1, func(s *Store) error {
+			_, err := s.db.Exec(`UPDATE api_keys SET scopes = '["task:read"]' WHERE id = 'ak-a1'`)
+			return err
+		}},
+		{"api key deleted", onlyA1, func(s *Store) error { _, err := s.db.Exec("DELETE FROM api_keys WHERE id = 'ak-a1'"); return err }},
 		{"document moved", both, func(s *Store) error {
 			_, err := s.db.Exec("UPDATE documents SET team_id = 'tm_2' WHERE id = 'doc-team'")
 			return err
@@ -313,6 +322,7 @@ func TestAgentHandoffRevocation(t *testing.T) {
 		{"rule described", none, func(s *Store) error {
 			return s.UpdatePolicyRule(ctx, &domain.PolicyRule{ID: "rule", Team: "*", Principals: []string{"group:ops"}, Capabilities: []string{"task:read", "task:write"}, Description: "x"})
 		}},
+		{"api key used", none, func(s *Store) error { return s.TouchAPIKeyLastUsed(ctx, "ak-a1", time.Now()) }},
 		{"own memory changed", none, func(s *Store) error {
 			return s.UpdateDocument(ctx, "doc-own", domain.DocumentUpdate{Title: "t", Content: text}, actor)
 		}},

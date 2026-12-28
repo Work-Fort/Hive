@@ -333,6 +333,13 @@ func deleteAgentTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Acto
 		return fmt.Errorf("%w: agent is being switched on or off", domain.ErrHasDependencies)
 	}
 
+	// Lock the agent and its direct reports before the deletes below lock its
+	// agent_authz row (see lockAgent). The lock also keeps out new references to
+	// the agent, such as documents.
+	if _, err := tx.ExecContext(ctx, policySQL("SELECT id FROM agents WHERE id = ? OR lead_id = ? ORDER BY id"+policyForUpdate), id, id); err != nil {
+		return fmt.Errorf("lock agent and direct reports: %w", err)
+	}
+
 	// Detach direct reports explicitly (rather than relying on the FK's
 	// ON DELETE SET NULL) so updated_at is bumped consistently.
 	if _, err := tx.ExecContext(ctx,
@@ -350,9 +357,6 @@ func deleteAgentTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Acto
 		return err
 	}
 	if err := fenceAgentEnrollments(ctx, tx, id); err != nil {
-		return err
-	}
-	if err := lockOwner(ctx, tx, "agents", "id", id); err != nil {
 		return err
 	}
 	if _, err := deleteDocuments(ctx, tx, actor, "d.agent_id = ?", id); err != nil {
@@ -379,6 +383,9 @@ func (s *Store) SetAgentRoles(ctx context.Context, agentID string, roles []domai
 	}
 	defer end.Rollback() //nolint:errcheck
 
+	if err := lockAgent(ctx, tx, agentID); err != nil {
+		return err
+	}
 	current, err := agentRolePriorities(ctx, tx, agentID)
 	if err != nil {
 		return err
@@ -534,8 +541,13 @@ func (s *Store) SweepExpiredLeases(ctx context.Context, now time.Time) ([]*domai
 	}
 	defer tx.Rollback()
 
+	// Lock and update by ascending ID: each update also locks the agent's
+	// agent_authz row (see lockAgent).
+	if err := lockAgentsTable(ctx, tx); err != nil {
+		return nil, err
+	}
 	rows, err := tx.QueryContext(ctx,
-		"SELECT "+agentCols+" FROM agents WHERE lease_expires_at IS NOT NULL AND lease_expires_at < $1",
+		"SELECT "+agentCols+" FROM agents WHERE lease_expires_at IS NOT NULL AND lease_expires_at < $1 ORDER BY id"+policyForNoKeyUpdate,
 		now.UTC())
 	if err != nil {
 		return nil, fmt.Errorf("select expired agents: %w", err)
@@ -554,11 +566,10 @@ func (s *Store) SweepExpiredLeases(ctx context.Context, now time.Time) ([]*domai
 		return nil, fmt.Errorf("iterate expired agents: %w", err)
 	}
 
-	if len(released) > 0 {
-		_, err = tx.ExecContext(ctx,
-			"UPDATE agents SET assigned_role = NULL, current_project = NULL, current_workflow_id = NULL, lease_expires_at = NULL, updated_at = NOW() WHERE lease_expires_at IS NOT NULL AND lease_expires_at < $1",
-			now.UTC())
-		if err != nil {
+	for _, a := range released {
+		if _, err := tx.ExecContext(ctx,
+			"UPDATE agents SET assigned_role = NULL, current_project = NULL, current_workflow_id = NULL, lease_expires_at = NULL, updated_at = NOW() WHERE id = $1",
+			a.ID); err != nil {
 			return nil, fmt.Errorf("clear expired leases: %w", err)
 		}
 	}

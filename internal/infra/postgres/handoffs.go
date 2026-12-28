@@ -2,7 +2,7 @@
 package postgres
 
 // NOTE: shared verbatim (modulo package clause) between the sqlite and
-// postgres stores; only allowHandoffDelete in policy_dialect.go differs.
+// postgres stores; only the functions in policy_dialect.go differ.
 
 import (
 	"context"
@@ -33,11 +33,35 @@ func hashHandoffRef(ref string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// lockAgent locks the agent's row before anything that locks its agent_authz
+// row. The order is always agents, then agent_authz; several agents are locked
+// by ascending ID.
+func lockAgent(ctx context.Context, tx *sql.Tx, agentID string) error {
+	if err := lockAgentsTable(ctx, tx); err != nil {
+		return err
+	}
+	var id string
+	err := tx.QueryRowContext(ctx, policySQL("SELECT id FROM agents WHERE id = ?"+policyForNoKeyUpdate), agentID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: agent %q", domain.ErrNotFound, agentID)
+	}
+	if err != nil {
+		return fmt.Errorf("lock agent: %w", err)
+	}
+	return nil
+}
+
 // lockAuthzGeneration returns the agent's authorization generation and keeps
 // it from advancing until tx ends. The triggers of migration 066 advance it, and
 // remove the agent's notes, in the transaction of each change that narrows what
 // the agent may see.
+//
+// The agent's row is locked first, as in every change of an agent: writing a
+// note also updates that row, and the triggers go from it to agent_authz.
 func lockAuthzGeneration(ctx context.Context, tx *sql.Tx, agentID string) (int64, error) {
+	if err := lockAgent(ctx, tx, agentID); err != nil {
+		return 0, err
+	}
 	var gen int64
 	err := tx.QueryRowContext(ctx,
 		policySQL("SELECT authz_generation FROM agent_authz WHERE agent_id = ?"+policyForUpdate), agentID).Scan(&gen)

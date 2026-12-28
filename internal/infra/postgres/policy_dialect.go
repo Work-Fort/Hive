@@ -46,9 +46,20 @@ func policySnapshotTxOptions() *sql.TxOptions {
 
 // Row locks order concurrent bundle transactions under READ COMMITTED.
 const (
-	policyForUpdate = " FOR UPDATE"
-	policyForShare  = " FOR SHARE"
+	policyForUpdate      = " FOR UPDATE"
+	policyForNoKeyUpdate = " FOR NO KEY UPDATE"
+	policyForShare       = " FOR SHARE"
 )
+
+// lockAgentsTable takes the table lock of an UPDATE of agents. Taken before any
+// row lock, it makes tx wait for a guarded write (guardTables) while tx holds
+// nothing that the guarded write may need.
+func lockAgentsTable(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, "LOCK TABLE agents IN ROW EXCLUSIVE MODE"); err != nil {
+		return fmt.Errorf("lock agents table: %w", err)
+	}
+	return nil
+}
 
 // allowHandoffDelete lets tx delete the note with this version. The trigger
 // handoff_delete_guard refuses other deletes, such as those of an older Hive

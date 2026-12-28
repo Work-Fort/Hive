@@ -133,7 +133,8 @@ EXECUTE FUNCTION handoff_delete_guard();
 CREATE TRIGGER prov_agent_handoffs_unverified_used AFTER INSERT ON agent_handoffs_unverified FOR EACH ROW
 EXECUTE FUNCTION prov_use_agent();
 -- +goose StatementEnd
--- Rows are locked in one order, so that concurrent changes don't deadlock.
+-- Rows are locked in one order, so that concurrent changes don't deadlock. A
+-- transaction that also locks a row of agents does that first.
 -- +goose StatementBegin
 CREATE FUNCTION handoff_revoke(ids TEXT[]) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
@@ -251,8 +252,12 @@ WHEN (OLD.kind = 'agent')
 EXECUTE FUNCTION handoff_revoke_member();
 -- +goose StatementEnd
 -- +goose StatementBegin
-CREATE TRIGGER handoff_revoke_api_keys_scopes AFTER UPDATE OF scopes ON api_keys FOR EACH ROW
-WHEN (NEW.scopes IS DISTINCT FROM OLD.scopes)
+CREATE TRIGGER handoff_revoke_api_keys_upd AFTER UPDATE OF scopes, revoked_at ON api_keys FOR EACH ROW
+WHEN (NEW.scopes IS DISTINCT FROM OLD.scopes OR (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL))
+EXECUTE FUNCTION handoff_revoke_key_principal();
+-- +goose StatementEnd
+-- +goose StatementBegin
+CREATE TRIGGER handoff_revoke_api_keys_del AFTER DELETE ON api_keys FOR EACH ROW
 EXECUTE FUNCTION handoff_revoke_key_principal();
 -- +goose StatementEnd
 -- +goose StatementBegin
@@ -356,7 +361,10 @@ DROP TRIGGER handoff_revoke_project_leads_del ON project_leads;
 DROP TRIGGER handoff_revoke_team_members_del ON team_members;
 -- +goose StatementEnd
 -- +goose StatementBegin
-DROP TRIGGER handoff_revoke_api_keys_scopes ON api_keys;
+DROP TRIGGER handoff_revoke_api_keys_upd ON api_keys;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DROP TRIGGER handoff_revoke_api_keys_del ON api_keys;
 -- +goose StatementEnd
 -- +goose StatementBegin
 DROP TRIGGER handoff_revoke_roles ON roles;

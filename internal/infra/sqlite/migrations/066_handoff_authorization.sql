@@ -142,8 +142,14 @@ BEGIN
 END;
 -- +goose StatementEnd
 -- +goose StatementBegin
-CREATE TRIGGER handoff_revoke_api_keys_scopes AFTER UPDATE OF scopes ON api_keys
-WHEN NEW.scopes IS NOT OLD.scopes
+CREATE TRIGGER handoff_revoke_api_keys_upd AFTER UPDATE OF scopes, revoked_at ON api_keys
+WHEN NEW.scopes IS NOT OLD.scopes OR (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL)
+BEGIN
+    UPDATE agent_authz SET authz_generation = authz_generation + 1 WHERE agent_id IN (SELECT id FROM agents WHERE id = OLD.principal OR name = OLD.principal);
+END;
+-- +goose StatementEnd
+-- +goose StatementBegin
+CREATE TRIGGER handoff_revoke_api_keys_del AFTER DELETE ON api_keys
 BEGIN
     UPDATE agent_authz SET authz_generation = authz_generation + 1 WHERE agent_id IN (SELECT id FROM agents WHERE id = OLD.principal OR name = OLD.principal);
 END;
@@ -284,7 +290,10 @@ DROP TRIGGER handoff_revoke_project_leads_del;
 DROP TRIGGER handoff_revoke_team_members_del;
 -- +goose StatementEnd
 -- +goose StatementBegin
-DROP TRIGGER handoff_revoke_api_keys_scopes;
+DROP TRIGGER handoff_revoke_api_keys_upd;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DROP TRIGGER handoff_revoke_api_keys_del;
 -- +goose StatementEnd
 -- +goose StatementBegin
 DROP TRIGGER handoff_revoke_roles;

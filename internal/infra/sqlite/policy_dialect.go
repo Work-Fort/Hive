@@ -18,9 +18,13 @@ func policySnapshotTxOptions() *sql.TxOptions { return nil }
 // SQLite serializes writes through a single connection, so bundle
 // transactions need no row locks.
 const (
-	policyForUpdate = ""
-	policyForShare  = ""
+	policyForUpdate      = ""
+	policyForNoKeyUpdate = ""
+	policyForShare       = ""
 )
+
+// lockAgentsTable does nothing: writes are already serialized.
+func lockAgentsTable(context.Context, *sql.Tx) error { return nil }
 
 // allowHandoffDelete does nothing: only this version of Hive has the file open.
 func allowHandoffDelete(context.Context, *sql.Tx, string) error { return nil }

@@ -1097,7 +1097,7 @@ advance it in the transaction of the change, whichever code path makes it, and t
 notes and proofs. These changes count:
 
 - for the agent: disabling or renaming it, moving it to another team or project, the end of its pool assignment, and losing a
-  role, a team membership, a project lead, a legacy permission or its own memory document; also changed API key scopes;
+  role, a team membership, a project lead, a legacy permission or its own memory document; also revoking or deleting an API key of the agent, or changing its scopes;
 - for the agents of the team or project: disabling its memory, and renaming or deleting the project;
 - for every agent, because it isn't certain whom it affects: changing or deleting policy rules, bundles or
   assignments, removing group members, renaming or deleting a team, moving a project to another team, renaming a role or changing its parent,
