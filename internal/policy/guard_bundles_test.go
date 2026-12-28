@@ -26,7 +26,7 @@ func TestPrivilegedCapabilities(t *testing.T) {
 			}
 		}
 	}
-	for _, c := range []string{"role:read", "memory:read", "memory:write", "task:read", "task:write", "agent:read", "agent:configure", "agent:auto-switch", "catalog:report", "account:keep", "team:read", "team:manage", "team:memory:write", "authz:check", "policy:read"} {
+	for _, c := range []string{"role:read", "memory:read", "memory:write", "task:read", "task:write", "agent:read", "agent:configure", "agent:auto-switch", "catalog:report", "usage:read", "account:keep", "team:read", "team:manage", "team:memory:write", "authz:check", "policy:read"} {
 		if IsPrivilegedCapabilityOn(c, "*") {
 			t.Errorf("%s should be routine", c)
 		}

@@ -513,6 +513,15 @@ func (s *Store) SweepExpiredLeases(ctx context.Context, now time.Time) ([]*domai
 	return released, nil
 }
 
+// CountAgents counts all agents, also disabled ones and ones without a team.
+func (s *Store) CountAgents(ctx context.Context) (int, error) {
+	var n int
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM agents").Scan(&n); err != nil {
+		return 0, fmt.Errorf("count agents: %w", err)
+	}
+	return n, nil
+}
+
 // CountActiveLeases counts the agents whose lease has not expired at now.
 func (s *Store) CountActiveLeases(ctx context.Context, now time.Time) (int, error) {
 	var n int

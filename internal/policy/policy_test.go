@@ -202,3 +202,40 @@ func TestAgentReadCapability_KnownAndNonPrivileged(t *testing.T) {
 		t.Fatalf("unexpected rules: %+v", pol.Hive)
 	}
 }
+
+func TestUsageReadCapability(t *testing.T) {
+	pol, err := Parse([]byte(`{"hive": [
+		{"team": "*", "principals": ["pylon"], "capabilities": ["usage:read"]},
+		{"team": "*", "principals": ["pylon-alias"], "capabilities": ["hive:usage:read"]},
+		{"team": "*", "principals": ["admin"], "capabilities": ["*"]},
+		{"team": "*", "principals": ["reader"], "capabilities": ["agent:read", "team:read"]},
+		{"team": "team-a", "principals": ["scoped"], "capabilities": ["usage:read"]},
+		{"team": "self", "principals": ["scoped"], "capabilities": ["usage:read"]}
+	]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		who, capability string
+		want            bool
+	}{
+		{"pylon", "usage:read", true},
+		{"pylon-alias", "usage:read", true},
+		{"admin", "usage:read", true},
+		{"reader", "usage:read", false},
+		{"scoped", "usage:read", false},
+		{"nobody", "usage:read", false},
+		// usage:read gives nothing else.
+		{"pylon", "agent:read", false},
+		{"pylon", "team:read", false},
+		{"reader", "agent:read", true},
+	} {
+		// The snapshot is Fort-wide: no target team, whatever the caller's.
+		if got := pol.Can(c.who, c.who, nil, c.capability, "", "team-a"); got != c.want {
+			t.Errorf("%s %s = %v, want %v", c.who, c.capability, got, c.want)
+		}
+	}
+	if IsPrivilegedCapability("usage:read") {
+		t.Error("usage:read must not be privileged")
+	}
+}
