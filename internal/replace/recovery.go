@@ -218,8 +218,10 @@ func (s *Service) Recover(ctx context.Context, agent *domain.Agent, actor string
 	if err != nil {
 		return nil, err
 	}
-	curHash, curRev := domain.OwnProfileHash(own), targetRevision(prof)
-	revertProfile := vs.VerifiedProfileSaved && curHash != vs.VerifiedProfileHash
+	// The auto switch setting alone is no change. The verified side is hashed
+	// from its spec: the stored hash tells "none" from "auto switch only".
+	curHash, curRev := domain.RunHash(own), targetRevision(prof)
+	revertProfile := vs.VerifiedProfileSaved && curHash != domain.RunHash(vs.VerifiedProfile)
 	revertImage := vs.VerifiedImage != "" && vm.Image != vs.VerifiedImage && vs.LastManagedImage != "" && vm.Image == vs.LastManagedImage
 	unmanaged := vs.VerifiedImage != "" && vm.Image != vs.VerifiedImage && !revertImage
 	if unmanaged {
