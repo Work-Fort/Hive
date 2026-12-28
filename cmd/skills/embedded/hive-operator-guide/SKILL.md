@@ -584,6 +584,27 @@ A renewal with the same key needs no change. To replace a node's key:
 If a key leaked, skip the overlap: set only the new pin. `node enrollment refused` in the log with "a key that isn't
 pinned" means that the node uses a key without a pin.
 
+#### Worker certificates
+
+Flow requests a short-lived certificate for each attempt of an ephemeral worker. To allow it for an agent:
+
+1. In the policy, name Flow's identity in a rule with `agent:worker-enroll` for the agent's team. `*`, wildcard
+   principals and bundles don't give this capability.
+2. As a `policy:admin`, put the agent into the worker pool. An agent with a wake spec or privileged rights is refused:
+
+```bash
+curl -X PUT "$HIVE_URL/v1/agents/<agent-id>/worker-pool-eligibility" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"agent_id":"<agent-id>","worker_pool_eligible":true}'
+```
+
+Hive needs `--flow-url` with `https`, a client certificate, and the right to read leases in Flow. Otherwise requests
+answer 503. List every worker node in `--provisioning-nodes` as `<url>=<node id>`. The CA's template must issue
+certificates for client authentication only; Hive refuses and revokes any other. `--worker-ca-max-cert-ttl` limits the
+lifetime (4h, at most 24h).
+
+An enrollment that stays `RETIREMENT_PENDING` waits for the CA or the node; Hive tries again every minute.
+Taking an agent out of the pool stops new certificates. Existing ones stay valid until Flow retires them or they expire.
+
 #### Credential inventory
 
 `hive catalog credentials` (`agent:manage`) tracks which names can be used as
@@ -702,7 +723,7 @@ Principals are bare (`alice`, `local-worker-*`), typed, or `group:<name>`. A bar
 | `policy:manage` | delegated operators (`group:agent-operations`) | Manage non-protected groups and members, rules without protected capabilities that apply to no admin, ordinary bundles that are assigned to no admin, and central assignments that apply to no admin. No bundle rollback. |
 | `policy:admin` (or `*`) | super-admins (`group:admin`, `--bootstrap-admin`) | Everything above plus protected groups, protected capabilities in rules and bundles, everything that applies to an admin, `POST /v1/policy/import`, `POST /v1/policy/bundles/rollback`, keys for any principal, and agents named by the policy |
 
-- Protected capabilities, which only `policy:admin` may grant, change or revoke: `*`, `policy:admin`, `policy:manage`, `agent:manage`, `agent:wake`, `role:lock`, `profile:resolve`, `history:purge`, `device:use`, `provisioning:delegate`, `project:lead:manage`, and `role:write` unless it is limited to a named team (`self` or a team name; every glob counts as unnamed). Existing holders keep them. In bundles, `hive:*:manage` and other wildcard resources never give a protected capability; name it. All but `policy:*` may be limited to a team. `provisioning:delegate` is also explicit-only: only a rule that names it and the caller (or a group of the caller) gives it, never `*`, a wildcard principal, a bundle or a bootstrap admin.
+- Protected capabilities, which only `policy:admin` may grant, change or revoke: `*`, `policy:admin`, `policy:manage`, `agent:manage`, `agent:wake`, `role:lock`, `profile:resolve`, `history:purge`, `device:use`, `provisioning:delegate`, `agent:worker-enroll`, `project:lead:manage`, and `role:write` unless it is limited to a named team (`self` or a team name; every glob counts as unnamed). Existing holders keep them. In bundles, `hive:*:manage` and other wildcard resources never give a protected capability; name it. All but `policy:*` may be limited to a team. `provisioning:delegate` and `agent:worker-enroll` are also explicit-only: only a rule that names the capability and the caller (or a group of the caller) gives it, never `*`, a wildcard principal, a bundle or a bootstrap admin.
 - An admin is a bootstrap admin or anyone holding `policy:admin` or `policy:manage`, through a rule, a group, a token group or a central bundle assignment.
 - A protected group is `admin`, any group with `protected: true`, any group referenced by a rule that grants a protected capability (this covers OIDC-only groups that have no DB row), or any group with an admin in it.
 - Callers without `policy:admin` get `403` when they try to change a protected group, add an admin to any group, or create, edit, or delete a rule or central assignment that grants a protected capability or applies to an admin: by name, through a group, team or role, or through `*`, `agent:*`, `user:*` or a prefix.

@@ -86,6 +86,9 @@ func NewGuardWithContext(snap *domain.PolicySnapshot, bootstrapAdmins map[string
 	return g
 }
 
+// Policy returns the policy that g evaluates.
+func (g *Guard) Policy() *Policy { return g.pol }
+
 // RuleIsPrivilegedGrant reports whether a rule that grants caps on team
 // grants any protected capability.
 func RuleIsPrivilegedGrant(team string, caps []string) bool {

@@ -87,7 +87,7 @@ func provisioningErr(err error) error {
 		return pe
 	case errors.As(err, &running):
 		return refuseOperation(codeInProgress, running.ID, "Another operation on this resource is still running.")
-	case errors.Is(err, domain.ErrPermissionDenied), errors.Is(err, domain.ErrDelegationDenied):
+	case errors.Is(err, domain.ErrPermissionDenied), errors.Is(err, domain.ErrDelegationDenied), errors.Is(err, domain.ErrWorkerLeaseRefused):
 		return denied()
 	case errors.Is(err, domain.ErrIdempotencyConflict):
 		return refuse(codeConflict, "The idempotency key was used for another request.")

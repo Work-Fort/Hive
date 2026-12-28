@@ -503,6 +503,7 @@ Seeded permissions:
 | `team:manage` | Everything in `team:read`, plus manage target teams, their members, memory and base prompts. Also needed, on top of `agent:manage`, to create an agent, change its `team_id` (on both teams) or rename it, since these change team membership |
 | `device:use` | Use the devices of other owners (Scope Device Bridge) whose allow-list names the principal or one of its teams. Team-scoped: evaluated on the principal's own team, so `team: "self"` and team globs apply. No default grant; owners always use their own devices without it |
 | `provisioning:delegate` | Provision projects, roles and agents of a team for a person (`/v1/provisioning`, below). Explicit-only: a rule must name it and the caller or its group; `*`, wildcard principals, bundles and bootstrap admins never give it. The person's own rights still decide |
+| `agent:worker-enroll` | Flow's service identity: request, read and retire the certificates of ephemeral worker attempts (`/v1/worker-enrollments`, below) for agents of the team that are in the worker pool. Explicit-only like `provisioning:delegate`, and neither gives the other. No default grant |
 | `project:lead:manage` | Choose the Leads of the projects of target teams (`PUT /v1/projects/{id}/leads`, and `is_project_lead` when provisioning an agent, below). Protected: only `policy:admin` may grant it. Neither `agent:manage` nor `team:manage` implies it, and an agent can never add itself |
 | `history:purge` | Purge the old versions of documents (title and content removed for good), checked against the team of the target; organization memory, roles and documents whose owner is gone need `team: "*"`. No default grant |
 | `authz:check` | Services (Nexus's service identity): `POST /v1/authz/check` with a `principal`, i.e. on behalf of someone else. Checking oneself needs no capability |
@@ -1135,6 +1136,8 @@ stopped. A failure before the stop leaves the agent running as it was.
 | `--agent-ca-url`, `--agent-ca-root`, `--agent-ca-provisioner`, `--agent-ca-cert`, `--agent-ca-key` | The step-ca that issues agents' certificates, its X5C provisioner, and Hive's credential for it. All of these and the four `--node-enrollment` flags above, or none: Hive does not start with only some of the nine |
 | `--agent-cert-lifetime` | Lifetime of agents' certificates (24h) |
 | `--agent-session-grace` | How long after a certificate's expiry every service has closed the sessions it opened. 0, the default: an operator confirms it |
+| `--worker-ca-max-cert-ttl` | Longest lifetime of a worker attempt's certificate (4h, at most 24h). It ends with the attempt's lease if that is earlier |
+| `--worker-ca-min-cert-ttl` | Shortest lifetime that the CA issues (5m). An attempt whose lease ends sooner gets no certificate |
 | `--runtime-images` | **Deprecated.** Runtime to variant to image, as a JSON object or a map in the config file. Imported into the database once (see below), then ignored with a warning; remove it after that start |
 | `--runtime-env` | JSON object of runtime to the VM environment variables it needs. Hive does not start if it contains `ADJUTANT_AGENT_NAME` |
 
@@ -2329,6 +2332,58 @@ closed. `--agent-session-grace` sets when they are, or an operator confirms it.
 `hive admin enrollment list|reconcile|sessions-closed` works on the database and has
 no API counterpart. The nodes' CA file is read at the start only; restart Hive to
 change it.
+
+### Worker attempt enrollment (migration 064)
+
+Flow runs ephemeral workers, several at a time for one agent. Each attempt gets a
+certificate of its own (`workfort.hive.v1` `worker_enrollment.proto`), separate from
+the agent's persistent enrollment above, whose rules stay as they are.
+
+| Route | Who | What |
+|---|---|---|
+| `POST /v1/worker-enrollments` | `agent:worker-enroll` on the agent's team | Admit an attempt and have its node make a key |
+| `POST /v1/worker-enrollments/{id}/status` | The caller that began it | State, and the certificate's fingerprint, serial and end |
+| `POST /v1/worker-enrollments/{id}/retire` | The caller that began it | Close it and retire its one certificate |
+| `GET`, `PUT /v1/agents/{id}/worker-pool-eligibility` | `agent:read`; `policy:admin` to change | Whether the agent is in the worker pool |
+
+**Worker pool.** Only agents with `agents.worker_pool_eligible` get such certificates.
+It is off by default. An agent with a wake spec or with privileged rights can't join.
+Hive checks the caller's right, the pool, the switch, the wake specs and the agent's
+rights in the transaction that admits the attempt, and again in the one that starts
+the signing.
+
+**Lease.** Hive asks Flow for the attempt's lease (`GET /v1/worker-attempts/{id}/lease`,
+`WorkerLeaseVerifier`, `internal/infra/flow`) before it admits the attempt, before the
+CA signs, and before it hands the certificate out. Attempt, agent, lease generation,
+node and drive must all match, and the lease must be active. Requests have no field for
+an expiry: a certificate ends at the end of the lease or after
+`--worker-ca-max-cert-ttl`, whichever is earlier. The lookup needs `--flow-url` with
+`https` and a client certificate, and Flow's right to read leases. When Flow doesn't
+answer, Hive signs nothing (503).
+
+**Signing.** The node uses the same `POST /v1/node-enrollment/sign` with its token for
+one use. The signing is bound to the enrollment, agent, attempt, generation, node, drive
+and the fingerprint of the signing request. The same request gets the same certificate
+again while the lease runs; any other is refused. There is no renewal. The names are the
+agent's, as for persistent agents. Hive refuses a certificate with another key, name or
+end, or one that isn't for client authentication only, and has it revoked.
+
+**Isolation.** An attempt has at most one open enrollment, and a lease generation never
+gets a second one. Attempts of the same agent don't affect each other: retiring one
+revokes only its own serial and has the node retire only its drive.
+
+**Ending.** Retiring closes admission in its transaction: nothing more is signed, and
+Hive refuses the certificate from then on, also on open connections. The answer is
+`RETIREMENT_PENDING`. In the background Hive revokes the certificate at the CA and has
+the node retire the credential, and repeats that every minute until both have confirmed
+(`RETIRED`). A certificate that has expired needs no revocation. If the attempt ends
+while the CA signs, the certificate is recorded and revoked but never handed out. Hive
+also closes enrollments that have expired, and pending ones whose lease has ended.
+
+**Lost answers.** If the CA's answer is lost, the enrollment is `UNKNOWN_OUTCOME` and
+Hive asks for no other certificate. Retiring it then waits until the certificate would
+have expired. The records outlive the agent, and its ID can't be used again until its
+workers' certificates have expired, also when they were revoked.
 
 ## Project Leads
 

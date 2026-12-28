@@ -182,6 +182,7 @@ func registerProjectProvisioningRoutes(api huma.API, cfg ServerConfig, authz *Au
 			return answer[hivev1.ConditionalDeleteProjectResponse](p.cleanupProject(ctx, req))
 		})
 	registerEnrollmentRoutes(api, p)
+	registerWorkerEnrollmentRoutes(api, p)
 }
 
 func (p *provisioner) team(ctx context.Context, req *hivev1.ProvisionTeamRequest) ([]byte, error) {

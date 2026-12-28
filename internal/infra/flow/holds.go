@@ -32,7 +32,7 @@ const TargetKindAgent = "agent"
 const (
 	// DefaultHoldTimeout bounds one lookup.
 	DefaultHoldTimeout = 3 * time.Second
-	maxHoldBody        = 1 << 20
+	maxBody            = 1 << 20
 )
 
 // HoldConfig configures a HoldClient.
@@ -49,7 +49,10 @@ type HoldConfig struct {
 }
 
 // HoldClient looks up a target's open hold in Flow. It caches nothing.
-type HoldClient struct {
+type HoldClient struct{ client }
+
+// client reads from Flow with Hive's service identity.
+type client struct {
 	base      string
 	tokenFile string
 	timeout   time.Duration
@@ -58,6 +61,14 @@ type HoldClient struct {
 
 // NewHoldClient creates a HoldClient.
 func NewHoldClient(cfg HoldConfig) (*HoldClient, error) {
+	c, err := newClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &HoldClient{*c}, nil
+}
+
+func newClient(cfg HoldConfig) (*client, error) {
 	u, err := url.Parse(cfg.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
 		return nil, errors.New("flow url must be an http(s) URL without credentials")
@@ -90,7 +101,7 @@ func NewHoldClient(cfg HoldConfig) (*HoldClient, error) {
 		hc.Transport.(*http.Transport).TLSClientConfig.GetClientCertificate =
 			func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return load() }
 	}
-	return &HoldClient{base: strings.TrimRight(cfg.URL, "/"), tokenFile: cfg.TokenFile, timeout: timeout, http: hc}, nil
+	return &client{base: strings.TrimRight(cfg.URL, "/"), tokenFile: cfg.TokenFile, timeout: timeout, http: hc}, nil
 }
 
 // ActiveHold looks up the open hold of the agent with this Hive ID:
@@ -108,15 +119,28 @@ func (c *HoldClient) lookup(ctx context.Context, kind, id string) domain.HoldRes
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	q := url.Values{"target": {kind + ":" + id}, "active": {"true"}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/v1/holds?"+q.Encode(), nil)
+	raw, status, err := c.get(ctx, "/v1/holds?"+q.Encode())
 	if err != nil {
-		return unavailable("build request")
+		r := unavailable("%w", err)
+		r.HTTPStatus = status
+		return r
+	}
+	r := decodeHold(raw, kind, id)
+	r.HTTPStatus = status
+	return r
+}
+
+// get returns the body of a successful answer. status is 0 without an answer.
+func (c *client) get(ctx context.Context, path string) (raw []byte, status int, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
+	if err != nil {
+		return nil, 0, errors.New("build request")
 	}
 	req.Header.Set("Accept", "application/json")
 	if c.tokenFile != "" {
 		tok, err := os.ReadFile(c.tokenFile)
 		if err != nil {
-			return unavailable("read token file: %w", err)
+			return nil, 0, fmt.Errorf("read token file: %w", err)
 		}
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(tok)))
 	}
@@ -127,23 +151,17 @@ func (c *HoldClient) lookup(ctx context.Context, kind, id string) domain.HoldRes
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return unavailable("%w", err)
+		return nil, 0, err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHoldBody))
+	raw, err = io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
-		r := unavailable("read response: %w", err)
-		r.HTTPStatus = resp.StatusCode
-		return r
+		return nil, resp.StatusCode, fmt.Errorf("read response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		r := unavailable("Flow answered HTTP %d", resp.StatusCode)
-		r.HTTPStatus = resp.StatusCode
-		return r
+		return nil, resp.StatusCode, fmt.Errorf("Flow answered HTTP %d", resp.StatusCode)
 	}
-	r := decodeHold(raw, kind, id)
-	r.HTTPStatus = resp.StatusCode
-	return r
+	return raw, resp.StatusCode, nil
 }
 
 func decodeHold(raw []byte, kind, id string) domain.HoldResult {

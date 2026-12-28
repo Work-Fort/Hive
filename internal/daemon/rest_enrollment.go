@@ -157,10 +157,10 @@ func (p *provisioner) signFor(ctx context.Context, c domain.SigningClaim, csrPEM
 			"claimed_node_id", c.NodeID, "timestamp", time.Now().UTC().Format(time.RFC3339Nano))
 		return 0, nil, denied()
 	}
-	e, sg, err := p.enrollment.sign(ctx, c, csrPEM)
+	status, sg, err := p.signEnrollment(ctx, c, csrPEM)
 	outcome := "error"
 	if err == nil {
-		outcome = string(e.Status)
+		outcome = string(status)
 	}
 	kv := []any{"actor", "node:" + node, "action", "enrollment.sign", "outcome", outcome, "enrollment_id", c.EnrollmentID, "agent_id", c.AgentID,
 		"renewal", c.Renewal, "timestamp", time.Now().UTC().Format(time.RFC3339Nano)}
@@ -170,7 +170,7 @@ func (p *provisioner) signFor(ctx context.Context, c domain.SigningClaim, csrPEM
 	}
 	if sg == nil {
 		log.Warn("audit", kv...)
-		return enrollmentStatuses[e.Status], nil, nil
+		return enrollmentStatuses[status], nil, nil
 	}
 	cert := sg.Certificate
 	log.Info("audit", append(kv, "cert_serial", cert.Serial, "operation_id", sg.OperationID)...)
@@ -179,6 +179,23 @@ func (p *provisioner) signFor(ctx context.Context, c domain.SigningClaim, csrPEM
 		CertificatePem: cert.CertificatePEM, CaPem: cert.CAPEM, CertSerial: cert.Serial, CertSha256: cert.SHA256,
 		NotBefore: timestamppb.New(cert.NotBefore), NotAfter: timestamppb.New(cert.NotAfter), IssuerOperationId: sg.OperationID,
 	}, nil
+}
+
+// signEnrollment signs for a persistent agent or for a worker attempt,
+// whichever the enrollment is of.
+func (p *provisioner) signEnrollment(ctx context.Context, c domain.SigningClaim, csrPEM string) (domain.EnrollmentStatus, *domain.EnrollmentSigning, error) {
+	w, err := p.store.GetWorkerEnrollment(ctx, c.EnrollmentID)
+	if err == nil {
+		return p.signWorker(ctx, w, c, csrPEM)
+	}
+	if !errors.Is(err, domain.ErrNotFound) {
+		return "", nil, err
+	}
+	e, sg, err := p.enrollment.sign(ctx, c, csrPEM)
+	if err != nil {
+		return "", nil, err
+	}
+	return e.Status, sg, nil
 }
 
 // enrollmentMode returns how agents on the node get their credential now.

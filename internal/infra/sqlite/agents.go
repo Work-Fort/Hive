@@ -97,6 +97,9 @@ func insertAgent(ctx context.Context, tx *sql.Tx, a *domain.Agent) error {
 	if err := requireNoOldCredential(ctx, tx, a.ID); err != nil {
 		return err
 	}
+	if err := requireNoWorkerCertificate(ctx, tx, a.ID); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx,
 		"INSERT INTO agents ("+agentBaseCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		a.ID, a.Name, a.TeamID, a.Model, a.Runtime, role, project, workflowID, leaseExpires, a.CreatedAt.UTC(), a.UpdatedAt.UTC(), nullableString(a.LeadID), nullableString(a.NexusVMID), nullableString(a.ToolSet), nullableString(a.Project))
