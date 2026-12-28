@@ -142,6 +142,43 @@ already created under a built-in name is left alone with a warning. Built-in
 roles are read-only through the API; operators customise them with a child
 role or memory. `hive export` skips them, since every fort has them.
 
+#### Roles of people (migration 065)
+
+```sql
+user_roles (principal, role_id REFERENCES roles ON DELETE CASCADE, created_at, updated_by, PRIMARY KEY (principal, role_id))
+team_roles (team_id REFERENCES teams ON DELETE CASCADE, role_id REFERENCES roles ON DELETE CASCADE,
+            created_at, updated_by, PRIMARY KEY (team_id, role_id))
+```
+
+Other services (Pylon, for example) can ask whether a person holds a Hive role.
+A role is granted to a person by exact OIDC `sub` (`user_roles`), or to a team
+(`team_roles`), whose `user` members then hold it for as long as they are in the
+team. A future sync of LDAP groups to teams needs nothing more.
+
+- **People only.** Agents keep their own roles (`agent_roles`) and never get one
+  from a team grant. Granting to the ID of an agent is refused with 422.
+- **No rights in Hive.** A grant gives no capability and no policy bundle, also
+  when a bundle is assigned to `role:<name>`.
+- **Exact roles only.** Holding a child role doesn't mean holding its parent. The
+  hierarchy only composes instructions, and a team can give its role any parent
+  without an owner, so inheriting would let it hand out roles it can't write.
+- **Who may grant.** Granting and revoking take the rights for changing the role:
+  `role:write` on its owning team (`"*"` without an owner), and `role:lock` while
+  it is locked. For a team, `team:manage` on that team is needed as well.
+- **Granting a role to a team lets anyone who can add members to that team
+  (`team:manage`) hand out the role.** Grant a sensitive role to people directly,
+  or to a team whose managers may decide about it.
+- Services read `role_ids` in `GET /v1/directory/teams`: sorted role IDs, never
+  names, that are the same on every team entry of the person. The field is left out
+  for agents and for people without roles; missing grants nothing. A person in no
+  live team isn't in the directory, so their roles can't be read there.
+- Every grant, revoke, role deletion, team deletion and membership change bumps the
+  directory revision in the same transaction, so an ETag from before it never gets a
+  `304`. Deleting a role or a team ends its grants.
+- Audit log: `role.user.grant`, `role.user.revoke`, `role.team.grant`,
+  `role.team.revoke` and `role.delete`, with `role_id`.
+- `hive export` contains neither team members nor these grants.
+
 ### Agents
 
 ```sql
@@ -1564,7 +1601,7 @@ documents/tasks). Pagination will be added if needed.
 All deletes reject when dependencies exist (no cascading):
 
 - **Delete team** → rejected if team has agents or tasks; otherwise a soft delete that clears the Sharkfin handle, members, team default profile, team memory, team base prompts and permissions scoped to the team
-- **Delete role** → rejected if role has child roles or agent assignments
+- **Delete role** → rejected if role has child roles or agent assignments; otherwise its grants to people and teams end with it
 - **Delete agent** → rejected if agent has tasks assigned; cascades
   agent_roles, agent_permissions and the agent's handoff
 - **Delete document** → always allowed (orphan cleanup)
@@ -1597,7 +1634,9 @@ the team has none. Each team's `projects` lists the projects it owns as
 `{id, name}` (Proto `workfort.hive.v1.DirectoryProject`), ordered by name, `[]`
 when it owns none; match projects by `id` only. The ETag is computed from the
 teams only, so `team_count` does not change it. Adding, renaming, moving or
-deleting a project bumps the directory revision, so the ETag changes.
+deleting a project bumps the directory revision, so the ETag changes. `role_ids` of
+a `user` member are the roles the person holds, see
+[Roles of people](#roles-of-people-migration-065).
 
 Every team and membership change, including agent create, reassign, rename and
 delete, writes an `audit` log entry with `actor`, `action`, `team_id`, `principal`
@@ -1714,6 +1753,17 @@ namespace returns `{}` with its current revision.
 - `DELETE /v1/roles/:id` — delete role
 - `PUT /v1/roles/:id/owner` — `{"owner_team_id": ""}` moves the role to a team (empty = no owner)
 - `PUT /v1/roles/:id/lock` — `{"lock": "inherit|locked|unlocked"}`
+- `GET /v1/users/:principal/roles` — roles granted directly to a person (percent-encode the OIDC `sub`); needs `role:read` and, for all teams, `team:read` or `team:manage`
+- `PUT|DELETE /v1/users/:principal/roles/:role_id` — grant or revoke one (204)
+- `GET /v1/teams/:id/roles` — roles granted to the people of a team, not the roles it owns; needs `role:read`, and `team:read` or `team:manage` on the team
+- `PUT|DELETE /v1/teams/:id/roles/:role_id` — grant or revoke one (204). Anyone who can add members to the team can then hand out the role
+
+The last four are described in [Roles of people](#roles-of-people-migration-065).
+Granting twice changes nothing; revoking what isn't granted is 404. CLI:
+`hive roles grant|revoke <role-id> --user <oidc-sub>|--team <team-id>` and
+`hive roles grants --user <oidc-sub>|--team <team-id>`. Go client:
+`ListUserRoles`, `GrantUserRole`, `RevokeUserRole`, `ListTeamRoles`,
+`GrantTeamRole`, `RevokeTeamRole`.
 
 Role responses also carry `owner_team_id`, `lock`, `locked` (writes need
 `role:lock` now) and `locked_reason`. Team responses carry `roles_locked`

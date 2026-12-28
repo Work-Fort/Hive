@@ -55,13 +55,23 @@ type TeamMember struct {
 	Explicit bool `json:"explicit"`
 }
 
+// DirectoryTeamMember is a DirectoryMember as listed in the TeamDirectory.
+type DirectoryTeamMember struct {
+	DirectoryMember
+	// RoleIDs are the sorted IDs of the exact roles (no parent roles) that a
+	// "user" member holds, directly or through any live team, so they are the
+	// same on every team entry of that person. Empty for agents and for people
+	// without roles.
+	RoleIDs []string `json:"role_ids,omitempty"`
+}
+
 // DirectoryTeam is one team of the TeamDirectory.
 type DirectoryTeam struct {
-	ID             string            `json:"id"`
-	Slug           string            `json:"slug"`
-	DisplayName    string            `json:"display_name"`
-	SharkfinHandle *string           `json:"sharkfin_handle"`
-	Members        []DirectoryMember `json:"members"`
+	ID             string                `json:"id"`
+	Slug           string                `json:"slug"`
+	DisplayName    string                `json:"display_name"`
+	SharkfinHandle *string               `json:"sharkfin_handle"`
+	Members        []DirectoryTeamMember `json:"members"`
 	// Projects the team owns, ordered by name; empty when it owns none.
 	Projects []DirectoryProject `json:"projects"`
 }

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -53,7 +54,7 @@ func TestREST_TeamDirectoryETag(t *testing.T) {
 		t.Fatalf("ETag header %q, body %q", etag, dir.ETag)
 	}
 	if len(dir.Teams) != 1 || dir.Teams[0].Slug != "team-a" || len(dir.Teams[0].Members) != 2 ||
-		dir.Teams[0].Members[0] != (directoryMember{Kind: "agent", Principal: "agent-alpha-claude", Username: "agent-alpha-claude"}) {
+		!reflect.DeepEqual(dir.Teams[0].Members[0], directoryMember{Kind: "agent", Principal: "agent-alpha-claude", Username: "agent-alpha-claude"}) {
 		t.Fatalf("directory = %+v", dir)
 	}
 	if !strings.Contains(rr.Body.String(), `"sharkfin_handle":null`) {

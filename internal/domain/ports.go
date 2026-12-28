@@ -496,6 +496,7 @@ type LocalModeStore interface {
 type Store interface {
 	TeamStore
 	RoleStore
+	RoleGrantStore
 	AgentStore
 	UsageStore
 	DocumentStore
