@@ -31,7 +31,10 @@ type PermCheck struct {
 // Without a provider (tests only), REST only enforces API key scopes and MCP
 // falls back to the legacy agent_permissions tables.
 type AuthzService struct {
-	store           domain.Store
+	store domain.Store
+	// reads is where a check looks up the caller and the target: the store, or
+	// the transaction of a guarded write (see within).
+	reads           authzReads
 	policy          policy.Provider
 	bootstrapAdmins map[string]struct{}
 	localWorkers    *domain.LocalMode
@@ -43,6 +46,15 @@ type AuthzService struct {
 	bundles *bundleCache
 	// bundleRules says which bundles are privileged.
 	bundleRules *policy.BundleRules
+}
+
+// authzReads is what the checks of REST capabilities read.
+type authzReads interface {
+	GetAgent(ctx context.Context, id string) (*domain.Agent, error)
+	GetTeam(ctx context.Context, id string) (*domain.Team, error)
+	GetRole(ctx context.Context, id string) (*domain.Role, error)
+	GetAgentRoles(ctx context.Context, agentID string) ([]domain.AgentRole, error)
+	ListTeamMemberships(ctx context.Context, kind domain.MemberKind, principal string) ([]domain.TeamMember, error)
 }
 
 // AuthzOptions configures NewAuthzServiceWithOptions.
@@ -66,7 +78,7 @@ type AuthzOptions struct {
 
 // NewAuthzService creates an AuthzService in legacy mode (no policy provider).
 func NewAuthzService(store domain.Store) *AuthzService {
-	return &AuthzService{store: store, bundleRules: bundleRulesOrDefault(nil)}
+	return &AuthzService{store: store, reads: store, bundleRules: bundleRulesOrDefault(nil)}
 }
 
 // NewAuthzServiceWithPolicy creates an AuthzService using pol as the sole
@@ -79,6 +91,7 @@ func NewAuthzServiceWithPolicy(store domain.Store, pol policy.Provider) *AuthzSe
 func NewAuthzServiceWithOptions(store domain.Store, opts AuthzOptions) *AuthzService {
 	return &AuthzService{
 		store:           store,
+		reads:           store,
 		policy:          normalizeProvider(opts.Provider),
 		bootstrapAdmins: BootstrapAdminSet(opts.BootstrapAdmins),
 		localWorkers:    opts.LocalWorkers,
@@ -472,10 +485,10 @@ func (a *AuthzService) resolveCaller(ctx context.Context, fallbackAgentID string
 		return subject, username, groups, authMethod, "", nil
 	}
 
-	agent, err := a.store.GetAgent(ctx, lookupID)
+	agent, err := a.reads.GetAgent(ctx, lookupID)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) && fallbackAgentID != "" && fallbackAgentID != lookupID {
-			agent, err = a.store.GetAgent(ctx, fallbackAgentID)
+			agent, err = a.reads.GetAgent(ctx, fallbackAgentID)
 		}
 		if err != nil {
 			if errors.Is(err, domain.ErrNotFound) {
@@ -499,7 +512,7 @@ func (a *AuthzService) resolveTeamName(ctx context.Context, teamID string) (stri
 	if teamID == "" {
 		return "", nil
 	}
-	team, err := a.store.GetTeam(ctx, teamID)
+	team, err := a.reads.GetTeam(ctx, teamID)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return "", nil

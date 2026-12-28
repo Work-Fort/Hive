@@ -27,14 +27,14 @@ const bundleCacheTTL = 2 * time.Second
 // bundleCache holds the bundles snapshot and reloads it when the bundles
 // revision changes. It checks the revision at most once per ttl.
 type bundleCache struct {
-	store     domain.BundleStore
+	store     bundleReader
 	ttl       time.Duration
 	mu        sync.Mutex
 	snap      *policy.BundleSnapshot
 	checkedAt time.Time
 }
 
-func newBundleCache(store domain.BundleStore) *bundleCache {
+func newBundleCache(store bundleReader) *bundleCache {
 	return &bundleCache{store: store, ttl: bundleCacheTTL}
 }
 
@@ -156,7 +156,7 @@ func (a *AuthzService) whoForAgentName(ctx context.Context, name, fallback strin
 		if n == "" {
 			continue
 		}
-		agent, err := a.store.GetAgent(ctx, n)
+		agent, err := a.reads.GetAgent(ctx, n)
 		if err == nil {
 			w.agent = agent
 			return w, nil
@@ -174,7 +174,7 @@ func (a *AuthzService) teamRef(ctx context.Context, teamID string) (*policy.Team
 	if teamID == "" {
 		return nil, nil
 	}
-	team, err := a.store.GetTeam(ctx, teamID)
+	team, err := a.reads.GetTeam(ctx, teamID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil, nil
 	}
@@ -209,7 +209,7 @@ func (a *AuthzService) bundleCaller(ctx context.Context, snap *policy.BundleSnap
 			kind, principal = domain.MemberKindAgent, w.agent.ID
 		}
 		if principal != "" {
-			members, err := a.store.ListTeamMemberships(ctx, kind, principal)
+			members, err := a.reads.ListTeamMemberships(ctx, kind, principal)
 			if err != nil {
 				return c, fmt.Errorf("list team memberships: %w", err)
 			}
@@ -225,12 +225,12 @@ func (a *AuthzService) bundleCaller(ctx context.Context, snap *policy.BundleSnap
 		}
 	}
 	if wantRoles && w.agent != nil {
-		roles, err := a.store.GetAgentRoles(ctx, w.agent.ID)
+		roles, err := a.reads.GetAgentRoles(ctx, w.agent.ID)
 		if err != nil {
 			return c, fmt.Errorf("list agent roles: %w", err)
 		}
 		for _, ar := range roles {
-			role, err := a.store.GetRole(ctx, ar.RoleID)
+			role, err := a.reads.GetRole(ctx, ar.RoleID)
 			if errors.Is(err, domain.ErrNotFound) {
 				continue
 			}

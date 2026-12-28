@@ -1,0 +1,397 @@
+{
+  "version": 1,
+  "description": "Contract vectors for handoff notes; the rules are under \"Handoff notes\" in proto/workfort/hive/v1/agent_api.proto. All refs and versions are synthetic. `provisioning` are ProvisioningResponse bodies; `context_ref` and `note_version` are what a reader gets, empty when missing. `puts` are PutHandoffRequest bodies. `notes` are AgentHandoff bodies by where they are returned. `same_session` are two writes of one session with their answers: the proof is the same, the versions differ. `rewrites` are bodies that change when they are written again. `put_rules` say what a write does: `proof` is `current`, `stale` or `missing`, `stored` is the note there before (`none`, `verified` or `unverified`), `required` is Hive's runtime setting. `replaces_verified` says whether a verified note is replaced and `verified_after` whether Hive then has a verified note to return. A stale proof, and a missing one when `required`, is refused with 409 or 412, which is final; before that Hive may refuse a write without a proof or keep it apart. `delete_rules` say whether a DELETE by an authorized caller removes the stored verified note; `if_match` is the raw header, null when it is not sent.",
+  "provisioning": [
+    {
+      "id": "first-session",
+      "title": "A session without an earlier note gets a proof",
+      "context_ref": "hcr_example_session_a",
+      "note_version": "",
+      "body": {
+        "agent": {
+          "id": "agt_1",
+          "name": "example-lead",
+          "team_id": "team_1"
+        },
+        "handoff_context_ref": "hcr_example_session_a"
+      }
+    },
+    {
+      "id": "next-session",
+      "title": "Session B gets the note of session A, with its version and B's own proof",
+      "context_ref": "hcr_example_session_b",
+      "note_version": "nv_example_2",
+      "body": {
+        "agent": {
+          "id": "agt_1",
+          "name": "example-lead",
+          "team_id": "team_1"
+        },
+        "handoff": {
+          "agent_id": "agt_1",
+          "content": "Finish the tests.",
+          "updated_at": "2026-12-28T20:05:00Z",
+          "note_version": "nv_example_2"
+        },
+        "handoff_context_ref": "hcr_example_session_b"
+      }
+    },
+    {
+      "id": "older-hive",
+      "title": "An older Hive sends neither field; the note is unverified",
+      "context_ref": "",
+      "note_version": "",
+      "body": {
+        "agent": {
+          "id": "agt_1",
+          "name": "example-lead",
+          "team_id": "team_1"
+        },
+        "handoff": {
+          "agent_id": "agt_1",
+          "content": "Finish the tests.",
+          "updated_at": "2026-12-28T20:00:00Z"
+        }
+      }
+    }
+  ],
+  "puts": [
+    {
+      "id": "with-proof",
+      "title": "The proof from boot",
+      "context_ref": "hcr_example_session_a",
+      "body": {
+        "content": "Finish the tests.",
+        "context_ref": "hcr_example_session_a"
+      }
+    },
+    {
+      "id": "legacy",
+      "title": "A client from before the field",
+      "context_ref": "",
+      "body": {
+        "content": "Finish the tests."
+      }
+    }
+  ],
+  "notes": [
+    {
+      "id": "get",
+      "title": "Answer of GET",
+      "note_version": "nv_example_1",
+      "body": {
+        "agent_id": "agt_1",
+        "content": "Finish the tests.",
+        "updated_at": "2026-12-28T20:00:00Z",
+        "note_version": "nv_example_1"
+      }
+    },
+    {
+      "id": "put-answer",
+      "title": "Answer of PUT",
+      "note_version": "nv_example_2",
+      "body": {
+        "agent_id": "agt_1",
+        "content": "Finish the tests.",
+        "updated_at": "2026-12-28T20:05:00Z",
+        "note_version": "nv_example_2"
+      }
+    }
+  ],
+  "same_session": [
+    {
+      "id": "same-content",
+      "title": "Writing the same content again makes a new version",
+      "writes": [
+        {
+          "request": {
+            "content": "Finish the tests.",
+            "context_ref": "hcr_example_session_a"
+          },
+          "answer": {
+            "agent_id": "agt_1",
+            "content": "Finish the tests.",
+            "updated_at": "2026-12-28T20:00:00Z",
+            "note_version": "nv_example_1"
+          }
+        },
+        {
+          "request": {
+            "content": "Finish the tests.",
+            "context_ref": "hcr_example_session_a"
+          },
+          "answer": {
+            "agent_id": "agt_1",
+            "content": "Finish the tests.",
+            "updated_at": "2026-12-28T20:05:00Z",
+            "note_version": "nv_example_2"
+          }
+        }
+      ]
+    }
+  ],
+  "rewrites": [
+    {
+      "id": "empty-proof",
+      "title": "An empty proof is the same as none",
+      "type": "workfort.hive.v1.PutHandoffRequest",
+      "body": {
+        "content": "Finish the tests.",
+        "context_ref": ""
+      },
+      "written": {
+        "content": "Finish the tests."
+      }
+    },
+    {
+      "id": "proof-in-note",
+      "title": "A note has no field for the proof, so it is dropped",
+      "type": "workfort.hive.v1.AgentHandoff",
+      "body": {
+        "agent_id": "agt_1",
+        "content": "Finish the tests.",
+        "updated_at": "2026-12-28T20:00:00Z",
+        "note_version": "nv_example_1",
+        "context_ref": "hcr_example_session_a",
+        "handoff_context_ref": "hcr_example_session_a"
+      },
+      "written": {
+        "agent_id": "agt_1",
+        "content": "Finish the tests.",
+        "updated_at": "2026-12-28T20:00:00Z",
+        "note_version": "nv_example_1"
+      }
+    },
+    {
+      "id": "proof-in-provisioned-note",
+      "title": "The same for the note in provisioning",
+      "type": "workfort.hive.v1.ProvisioningResponse",
+      "body": {
+        "agent": {
+          "id": "agt_1",
+          "name": "example-lead",
+          "team_id": "team_1"
+        },
+        "handoff": {
+          "agent_id": "agt_1",
+          "content": "Finish the tests.",
+          "updated_at": "2026-12-28T20:00:00Z",
+          "note_version": "nv_example_1",
+          "context_ref": "hcr_example_session_a"
+        },
+        "handoff_context_ref": "hcr_example_session_b"
+      },
+      "written": {
+        "agent": {
+          "id": "agt_1",
+          "name": "example-lead",
+          "team_id": "team_1"
+        },
+        "handoff": {
+          "agent_id": "agt_1",
+          "content": "Finish the tests.",
+          "updated_at": "2026-12-28T20:00:00Z",
+          "note_version": "nv_example_1"
+        },
+        "handoff_context_ref": "hcr_example_session_b"
+      }
+    }
+  ],
+  "put_rules": [
+    {
+      "id": "current-none",
+      "proof": "current",
+      "stored": "none",
+      "required": false,
+      "replaces_verified": false,
+      "verified_after": true
+    },
+    {
+      "id": "current-none-required",
+      "proof": "current",
+      "stored": "none",
+      "required": true,
+      "replaces_verified": false,
+      "verified_after": true
+    },
+    {
+      "id": "current-verified",
+      "proof": "current",
+      "stored": "verified",
+      "required": false,
+      "replaces_verified": true,
+      "verified_after": true
+    },
+    {
+      "id": "current-verified-required",
+      "proof": "current",
+      "stored": "verified",
+      "required": true,
+      "replaces_verified": true,
+      "verified_after": true
+    },
+    {
+      "id": "current-unverified",
+      "proof": "current",
+      "stored": "unverified",
+      "required": false,
+      "replaces_verified": false,
+      "verified_after": true
+    },
+    {
+      "id": "current-unverified-required",
+      "proof": "current",
+      "stored": "unverified",
+      "required": true,
+      "replaces_verified": false,
+      "verified_after": true
+    },
+    {
+      "id": "stale-none",
+      "proof": "stale",
+      "stored": "none",
+      "required": false,
+      "replaces_verified": false,
+      "verified_after": false
+    },
+    {
+      "id": "stale-none-required",
+      "proof": "stale",
+      "stored": "none",
+      "required": true,
+      "replaces_verified": false,
+      "verified_after": false
+    },
+    {
+      "id": "stale-verified",
+      "proof": "stale",
+      "stored": "verified",
+      "required": false,
+      "replaces_verified": false,
+      "verified_after": true
+    },
+    {
+      "id": "stale-verified-required",
+      "proof": "stale",
+      "stored": "verified",
+      "required": true,
+      "replaces_verified": false,
+      "verified_after": true
+    },
+    {
+      "id": "stale-unverified",
+      "proof": "stale",
+      "stored": "unverified",
+      "required": false,
+      "replaces_verified": false,
+      "verified_after": false
+    },
+    {
+      "id": "stale-unverified-required",
+      "proof": "stale",
+      "stored": "unverified",
+      "required": true,
+      "replaces_verified": false,
+      "verified_after": false
+    },
+    {
+      "id": "missing-none",
+      "proof": "missing",
+      "stored": "none",
+      "required": false,
+      "replaces_verified": false,
+      "verified_after": false
+    },
+    {
+      "id": "missing-none-required",
+      "proof": "missing",
+      "stored": "none",
+      "required": true,
+      "replaces_verified": false,
+      "verified_after": false
+    },
+    {
+      "id": "missing-verified",
+      "proof": "missing",
+      "stored": "verified",
+      "required": false,
+      "replaces_verified": false,
+      "verified_after": true
+    },
+    {
+      "id": "missing-verified-required",
+      "proof": "missing",
+      "stored": "verified",
+      "required": true,
+      "replaces_verified": false,
+      "verified_after": true
+    },
+    {
+      "id": "missing-unverified",
+      "proof": "missing",
+      "stored": "unverified",
+      "required": false,
+      "replaces_verified": false,
+      "verified_after": false
+    },
+    {
+      "id": "missing-unverified-required",
+      "proof": "missing",
+      "stored": "unverified",
+      "required": true,
+      "replaces_verified": false,
+      "verified_after": false
+    }
+  ],
+  "delete_rules": [
+    {
+      "id": "observed-version",
+      "title": "Session B deletes the note of session A that it read",
+      "stored": "nv_example_1",
+      "if_match": "\"nv_example_1\"",
+      "deleted": true
+    },
+    {
+      "id": "replaced-by-same-session",
+      "title": "Cleanup with a stale version, after a second write with the same proof",
+      "stored": "nv_example_2",
+      "if_match": "\"nv_example_1\"",
+      "deleted": false
+    },
+    {
+      "id": "missing",
+      "title": "An older client",
+      "stored": "nv_example_1",
+      "if_match": null,
+      "deleted": false
+    },
+    {
+      "id": "any",
+      "title": "Not an exact version",
+      "stored": "nv_example_1",
+      "if_match": "*",
+      "deleted": false
+    },
+    {
+      "id": "weak",
+      "title": "Not a strong tag",
+      "stored": "nv_example_1",
+      "if_match": "W/\"nv_example_1\"",
+      "deleted": false
+    },
+    {
+      "id": "list",
+      "title": "More than one version",
+      "stored": "nv_example_1",
+      "if_match": "\"nv_example_1\", \"nv_example_2\"",
+      "deleted": false
+    },
+    {
+      "id": "writer-proof",
+      "title": "The proof is not a version",
+      "stored": "nv_example_1",
+      "if_match": "\"hcr_example_session_a\"",
+      "deleted": false
+    }
+  ]
+}

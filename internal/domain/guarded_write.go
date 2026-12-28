@@ -20,6 +20,7 @@ type GuardReader interface {
 	GetTeamDirectory(ctx context.Context) (*TeamDirectory, error)
 	GetTeam(ctx context.Context, id string) (*Team, error)
 	ListTeamMembers(ctx context.Context, teamID string) ([]TeamMember, error)
+	ListTeamMemberships(ctx context.Context, kind MemberKind, principal string) ([]TeamMember, error)
 	GetAgent(ctx context.Context, id string) (*Agent, error)
 	ListAgents(ctx context.Context, teamID string) ([]*Agent, error)
 	GetAgentRoles(ctx context.Context, agentID string) ([]AgentRole, error)
@@ -70,6 +71,10 @@ type GuardedWriter interface {
 	BeginWorkerEnrollment(ctx context.Context, call ProvisioningCall, e *WorkerEnrollment) (out *WorkerEnrollment, replayed bool, err error)
 	BeginWorkerSigning(ctx context.Context, c WorkerSigningClaim) (e *WorkerEnrollment, s *EnrollmentSigning, dispatch bool, err error)
 	FinishWorkerSigning(ctx context.Context, operationID string, r WorkerSigningResult) (*WorkerEnrollment, error)
+
+	MintHandoffContextRef(ctx context.Context, agentID string) (string, error)
+	PutAgentHandoff(ctx context.Context, w HandoffWrite) (*AgentHandoff, error)
+	DeleteAgentHandoff(ctx context.Context, agentID, noteVersion string) error
 }
 
 // GuardedTx reads and writes in one transaction.

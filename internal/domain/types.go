@@ -382,6 +382,9 @@ type ProvisioningResponse struct {
 	// Handoff is the note the agent saved before its last restart. Absent
 	// when there is none.
 	Handoff *ProvisioningHandoff `json:"handoff,omitempty"`
+	// HandoffContextRef is SECRET: the session's writer proof for its own handoff. Set only in
+	// the agent's own GET /v1/agents/me/provisioning; never log it.
+	HandoffContextRef string `json:"handoff_context_ref,omitempty"`
 	// ShutdownHandoffPrompt is the prompt to give the agent before a planned
 	// restart. Absent when the bp_shutdown_handoff base prompt is missing or
 	// disabled.

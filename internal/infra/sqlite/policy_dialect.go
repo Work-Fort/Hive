@@ -2,6 +2,7 @@
 package sqlite
 
 import (
+	"context"
 	"database/sql"
 	"time"
 )
@@ -20,3 +21,6 @@ const (
 	policyForUpdate = ""
 	policyForShare  = ""
 )
+
+// allowHandoffDelete does nothing: only this version of Hive has the file open.
+func allowHandoffDelete(context.Context, *sql.Tx, string) error { return nil }

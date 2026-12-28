@@ -295,7 +295,7 @@ func (ps *ProvisioningService) resolve(ctx context.Context, agentID string, opt 
 	h, err := ps.store.GetAgentHandoff(ctx, agentID)
 	switch {
 	case err == nil:
-		handoff = &domain.ProvisioningHandoff{Content: h.Content, UpdatedAt: h.UpdatedAt}
+		handoff = &domain.ProvisioningHandoff{AgentID: h.AgentID, Content: h.Content, UpdatedAt: h.UpdatedAt, NoteVersion: h.NoteVersion}
 	case !errors.Is(err, domain.ErrNotFound):
 		return nil, fmt.Errorf("get agent handoff: %w", err)
 	}

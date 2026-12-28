@@ -4,6 +4,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -11,6 +12,10 @@ import (
 
 	"github.com/Work-Fort/Hive/internal/cliclient"
 )
+
+// handoffContextRefEnv holds the secret handoff_context_ref of the provisioning
+// that the session booted with.
+const handoffContextRefEnv = "HIVE_HANDOFF_CONTEXT_REF"
 
 func newHandoffCmd() *cobra.Command {
 	var opts cliclient.Options
@@ -21,11 +26,14 @@ func newHandoffCmd() *cobra.Command {
 		Use:   "handoff",
 		Short: "Save, read and clear the handoff an agent leaves for its next session",
 		Long: "Each agent has one handoff slot. Saving replaces it, reading keeps it, and it\n" +
-			"appears in get-provisioning until it is cleared.",
+			"appears in get-provisioning until it is cleared.\n\n" +
+			"The next session only gets a handoff that was saved with the session's proof,\n" +
+			"which set reads from " + handoffContextRefEnv + ". The runtime sets that\n" +
+			"variable; there is no flag for it, so that the proof stays out of command lines.",
 		Example: "  hive handoff set --content \"Finish the review of PR 12\"\n" +
 			"  cat handoff.md | hive handoff set --content-file -\n" +
 			"  hive handoff get --json\n" +
-			"  hive handoff clear",
+			"  hive handoff clear --if-match nv_0123",
 	}
 	bindClientFlags(cmd, &opts, &jsonOut)
 	cmd.PersistentFlags().StringVar(&agentID, "agent", "", "Target agent ID (defaults to caller)")
@@ -51,7 +59,7 @@ func newHandoffCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			h, err := c.PutHandoff(cmd.Context(), strings.TrimSpace(agentID), text)
+			h, err := c.PutHandoffWithProof(cmd.Context(), strings.TrimSpace(agentID), text, strings.TrimSpace(os.Getenv(handoffContextRefEnv)))
 			if err != nil {
 				return err
 			}
@@ -59,6 +67,9 @@ func newHandoffCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), h)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Saved handoff for %s (%s)\n", h.AgentID, h.UpdatedAt.Format(time.RFC3339))
+			if h.NoteVersion == "" {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Warning: saved without a proof (%s), so the next session will not get it\n", handoffContextRefEnv)
+			}
 			return nil
 		},
 	}
@@ -81,21 +92,24 @@ func newHandoffCmd() *cobra.Command {
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), h)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "# Handoff: %s (%s)\n\n%s\n", h.AgentID, h.UpdatedAt.Format(time.RFC3339), h.Content)
+			fmt.Fprintf(cmd.OutOrStdout(), "# Handoff: %s (%s)\n_Version %s_\n\n%s\n", h.AgentID, h.UpdatedAt.Format(time.RFC3339), h.NoteVersion, h.Content)
 			return nil
 		},
 	}
 
+	var ifMatch string
 	clearCmd := &cobra.Command{
 		Use:   "clear",
-		Short: "Clear the handoff (succeeds when there is none)",
-		Args:  cobra.NoArgs,
+		Short: "Clear the handoff that you read (succeeds when there is none)",
+		Long: "Clears the handoff only if it still has the version in --if-match, which is\n" +
+			"note_version in get and get-provisioning. A newer handoff stays.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := newClient(cmd, &opts)
 			if err != nil {
 				return err
 			}
-			if err := c.DeleteHandoff(cmd.Context(), strings.TrimSpace(agentID)); err != nil {
+			if err := c.DeleteHandoffVersion(cmd.Context(), strings.TrimSpace(agentID), strings.Trim(strings.TrimSpace(ifMatch), `"`)); err != nil {
 				return err
 			}
 			if jsonOut {
@@ -105,6 +119,8 @@ func newHandoffCmd() *cobra.Command {
 			return nil
 		},
 	}
+
+	clearCmd.Flags().StringVar(&ifMatch, "if-match", "", "note_version of the handoff to clear")
 
 	cmd.AddCommand(setCmd, getCmd, clearCmd)
 	return cmd

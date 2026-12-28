@@ -67,6 +67,8 @@ func runProvisioning(cmd *cobra.Command, c *client.Client, agentID, project, wor
 	if err != nil {
 		return err
 	}
+	// The proof of a new session: whoever reads this output isn't one.
+	resp.HandoffContextRef = ""
 	if jsonOut {
 		return writeJSON(cmd.OutOrStdout(), resp)
 	}
@@ -136,7 +138,11 @@ func printProvisioningMarkdown(w io.Writer, p *client.ProvisioningResponse) {
 	}
 
 	if h := p.Handoff; h != nil {
-		fmt.Fprintf(w, "\n## Pending Handoff\n_Saved %s_\n\n%s\n", h.UpdatedAt.Format(time.RFC3339), strings.TrimSpace(h.Content))
+		version := ""
+		if h.NoteVersion != "" {
+			version = ", version " + h.NoteVersion
+		}
+		fmt.Fprintf(w, "\n## Pending Handoff\n_Saved %s%s_\n\n%s\n", h.UpdatedAt.Format(time.RFC3339), version, strings.TrimSpace(h.Content))
 	}
 
 	printMemorySection(w, "Organization Memory", p.OrgMemory)

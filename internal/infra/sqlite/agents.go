@@ -366,28 +366,81 @@ func deleteAgentTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Acto
 	return nil
 }
 
+// SetAgentRoles replaces the agent's roles. It deletes only roles that the agent
+// loses, because each delete invalidates its handoff (migration 066).
 func (s *Store) SetAgentRoles(ctx context.Context, agentID string, roles []domain.AgentRole) error {
 	tx, end, err := s.begin(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer end.Rollback()
+	defer end.Rollback() //nolint:errcheck
 
-	_, err = tx.ExecContext(ctx, "DELETE FROM agent_roles WHERE agent_id = ?", agentID)
+	current, err := agentRolePriorities(ctx, tx, agentID)
 	if err != nil {
-		return fmt.Errorf("clear agent roles: %w", err)
+		return err
 	}
-
+	kept, reordered := map[string]bool{}, false
 	for _, r := range roles {
-		_, err = tx.ExecContext(ctx,
-			"INSERT INTO agent_roles (agent_id, role_id, priority) VALUES (?, ?, ?)",
-			agentID, r.RoleID, r.Priority)
-		if err != nil {
-			return fmt.Errorf("insert agent role: %w", err)
+		if p, ok := current[r.RoleID]; ok {
+			kept[r.RoleID] = true
+			reordered = reordered || p != r.Priority
 		}
 	}
-
+	for id := range current {
+		if kept[id] {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, policySQL("DELETE FROM agent_roles WHERE agent_id = ? AND role_id = ?"), agentID, id); err != nil {
+			return fmt.Errorf("remove agent role: %w", err)
+		}
+	}
+	if reordered {
+		// Priorities are unique, so first move the kept ones out of the way.
+		lo, hi := 0, 0
+		for _, p := range current {
+			lo, hi = min(lo, p), max(hi, p)
+		}
+		for _, r := range roles {
+			hi = max(hi, r.Priority)
+		}
+		if _, err := tx.ExecContext(ctx, policySQL("UPDATE agent_roles SET priority = priority + ? WHERE agent_id = ?"), hi-lo+1, agentID); err != nil {
+			return fmt.Errorf("reorder agent roles: %w", err)
+		}
+	}
+	for _, r := range roles {
+		if kept[r.RoleID] {
+			kept[r.RoleID] = false // a role listed twice fails to insert
+			if !reordered {
+				continue
+			}
+			_, err = tx.ExecContext(ctx, policySQL("UPDATE agent_roles SET priority = ? WHERE agent_id = ? AND role_id = ?"), r.Priority, agentID, r.RoleID)
+		} else {
+			_, err = tx.ExecContext(ctx, policySQL("INSERT INTO agent_roles (agent_id, role_id, priority) VALUES (?, ?, ?)"), agentID, r.RoleID, r.Priority)
+		}
+		if err != nil {
+			return fmt.Errorf("set agent role: %w", err)
+		}
+	}
 	return end.Commit()
+}
+
+// agentRolePriorities returns the priorities of the agent's roles by role ID.
+func agentRolePriorities(ctx context.Context, tx *sql.Tx, agentID string) (map[string]int, error) {
+	rows, err := tx.QueryContext(ctx, policySQL("SELECT role_id, priority FROM agent_roles WHERE agent_id = ?"+policyForUpdate), agentID)
+	if err != nil {
+		return nil, fmt.Errorf("get agent roles: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var id string
+		var priority int
+		if err := rows.Scan(&id, &priority); err != nil {
+			return nil, fmt.Errorf("scan agent role: %w", err)
+		}
+		out[id] = priority
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) GetAgentRoles(ctx context.Context, agentID string) ([]domain.AgentRole, error) {

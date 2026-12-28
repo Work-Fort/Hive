@@ -2,7 +2,9 @@
 package postgres
 
 import (
+	"context"
 	"database/sql"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -47,3 +49,13 @@ const (
 	policyForUpdate = " FOR UPDATE"
 	policyForShare  = " FOR SHARE"
 )
+
+// allowHandoffDelete lets tx delete the note with this version. The trigger
+// handoff_delete_guard refuses other deletes, such as those of an older Hive
+// during a rolling update.
+func allowHandoffDelete(ctx context.Context, tx *sql.Tx, version string) error {
+	if _, err := tx.ExecContext(ctx, "SELECT set_config('hive.handoff_version', $1, TRUE)", version); err != nil {
+		return fmt.Errorf("allow the handoff delete: %w", err)
+	}
+	return nil
+}
