@@ -77,7 +77,7 @@ func migrationProvider(s *Store) (*goose.Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	return goose.NewProvider(goose.DialectSQLite3, s.db, fsys)
+	return goose.NewProvider(goose.DialectSQLite3, s.pool, fsys)
 }
 
 // migrateDownTo rolls s back to the given schema version.

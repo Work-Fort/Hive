@@ -376,10 +376,10 @@ func registerTeamRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		if err := authz.AuthorizeREST(ctx, "team:manage", input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := authorizeTeamDelete(ctx, store, authz, input.ID); err != nil {
-			return nil, err
-		}
-		if err := store.DeleteTeam(ctx, input.ID, callerActor(ctx)); err != nil {
+		err := authz.delegatedWrite(ctx, checkTeamDelete(ctx, input.ID), func(w domain.GuardedWriter) error {
+			return w.DeleteTeam(ctx, input.ID, callerActor(ctx))
+		})
+		if err != nil {
 			return nil, mapDomainErr(err)
 		}
 		auditTeam(ctx, "team.delete", input.ID, "")
@@ -421,10 +421,8 @@ func registerTeamRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 			TeamID: input.ID, Kind: domain.MemberKind(input.Body.Kind), Principal: input.Body.Principal,
 			Username: input.Body.Username, CanHoldHandle: input.Body.CanHoldHandle,
 		}
-		if err := authorizeMemberUpsert(ctx, store, authz, m); err != nil {
-			return nil, err
-		}
-		if err := store.UpsertTeamMember(ctx, m); err != nil {
+		write := func(w domain.GuardedWriter) error { return w.UpsertTeamMember(ctx, m) }
+		if err := authz.delegatedWrite(ctx, checkMemberUpsert(ctx, m), write); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		auditTeam(ctx, "team.member.upsert", m.TeamID, m.Principal, "kind", m.Kind, "username", m.Username,
@@ -444,10 +442,11 @@ func registerTeamRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		if err := authz.AuthorizeREST(ctx, "team:manage", input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := authorizeMemberRemove(ctx, store, authz, input.ID, domain.MemberKind(input.Kind), input.Principal); err != nil {
-			return nil, err
-		}
-		if err := store.RemoveTeamMember(ctx, input.ID, domain.MemberKind(input.Kind), input.Principal); err != nil {
+		kind := domain.MemberKind(input.Kind)
+		err := authz.delegatedWrite(ctx, checkMemberRemove(ctx, input.ID, kind, input.Principal), func(w domain.GuardedWriter) error {
+			return w.RemoveTeamMember(ctx, input.ID, kind, input.Principal)
+		})
+		if err != nil {
 			return nil, mapDomainErr(err)
 		}
 		auditTeam(ctx, "team.member.remove", input.ID, input.Principal, "kind", input.Kind)

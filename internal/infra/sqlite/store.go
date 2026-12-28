@@ -21,7 +21,10 @@ var migrateMu sync.Mutex
 
 // Store implements domain.Store using SQLite.
 type Store struct {
-	db *sql.DB
+	db   conn
+	pool *sql.DB
+	// guarded is set on the Store that a guarded write hands out.
+	guarded *guardedTx
 }
 
 // pragmas is the connection setup every store uses.
@@ -58,15 +61,15 @@ func open(dsn, extraPragmas string) (*Store, error) {
 		return nil, fmt.Errorf("run migrations: %w", err)
 	}
 
-	return &Store{db: db}, nil
+	return &Store{db: db, pool: db}, nil
 }
 
 // Ping verifies that the SQLite connection is alive.
 func (s *Store) Ping(ctx context.Context) error {
-	return s.db.PingContext(ctx)
+	return s.pool.PingContext(ctx)
 }
 
 // Close closes the database connection.
 func (s *Store) Close() error {
-	return s.db.Close()
+	return s.pool.Close()
 }

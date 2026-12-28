@@ -197,13 +197,13 @@ func TestDiscoveredModelDefaults_MigrationDownUp(t *testing.T) {
 	}, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := goose.DownTo(s.db, "migrations", 12); err != nil {
+	if err := goose.DownTo(s.pool, "migrations", 12); err != nil {
 		t.Fatalf("migrate down to 12: %v", err)
 	}
 	if _, err := s.db.Exec("SELECT default_settings FROM discovered_models"); err == nil {
 		t.Error("default_settings still exists after down migration")
 	}
-	if err := goose.Up(s.db, "migrations"); err != nil {
+	if err := goose.Up(s.pool, "migrations"); err != nil {
 		t.Fatalf("migrate up: %v", err)
 	}
 	// Rows from before the migration read back with empty defaults.

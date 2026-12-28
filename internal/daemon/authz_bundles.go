@@ -70,10 +70,17 @@ func (c *bundleCache) load(ctx context.Context) (*policy.BundleSnapshot, error) 
 	return loadBundleSnapshot(ctx, c.store)
 }
 
+// bundleReader is what loadBundleSnapshot needs of a store or a guarded write.
+type bundleReader interface {
+	GetBundlesRevision(ctx context.Context) (int64, error)
+	ListPolicyBundles(ctx context.Context) ([]domain.PolicyBundle, error)
+	ListBundleAssignments(ctx context.Context) ([]domain.BundleAssignment, error)
+}
+
 // loadBundleSnapshot reads the bundles and central assignments. The revision
 // is read first, so a write in between leaves an older one, which the cache
 // then reloads.
-func loadBundleSnapshot(ctx context.Context, store domain.BundleStore) (*policy.BundleSnapshot, error) {
+func loadBundleSnapshot(ctx context.Context, store bundleReader) (*policy.BundleSnapshot, error) {
 	rev, err := store.GetBundlesRevision(ctx)
 	if err != nil {
 		return nil, err

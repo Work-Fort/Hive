@@ -98,11 +98,16 @@ func (o *oidcObserver) Observe(ctx context.Context, id hiveauth.Identity) {
 // the bundle cache, so a store error refuses the request instead of hiding
 // admins.
 func (a *AuthzService) PolicyGuard(ctx context.Context, snap *domain.PolicySnapshot) (*policy.Guard, error) {
-	principals, err := a.store.ListOIDCPrincipals(ctx)
+	return a.policyGuardFrom(ctx, a.store, snap)
+}
+
+// policyGuardFrom is PolicyGuard over what r reads.
+func (a *AuthzService) policyGuardFrom(ctx context.Context, r domain.GuardReader, snap *domain.PolicySnapshot) (*policy.Guard, error) {
+	principals, err := r.ListOIDCPrincipals(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list oidc principals: %w", err)
 	}
-	dir, err := a.store.GetTeamDirectory(ctx)
+	dir, err := r.GetTeamDirectory(ctx)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return nil, fmt.Errorf("load team directory: %w", err)
 	}
@@ -122,11 +127,11 @@ func (a *AuthzService) PolicyGuard(ctx context.Context, snap *domain.PolicySnaps
 	}
 	guard := policy.NewGuardWithContext(snap, a.bootstrapAdmins, principals, reserved)
 
-	bundles, err := loadBundleSnapshot(ctx, a.store)
+	bundles, err := loadBundleSnapshot(ctx, r)
 	if err != nil {
 		return nil, fmt.Errorf("load policy bundles: %w", err)
 	}
-	subjects, err := a.guardSubjects(ctx, dir)
+	subjects, err := guardSubjects(ctx, r, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -135,12 +140,12 @@ func (a *AuthzService) PolicyGuard(ctx context.Context, snap *domain.PolicySnaps
 
 // guardSubjects lists every agent, and every human who is a member of a team
 // in dir, with the teams and roles that central assignments may target.
-func (a *AuthzService) guardSubjects(ctx context.Context, dir *domain.TeamDirectory) ([]policy.GuardSubject, error) {
-	agents, err := a.store.ListAgents(ctx, "")
+func guardSubjects(ctx context.Context, r domain.GuardReader, dir *domain.TeamDirectory) ([]policy.GuardSubject, error) {
+	agents, err := r.ListAgents(ctx, "")
 	if err != nil {
 		return nil, fmt.Errorf("list agents: %w", err)
 	}
-	holders, err := a.store.ListRoleHolders(ctx)
+	holders, err := r.ListRoleHolders(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list role holders: %w", err)
 	}
@@ -177,10 +182,10 @@ func (a *AuthzService) guardSubjects(ctx context.Context, dir *domain.TeamDirect
 
 // currentPolicySnapshot returns the snapshot of the active policy: the DB
 // snapshot, the file policy's, or an empty one without a provider.
-func (a *AuthzService) currentPolicySnapshot(ctx context.Context) (*domain.PolicySnapshot, error) {
+func (a *AuthzService) currentPolicySnapshot(ctx context.Context, r domain.GuardReader) (*domain.PolicySnapshot, error) {
 	switch prov := a.Provider().(type) {
 	case *policy.DBProvider:
-		return a.store.GetPolicySnapshot(ctx)
+		return r.GetPolicySnapshot(ctx)
 	case nil:
 		return &domain.PolicySnapshot{}, nil
 	default:
@@ -190,23 +195,18 @@ func (a *AuthzService) currentPolicySnapshot(ctx context.Context) (*domain.Polic
 
 // CurrentGuard builds PolicyGuard over the active policy.
 func (a *AuthzService) CurrentGuard(ctx context.Context) (*policy.Guard, error) {
-	snap, err := a.currentPolicySnapshot(ctx)
+	return a.currentGuardFrom(ctx, a.store)
+}
+
+// currentGuardFrom is CurrentGuard over what r reads.
+func (a *AuthzService) currentGuardFrom(ctx context.Context, r domain.GuardReader) (*policy.Guard, error) {
+	snap, err := a.currentPolicySnapshot(ctx, r)
 	if err != nil {
 		return nil, err
 	}
-	return a.PolicyGuard(ctx, snap)
+	return a.policyGuardFrom(ctx, r, snap)
 }
 
-// authorizeNewAgentID keeps agent IDs out of the human and policy-syntax
-// namespaces. Agent IDs are matched by bare policy principals, so an agent
-// named like a human or an admin would inherit their grants:
-//   - IDs with '*' or a principal prefix (group:, user:, agent:, oidc:) are
-//     rejected (400);
-//   - bootstrap admins and known humans are rejected for every caller (403);
-//   - without policy:admin, privileged principals and principals named
-//     directly by a policy rule, a group or a central bundle assignment are
-//     rejected (403).
-//
 // agentIDFormat is what new agent IDs must match: Flow and Sharkfin use the
 // ID in hold targets ("agent:<id>"), which allow only these characters.
 var agentIDFormat = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
@@ -220,7 +220,32 @@ func checkNewAgentIDFormat(id string) error {
 	return nil
 }
 
+// authorizeNewAgentID keeps agent IDs out of the human and policy-syntax
+// namespaces. Agent IDs are matched by bare policy principals, so an agent
+// named like a human or an admin would inherit their grants:
+//   - IDs with '*' or a principal prefix (group:, user:, agent:, oidc:) are
+//     rejected (400);
+//   - bootstrap admins and known humans are rejected for every caller (403);
+//   - without policy:admin, privileged principals and principals named
+//     directly by a policy rule, a group or a central bundle assignment are
+//     rejected (403).
+//
+// It decides nothing for a write: that takes validateNewAgentID and, in the
+// write's transaction, checkNewAgentID.
 func authorizeNewAgentID(ctx context.Context, authz *AuthzService, id string) error {
+	if err := validateNewAgentID(authz, id); err != nil {
+		return err
+	}
+	guard, err := authz.CurrentGuard(ctx)
+	if err != nil {
+		return mapDomainErr(err)
+	}
+	return checkNewAgentID(guard, authz.isDelegated(ctx), id)
+}
+
+// validateNewAgentID is the part of authorizeNewAgentID that depends only on
+// the configuration.
+func validateNewAgentID(authz *AuthzService, id string) error {
 	if strings.Contains(id, "*") || policy.IsReservedPrincipalPrefix(id) {
 		return huma.Error400BadRequest(fmt.Sprintf("agent id %q must not contain '*' or start with group:, user:, agent:, or oidc:", id))
 	}
@@ -230,14 +255,16 @@ func authorizeNewAgentID(ctx context.Context, authz *AuthzService, id string) er
 	if authz.IsBootstrapAdmin(id, id) {
 		return huma.Error403Forbidden(fmt.Sprintf("agent id %q is a bootstrap admin", id))
 	}
-	guard, err := authz.CurrentGuard(ctx)
-	if err != nil {
-		return mapDomainErr(err)
-	}
+	return nil
+}
+
+// checkNewAgentID is the part of authorizeNewAgentID that depends on the
+// policy and the people Hive knows.
+func checkNewAgentID(guard *policy.Guard, delegated bool, id string) error {
 	if guard.IsKnownHuman(id) {
 		return huma.Error403Forbidden(fmt.Sprintf("agent id %q names a human", id))
 	}
-	if !authz.PolicyActive() || authz.HasCapability(ctx, "policy:admin") {
+	if !delegated {
 		return nil
 	}
 	if guard.IsPrivilegedPrincipal(id) {

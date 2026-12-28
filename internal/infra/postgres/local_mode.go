@@ -184,11 +184,11 @@ func lockAPIKeys(ctx context.Context, tx *sql.Tx, principal string) ([]*domain.A
 }
 
 func (s *Store) CreateAPIKeyWithAgent(ctx context.Context, k *domain.APIKey, a *domain.Agent) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, end, err := s.begin(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer end.Rollback() //nolint:errcheck
 	if err := lockDirectory(ctx, tx); err != nil {
 		return err
 	}
@@ -214,7 +214,7 @@ func (s *Store) CreateAPIKeyWithAgent(ctx context.Context, k *domain.APIKey, a *
 	if err := insertAPIKey(ctx, tx, k); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := end.Commit(); err != nil {
 		return fmt.Errorf("commit api key: %w", err)
 	}
 	return nil

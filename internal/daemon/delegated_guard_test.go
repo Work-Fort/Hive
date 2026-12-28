@@ -24,7 +24,18 @@ import (
 // "plain" is an ordinary agent on team-a.
 func newDelegatedEnv(t *testing.T) (*dbPolicyEnv, map[string]*domain.Team) {
 	t.Helper()
-	e := newDBPolicyEnv(t, []string{"root-admin"})
+	store, err := openTestStore(t)
+	if err != nil {
+		t.Fatalf("open test store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	return newDelegatedEnvOn(t, store)
+}
+
+// newDelegatedEnvOn is newDelegatedEnv on an open, empty store.
+func newDelegatedEnvOn(t *testing.T, store domain.Store) (*dbPolicyEnv, map[string]*domain.Team) {
+	t.Helper()
+	e := newDBPolicyEnvOn(t, store, []string{"root-admin"})
 	ctx := context.Background()
 	must := func(err error) {
 		t.Helper()

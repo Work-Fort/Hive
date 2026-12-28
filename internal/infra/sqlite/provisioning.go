@@ -80,18 +80,18 @@ func handleHolders(ctx context.Context, q policyQuerier) (map[string][]string, e
 // withProvisioningTx runs fn under the directory lock, which serializes
 // provisioning with itself and with changes of teams and agents.
 func (s *Store) withProvisioningTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, end, err := s.begin(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer end.Rollback() //nolint:errcheck
 	if err := lockDirectory(ctx, tx); err != nil {
 		return err
 	}
 	if err := fn(tx); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := end.Commit(); err != nil {
 		return fmt.Errorf("commit provisioning: %w", err)
 	}
 	return nil

@@ -306,13 +306,13 @@ func TestDocumentRevisionsMigration(t *testing.T) {
 		mustDo(t, s.CreateDocument(ctx, d, domain.ActorNamed("ann")))
 	}
 	goose.SetBaseFS(embedMigrations)
-	mustDo(t, goose.SetDialect(gooseDialect), goose.DownTo(s.db, "migrations", 37))
+	mustDo(t, goose.SetDialect(gooseDialect), goose.DownTo(s.pool, "migrations", 37))
 	const many = 20000
 	_, err := s.db.Exec(fmt.Sprintf(`
 		WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < %d)
 		INSERT INTO documents (id, kind, title, content) SELECT 'bulk-' || i, 'org_memory', 'T', 'some content' FROM n`, many))
 	mustDo(t, err)
-	mustDo(t, goose.Up(s.db, "migrations"))
+	mustDo(t, goose.Up(s.pool, "migrations"))
 
 	var n int
 	mustDo(t, s.db.QueryRow("SELECT COUNT(*) FROM document_revisions WHERE number = 1 AND action = 'baseline'").Scan(&n))

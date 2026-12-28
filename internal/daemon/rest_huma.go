@@ -24,6 +24,10 @@ func mapDomainErr(err error) error {
 	if err == nil {
 		return nil
 	}
+	// The checks in a guarded write already return the answer.
+	if status, ok := errors.AsType[huma.StatusError](err); ok {
+		return status
+	}
 	switch {
 	case errors.Is(err, domain.ErrPermissionDenied):
 		return huma.NewError(http.StatusForbidden, err.Error())
@@ -306,10 +310,10 @@ func registerRoleRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		if err := refuseBuiltinRole(ctx, store, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := authorizeRoleRename(ctx, authz, role, input.Body.Name); err != nil {
-			return nil, err
-		}
-		if err := store.UpdateRole(ctx, input.ID, input.Body.Name, input.Body.ParentID); err != nil {
+		err = authz.delegatedWrite(ctx, checkRoleRename(ctx, input.ID, input.Body.Name), func(w domain.GuardedWriter) error {
+			return w.UpdateRole(ctx, input.ID, input.Body.Name, input.Body.ParentID)
+		})
+		if err != nil {
 			return nil, mapDomainErr(err)
 		}
 		return roleOutput(ctx, store, input.ID)
@@ -333,10 +337,10 @@ func registerRoleRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		if err := refuseBuiltinRole(ctx, store, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := authorizeRoleDelete(ctx, authz, role); err != nil {
-			return nil, err
-		}
-		if err := store.DeleteRole(ctx, input.ID, callerActor(ctx)); err != nil {
+		err = authz.delegatedWrite(ctx, checkRoleDelete(ctx, input.ID), func(w domain.GuardedWriter) error {
+			return w.DeleteRole(ctx, input.ID, callerActor(ctx))
+		})
+		if err != nil {
 			return nil, mapDomainErr(err)
 		}
 		return nil, nil
@@ -852,18 +856,14 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if err := authz.AuthorizeREST(ctx, "team:manage", input.Body.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := authorizeNewAgentID(ctx, authz, input.Body.ID); err != nil {
+		if err := validateNewAgentID(authz, input.Body.ID); err != nil {
 			return nil, err
 		}
 		if err := checkNewAgentIDFormat(input.Body.ID); err != nil {
 			return nil, err
 		}
-		team, err := store.GetTeam(ctx, input.Body.TeamID)
-		if err != nil {
+		if _, err := store.GetTeam(ctx, input.Body.TeamID); err != nil {
 			return nil, mapDomainErr(err)
-		}
-		if err := authorizeAgentPlacement(ctx, authz, input.Body.Name, team); err != nil {
-			return nil, err
 		}
 		agent := &domain.Agent{
 			ID: input.Body.ID, Name: input.Body.Name, TeamID: input.Body.TeamID,
@@ -880,7 +880,14 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if err := authorizeToolSet(ctx, authz, "", agent.ToolSet); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := store.CreateAgent(ctx, agent); err != nil {
+		delegated := authz.isDelegated(ctx)
+		err := authz.guardedWrite(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
+			if err := checkNewAgent(ctx, tx, guard, delegated, agent, nil); err != nil {
+				return err
+			}
+			return tx.CreateAgent(ctx, agent)
+		})
+		if err != nil {
 			return nil, mapDomainErr(err)
 		}
 		auditTeam(ctx, "agent.create", agent.TeamID, agent.ID, "agent_id", agent.ID)
@@ -973,9 +980,6 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 				return nil, mapDomainErr(err)
 			}
 		}
-		if err := authorizeAgentChange(ctx, store, authz, existing, input.Body.Name, input.Body.TeamID); err != nil {
-			return nil, err
-		}
 		// Start from the stored record so pool-assignment fields and (when
 		// lead_id is omitted) the lead survive a metadata update.
 		agent := *existing
@@ -1015,7 +1019,8 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if agent.NexusVMID != existing.NexusVMID && !existing.Switch.Step.Settled() {
 			return nil, huma.Error409Conflict("the agent is being switched on or off; change its nexus_vm_id afterwards")
 		}
-		if err := store.UpdateAgent(ctx, &agent); err != nil {
+		write := func(w domain.GuardedWriter) error { return w.UpdateAgent(ctx, &agent) }
+		if err := authz.delegatedWrite(ctx, checkAgentChange(ctx, &agent), write); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		if moved {
@@ -1063,10 +1068,10 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if err := authz.AuthorizeREST(ctx, "agent:manage", existing.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := authorizeAgentDelete(ctx, authz, existing); err != nil {
-			return nil, err
-		}
-		if err := store.DeleteAgent(ctx, input.ID, callerActor(ctx)); err != nil {
+		err = authz.delegatedWrite(ctx, checkAgentDelete(existing.ID), func(w domain.GuardedWriter) error {
+			return w.DeleteAgent(ctx, input.ID, callerActor(ctx))
+		})
+		if err != nil {
 			return nil, mapDomainErr(err)
 		}
 		auditTeam(ctx, "agent.delete", existing.TeamID, existing.ID, "agent_id", existing.ID)
@@ -1096,10 +1101,10 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		for i, ar := range input.Body.Roles {
 			roles[i] = domain.AgentRole{AgentID: input.ID, RoleID: ar.RoleID, Priority: ar.Priority}
 		}
-		if err := authorizeAgentRoles(ctx, store, authz, agent, roles); err != nil {
-			return nil, err
-		}
-		if err := store.SetAgentRoles(ctx, input.ID, roles); err != nil {
+		err = authz.delegatedWrite(ctx, checkAgentRoles(ctx, agent.ID, roles), func(w domain.GuardedWriter) error {
+			return w.SetAgentRoles(ctx, input.ID, roles)
+		})
+		if err != nil {
 			return nil, mapDomainErr(err)
 		}
 		updated, err := store.GetAgentRoles(ctx, input.ID)
@@ -1532,8 +1537,12 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if err != nil {
 			return nil, err
 		}
-		if err := authorizeAPIKeyIssue(ctx, store, authz, principal, scopes); err != nil {
-			return nil, err
+		isAdmin := authz.HasCapability(ctx, "policy:admin")
+		if !isAdmin {
+			// Needs nothing from the store; the rest is checked with the write.
+			if err := checkKeyScopes(scopes); err != nil {
+				return nil, err
+			}
 		}
 		now := time.Now().UTC()
 		var expiresAt *time.Time
@@ -1563,12 +1572,23 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			ExpiresAt: expiresAt,
 			CreatedAt: now,
 		}
-		if localWorker {
-			err = store.CreateAPIKeyWithAgent(ctx, key, &domain.Agent{
-				ID: principal, Name: principal, TeamID: authz.localWorkers.WorkerTeamID, Runtime: runtime,
-			})
+		write := func(w domain.GuardedWriter) error {
+			if localWorker {
+				return w.CreateAPIKeyWithAgent(ctx, key, &domain.Agent{
+					ID: principal, Name: principal, TeamID: authz.localWorkers.WorkerTeamID, Runtime: runtime,
+				})
+			}
+			return w.CreateAPIKey(ctx, key)
+		}
+		if isAdmin {
+			err = write(store)
 		} else {
-			err = store.CreateAPIKey(ctx, key)
+			err = authz.guardedWrite(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
+				if err := checkAPIKeyIssue(ctx, tx, authz, guard, principal, scopes); err != nil {
+					return err
+				}
+				return write(tx)
+			})
 		}
 		if err != nil {
 			return nil, mapDomainErr(err)
@@ -1658,14 +1678,22 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		key, err := store.GetAPIKey(ctx, input.ID)
+		var err error
+		if authz.HasCapability(ctx, "policy:admin") {
+			err = store.RevokeAPIKey(ctx, input.ID, time.Now().UTC())
+		} else {
+			err = authz.guardedWrite(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
+				key, err := tx.GetAPIKey(ctx, input.ID)
+				if err != nil {
+					return err
+				}
+				if err := authorizeAPIKeyPrincipal(ctx, tx, authz, guard, key.Principal, key.Scopes); err != nil {
+					return err
+				}
+				return tx.RevokeAPIKey(ctx, input.ID, time.Now().UTC())
+			})
+		}
 		if err != nil {
-			return nil, mapDomainErr(err)
-		}
-		if err := authorizeAPIKeyAccess(ctx, store, authz, key); err != nil {
-			return nil, err
-		}
-		if err := store.RevokeAPIKey(ctx, input.ID, time.Now().UTC()); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		return nil, nil

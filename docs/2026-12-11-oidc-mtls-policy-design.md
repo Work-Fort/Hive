@@ -74,4 +74,4 @@ Bare policy principals match subjects and usernames of every auth method, so age
 - **Agent registration.** `POST /v1/agents` rejects IDs with `*` or a `group:`/`user:`/`agent:`/`oidc:` prefix (400), bootstrap admins and known humans for every caller (403), and, for callers without `policy:admin`, privileged or policy-referenced names (403).
 - **API keys.** Callers without `policy:admin` cannot manage keys for known humans, and OIDC-group-only admins count as privileged.
 - **Caller resolution.** OIDC callers are never looked up as agents: no caller team for `self` rules, no agent team membership, no agent-only memory access from a same-named agent row.
-- **Limits.** A human who has never signed in is known only through the DB policy, team memberships, and bootstrap admins. Guard checks and writes are still not one transaction (see Decision 0047).
+- **Limits.** A human who has never signed in is known only through the DB policy, team memberships, and bootstrap admins. Guard checks run in the same transaction as the write they allow (`domain.GuardedWriteStore`), so a concurrent promotion can't slip in between.

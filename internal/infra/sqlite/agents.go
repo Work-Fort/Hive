@@ -157,11 +157,11 @@ func (s *Store) ListAgents(ctx context.Context, teamID string) ([]*domain.Agent,
 func (s *Store) UpdateAgent(ctx context.Context, a *domain.Agent) error {
 	role, project, workflowID, leaseExpires := toNullable(a)
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, end, err := s.begin(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback()
+	defer end.Rollback()
 	if err := lockDirectory(ctx, tx); err != nil {
 		return err
 	}
@@ -211,7 +211,7 @@ func (s *Store) UpdateAgent(ctx context.Context, a *domain.Agent) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	return end.Commit()
 }
 
 // requireProject returns ErrNotFound when name is set but names no project.
@@ -280,15 +280,15 @@ func validateLead(ctx context.Context, tx *sql.Tx, agentID, leadID string) error
 }
 
 func (s *Store) DeleteAgent(ctx context.Context, id string, actor domain.Actor) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, end, err := s.begin(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback()
+	defer end.Rollback()
 	if err := deleteAgentTx(ctx, tx, id, actor); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return end.Commit()
 }
 
 func deleteAgentTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Actor) error {
@@ -364,11 +364,11 @@ func deleteAgentTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Acto
 }
 
 func (s *Store) SetAgentRoles(ctx context.Context, agentID string, roles []domain.AgentRole) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, end, err := s.begin(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback()
+	defer end.Rollback()
 
 	_, err = tx.ExecContext(ctx, "DELETE FROM agent_roles WHERE agent_id = ?", agentID)
 	if err != nil {
@@ -384,7 +384,7 @@ func (s *Store) SetAgentRoles(ctx context.Context, agentID string, roles []domai
 		}
 	}
 
-	return tx.Commit()
+	return end.Commit()
 }
 
 func (s *Store) GetAgentRoles(ctx context.Context, agentID string) ([]domain.AgentRole, error) {

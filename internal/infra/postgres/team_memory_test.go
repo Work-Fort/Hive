@@ -125,7 +125,7 @@ func TestTeamPromptsAndMemoryMigration(t *testing.T) {
 	mustDo(t, err)
 
 	goose.SetBaseFS(embedMigrations)
-	mustDo(t, goose.SetDialect(gooseDialect), goose.DownTo(s.db, "migrations", 15), goose.Up(s.db, "migrations"))
+	mustDo(t, goose.SetDialect(gooseDialect), goose.DownTo(s.pool, "migrations", 15), goose.Up(s.pool, "migrations"))
 
 	after, err := s.GetDocument(ctx, "mem")
 	mustDo(t, err)

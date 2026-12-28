@@ -102,7 +102,7 @@ func TestAgentHandoffsMigration(t *testing.T) {
 	if err := goose.SetDialect(gooseDialect); err != nil {
 		t.Fatal(err)
 	}
-	if err := goose.DownTo(s.db, "migrations", 13); err != nil {
+	if err := goose.DownTo(s.pool, "migrations", 13); err != nil {
 		t.Fatalf("down: %v", err)
 	}
 	// Raw SQL: the store expects the columns of the latest schema.
@@ -119,7 +119,7 @@ func TestAgentHandoffsMigration(t *testing.T) {
 		seed.ID, seed.Name, "custom", policyTS(seed.CreatedAt), policyTS(seed.UpdatedAt)); err != nil {
 		t.Fatal(err)
 	}
-	if err := goose.Up(s.db, "migrations"); err != nil {
+	if err := goose.Up(s.pool, "migrations"); err != nil {
 		t.Fatalf("up: %v", err)
 	}
 	if got, err := s.GetBasePrompt(ctx, seed.ID); err != nil || got.Content != "custom" {

@@ -68,7 +68,7 @@ func TestTieredMemoryMigrationDownUp(t *testing.T) {
 		s.CreateModelPreset(ctx, &domain.ModelPreset{Name: "p", ProviderPattern: "*", ModelPattern: "*", Priority: 1, Tier: domain.ModelTierBasic}))
 
 	goose.SetBaseFS(embedMigrations)
-	mustDo(t, goose.SetDialect(gooseDialect), goose.DownTo(s.db, "migrations", 45))
+	mustDo(t, goose.SetDialect(gooseDialect), goose.DownTo(s.pool, "migrations", 45))
 	if _, err := s.db.Exec("SELECT tier FROM model_presets"); err == nil {
 		t.Error("tier still exists after the down migration")
 	}
@@ -81,7 +81,7 @@ func TestTieredMemoryMigrationDownUp(t *testing.T) {
 	if _, err := s.db.Exec(policySQL("INSERT INTO documents (id, kind, title, team_id, load_mode) VALUES (?, 'team_memory', 'X', 't1', 'scaffold')"), "x"); err == nil {
 		t.Error("scaffold accepted after the down migration")
 	}
-	mustDo(t, goose.Up(s.db, "migrations"))
+	mustDo(t, goose.Up(s.pool, "migrations"))
 	d, err := s.GetDocument(ctx, "ref")
 	mustDo(t, err)
 	if d.Load != domain.DocumentLoadReference || d.Content != "giraffe" {
