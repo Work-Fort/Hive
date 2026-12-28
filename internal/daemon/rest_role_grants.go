@@ -2,15 +2,14 @@
 package daemon
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"net/http"
+	"reflect"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
-	"github.com/Work-Fort/Proto/wire"
 
 	"github.com/Work-Fort/Hive/internal/domain"
 )
@@ -32,14 +31,14 @@ type TeamRoleInput struct {
 	RoleID string `path:"role_id" doc:"Role ID"`
 }
 
-// roleRecords is a JSON array of workfort.hive.v1.RoleRecord.
-type roleRecords struct{ raw []byte }
-
-func (r roleRecords) MarshalJSON() ([]byte, error) { return r.raw, nil }
+// roleRecords is an array of workfort.hive.v1.RoleRecord. Like the answers of
+// /v1/roles it uses the json_name keys ("ParentID"), which the Go client reads.
+type roleRecords []roleResponse
 
 // Schema describes the array.
-func (roleRecords) Schema(huma.Registry) *huma.Schema {
-	return &huma.Schema{Type: huma.TypeArray, Items: protoSchema(&hivev1.RoleRecord{})}
+func (roleRecords) Schema(r huma.Registry) *huma.Schema {
+	item := huma.SchemaFromType(r, reflect.TypeFor[roleResponse]())
+	return &huma.Schema{Type: huma.TypeArray, Items: tagProto(item, &hivev1.RoleRecord{})}
 }
 
 type RoleRecordsOutput struct {
@@ -47,22 +46,14 @@ type RoleRecordsOutput struct {
 }
 
 func rolesToRecords(ctx context.Context, store domain.Store, roles []*domain.Role) (*RoleRecordsOutput, error) {
-	items := make([][]byte, len(roles))
+	out := &RoleRecordsOutput{Body: make(roleRecords, len(roles))}
 	for i, r := range roles {
-		resp, err := roleResp(ctx, store, r)
-		if err != nil {
-			return nil, err
-		}
-		rec, err := asRecord(resp, &hivev1.RoleRecord{})
-		if err != nil {
-			return nil, err
-		}
-		if items[i], err = wire.Marshal(rec); err != nil {
+		var err error
+		if out.Body[i], err = roleResp(ctx, store, r); err != nil {
 			return nil, err
 		}
 	}
-	raw := append([]byte("["), bytes.Join(items, []byte(","))...)
-	return &RoleRecordsOutput{Body: roleRecords{raw: append(raw, ']')}}, nil
+	return out, nil
 }
 
 // authorizeRoleGrant returns the role when the caller may grant and revoke it,
