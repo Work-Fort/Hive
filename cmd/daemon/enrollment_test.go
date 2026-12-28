@@ -23,6 +23,8 @@ func TestNewEnrollment_Flags(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Reset()
 	viper.Set("agent-cert-lifetime", time.Hour)
+	viper.Set("worker-ca-max-cert-ttl", 4*time.Hour)
+	viper.Set("worker-ca-min-cert-ttl", 5*time.Minute)
 	if svc, ca, err := newEnrollment(nil, false, t.TempDir(), ""); err != nil || svc == nil || ca != nil {
 		t.Errorf("without flags: %v, CA %q", err, ca)
 	}
@@ -54,6 +56,29 @@ func TestNewEnrollment_Flags(t *testing.T) {
 	}
 }
 
+func TestNewEnrollment_WorkerTTL(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	for name, c := range map[string]struct {
+		min, max time.Duration
+		ok       bool
+	}{
+		"defaults":        {5 * time.Minute, 4 * time.Hour, true},
+		"most":            {5 * time.Minute, 24 * time.Hour, true},
+		"too long":        {5 * time.Minute, 24*time.Hour + time.Second, false},
+		"no maximum":      {5 * time.Minute, 0, false},
+		"no minimum":      {0, time.Hour, false},
+		"below the least": {time.Hour, time.Minute, false},
+	} {
+		viper.Reset()
+		viper.Set("agent-cert-lifetime", time.Hour)
+		viper.Set("worker-ca-min-cert-ttl", c.min)
+		viper.Set("worker-ca-max-cert-ttl", c.max)
+		if _, _, err := newEnrollment(nil, false, t.TempDir(), ""); (err == nil) != c.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // Hive must not start without exactly one valid entry for each node.
 func TestNewEnrollment_SPKIPins(t *testing.T) {
 	t.Cleanup(viper.Reset)
@@ -72,7 +97,7 @@ func TestNewEnrollment_SPKIPins(t *testing.T) {
 		t.Fatal(err)
 	}
 	for k, v := range map[string]string{
-		"agent-cert-lifetime": "1h", "mtls-addr": "x", "nexus-url": "x", "nexus-ca-cert": "x", "node-enrollment-ca": ca, "node-enrollment-namespace": "nodes.test",
+		"agent-cert-lifetime": "1h", "worker-ca-max-cert-ttl": "4h", "worker-ca-min-cert-ttl": "5m", "mtls-addr": "x", "nexus-url": "x", "nexus-ca-cert": "x", "node-enrollment-ca": ca, "node-enrollment-namespace": "nodes.test",
 		"node-enrollment-nodes": "n1=n1.nodes.test/nexus-1.test, n2=n2.nodes.test/nexus-2.test",
 		// Refused after the nodes were accepted.
 		"agent-ca-url": "http://no-tls.test", "agent-ca-root": "x", "agent-ca-provisioner": "x", "agent-ca-cert": "x", "agent-ca-key": "x",

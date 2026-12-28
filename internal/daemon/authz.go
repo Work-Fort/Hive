@@ -663,30 +663,68 @@ func (a *AuthzService) AuthorizeProjectRead(ctx context.Context, p *domain.Proje
 // of its groups) and capability, an explicit-only one, for the team. Wildcards,
 // bundles and bootstrap admins never pass.
 func (a *AuthzService) AuthorizeExplicit(ctx context.Context, capability, teamID string) error {
-	denied := fmt.Errorf("%w: missing %s", domain.ErrPermissionDenied, capability)
-	p, err := a.callerPrincipal(ctx)
+	p, err := a.explicitCaller(ctx, capability)
 	if err != nil {
 		return err
 	}
-	if a.policy == nil || !policy.IsExplicitOnlyCapability(capability) || !hasScopeOrUnscoped(p.scopes, capability) {
-		return denied
+	return explicitGrant(ctx, a.store, a.policy.Current(), p, capability, teamID)
+}
+
+func missingExplicit(capability string) error {
+	return fmt.Errorf("%w: missing %s", domain.ErrPermissionDenied, capability)
+}
+
+// explicitCaller returns the caller if anything can give it capability, an
+// explicit-only one. explicitGrant then decides.
+func (a *AuthzService) explicitCaller(ctx context.Context, capability string) (*checkPrincipal, error) {
+	p, err := a.callerPrincipal(ctx)
+	if err != nil {
+		return nil, err
 	}
-	pol := a.policy.Current()
-	target, err := a.resolveTeamName(ctx, teamID)
+	if a.policy == nil || !policy.IsExplicitOnlyCapability(capability) || !hasScopeOrUnscoped(p.scopes, capability) {
+		return nil, missingExplicit(capability)
+	}
+	return p, nil
+}
+
+// explicitGrant requires that pol gives p the capability on the team. All else
+// that it depends on is read from r, so it also works in a guarded write.
+func explicitGrant(ctx context.Context, r domain.GuardReader, pol *policy.Policy, p *checkPrincipal, capability, teamID string) error {
+	teamName := func(id string) (string, error) {
+		if id == "" {
+			return "", nil
+		}
+		t, err := r.GetTeam(ctx, id)
+		if errors.Is(err, domain.ErrNotFound) {
+			return "", nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("resolve team %q: %w", id, err)
+		}
+		return t.Name, nil
+	}
+	target, err := teamName(teamID)
 	if err != nil {
 		return err
 	}
 	if pol == nil || target == "" {
-		return denied
+		return missingExplicit(capability)
 	}
 	own := ""
 	if p.agent != nil {
-		if own, err = a.resolveTeamName(ctx, p.agent.TeamID); err != nil {
+		agent, err := r.GetAgent(ctx, p.agent.ID)
+		if errors.Is(err, domain.ErrNotFound) {
+			return missingExplicit(capability)
+		}
+		if err != nil {
+			return fmt.Errorf("resolve caller: %w", err)
+		}
+		if own, err = teamName(agent.TeamID); err != nil {
 			return err
 		}
 	}
 	if !pol.CanWithAuthMethod(p.subject, p.username, p.groups, p.authMethod, capability, target, own) {
-		return denied
+		return missingExplicit(capability)
 	}
 	return nil
 }

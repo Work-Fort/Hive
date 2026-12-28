@@ -65,6 +65,11 @@ type GuardedWriter interface {
 
 	BeginAgentEnrollment(ctx context.Context, call ProvisioningCall, e *AgentEnrollment) (out *AgentEnrollment, replayed bool, err error)
 	RevokeEnrollment(ctx context.Context, call ProvisioningCall, id string) (*AgentEnrollment, error)
+
+	SetWorkerPoolEligible(ctx context.Context, agentID string, eligible bool) error
+	BeginWorkerEnrollment(ctx context.Context, call ProvisioningCall, e *WorkerEnrollment) (out *WorkerEnrollment, replayed bool, err error)
+	BeginWorkerSigning(ctx context.Context, c WorkerSigningClaim) (e *WorkerEnrollment, s *EnrollmentSigning, dispatch bool, err error)
+	FinishWorkerSigning(ctx context.Context, operationID string, r WorkerSigningResult) (*WorkerEnrollment, error)
 }
 
 // GuardedTx reads and writes in one transaction.

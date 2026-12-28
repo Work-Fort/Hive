@@ -11,12 +11,14 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/charmbracelet/log"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	hiveDaemon "github.com/Work-Fort/Hive/internal/daemon"
 	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/infra/flow"
 	"github.com/Work-Fort/Hive/internal/infra/stepca"
 )
 
@@ -24,7 +26,7 @@ import (
 var enrollmentKeys = []string{
 	"node-enrollment-ca", "node-enrollment-namespace", "node-enrollment-nodes", "node-enrollment-spki-pins",
 	"agent-ca-url", "agent-ca-root", "agent-ca-provisioner", "agent-ca-cert", "agent-ca-key",
-	"agent-cert-lifetime", "agent-session-grace",
+	"agent-cert-lifetime", "agent-session-grace", "worker-ca-max-cert-ttl", "worker-ca-min-cert-ttl",
 }
 
 const requiredEnrollmentKeys = 9
@@ -42,6 +44,8 @@ func addEnrollmentFlags(flags *pflag.FlagSet) {
 	flags.String("agent-ca-cert", "", "Path to the certificate PEM with which Hive authenticates to the provisioner")
 	flags.String("agent-ca-key", "", "Path to the private key PEM of --agent-ca-cert")
 	flags.Duration("agent-cert-lifetime", hiveDaemon.DefaultAgentCertLifetime, "Lifetime of agents' certificates; not above the CA's maximum")
+	flags.Duration("worker-ca-max-cert-ttl", hiveDaemon.DefaultWorkerCertMaxTTL, "Longest lifetime of the certificate of an ephemeral worker attempt, at most 24h; it ends with the attempt's lease if that is earlier")
+	flags.Duration("worker-ca-min-cert-ttl", hiveDaemon.DefaultWorkerCertMinTTL, "Shortest lifetime that the CA issues; a worker attempt whose lease ends sooner gets no certificate")
 	flags.Duration("agent-session-grace", 0, "How long after a client certificate's expiry every service that relies on it has closed the sessions it opened; set it only when all of them do (0: an operator confirms it with hive admin enrollment sessions-closed)")
 }
 
@@ -84,6 +88,10 @@ func newEnrollment(store domain.Store, localMode bool, stateDir, agentSuffix str
 	opts := hiveDaemon.EnrollmentOptions{CertLifetime: viper.GetDuration("agent-cert-lifetime"), SessionGrace: viper.GetDuration("agent-session-grace")}
 	if opts.CertLifetime <= 0 || opts.SessionGrace < 0 {
 		return nil, nil, errors.New("--agent-cert-lifetime must be above 0 and --agent-session-grace must not be negative")
+	}
+	opts.WorkerCertMaxTTL, opts.WorkerCertMinTTL = viper.GetDuration("worker-ca-max-cert-ttl"), viper.GetDuration("worker-ca-min-cert-ttl")
+	if opts.WorkerCertMinTTL <= 0 || opts.WorkerCertMaxTTL < opts.WorkerCertMinTTL || opts.WorkerCertMaxTTL > hiveDaemon.MaxWorkerCertTTL {
+		return nil, nil, fmt.Errorf("--worker-ca-min-cert-ttl must be above 0, and --worker-ca-max-cert-ttl between it and %s", hiveDaemon.MaxWorkerCertTTL)
 	}
 	if localMode {
 		opts.Local = localKeyDir(filepath.Join(stateDir, "agent-keys"))
@@ -141,6 +149,12 @@ func newEnrollment(store domain.Store, localMode bool, stateDir, agentSuffix str
 	}
 	if opts.Node, err = verifiedNodes(opts.Nodes); err != nil {
 		return nil, nil, err
+	}
+	// Persistent agents don't need it, so Hive starts without it.
+	if leases, err := flow.NewLeaseClient(flowConfig()); err != nil {
+		log.Warn("Hive enrolls no ephemeral workers: it can't read their leases from Flow (--flow-url)", "err", err)
+	} else {
+		opts.Leases = leases
 	}
 	return hiveDaemon.NewEnrollmentService(store, opts), nodeCA, nil
 }

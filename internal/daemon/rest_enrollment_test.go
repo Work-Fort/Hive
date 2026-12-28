@@ -120,6 +120,9 @@ type fakeCA struct {
 	// lose signs and then loses the answer.
 	lose       bool
 	names      []string // other names than asked for
+	usages     []x509.ExtKeyUsage
+	longer     time.Duration // more lifetime than asked for
+	otherKey   any           // another key than asked for
 	revokeErr  error
 	revoked    []string
 	duringSign func()
@@ -150,7 +153,11 @@ func (c *fakeCA) SignCSR(_ context.Context, r domain.CSRSigning) (*domain.Issued
 		names = c.names
 	}
 	// The first serial is that of the vectors.
-	der := c.ca.sign(c.t, &x509.Certificate{SerialNumber: big.NewInt(int64(0x0a1b + len(c.signed))), Subject: pkix.Name{CommonName: r.CommonName}, DNSNames: names, NotBefore: c.e.now().Add(-time.Minute), NotAfter: r.NotAfter}, csr.PublicKey)
+	pub := csr.PublicKey
+	if c.otherKey != nil {
+		pub = c.otherKey
+	}
+	der := c.ca.sign(c.t, &x509.Certificate{SerialNumber: big.NewInt(int64(0x0a1b + len(c.signed))), Subject: pkix.Name{CommonName: r.CommonName}, DNSNames: names, NotBefore: c.e.now().Add(-time.Minute), NotAfter: r.NotAfter.Add(c.longer), ExtKeyUsage: c.usages}, pub)
 	out := &domain.IssuedCertificate{CertificatePEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), CAPEM: string(c.ca.pem)}
 	c.signed[r.OperationID] = out
 	if c.lose {

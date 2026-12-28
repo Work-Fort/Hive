@@ -83,6 +83,13 @@ type EnrollmentOptions struct {
 	SessionGrace time.Duration
 	// Local is set in local mode.
 	Local LocalKeys
+	// Leases verifies the leases of worker attempts. Nil: no worker is enrolled.
+	Leases domain.WorkerLeaseVerifier
+	// WorkerCertMaxTTL bounds workers' certificates, besides their lease; zero
+	// is the default. WorkerCertMinTTL is the shortest lifetime that the CA
+	// issues; zero is the default.
+	WorkerCertMaxTTL time.Duration
+	WorkerCertMinTTL time.Duration
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 }
@@ -95,6 +102,9 @@ type EnrollmentService struct {
 	// dispatching has a *sync.Mutex per enrollment, so that two calls don't
 	// replace each other's token.
 	dispatching sync.Map
+
+	// workerWork wakes Run when a worker enrollment has to be cleaned up.
+	workerWork chan struct{}
 
 	readyMu sync.Mutex
 	ready   map[string]readiness
@@ -111,10 +121,16 @@ func NewEnrollmentService(store domain.Store, opts EnrollmentOptions) *Enrollmen
 	if opts.CertLifetime <= 0 {
 		opts.CertLifetime = DefaultAgentCertLifetime
 	}
+	if opts.WorkerCertMaxTTL <= 0 {
+		opts.WorkerCertMaxTTL = DefaultWorkerCertMaxTTL
+	}
+	if opts.WorkerCertMinTTL <= 0 {
+		opts.WorkerCertMinTTL = DefaultWorkerCertMinTTL
+	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	return &EnrollmentService{EnrollmentOptions: opts, store: store, ready: map[string]readiness{}}
+	return &EnrollmentService{EnrollmentOptions: opts, store: store, workerWork: make(chan struct{}, 1), ready: map[string]readiness{}}
 }
 
 func (s *EnrollmentService) hostCSR() bool { return s.Issuer != nil && s.Nodes != nil && s.Node != nil }
@@ -225,57 +241,110 @@ func (s *EnrollmentService) sendToken(ctx context.Context, e *domain.AgentEnroll
 	if signings, err := s.store.ListEnrollmentSignings(ctx, e.ID); err != nil || len(signings) > 0 {
 		return err // the node has redeemed its token
 	}
-	pending := func(detail string, err error) error {
-		log.Warn("enroll agent", "enrollment_id", e.ID, "agent_id", e.AgentID, "node_id", e.NodeID, "err", err)
-		return s.store.FinishPendingEnrollment(ctx, e.ID, domain.EnrollmentPending, detail)
+	outcome, err := s.deliverToken(ctx, tokenDelivery{
+		nodeURL: e.NodeURL, expires: e.TokenExpires, replayed: replayed,
+		request: domain.DriveEnrollment{
+			IdempotencyKey: "enroll:" + e.ID, DriveID: e.DriveID, EnrollmentID: e.ID, NodeID: e.NodeID, PrincipalID: e.AgentID,
+			CommonName: e.CommonName, DNSNames: []string{e.DNSName},
+		},
+		save: func(hash string, expires time.Time) error {
+			return s.store.SetEnrollmentToken(ctx, e.ID, hash, expires)
+		},
+	})
+	if err != nil {
+		return err
+	}
+	switch outcome {
+	case deliveryNotConfigured:
+		return s.store.FinishPendingEnrollment(ctx, e.ID, domain.EnrollmentPending, "Hive isn't set up for enrollment any more.")
+	case deliveryNodeUnusable:
+		return s.store.FinishPendingEnrollment(ctx, e.ID, domain.EnrollmentPending, "The node can't be used.")
+	case deliveryNoAnswer:
+		return s.store.FinishPendingEnrollment(ctx, e.ID, domain.EnrollmentPending, "The node doesn't answer. Repeat the call with the same key.")
+	case deliveryNodeStopped:
+		return s.store.FinishPendingEnrollment(ctx, e.ID, domain.EnrollmentFailed, "The node gave up. Enroll the agent again with a new key.")
+	case deliveryRefused:
+		return s.store.FinishPendingEnrollment(ctx, e.ID, domain.EnrollmentFailed, "The node refused. Enroll the agent again with a new key.")
+	}
+	return nil
+}
+
+// tokenDelivery is one attempt to have a node enroll.
+type tokenDelivery struct {
+	nodeURL string
+	// request has everything but the token.
+	request domain.DriveEnrollment
+	// expires is when the token that the node may have ends.
+	expires time.Time
+	// replayed: the node may have been asked before.
+	replayed bool
+	// save stores the hash of a new token before the node gets it.
+	save func(hash string, expires time.Time) error
+}
+
+type deliveryOutcome int
+
+const (
+	// deliveryDone: the node works with a token.
+	deliveryDone deliveryOutcome = iota
+	deliveryNotConfigured
+	deliveryNodeUnusable
+	deliveryNoAnswer
+	// deliveryNodeStopped: the node has given up, and the CA was never asked.
+	deliveryNodeStopped
+	deliveryRefused
+)
+
+// deliverToken asks the node to enroll. Errors are Hive's own.
+func (s *EnrollmentService) deliverToken(ctx context.Context, d tokenDelivery) (deliveryOutcome, error) {
+	r := d.request
+	failed := func(o deliveryOutcome, err error) (deliveryOutcome, error) {
+		log.Warn("have a node enroll", "enrollment_id", r.EnrollmentID, "agent_id", r.PrincipalID, "node_id", r.NodeID, "err", err)
+		return o, nil
 	}
 	if !s.hostCSR() {
-		return pending("Hive isn't set up for enrollment any more.", errors.New("not configured"))
+		return failed(deliveryNotConfigured, errors.New("not configured"))
 	}
-	node, err := s.Node(e.NodeURL, e.NodeID)
+	node, err := s.Node(d.nodeURL, r.NodeID)
 	if err != nil {
-		return pending("The node can't be used.", err)
+		return failed(deliveryNodeUnusable, err)
 	}
-	if replayed {
-		state, err := node.DriveCredentialStatus(ctx, e.DriveID, e.ID)
+	if d.replayed {
+		state, err := node.DriveCredentialStatus(ctx, r.DriveID, r.EnrollmentID)
 		if err != nil {
-			return pending("The node doesn't answer. Repeat the call with the same key.", err)
+			return failed(deliveryNoAnswer, err)
 		}
 		switch state {
 		case domain.DriveCredentialStopped:
-			// The node has stopped, and the CA was never asked.
-			return s.store.FinishPendingEnrollment(ctx, e.ID, domain.EnrollmentFailed, "The node gave up. Enroll the agent again with a new key.")
+			return deliveryNodeStopped, nil
 		case domain.DriveCredentialPending:
-			if s.Now().Before(e.TokenExpires) {
-				return nil // it is still working with its token
+			if s.Now().Before(d.expires) {
+				return deliveryDone, nil // it is still working with its token
 			}
 		}
 	}
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
-		return err
+		return 0, err
 	}
-	token := hex.EncodeToString(raw)
-	if err := s.store.SetEnrollmentToken(ctx, e.ID, hashToken(token), s.Now().Add(enrollmentTokenTTL)); err != nil {
-		return err
+	r.Token = hex.EncodeToString(raw)
+	if err := d.save(hashToken(r.Token), s.Now().Add(enrollmentTokenTTL)); err != nil {
+		return 0, err
 	}
-	err = node.EnrollDriveCredential(ctx, domain.DriveEnrollment{
-		IdempotencyKey: "enroll:" + e.ID, DriveID: e.DriveID, EnrollmentID: e.ID, NodeID: e.NodeID, PrincipalID: e.AgentID,
-		CommonName: e.CommonName, DNSNames: []string{e.DNSName}, Token: token,
-	})
-	if err == nil {
-		return nil
+	if err = node.EnrollDriveCredential(ctx, r); err == nil {
+		return deliveryDone, nil
 	}
 	if _, refused := domain.Refused(err); refused {
-		log.Warn("enroll agent: the node refused", "enrollment_id", e.ID, "agent_id", e.AgentID, "node_id", e.NodeID, "err", err)
-		return s.store.FinishPendingEnrollment(ctx, e.ID, domain.EnrollmentFailed, "The node refused. Enroll the agent again with a new key.")
+		return failed(deliveryRefused, err)
 	}
-	return pending("The node doesn't answer. Repeat the call with the same key.", err)
+	return failed(deliveryNoAnswer, err)
 }
 
-// parseCSR checks that the request has exactly the names of e, and returns its
-// public key.
-func parseCSR(csrPEM, fingerprint string, e *domain.AgentEnrollment) (*x509.CertificateRequest, error) {
+// certNames are the only names that a certificate may have.
+type certNames struct{ commonName, dnsName string }
+
+// parseCSR checks that the request has exactly these names.
+func parseCSR(csrPEM, fingerprint string, names certNames) (*x509.CertificateRequest, error) {
 	invalid := func(why string) error { return refuse(codeInvalid, "The signing request %s.", why) }
 	block, rest := pem.Decode([]byte(csrPEM))
 	if block == nil || block.Type != "CERTIFICATE REQUEST" || strings.TrimSpace(string(rest)) != "" {
@@ -289,8 +358,8 @@ func parseCSR(csrPEM, fingerprint string, e *domain.AgentEnrollment) (*x509.Cert
 	if hex.EncodeToString(sum[:]) != fingerprint {
 		return nil, invalid("doesn't have this fingerprint")
 	}
-	if len(csr.Subject.Names) != 1 || csr.Subject.CommonName != e.CommonName ||
-		len(csr.Extensions) != 1 || !hiveauth.OnlyDNSNames(csr.Extensions, 1) || !slices.Equal(csr.DNSNames, []string{e.DNSName}) {
+	if len(csr.Subject.Names) != 1 || csr.Subject.CommonName != names.commonName ||
+		len(csr.Extensions) != 1 || !hiveauth.OnlyDNSNames(csr.Extensions, 1) || !slices.Equal(csr.DNSNames, []string{names.dnsName}) {
 		return nil, invalid("must have exactly the names of the enrollment and nothing else")
 	}
 	switch k := csr.PublicKey.(type) {
@@ -305,9 +374,12 @@ func parseCSR(csrPEM, fingerprint string, e *domain.AgentEnrollment) (*x509.Cert
 	return csr, nil
 }
 
+// errOtherKey: the certificate may be somebody else's.
+var errOtherKey = errors.New("the certificate has another key")
+
 // inspectCertificate fills in what the CA issued and checks it. The serial is
 // set also with an error, when the certificate could be read.
-func inspectCertificate(c *domain.IssuedCertificate, e *domain.AgentEnrollment, csr *x509.CertificateRequest, maxNotAfter time.Time) error {
+func inspectCertificate(c *domain.IssuedCertificate, names certNames, csr *x509.CertificateRequest, maxNotAfter time.Time) error {
 	block, _ := pem.Decode([]byte(c.CertificatePEM))
 	if block == nil || block.Type != "CERTIFICATE" {
 		return errors.New("no certificate")
@@ -321,10 +393,10 @@ func inspectCertificate(c *domain.IssuedCertificate, e *domain.AgentEnrollment, 
 	c.NotBefore, c.NotAfter = leaf.NotBefore.UTC(), leaf.NotAfter.UTC()
 	if csr != nil {
 		if !bytes.Equal(csr.RawSubjectPublicKeyInfo, leaf.RawSubjectPublicKeyInfo) {
-			return errors.New("the certificate has another key")
+			return errOtherKey
 		}
 	}
-	if leaf.IsCA || leaf.Subject.CommonName != e.CommonName || !slices.Equal(leaf.DNSNames, []string{e.DNSName}) || !hiveauth.OnlyDNSNames(leaf.Extensions, 1) {
+	if leaf.IsCA || leaf.Subject.CommonName != names.commonName || !slices.Equal(leaf.DNSNames, []string{names.dnsName}) || !hiveauth.OnlyDNSNames(leaf.Extensions, 1) {
 		return errors.New("the certificate has other names")
 	}
 	if leaf.NotAfter.After(maxNotAfter) {
@@ -349,7 +421,7 @@ func (s *EnrollmentService) sign(ctx context.Context, c domain.SigningClaim, csr
 	if s.Issuer == nil || s.Nodes.Reserved(e.AgentID) {
 		return nil, nil, denied()
 	}
-	csr, err := parseCSR(csrPEM, c.CSRFingerprint, e)
+	csr, err := parseCSR(csrPEM, c.CSRFingerprint, certNames{e.CommonName, e.DNSName})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -412,7 +484,7 @@ func (s *EnrollmentService) askCA(ctx context.Context, e *domain.AgentEnrollment
 		OperationID: sg.OperationID, CSRPEM: csrPEM, CommonName: e.CommonName, DNSNames: []string{e.DNSName}, NotAfter: sg.MaxNotAfter,
 	})
 	if err == nil {
-		if err = inspectCertificate(cert, e, csr, sg.MaxNotAfter); err == nil {
+		if err = inspectCertificate(cert, certNames{e.CommonName, e.DNSName}, csr, sg.MaxNotAfter); err == nil {
 			return s.store.FinishSigning(ctx, sg.OperationID, domain.SigningIssued, cert)
 		}
 		log.Error("ALERT the CA issued a certificate that was not asked for; revoke it and reconcile the enrollment",
@@ -432,7 +504,7 @@ func (s *EnrollmentService) lookUp(ctx context.Context, e *domain.AgentEnrollmen
 	if l, ok := s.Issuer.(domain.OperationLookup); ok {
 		cert, err := l.LookupOperation(ctx, sg.OperationID)
 		if err == nil {
-			if err = inspectCertificate(cert, e, nil, sg.MaxNotAfter); err == nil {
+			if err = inspectCertificate(cert, certNames{e.CommonName, e.DNSName}, nil, sg.MaxNotAfter); err == nil {
 				return s.store.FinishSigning(ctx, sg.OperationID, domain.SigningIssued, cert)
 			}
 		}
@@ -553,10 +625,15 @@ func (s *EnrollmentService) Run(ctx context.Context) {
 	defer tick.Stop()
 	for {
 		s.work(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
+		for wait := true; wait; {
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.workerWork:
+				s.workWorkers(ctx)
+			case <-tick.C:
+				wait = false
+			}
 		}
 	}
 }
@@ -577,6 +654,7 @@ func (s *EnrollmentService) work(ctx context.Context) {
 			log.Warn("go on with a revocation", "enrollment_id", e.ID, "err", err)
 		}
 	}
+	s.workWorkers(ctx)
 }
 
 // CheckCertificate refuses client certificates that authenticate nobody on
@@ -590,7 +668,11 @@ func (s *EnrollmentService) CheckCertificate(ctx context.Context, cert *x509.Cer
 		return errors.New("the client certificate has expired")
 	}
 	sum := sha256.Sum256(cert.Raw)
-	fenced, err := s.store.CertificateFenced(ctx, hex.EncodeToString(sum[:]))
+	fp := hex.EncodeToString(sum[:])
+	fenced, err := s.store.CertificateFenced(ctx, fp)
+	if err == nil && !fenced {
+		fenced, err = s.store.WorkerCertificateFenced(ctx, fp)
+	}
 	if err != nil {
 		log.Error("check client certificate", "err", err)
 		return errors.New("the client certificate can't be checked now")

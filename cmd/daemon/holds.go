@@ -16,7 +16,7 @@ import (
 var holdKeys = []string{"flow-url"}
 
 func addHoldFlags(flags *pflag.FlagSet) {
-	flags.String("flow-url", "", "Flow base URL for hold lookups before Hive wakes, starts or replaces an agent's VM (empty: no hold checks)")
+	flags.String("flow-url", "", "Flow base URL for hold lookups before Hive wakes, starts or replaces an agent's VM, and for the leases of worker attempts (empty: no hold checks and no worker enrollment)")
 }
 
 // newHolds returns the Flow hold lookup, or nil without --flow-url. It
@@ -25,12 +25,23 @@ func addHoldFlags(flags *pflag.FlagSet) {
 // else the one for Nexus (--nexus-client-cert/-key/-ca-cert or
 // --nexus-token-file).
 func newHolds() (replace.Holds, error) {
-	url := strings.TrimSpace(viper.GetString("flow-url"))
-	if url == "" {
+	cfg := flowConfig()
+	if cfg.URL == "" {
 		log.Warn("no --flow-url (HIVE_FLOW_URL) is configured: Hive wakes, starts and replaces agents without checking Flow holds")
 		return nil, nil
 	}
-	cfg := flow.HoldConfig{URL: url}
+	client, err := flow.NewHoldClient(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("init flow hold client: %w", err)
+	}
+	log.Info("Hive checks Flow holds before it wakes, starts or replaces an agent's VM")
+	return client, nil
+}
+
+// flowConfig is how Hive reaches Flow's API; its URL is empty without
+// --flow-url.
+func flowConfig() flow.HoldConfig {
+	cfg := flow.HoldConfig{URL: strings.TrimSpace(viper.GetString("flow-url"))}
 	identity := func(prefix string) bool {
 		cfg.ClientCert = strings.TrimSpace(viper.GetString(prefix + "-client-cert"))
 		cfg.ClientKey = strings.TrimSpace(viper.GetString(prefix + "-client-key"))
@@ -41,10 +52,5 @@ func newHolds() (replace.Holds, error) {
 	if !identity("flow-runtime") {
 		identity("nexus")
 	}
-	client, err := flow.NewHoldClient(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("init flow hold client: %w", err)
-	}
-	log.Info("Hive checks Flow holds before it wakes, starts or replaces an agent's VM")
-	return client, nil
+	return cfg
 }

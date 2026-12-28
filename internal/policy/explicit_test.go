@@ -2,6 +2,7 @@
 package policy
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/Work-Fort/Hive/internal/domain"
@@ -13,14 +14,19 @@ func TestExplicitOnlyCapabilities(t *testing.T) {
 			t.Errorf("%s must be known and privileged", c)
 		}
 	}
-	const c = "provisioning:delegate"
-	p, err := Parse([]byte(`{
+	for _, c := range []string{"provisioning:delegate", "agent:worker-enroll"} {
+		t.Run(c, func(t *testing.T) { testExplicitOnly(t, c) })
+	}
+}
+
+func testExplicitOnly(t *testing.T, c string) {
+	p, err := Parse([]byte(strings.ReplaceAll(`{
 		"groups": {"delegators": ["agent:grouped"]},
 		"hive": [
 			{"team": "*", "principals": ["star"], "capabilities": ["*"]},
 			{"team": "core", "principals": ["*", "svc-*"], "capabilities": ["provisioning:delegate"]},
 			{"team": "core", "principals": ["agent:flow", "group:delegators"], "capabilities": ["hive:provisioning:delegate"]}
-		]}`))
+		]}`, "provisioning:delegate", c)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,6 +40,12 @@ func TestExplicitOnlyCapabilities(t *testing.T) {
 	} {
 		if got := p.CanWithAuthMethod(tc.name, tc.name, nil, tc.method, c, tc.team, ""); got != tc.want {
 			t.Errorf("%s (%s) on %q = %v, want %v", tc.name, tc.method, tc.team, got, tc.want)
+		}
+	}
+	// The explicit-only capabilities don't imply each other.
+	for other := range ExplicitOnlyCapabilities {
+		if other != c && p.CanWithAuthMethod("flow", "flow", nil, "mtls", other, "core", "") {
+			t.Errorf("%s also gives %s", c, other)
 		}
 	}
 	// The rules themselves are unchanged for other capabilities.

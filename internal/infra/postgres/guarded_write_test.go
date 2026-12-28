@@ -69,6 +69,13 @@ func openGuardedStore(t *testing.T) *Store {
 	_, _, err = s.ProvisionAgent(ctx, guardedCall(domain.OpProvisionAgent, "made"),
 		&domain.Agent{ID: "made", Name: "made", TeamID: "tm-main"}, domain.ProjectPlacement{}, nil, noResponse)
 	must(err)
+	must(s.SetWorkerPoolEligible(ctx, "plain", true))
+	for _, id := range []string{"sign", "finish"} {
+		beginWorker(t, s, id, "plain", 1)
+		must(s.SetWorkerEnrollmentToken(ctx, "wen-"+id, "token", time.Now().Add(time.Hour)))
+	}
+	_, _, _, err = s.BeginWorkerSigning(ctx, workerClaim("finish", "plain"))
+	must(err)
 	return s
 }
 
@@ -173,6 +180,21 @@ var guardedWrites = []struct {
 		_, _, err := w.BeginAgentEnrollment(ctx, guardedCall(domain.OpEnrollAgent, "enroll"), manualEnrollment("enr-new", "update"))
 		return err
 	}},
+	{"SetWorkerPoolEligible", func(ctx context.Context, w domain.GuardedWriter) error {
+		return w.SetWorkerPoolEligible(ctx, "update", true)
+	}},
+	{"BeginWorkerEnrollment", func(ctx context.Context, w domain.GuardedWriter) error {
+		_, _, err := w.BeginWorkerEnrollment(ctx, guardedCall(domain.OpEnrollWorker, "new"), workerEnrollment("new", "plain", 1))
+		return err
+	}},
+	{"BeginWorkerSigning", func(ctx context.Context, w domain.GuardedWriter) error {
+		_, _, _, err := w.BeginWorkerSigning(ctx, workerClaim("sign", "plain"))
+		return err
+	}},
+	{"FinishWorkerSigning", func(ctx context.Context, w domain.GuardedWriter) error {
+		_, err := w.FinishWorkerSigning(ctx, "op-finish", issuedWorker("finish"))
+		return err
+	}},
 	{"RevokeEnrollment", func(ctx context.Context, w domain.GuardedWriter) error {
 		_, err := w.RevokeEnrollment(ctx, guardedCall(domain.OpRevokeEnrollment, "revoke"), "enr-old")
 		return err
@@ -215,6 +237,13 @@ func guardedState(t *testing.T, s *Store) string {
 	for _, e := range enrollments {
 		add(*e, err)
 	}
+	workers, err := s.ListOpenWorkerEnrollments(ctx)
+	for _, e := range workers {
+		add(*e, err)
+	}
+	var pool int
+	add(nil, s.db.QueryRow(policySQL("SELECT COUNT(*) FROM agents WHERE worker_pool_eligible = ?"), policyBool(true)).Scan(&pool))
+	out += fmt.Sprint("pool ", pool, "\n")
 	var fenced, ops, revisions int
 	add(nil, s.db.QueryRow("SELECT COUNT(*) FROM policy_bundle_revisions").Scan(&revisions))
 	add(nil, s.db.QueryRow("SELECT COUNT(*) FROM agents WHERE cleanup_fence <> ''").Scan(&fenced))
@@ -492,6 +521,13 @@ func TestGuardedWrite_NoDeadlocks(t *testing.T) {
 					return err
 				}
 				_, err := tx.RevokeEnrollment(ctx, guardedCall(domain.OpRevokeEnrollment, "revoke-"+id), id)
+				return err
+			})
+		},
+		"guarded worker": func(i int) error {
+			return s.GuardedWrite(ctx, func(tx domain.GuardedTx) error {
+				id := fmt.Sprint("race-", i)
+				_, _, err := tx.BeginWorkerEnrollment(ctx, guardedCall(domain.OpEnrollWorker, id), workerEnrollment(id, "plain", 1))
 				return err
 			})
 		},

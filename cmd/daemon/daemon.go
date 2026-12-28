@@ -173,7 +173,7 @@ func run(version string) error {
 		"memory:read", "memory:write",
 		"task:read", "task:write",
 		"agent:read", "agent:manage", "agent:configure", "agent:wake", "agent:auto-switch", "profile:resolve", "catalog:report", "usage:read", "team:read", "team:manage", "team:memory:write",
-		"device:use", "authz:check", "history:purge", "role:lock", "provisioning:delegate", "project:lead:manage",
+		"device:use", "authz:check", "history:purge", "role:lock", "provisioning:delegate", "agent:worker-enroll", "project:lead:manage",
 	}
 	if err := store.SeedPermissions(context.Background(), permNames); err != nil {
 		return fmt.Errorf("seed permissions: %w", err)

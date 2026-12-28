@@ -86,6 +86,11 @@ var KnownCapabilities = map[string]struct{}{
 	// and agents of a team for a person, on the /v1/provisioning routes. The
 	// person's own rights decide what happens. See ExplicitOnlyCapabilities.
 	"provisioning:delegate": {},
+	// agent:worker-enroll lets a service (Flow) enroll ephemeral worker
+	// attempts of a team's agents that are in the worker pool, on the
+	// /v1/worker-enrollments routes. provisioning:delegate doesn't imply it,
+	// nor the other way round. See ExplicitOnlyCapabilities.
+	"agent:worker-enroll": {},
 	// project:lead:manage lets a caller choose the Leads of a team's projects
 	// (PUT /v1/projects/{id}/leads, and is_project_lead when provisioning an
 	// agent). Neither agent:manage nor team:manage implies it. An agent can
@@ -114,6 +119,7 @@ var PrivilegedCapabilities = map[string]struct{}{
 
 	"project:lead:manage":   {},
 	"provisioning:delegate": {},
+	"agent:worker-enroll":   {},
 }
 
 // ExplicitOnlyCapabilities are given only by a rule that names both the
@@ -121,6 +127,7 @@ var PrivilegedCapabilities = map[string]struct{}{
 // principal, a bundle or a bootstrap admin.
 var ExplicitOnlyCapabilities = map[string]struct{}{
 	"provisioning:delegate": {},
+	"agent:worker-enroll":   {},
 }
 
 // IsExplicitOnlyCapability reports whether capability (or its "hive:" alias)

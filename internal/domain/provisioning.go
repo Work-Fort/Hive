@@ -40,6 +40,8 @@ const (
 	OpCleanupProject   = "project.cleanup"
 	OpEnrollAgent      = "agent.enroll"
 	OpRevokeEnrollment = "enrollment.revoke"
+	OpEnrollWorker     = "worker.enroll"
+	OpRetireWorker     = "worker.retire"
 )
 
 // AgentFencedMessage is what the database triggers of migration 061 raise for
