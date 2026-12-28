@@ -169,4 +169,118 @@ describe('bulk edit modes', () => {
     expect(saved[1].url).toBe('/v1/agents/a2/profile');
     expect(saved[1].body.model).toBe('claude-opus-5-6');
   });
+
+  describe('auto switch', () => {
+    const section = () => el.querySelector('void-drawer [data-auto-switch]');
+    const listed = () => [...section()!.querySelectorAll('void-rows[aria-label="Accounts to switch to"] void-row')].map((r) => r.getAttribute('data-value'));
+    const offList = () => section()!.querySelector('[data-auto-switch-off-list]');
+    const toggle = (checked: boolean) => {
+      section()!.querySelector('void-switch')!.dispatchEvent(new CustomEvent('void-change', { detail: { checked } }));
+      flush();
+    };
+    const add = (account: string) => {
+      fieldOf('Add account')!.querySelector('void-select')!.dispatchEvent(new CustomEvent('void-change', { detail: { value: account } }));
+      flush();
+    };
+    const body = (id: string) => saved.find((s) => s.url.includes(`/${id}/`))!.body;
+
+    it('sets an ordered list on mixed agents and leaves the rest of each profile alone', async () => {
+      await open(['a1', 'a2', 'a3']);
+      expect(item('model').hasAttribute('disabled')).toBe(true);
+      expect(item('account').hasAttribute('disabled')).toBe(true);
+      expect(item('auto_switch').hasAttribute('disabled')).toBe(false);
+      setMode('auto_switch');
+      expect(segmented()!.value).toBe('auto_switch');
+      expect(section()!.getAttribute('data-auto-switch')).toBe('on');
+      expect([...listed()].sort()).toEqual(['claude-max-1', 'claude-work', 'gemini']);
+      expect(offList()).toBeNull();
+      // Nothing about accounts, models, settings or restarts.
+      expect(fieldOf('Account')).toBeUndefined();
+      expect(fieldOf('Preset')).toBeUndefined();
+      expect(combobox()).toBeNull();
+      expect(el.querySelector('void-drawer')!.textContent).not.toMatch(/Keep each agent's setting overrides|Apply immediately/);
+
+      add('claude-max-2');
+      click('Move claude-max-2 up');
+      const order = listed();
+      expect(order[2]).toBe('claude-max-2');
+      click('Save auto switch for 3 agents');
+      await vi.waitFor(() => expect(saved).toHaveLength(3));
+      const auto_switch = { enabled: true, accounts: order.map((account) => ({ account })) };
+      expect(body('a1')).toEqual({
+        account: 'claude-work', model: 'claude-opus-5-5', strategy: 'pinned', settings: {}, auto_switch, apply_immediately: false,
+      });
+      expect(body('a2')).toEqual({ settings: {}, auto_switch, apply_immediately: false });
+      expect(body('a3')).toEqual({ account: 'gemini', model: 'gemini-3', settings: {}, auto_switch, apply_immediately: false });
+      await vi.waitFor(() => expect(el.querySelector('void-drawer')).toBeNull());
+    });
+
+    it('offers accounts of the agents\' provider first', async () => {
+      await open(['a1', 'a2']);
+      setMode('auto_switch');
+      const groups = [...fieldOf('Add account')!.querySelectorAll('optgroup')].map((g) => [
+        g.getAttribute('label'), [...g.querySelectorAll('option')].map((o) => o.getAttribute('value')),
+      ]);
+      expect(groups).toEqual([['Same provider', ['claude-max-2']], ['Other providers', ['gemini']]]);
+    });
+
+    it('turns it off for all, also with an empty list', async () => {
+      await open(['a1', 'a2']);
+      setMode('auto_switch');
+      click('Remove claude-work');
+      click('Remove claude-max-1');
+      click('Save auto switch for 2 agents');
+      expect(section()!.innerHTML).toContain('Add at least one account to switch to.');
+      expect(saved).toHaveLength(0);
+      toggle(false);
+      click('Save auto switch for 2 agents');
+      await vi.waitFor(() => expect(saved).toHaveLength(2));
+      expect(saved.map((s) => s.body.auto_switch)).toEqual([{ enabled: false, accounts: [] }, { enabled: false, accounts: [] }]);
+      expect(saved.every((s) => s.body.apply_immediately === false)).toBe(true);
+    });
+
+    it('warns about agents on accounts outside the list without blocking', async () => {
+      await open(['a1', 'a2']);
+      setMode('auto_switch');
+      click('Remove claude-work');
+      expect(offList()!.textContent).toContain('claude-work (1 agent)');
+      expect(offList()!.textContent).toMatch(/Flow would move them onto the listed accounts/);
+      toggle(false);
+      expect(offList()).toBeNull();
+      toggle(true);
+      click('Add claude-work');
+      expect(offList()).toBeNull();
+      expect(listed()).toEqual(['claude-max-1', 'claude-work']);
+      click('Remove claude-work');
+      click('Save auto switch for 2 agents');
+      await vi.waitFor(() => expect(saved).toHaveLength(2));
+    });
+
+    it('keeps only the failed agents for another try', async () => {
+      await open(['a1', 'a3']);
+      setMode('auto_switch');
+      failing.add('a3');
+      click('Save auto switch for 2 agents');
+      await vi.waitFor(() => expect(button('Save auto switch for 1 agent')).toBeTruthy());
+      expect(saved.map((s) => s.url)).toEqual(['/v1/agents/a1/profile']);
+      expect(el.querySelector('void-drawer')!.textContent).toMatch(/Three: /);
+      expect(segmented()!.value).toBe('auto_switch');
+      failing.clear();
+      click('Save auto switch for 1 agent');
+      await vi.waitFor(() => expect(saved).toHaveLength(2));
+      expect(saved[1].url).toBe('/v1/agents/a3/profile');
+      expect(saved[1].body.auto_switch).toEqual(saved[0].body.auto_switch);
+    });
+
+    it('never asks for a restart, even when one was chosen in another mode', async () => {
+      await open(['a1']);
+      const apply = [...el.querySelectorAll('void-drawer void-checkbox')].find((c) => /Apply immediately/.test(c.textContent ?? ''))!;
+      apply.dispatchEvent(new CustomEvent('void-change', { detail: { checked: true } }));
+      flush();
+      setMode('auto_switch');
+      click('Save auto switch for 1 agent');
+      await vi.waitFor(() => expect(saved).toHaveLength(1));
+      expect(saved[0].body.apply_immediately).toBe(false);
+    });
+  });
 });

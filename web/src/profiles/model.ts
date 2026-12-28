@@ -6,6 +6,7 @@ import type {
   AgentProfile,
   AgentReplacements,
   AgentSwitch,
+  AutoSwitch,
   Credential,
   DiscoveredModel,
   ModelPreset,
@@ -18,7 +19,7 @@ import type {
   Settings,
   SwitchStep,
 } from '../api';
-import { routingOf } from './autoswitchform';
+import { AutoSwitchForm, MAX_AUTO_SWITCH_ACCOUNTS, autoSwitchToForm, routingOf, sameAutoSwitch } from './autoswitchform';
 
 export interface AccountKind {
   kind: string;
@@ -401,6 +402,21 @@ function matchesSwitch(row: AgentRow, f: SwitchFilter): boolean {
   }
 }
 
+/** By the agent's auto switch setting (automatic account switching). */
+export type AutoSwitchFilter = '' | 'on' | 'off';
+
+export const AUTO_SWITCH_FILTERS: { value: AutoSwitchFilter; label: string }[] = [
+  { value: '', label: 'Auto switch: All' },
+  { value: 'on', label: 'Auto switch: On' },
+  { value: 'off', label: 'Auto switch: Off' },
+];
+
+/** Whether auto switch is on for the agent; undefined when its profile could not be read. */
+export function autoSwitchState(row: AgentRow): 'on' | 'off' | undefined {
+  if (!row.profile) return undefined;
+  return row.profile.profile?.auto_switch?.enabled ? 'on' : 'off';
+}
+
 export type Persistence = '' | 'persistent' | 'ondemand';
 
 /** Filters combine with AND; an empty value does not filter. */
@@ -412,6 +428,7 @@ export interface AgentFilters {
   account: string;
   /** The agent's effective model (see rowModel), or empty. */
   model: string;
+  autoSwitch: AutoSwitchFilter;
   provider: string;
   credential: string;
   switchState: SwitchFilter;
@@ -426,6 +443,7 @@ export const NO_FILTERS: AgentFilters = {
   team: '',
   account: '',
   model: '',
+  autoSwitch: '',
   provider: '',
   credential: '',
   switchState: '',
@@ -441,7 +459,7 @@ export const popoverFilterCount = (f: AgentFilters): number => POPOVER_FILTERS.f
 export const hasFilters = (f: AgentFilters): boolean =>
   f.search.trim() !== '' ||
   f.category !== 'all' ||
-  !!(f.team || f.account || f.model || f.provider || f.credential || f.switchState || f.source || f.persistence);
+  !!(f.team || f.account || f.model || f.autoSwitch || f.provider || f.credential || f.switchState || f.source || f.persistence);
 
 /** The words a search matches for a row. */
 function searchText(r: AgentRow, provider: string | undefined, credential: string | undefined): string {
@@ -462,6 +480,7 @@ export function filterRows(rows: AgentRow[], accounts: ProviderAccount[], f: Age
     if (f.team && r.agent.TeamID !== f.team) return false;
     if (f.account && eff?.account !== f.account) return false;
     if (f.model && rowModel(r) !== f.model) return false;
+    if (f.autoSwitch && autoSwitchState(r) !== f.autoSwitch) return false;
     const provider = rowProvider(r);
     if (f.provider && provider !== f.provider) return false;
     const credential = rowCredential(r, accounts);
@@ -1030,12 +1049,13 @@ export function bulkInput(
 }
 
 /** What a bulk edit changes on every selected agent. */
-export type BulkMode = 'model' | 'account' | 'both';
+export type BulkMode = 'model' | 'account' | 'both' | 'auto_switch';
 
 export const BULK_MODES: { value: BulkMode; label: string }[] = [
   { value: 'model', label: 'Model' },
   { value: 'account', label: 'Account' },
   { value: 'both', label: 'Account & model' },
+  { value: 'auto_switch', label: 'Auto switch' },
 ];
 
 /** Whether the selected agents can change only their model or only their account. */
@@ -1162,6 +1182,57 @@ export function bulkAccountInput(
     settings: keptSettings(current, target.account, target.keepSettings),
     apply_immediately: target.applyImmediately,
   };
+}
+
+/**
+ * A bulk change of the auto switch setting alone: everything else the agent
+ * sets itself is sent back as it is, and what it inherits stays inherited.
+ * Never asks for a restart.
+ */
+export function bulkAutoSwitchInput(current: ProfileSpec | undefined, autoSwitch: AutoSwitch): ProfileInput {
+  return {
+    ...routingOf(current),
+    ...(current?.account ? { account: current.account } : {}),
+    ...(current?.model ? { model: current.model } : {}),
+    ...(current?.preset ? { preset: current.preset } : {}),
+    settings: { ...current?.settings },
+    auto_switch: autoSwitch,
+    apply_immediately: false,
+  };
+}
+
+/** The auto switch setting all the agents share, or undefined when they differ or have none. */
+function sharedAutoSwitch(rows: AgentRow[]): AutoSwitchForm | undefined {
+  const [first, ...rest] = rows.map((r) => r.profile?.profile?.auto_switch);
+  if (!first) return undefined;
+  const form = autoSwitchToForm(first);
+  return rest.every((a) => a && sameAutoSwitch(autoSwitchToForm(a), form)) ? form : undefined;
+}
+
+/**
+ * What a bulk auto switch edit starts from: the setting the agents share, or
+ * on with the accounts they are on now.
+ */
+export function bulkAutoSwitchForm(rows: AgentRow[], accounts: ProviderAccount[]): AutoSwitchForm {
+  return (
+    sharedAutoSwitch(rows) ?? {
+      enabled: true,
+      accounts: bulkCompatibility(rows, accounts)
+        .accounts.slice(0, MAX_AUTO_SWITCH_ACCOUNTS)
+        .map((account) => ({ account, model: '' })),
+    }
+  );
+}
+
+/** The accounts agents are on that the list leaves out, with how many agents are on each. */
+export function offListAccounts(rows: AgentRow[], form: AutoSwitchForm): { account: string; agents: number }[] {
+  const listed = new Set(form.accounts.map((e) => e.account));
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const account = row.profile?.effective?.account;
+    if (account && !listed.has(account)) counts.set(account, (counts.get(account) ?? 0) + 1);
+  }
+  return [...counts].map(([account, agents]) => ({ account, agents }));
 }
 
 /** Limits that belong to a model; without them Hive uses the ones it knows for the model. */

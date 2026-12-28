@@ -543,8 +543,14 @@ func (s *ProfileService) saveAgentProfile(ctx context.Context, agent *domain.Age
 	if err := s.store.PutAgentProfile(ctx, &domain.AgentProfile{AgentID: agent.ID, ProfileSpec: spec}); err != nil {
 		return nil, nil, err
 	}
-	if !applyImmediately && ownBefore != nil && domain.OwnProfileHash(ownBefore) == domain.OwnProfileHash(&spec) &&
-		!reflect.DeepEqual(ownBefore.Routing.AutoSwitch, spec.Routing.AutoSwitch) {
+	// An agent without a profile of its own differs from one with an empty
+	// profile in nothing it runs on: both follow the team default.
+	stored := ownBefore
+	if stored == nil {
+		stored = &domain.ProfileSpec{}
+	}
+	if !applyImmediately && domain.OwnProfileHash(stored) == domain.OwnProfileHash(&spec) &&
+		!reflect.DeepEqual(stored.Routing.AutoSwitch, spec.Routing.AutoSwitch) {
 		// Only the auto switch setting differs: not a profile change, so no revision bump and no restart.
 		// Resolve bumps the revision only when the resolved content changed.
 		r, err := s.Resolve(ctx, agent)

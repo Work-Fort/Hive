@@ -111,6 +111,39 @@ func TestREST_AutoSwitchSetting(t *testing.T) {
 	}
 }
 
+// An agent that follows its team default keeps following it, and neither its
+// revision nor its VM changes, when only auto switch is saved on it.
+func TestREST_AutoSwitchSettingInherited(t *testing.T) {
+	e, _ := newPreflightEnv(t)
+	ctx := context.Background()
+	own := "/v1/agents/" + e.agentA.ID + "/profile"
+	e.expect(http.StatusOK, http.MethodPut, "/v1/teams/"+e.teamA.ID+"/profile", "root-tok", map[string]any{"account": "agy", "model": "gemini-pro"})
+	e.expect(http.StatusOK, http.MethodGet, own, "root-tok", nil)
+	before, err := e.store.GetProfileRevision(ctx, e.agentA.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, enabled := range []bool{true, false} {
+		got := decodeJSON[agentProfileResponse](t, e.expect(http.StatusOK, http.MethodPut, own, "root-tok", map[string]any{
+			"settings": map[string]any{}, "apply_immediately": false,
+			"auto_switch": map[string]any{"enabled": enabled, "accounts": []map[string]any{{"account": "agy"}}},
+		}))
+		if got.Profile == nil || got.Profile.AutoSwitch == nil || got.Profile.AutoSwitch.Enabled != enabled {
+			t.Fatalf("enabled %v: profile = %+v", enabled, got.Profile)
+		}
+		if got.Profile.Account != "" || got.Profile.Model != "" || got.Effective == nil || got.Effective.Account != "agy" {
+			t.Errorf("enabled %v: no longer inherits: own = %+v, effective = %+v", enabled, got.Profile, got.Effective)
+		}
+		after, err := e.store.GetProfileRevision(ctx, e.agentA.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if *after != *before || e.openReplacements() != 0 {
+			t.Errorf("enabled %v: revision %+v -> %+v, %d replacements", enabled, before, after, e.openReplacements())
+		}
+	}
+}
+
 func hasOffListWarning(ws []string) bool {
 	for _, w := range ws {
 		if strings.Contains(w, "not in the auto switch list") {

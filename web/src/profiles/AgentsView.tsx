@@ -5,8 +5,10 @@ import type { Agent, Team } from '../api';
 import { AgentProjectDialog } from '../projects/ProjectsCard';
 import { MenuItem, RowMenu, plural } from '../ui';
 import {
+  AUTO_SWITCH_FILTERS,
   AgentFilters,
   AgentRow,
+  AutoSwitchFilter,
   LIFECYCLES,
   Lifecycle,
   NO_FILTERS,
@@ -16,6 +18,7 @@ import {
   SWITCH_FILTERS,
   SwitchFilter,
   agentState,
+  autoSwitchState,
   filterChoices,
   modelFilterChoices,
   filterRows,
@@ -80,6 +83,7 @@ export function AgentsView(props: {
   const [search, setSearch] = createSignal('');
   const [lifecycle, setLifecycle] = createSignal<Lifecycle>('all');
   const [model, setModel] = createSignal('');
+  const [autoSwitch, setAutoSwitch] = createSignal<AutoSwitchFilter>('');
   const [provider, setProvider] = createSignal('');
   const [credential, setCredential] = createSignal('');
   const [switchState, setSwitchState] = createSignal<SwitchFilter>('');
@@ -133,6 +137,7 @@ export function AgentsView(props: {
       team: props.teamFilter,
       account: props.accountFilter,
       model: modelFilter(),
+      autoSwitch: autoSwitch(),
       provider: offered(provider(), choices().providers),
       credential: offered(credential(), choices().credentials),
       switchState: switchState(),
@@ -145,6 +150,7 @@ export function AgentsView(props: {
     setLifecycle(NO_FILTERS.category);
     props.onTeamFilter(NO_FILTERS.team);
     setModel(NO_FILTERS.model);
+    setAutoSwitch(NO_FILTERS.autoSwitch);
     setProvider(NO_FILTERS.provider);
     setCredential(NO_FILTERS.credential);
     setSwitchState(NO_FILTERS.switchState);
@@ -270,6 +276,9 @@ export function AgentsView(props: {
     if (f.team) list.push({ key: 'team', label: `Team: ${teamOptions().find((t) => t.ID === f.team)?.Name ?? f.team}`, clear: () => props.onTeamFilter('') });
     if (f.account) list.push({ key: 'account', label: `Account: ${f.account}`, clear: () => props.onAccountFilter('') });
     if (f.model) list.push({ key: 'model', label: `Model: ${f.model}`, clear: () => setModel('') });
+    if (f.autoSwitch) {
+      list.push({ key: 'auto-switch', label: AUTO_SWITCH_FILTERS.find((s) => s.value === f.autoSwitch)!.label, clear: () => setAutoSwitch('') });
+    }
     if (f.provider) list.push({ key: 'provider', label: `Provider: ${f.provider}`, clear: () => setProvider('') });
     if (f.credential) list.push({ key: 'credential', label: `Credential: ${f.credential}`, clear: () => setCredential('') });
     if (f.switchState) {
@@ -320,6 +329,15 @@ export function AgentsView(props: {
             <select>
               <option value="">All models</option>
               <For each={modelOptions()}>{(m) => <option value={m}>{m}</option>}</For>
+            </select>
+          </void-select>
+          <void-select
+            aria-label="Auto switch"
+            value={autoSwitch()}
+            ref={on('void-select', { 'void-change': (ev) => setAutoSwitch(ev.detail.value as AutoSwitchFilter) })}
+          >
+            <select>
+              <For each={AUTO_SWITCH_FILTERS}>{(s) => <option value={s.value}>{s.label}</option>}</For>
             </select>
           </void-select>
           <void-segmented-control
@@ -743,7 +761,31 @@ function AgentTableRow(props: {
             </>
           )}
         </Show>
-        <div data-void-type="caption">{eff()?.account ?? (props.row.error ? 'Profile unreadable' : 'No account')}</div>
+        <div data-void-type="caption">
+          {eff()?.account ?? (props.row.error ? 'Profile unreadable' : 'No account')}
+          <Show when={autoSwitchState(props.row)}>
+            {(s) => (
+              <>
+                {' '}
+                <void-badge
+                  size="sm"
+                  variant="outline"
+                  color={s() === 'off' ? undefined : props.row.profile?.auto_switch_off_list ? 'warning' : 'success'}
+                  data-auto-switch-state={s()}
+                  title={
+                    s() === 'off'
+                      ? 'Automatic account switching is off.'
+                      : props.row.profile?.auto_switch_off_list
+                        ? 'Automatic account switching is on, but this account is not in the agent\u2019s list.'
+                        : 'Automatic account switching is on.'
+                  }
+                >
+                  auto switch {s()}
+                </void-badge>
+              </>
+            )}
+          </Show>
+        </div>
       </td>
       <Show when={props.advanced}>
         <td>

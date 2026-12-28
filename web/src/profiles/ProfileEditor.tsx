@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, createStore, flush } from 'solid-js';
 import { toast } from '@voidable/ui';
 import { on } from '../events';
-import type { DiscoveredModel, ProfileSpec, Settings } from '../api';
+import type { AgentProfile, DiscoveredModel, ProfileSpec, Settings } from '../api';
 import {
   AgentRow,
   BULK_MODES,
@@ -13,6 +13,8 @@ import {
   NO_MODEL,
   ProfileForm,
   bulkAccountInput,
+  bulkAutoSwitchForm,
+  bulkAutoSwitchInput,
   bulkCompatibility,
   bulkInput,
   bulkModelInput,
@@ -43,6 +45,9 @@ export type EditorTarget =
   | { type: 'team'; row: TeamRow }
   | { type: 'bulk'; rows: AgentRow[] };
 
+/** How many agents a bulk edit names before it counts the rest. */
+const NAMES_SHOWN = 20;
+
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
 /** What the inspector drawer needs to drive an inline editor from its own footer. */
@@ -53,9 +58,9 @@ export interface InlineEditor {
 }
 
 /**
- * Edits the profile of one agent, one team, or the account and model of many
- * agents: in a drawer of its own, or inline (inside the agent inspector, whose
- * footer saves it through `bind`).
+ * Edits the profile of one agent, one team, or the account, model or auto
+ * switch setting of many agents: in a drawer of its own, or inline (inside the
+ * agent inspector, whose footer saves it through `bind`).
  */
 export function ProfileEditor(props: {
   store: ProfilesStore;
@@ -82,24 +87,29 @@ export function ProfileEditor(props: {
   const [submitted, setSubmitted] = createSignal(false);
   const [failure, setFailure] = createSignal('');
 
-  // The auto switch setting: one agent's own, changed only with agent:manage.
+  // The auto switch setting: one agent's own, changed only with agent:manage,
+  // or the one a bulk edit gives every selected agent.
   const autoTarget = target.type === 'agent' ? target.row : undefined;
   const autoEditable = !!autoTarget?.manageable;
-  const autoInitial = autoSwitchToForm(own?.auto_switch);
+  const autoInitial =
+    target.type === 'bulk' ? bulkAutoSwitchForm(target.rows, store.state.accounts) : autoSwitchToForm(own?.auto_switch);
   const [autoForm, setAutoForm] = createSignal<AutoSwitchForm>(autoInitial);
   const autoChanged = () => autoEditable && !sameAutoSwitch(autoForm(), autoInitial);
   const autoResult = createMemo(() => autoSwitchInput(autoForm()));
 
   // A bulk edit changes the model alone, the account alone, or both. Alone
   // works only when every agent runs on an account of one kind and provider.
+  // The auto switch setting can change on any selection.
   const compat = createMemo(() => bulkCompatibility(pending(), store.state.accounts));
   const [chosenMode, setChosenMode] = createSignal<BulkMode>(
     target.type === 'bulk' && bulkCompatibility(target.rows, store.state.accounts).compatible ? 'model' : 'both',
   );
-  const mode = (): BulkMode => (!bulk || !compat().compatible ? 'both' : chosenMode());
+  const mode = (): BulkMode =>
+    bulk && (compat().compatible || chosenMode() === 'auto_switch') ? chosenMode() : 'both';
+  const autoMode = () => mode() === 'auto_switch';
 
-  // In Model mode each agent keeps its account: there is no account to pick.
-  const accountName = () => (mode() === 'model' ? '' : form.account || team?.account || '');
+  // In Model and Auto switch mode each agent keeps its account: there is no account to pick.
+  const accountName = () => (mode() === 'model' || autoMode() ? '' : form.account || team?.account || '');
   /** The account the form is about; in Model mode one of the agents' accounts (all of one provider). */
   const account = createMemo(() =>
     mode() === 'model' ? store.account(compat().accounts[0]) : store.account(accountName()),
@@ -284,8 +294,12 @@ export function ProfileEditor(props: {
     const input = { ...routingOf(own), ...r.input, ...(autoChanged() ? { auto_switch: autoResult().value } : {}) };
     return { input, errors: r.errors };
   });
-  /** The errors of a bulk Model or Account edit, which leaves the other field alone. */
+  /** The errors of a bulk edit that leaves the account, the model or both alone. */
   const bulkErrors = createMemo((): Errors | undefined => {
+    if (autoMode()) {
+      const message = autoResult().error;
+      return message ? { auto_switch: message } : {};
+    }
     if (mode() === 'model') {
       const message = modelID() ? validateModelID(modelID()) : 'Choose a model.';
       return message ? { model: message } : {};
@@ -370,9 +384,15 @@ export function ProfileEditor(props: {
     const how = mode();
     const to = account()!;
     const id = modelID();
+    const auto = autoResult().value;
     const rows = pending();
     const inputFor = (row: AgentRow) => {
       const current = row.profile?.profile;
+      if (how === 'auto_switch') {
+        // The save sends the agent's own profile back: without it, it would be cleared.
+        if (!row.profile) throw new Error('its profile could not be read; reload and try again');
+        return bulkAutoSwitchInput(current, auto);
+      }
       if (how === 'model') {
         return bulkModelInput(current, {
           account: store.account(row.profile?.effective?.account),
@@ -387,17 +407,26 @@ export function ProfileEditor(props: {
       }
       return bulkInput(current, { account: to, model: id, preset: form.preset, keepSettings: keepSettings(), applyImmediately: apply() });
     };
+    // Shown together at the end: each update recomputes the whole fleet view.
+    const saved: AgentProfile[] = [];
     const outcomes = await mapLimit(rows, 4, async (row) => {
       try {
-        store.applyAgentProfile(await store.client().putAgentProfile(row.agent.ID, inputFor(row)));
+        saved.push(await store.client().putAgentProfile(row.agent.ID, inputFor(row)));
         return undefined;
       } catch (err) {
         return { row, message: `${row.agent.Name}: ${errorText(err)}` };
       }
     });
+    saved.forEach((p) => store.applyAgentProfile(p));
     const failed = outcomes.filter((o) => o !== undefined);
     const done = rows.length - failed.length;
-    if (done > 0) {
+    if (done > 0 && how === 'auto_switch') {
+      toast({
+        color: 'success',
+        title: `Automatic switching ${auto.enabled ? 'on' : 'off'} for ${plural(done, 'agent')}`,
+        description: `Saved. ${done === 1 ? 'The agent was' : 'The agents were'} not restarted.`,
+      });
+    } else if (done > 0) {
       toast({
         color: 'success',
         title:
@@ -420,11 +449,17 @@ export function ProfileEditor(props: {
       ? target.row.agent.Name
       : target.type === 'team'
         ? `${target.row.team.Name} default`
-        : `Switch ${plural(pending().length, 'agent')}`;
+        : autoMode()
+          ? `Automatic switching for ${plural(pending().length, 'agent')}`
+          : `Switch ${plural(pending().length, 'agent')}`;
 
   const description = () => {
     if (target.type === 'team') return 'Used by every agent in the team, except where the agent sets its own value.';
-    if (target.type === 'bulk') return pending().map((r) => r.agent.Name).join(', ');
+    if (target.type === 'bulk') {
+      const names = pending().map((r) => r.agent.Name);
+      const more = names.length - NAMES_SHOWN;
+      return more > 0 ? `${names.slice(0, NAMES_SHOWN).join(', ')} and ${more.toLocaleString('en-US')} more` : names.join(', ');
+    }
     return target.row.category === 'project'
       ? `${CATEGORY_LABEL.project}: workers for this project use this profile.`
       : 'Values set here override the team default.';
@@ -589,12 +624,16 @@ export function ProfileEditor(props: {
       title={title()}
       description={description()}
       busy={busy()}
-      submitLabel={bulk ? `Switch ${plural(pending().length, 'agent')}` : 'Save'}
+      submitLabel={autoMode() ? `Save auto switch for ${plural(pending().length, 'agent')}` : bulk ? `Switch ${plural(pending().length, 'agent')}` : 'Save'}
       onSubmit={() => void save()}
       onClose={() => props.onClose(false)}
-      footer={<ApplyImmediately checked={apply()} onChange={setApply} />}
+      footer={
+        <Show when={!autoMode()}>
+          <ApplyImmediately checked={apply()} onChange={setApply} />
+        </Show>
+      }
     >
-      <ErrorAlert title={bulk ? 'Some agents were not switched' : 'Not saved'} message={failure()} />
+      <ErrorAlert title={autoMode() ? 'Some agents were not saved' : bulk ? 'Some agents were not switched' : 'Not saved'} message={failure()} />
       <StagingWarning notice={stagingWarning()} />
       <Show when={bulk}>
         <void-field label="Change">
@@ -605,14 +644,14 @@ export function ProfileEditor(props: {
           >
             <For each={BULK_MODES}>
               {(m) => (
-                <void-segmented-control-item value={m.value} disabled={m.value !== 'both' && !compat().compatible}>
+                <void-segmented-control-item value={m.value} disabled={(m.value === 'model' || m.value === 'account') && !compat().compatible}>
                   {m.label}
                 </void-segmented-control-item>
               )}
             </For>
           </void-segmented-control>
         </void-field>
-        <Show when={compat().reason}>
+        <Show when={!autoMode() && compat().reason}>
           {(reason) => (
             <p class="bulk-mode-limit" role="note" data-bulk-mode-limit="">
               {reason()}
@@ -620,32 +659,45 @@ export function ProfileEditor(props: {
           )}
         </Show>
       </Show>
-      <Show when={mode() !== 'model'}>{accountField()}</Show>
-      <Show when={mode() === 'model'}>
-        <p data-void-type="caption" data-bulk-keeps="">
-          Keeping each agent's account: {compat().accounts.join(', ')}
-        </p>
-      </Show>
-      <Show when={mode() !== 'account'}>
-        {modelField()}
-        {presetField()}
-      </Show>
-      <Show when={mode() === 'account'}>
-        <p data-void-type="caption" data-bulk-keeps="">
-          Keeping each agent's model: {compat().models.join(', ')}
-        </p>
-      </Show>
       <Show
-        when={!bulk}
+        when={!autoMode()}
         fallback={
-          <void-field helper="Uncheck if they were tuned for the previous model. Settings the new account does not support are dropped.">
-            <void-checkbox checked={keepSettings()} ref={on('void-checkbox', { 'void-change': (ev) => setKeepSettings(ev.detail.checked) })}>
-              Keep each agent's setting overrides
-            </void-checkbox>
-          </void-field>
+          <AutoSwitchSection
+            store={store}
+            rows={pending()}
+            form={autoForm()}
+            onChange={setAutoForm}
+            error={errors().auto_switch}
+          />
         }
       >
-        {settingsFields()}
+        <Show when={mode() !== 'model'}>{accountField()}</Show>
+        <Show when={mode() === 'model'}>
+          <p data-void-type="caption" data-bulk-keeps="">
+            Keeping each agent's account: {compat().accounts.join(', ')}
+          </p>
+        </Show>
+        <Show when={mode() !== 'account'}>
+          {modelField()}
+          {presetField()}
+        </Show>
+        <Show when={mode() === 'account'}>
+          <p data-void-type="caption" data-bulk-keeps="">
+            Keeping each agent's model: {compat().models.join(', ')}
+          </p>
+        </Show>
+        <Show
+          when={!bulk}
+          fallback={
+            <void-field helper="Uncheck if they were tuned for the previous model. Settings the new account does not support are dropped.">
+              <void-checkbox checked={keepSettings()} ref={on('void-checkbox', { 'void-change': (ev) => setKeepSettings(ev.detail.checked) })}>
+                Keep each agent's setting overrides
+              </void-checkbox>
+            </void-field>
+          }
+        >
+          {settingsFields()}
+        </Show>
       </Show>
     </FormDrawer>
   );

@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flush } from 'solid-js';
 import { mount, unmount } from '../index';
-import { button, click, domain, fakeHive } from '../testing';
+import { button, choose as pick, click, domain, fakeHive } from '../testing';
 import type { Agent, AgentProfile } from '../api';
 
 const TEAMS = Array.from({ length: 5 }, (_, i) => ({ ID: `t${i}`, Name: `Team ${i}` }));
@@ -36,7 +36,7 @@ const PROFILES: AgentProfile[] = AGENTS.map((a, i) => {
     agent_id: a.ID,
     team_id: a.TeamID,
     team_default: { account: acct.name, model: `model-${acct.name}`, settings: {} },
-    ...(own ? { profile: { account: acct.name, model: 'opus-own', settings: {} } } : {}),
+    ...(own ? { profile: { account: acct.name, model: 'opus-own', settings: {}, ...(i === 0 ? { auto_switch: { enabled: true, accounts: [{ account: acct.name }] } } : {}) } } : {}),
     effective: {
       account: acct.name, account_kind: acct.kind, runtime: acct.runtime, harness: acct.harness, provider: acct.provider,
       model: own ? 'opus-own' : `model-${acct.name}`, credential_ref: acct.credential_ref, settings: {},
@@ -72,6 +72,7 @@ describe('agents at fleet scale', () => {
     for (const a of AGENTS) {
       if (a.NexusVMID) routes[`/v1/agents/${a.ID}/replacements?limit=1`] = { available: true, replacements: [] };
     }
+    PROFILES.forEach((p) => (routes[`PUT /v1/agents/${p.agent_id}/profile`] = p));
     hive = fakeHive(routes);
     el = document.createElement('div');
     document.body.append(el);
@@ -213,5 +214,38 @@ describe('agents at fleet scale', () => {
     flush();
     expect(drawer.querySelector('void-prose strong')?.textContent).toBe('bounded');
     expect(drawer.querySelector('void-breadcrumbs')!.textContent).toContain('kazatronics-agent');
+  });
+
+  it('turns auto switch on for every agent of an account that has it off', async () => {
+    const badge = (id: string) => rows().find((r) => r.getAttribute('data-value') === id)!.querySelector('[data-auto-switch-state]')!.getAttribute('data-auto-switch-state');
+    expect(badge('lead-0')).toBe('on');
+    expect(badge('lead-1')).toBe('off');
+    choose('Auto switch: All', 'on');
+    expect(status()).toBe('Showing 1–1 of 1 agent (filtered from 500)');
+    choose('Auto switch: All', 'off');
+    choose('All accounts', 'acct-a');
+    const matching = AGENTS.filter((_a, i) => accountOf(i).name === 'acct-a' && i !== 0);
+    expect(status()).toBe(`Showing 1–50 of ${matching.length} agents (filtered from 500)`);
+    const chips = [...page().querySelectorAll('void-toolbar[aria-label="Active filters"] void-tag')].map((t) => t.textContent?.trim());
+    expect(chips).toEqual(['Account: acct-a', 'Auto switch: Off']);
+
+    page().querySelector('void-table[aria-label="Agent profiles"]')!.dispatchEvent(new CustomEvent('void-change', { detail: { value: [matching[0].ID] } }));
+    flush();
+    click(button(`Select all ${matching.length} matching`, page()));
+    click(button('Edit selected', page()));
+    const drawer = el.querySelector('void-drawer')!;
+    expect(drawer.querySelector('void-drawer-description')!.textContent).toContain(`and ${matching.length - 20} more`);
+    drawer.querySelector('void-segmented-control[aria-label="What to change"]')!.dispatchEvent(new CustomEvent('void-change', { detail: { value: 'auto_switch' } }));
+    flush();
+    pick(drawer, 'Add account', 'acct-b');
+    click(button(`Save auto switch for ${matching.length} agents`, drawer));
+    const puts = () => hive.writes().filter((c) => c.method === 'PUT');
+    await vi.waitFor(() => expect(puts()).toHaveLength(matching.length), { timeout: 5000 });
+    const auto_switch = { enabled: true, accounts: [{ account: 'acct-a' }, { account: 'acct-b' }] };
+    expect(new Set(puts().map((c) => c.url))).toEqual(new Set(matching.map((a) => `/v1/agents/${a.ID}/profile`)));
+    for (const c of puts()) {
+      const own = c.url.includes('/lead-') ? { account: 'acct-a', model: 'opus-own' } : {};
+      expect(c.body).toEqual({ ...own, settings: {}, auto_switch, apply_immediately: false });
+    }
   });
 });
