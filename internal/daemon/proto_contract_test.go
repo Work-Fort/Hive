@@ -622,6 +622,12 @@ func TestProtoContract_TeamDirectory(t *testing.T) {
 	}
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/projects", "root-tok",
 		map[string]any{"name": "proj-a", "team_id": e.teamA.ID})
+	if err := e.store.CreateRole(ctx, &domain.Role{ID: "rl_ops", Name: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.GrantTeamRole(ctx, e.teamA.ID, "rl_ops", domain.ActorNamed("test")); err != nil {
+		t.Fatal(err)
+	}
 
 	rr := e.directory("reader-tok", "")
 	if rr.Code != http.StatusOK {
@@ -646,6 +652,14 @@ func TestProtoContract_TeamDirectory(t *testing.T) {
 	}
 	if dir.GetTeams()[1].SharkfinHandle != nil {
 		t.Errorf("null handle decoded as %q", dir.GetTeams()[1].GetSharkfinHandle())
+	}
+
+	// role_ids for the person only, and left out for the agents.
+	for i, m := range dir.GetTeams()[0].GetMembers() {
+		_, sent := a["members"].([]any)[i].(map[string]any)["role_ids"]
+		if person := m.GetKind() == "user"; sent != person || person != slices.Equal(m.GetRoleIds(), []string{"rl_ops"}) {
+			t.Errorf("%s %s: role_ids %v (sent %t)", m.GetKind(), m.GetPrincipal(), m.GetRoleIds(), sent)
+		}
 	}
 
 	// can_hold_handle true for at least one member, so a rename of the bool

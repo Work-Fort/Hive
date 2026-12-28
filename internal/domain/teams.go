@@ -78,6 +78,9 @@ type TeamDirectory struct {
 	Epoch    string
 	Revision int64
 	Teams    []DirectoryTeam
+	// UserRoleIDs holds the sorted role IDs of each person by principal:
+	// granted directly or to a live team they are in (see RoleGrantStore).
+	UserRoleIDs map[string][]string
 }
 
 var (
@@ -163,9 +166,22 @@ func (m *TeamMember) Normalize() error {
 		return fmt.Errorf("%w: principal must not be empty", ErrInvalidTeam)
 	}
 	for _, v := range []string{m.Principal, m.Username} {
-		if v != strings.TrimSpace(v) || strings.ContainsFunc(v, unicode.IsControl) {
+		if !cleanName(v) {
 			return fmt.Errorf("%w: %q has surrounding whitespace or control characters", ErrInvalidTeam, v)
 		}
+	}
+	return nil
+}
+
+// cleanName reports that v has no surrounding whitespace or control characters.
+func cleanName(v string) bool {
+	return v == strings.TrimSpace(v) && !strings.ContainsFunc(v, unicode.IsControl)
+}
+
+// ValidateUserPrincipal checks the OIDC subject that a role is granted to.
+func ValidateUserPrincipal(principal string) error {
+	if principal == "" || !cleanName(principal) {
+		return fmt.Errorf("%w: principal %q must be a person's OIDC sub, without surrounding whitespace or control characters", ErrInvalidRole, principal)
 	}
 	return nil
 }

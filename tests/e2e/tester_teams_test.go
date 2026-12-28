@@ -40,7 +40,7 @@ func TestTesterTeams(t *testing.T) {
 		t.Fatalf("directory ETag unchanged after add: %q", added.ETag)
 	}
 	if len(added.Teams) != 1 || added.Teams[0].Slug != "tester-ana" ||
-		len(added.Teams[0].Members) != 1 || added.Teams[0].Members[0] != ana {
+		len(added.Teams[0].Members) != 1 || added.Teams[0].Members[0].DirectoryMember != ana {
 		t.Fatalf("directory after add = %+v", added)
 	}
 

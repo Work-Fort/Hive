@@ -203,6 +203,7 @@ func newRolesCmd() *cobra.Command {
 	}
 
 	cmd.AddCommand(listCmd, getCmd, createCmd, updateCmd, deleteCmd, ownerCmd, lockCmd)
+	cmd.AddCommand(newRoleGrantCmds(&opts, &jsonOut)...)
 	return cmd
 }
 

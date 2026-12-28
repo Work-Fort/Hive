@@ -18,7 +18,7 @@ import (
 const guardTables = `policy_groups, policy_group_members, policy_rules, policy_meta,
 	policy_bundles, policy_bundle_assignments, policy_bundles_meta,
 	directory_meta, teams, team_members, projects, project_handle_holders, project_leads,
-	agents, roles, agent_roles, oidc_principals, api_keys`
+	agents, roles, agent_roles, user_roles, team_roles, oidc_principals, api_keys`
 
 // guardLockTimeout is how long a guarded write waits for a lock while it holds
 // others. It is below PostgreSQL's deadlock_timeout (1s), so when it and

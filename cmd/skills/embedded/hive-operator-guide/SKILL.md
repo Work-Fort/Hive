@@ -50,6 +50,23 @@ names whether `role:write` or the lock is the reason. A role with an owner can
 only be the parent of roles of the same owner; a team that owns roles cannot be
 deleted.
 
+### Roles of people
+
+Grant a role to a person, or to the people of a team, so that other services can
+check it. It gives no rights in Hive, agents never get it, and a child role doesn't
+include its parent.
+
+```bash
+hive roles grant rl_x --user <oidc-sub>
+hive roles grant rl_x --team tm_abc       # everyone who can add members to tm_abc can now hand out rl_x
+hive roles grants --team tm_abc           # also --user <oidc-sub>: direct grants only
+hive roles revoke rl_x --user <oidc-sub>
+hive teams directory                      # the roles each person holds, by ID
+```
+
+Granting and revoking need the rights to change the role (`role:write` for its
+owner, `role:lock` while locked); with `--team` also `team:manage` on that team.
+
 ### Team slugs, members and the directory
 
 - The slug is derived from the name unless you pass `--slug`. Choose it with care:

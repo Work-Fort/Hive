@@ -134,6 +134,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	registerTeamRoutes(api, cfg.Store, authz)
 	registerRoleRoutes(api, cfg.Store, authz)
 	registerRoleOwnerLockRoutes(api, cfg.Store, authz)
+	registerRoleGrantRoutes(api, cfg.Store, authz)
 	registerBasePromptRoutes(api, cfg.Store, authz)
 	registerDocumentRoutes(api, cfg.Store, authz)
 	registerAttachmentRoutes(api, cfg.Store, authz, maxAttachmentBytes(cfg.MaxAttachmentBytes))

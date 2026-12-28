@@ -270,6 +270,7 @@ func (s *Store) DeleteTeam(ctx context.Context, id string, actor domain.Actor) e
 		// The row stays as a tombstone, so nothing cascades by itself.
 		for _, q := range []string{
 			"DELETE FROM team_members WHERE team_id = ?",
+			"DELETE FROM team_roles WHERE team_id = ?",
 			"DELETE FROM team_profiles WHERE team_id = ?",
 			"DELETE FROM agent_permissions WHERE scope_team_id = ?",
 			"DELETE FROM base_prompts WHERE team_id = ?",
@@ -406,6 +407,9 @@ func (s *Store) GetTeamDirectory(ctx context.Context) (*domain.TeamDirectory, er
 	byTeam := make(map[string][]domain.TeamMember, len(teams))
 	for _, m := range members {
 		byTeam[m.TeamID] = append(byTeam[m.TeamID], m)
+	}
+	if dir.UserRoleIDs, err = userRoleIDs(ctx, tx); err != nil {
+		return nil, err
 	}
 	projects, err := tx.QueryContext(ctx, policySQL("SELECT "+projectCols+" FROM projects ORDER BY name"))
 	if err != nil {

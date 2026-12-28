@@ -4,6 +4,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -212,7 +213,10 @@ func newTeamsCmd() *cobra.Command {
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s%s\n", t.Slug, t.DisplayName, handle)
 				for _, m := range t.Members {
-					printMember(cmd, "  ", m)
+					printMember(cmd, "  ", m.DirectoryMember)
+					if len(m.RoleIDs) > 0 {
+						fmt.Fprintf(cmd.OutOrStdout(), "    roles\t%s\n", strings.Join(m.RoleIDs, ","))
+					}
 				}
 			}
 			return nil

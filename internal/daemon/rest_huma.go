@@ -343,6 +343,8 @@ func registerRoleRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
+		// Also ends the grants of the role to people and teams.
+		auditTeam(ctx, "role.delete", role.OwnerTeamID, "", "role_id", role.ID, "role", role.Name)
 		return nil, nil
 	})
 }

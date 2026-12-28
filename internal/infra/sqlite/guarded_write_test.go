@@ -333,6 +333,12 @@ var promotions = map[string]func(ctx context.Context, s *Store) error{
 	"agent role": func(ctx context.Context, s *Store) error {
 		return s.SetAgentRoles(ctx, "update", []domain.AgentRole{{AgentID: "update", RoleID: "rl-held"}})
 	},
+	"role of a person": func(ctx context.Context, s *Store) error {
+		return s.GrantUserRole(ctx, "sub-1", "rl-free", domain.ActorNamed("test"))
+	},
+	"role of a team": func(ctx context.Context, s *Store) error {
+		return s.GrantTeamRole(ctx, "tm-main", "rl-held", domain.ActorNamed("test"))
+	},
 	"role name": func(ctx context.Context, s *Store) error { return s.UpdateRole(ctx, "rl-held", "boss", "") },
 	"oidc principal": func(ctx context.Context, s *Store) error {
 		return s.UpsertOIDCPrincipal(ctx, &domain.OIDCPrincipal{Subject: "sub-1", Username: "ann", Groups: []string{"admin"}, LastSeenAt: time.Now()})

@@ -145,6 +145,10 @@ func (s *Store) DeleteRole(ctx context.Context, id string, actor domain.Actor) e
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer end.Rollback()
+	// People may hold the role: their grants go with it.
+	if err := bumpDirectory(ctx, tx); err != nil {
+		return err
+	}
 
 	// Check for child roles
 	var count int

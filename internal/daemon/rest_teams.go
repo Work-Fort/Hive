@@ -89,6 +89,8 @@ type directoryMember struct {
 	Principal     string `json:"principal" doc:"Agent ID or OIDC sub"`
 	Username      string `json:"username" doc:"Exact Sharkfin username; the agent ID for agents"`
 	CanHoldHandle bool   `json:"can_hold_handle" doc:"Whether the member may hold the team's Sharkfin handle"`
+	// RoleIDs is DirectoryTeamMember.role_ids of workfort.hive.v1.
+	RoleIDs []string `json:"role_ids,omitempty" doc:"Users only: sorted IDs of the exact roles the person holds, granted directly or to any live team they are in, so the same on every team entry; parent roles are not included. Left out when there are none"`
 }
 
 // teamMemberResponse repeats the directoryMember fields because huma drops the
@@ -178,6 +180,9 @@ func directoryToResponse(dir *domain.TeamDirectory) (*teamDirectoryResponse, err
 		}
 		for j, m := range t.Members {
 			dt.Members[j] = toDirectoryMember(m)
+			if m.Kind == domain.MemberKindUser {
+				dt.Members[j].RoleIDs = dir.UserRoleIDs[m.Principal]
+			}
 		}
 		resp.Teams[i] = dt
 	}
@@ -223,6 +228,7 @@ func registerTeamRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		Path:        "/v1/directory/teams",
 		Summary:     "Get the team directory",
 		Description: "All live teams with their effective members (explicit members plus agents whose primary team it is) and the projects they own. " +
+			"role_ids of a user member are the roles the person holds (see grant-user-role and grant-team-role). " +
 			"Send the last ETag in If-None-Match to get 304 when nothing changed.",
 		Tags: tags,
 	}, func(ctx context.Context, input *TeamDirectoryInput) (*TeamDirectoryOutput, error) {

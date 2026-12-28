@@ -67,3 +67,44 @@ func (c *Client) SetRoleLock(ctx context.Context, id, lock string) (*Role, error
 	var out Role
 	return &out, c.do(ctx, http.MethodPut, "/v1/roles/"+id+"/lock", map[string]string{"lock": lock}, &out)
 }
+
+func userRolesPath(principal string) string {
+	return "/v1/users/" + url.PathEscape(principal) + "/roles"
+}
+
+func teamRolesPath(teamID string) string { return "/v1/teams/" + url.PathEscape(teamID) + "/roles" }
+
+// ListUserRoles returns the roles granted directly to the person with this
+// exact OIDC sub, without those they hold through a team.
+func (c *Client) ListUserRoles(ctx context.Context, principal string) ([]Role, error) {
+	var out []Role
+	return out, c.do(ctx, http.MethodGet, userRolesPath(principal), nil, &out)
+}
+
+// GrantUserRole grants a role to a person. It shows up in the team directory
+// (DirectoryTeamMember.RoleIDs) and gives no rights in Hive.
+func (c *Client) GrantUserRole(ctx context.Context, principal, roleID string) error {
+	return c.do(ctx, http.MethodPut, userRolesPath(principal)+"/"+url.PathEscape(roleID), nil, nil)
+}
+
+// RevokeUserRole ends a direct grant. Returns ErrNotFound when there is none.
+func (c *Client) RevokeUserRole(ctx context.Context, principal, roleID string) error {
+	return c.do(ctx, http.MethodDelete, userRolesPath(principal)+"/"+url.PathEscape(roleID), nil, nil)
+}
+
+// ListTeamRoles returns the roles granted to the people of a team.
+func (c *Client) ListTeamRoles(ctx context.Context, teamID string) ([]Role, error) {
+	var out []Role
+	return out, c.do(ctx, http.MethodGet, teamRolesPath(teamID), nil, &out)
+}
+
+// GrantTeamRole grants a role to every user member of a team, never to its
+// agents. Anyone who can add members to the team can then hand out the role.
+func (c *Client) GrantTeamRole(ctx context.Context, teamID, roleID string) error {
+	return c.do(ctx, http.MethodPut, teamRolesPath(teamID)+"/"+url.PathEscape(roleID), nil, nil)
+}
+
+// RevokeTeamRole ends a grant to a team. Returns ErrNotFound when there is none.
+func (c *Client) RevokeTeamRole(ctx context.Context, teamID, roleID string) error {
+	return c.do(ctx, http.MethodDelete, teamRolesPath(teamID)+"/"+url.PathEscape(roleID), nil, nil)
+}
