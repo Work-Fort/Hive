@@ -207,7 +207,9 @@ func TestRoleGrants_Directory(t *testing.T) {
 			}
 			for _, raw := range recs {
 				rec := &hivev1.RoleRecord{}
-				assertWireDecodes(t, raw, rec)
+				if err := wire.Unmarshal(raw, rec); err != nil || rec.GetId() == "" || rec.GetLock() != "inherit" || rec.GetCreatedAt().AsTime().Year() < 2000 {
+					t.Errorf("role %s read as %v (%v)", raw, rec, err)
+				}
 				if rec.GetName() == "child" && (rec.GetParentId() != parent || !strings.Contains(string(raw), `"ParentID":"`+parent+`"`)) {
 					t.Errorf("child without its parent under the key of /v1/roles: %s", raw)
 				}
