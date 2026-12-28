@@ -79,3 +79,35 @@ func OwnProfileHash(p *ProfileSpec) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
+
+// RunHash is OwnProfileHash, but "" also for a profile that sets nothing a VM
+// runs on, such as one with only the auto switch setting: like an agent
+// without a profile of its own, it follows the team default.
+func RunHash(p *ProfileSpec) string {
+	h := OwnProfileHash(p)
+	if h == OwnProfileHash(&ProfileSpec{}) {
+		return ""
+	}
+	return h
+}
+
+// RestoredOwnProfile returns the own profile (nil: none) to store when an
+// agent whose own profile is current goes back to prev. The auto switch
+// setting is not part of what a VM runs on, so current's stays, on a profile
+// with nothing else when prev is nil. Without a current own profile, prev is
+// restored as it was. Neither argument is changed.
+func RestoredOwnProfile(current, prev *ProfileSpec) *ProfileSpec {
+	if current == nil {
+		return prev
+	}
+	as := current.Routing.AutoSwitch.Clone()
+	if prev == nil {
+		if as == nil {
+			return nil
+		}
+		return &ProfileSpec{Routing: RoutingPolicy{AutoSwitch: as}}
+	}
+	out := *prev
+	out.Routing.AutoSwitch = as
+	return &out
+}

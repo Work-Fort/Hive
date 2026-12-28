@@ -930,7 +930,9 @@ Enforced in two places:
     only changes it (`apply_immediately` not set) stores it without bumping `profile_revision` or
     `restart_requested_revision` and without queuing a replacement, also for an agent that had no profile of its own
     (it keeps following the team default). Omitted on a `PUT`: the current setting stays; send
-    `enabled: false` to turn it off. `hive profile set <agent> --auto-switch-account claude-work[:model] ...
+    `enabled: false` to turn it off. Restoring an earlier own profile (automatic recovery, a rolled back
+    replacement or account rollout) also keeps the current setting, and recovery does not count a change of only
+    this setting as a profile change. `hive profile set <agent> --auto-switch-account claude-work[:model] ...
     [--auto-switch on|off]` sets it, keeping the rest of the profile when no other profile flag is given.
   - `POST /v1/profiles/resolve-candidates {"agent": "<id or name>", "model": "<canonical override>"}`
     (`profile:resolve` or `agent:manage` on the agent's team) returns `agent_id`, `canonical_model`, `strategy`,

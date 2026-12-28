@@ -4,6 +4,7 @@ package replace
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -582,5 +583,88 @@ func TestRecover_SendsAllowRoot(t *testing.T) {
 		if want := []imageCall{{acpImage, allowRootOpts}}; !slices.Equal(e.vms.imageOpts, want) {
 			t.Errorf("image calls = %+v, want %+v", e.vms.imageOpts, want)
 		}
+	})
+}
+
+// The auto switch setting is not part of what a VM runs on: recovery neither
+// reverts it nor takes a change of it for a changed profile.
+func TestRecover_KeepsAutoSwitch(t *testing.T) {
+	t.Parallel()
+	as := &domain.AutoSwitch{Enabled: true, Accounts: []domain.AutoSwitchAccount{{Account: "good"}}}
+	old := &domain.AutoSwitch{Accounts: []domain.AutoSwitchAccount{{Account: "other"}}}
+	own := func(account string, a *domain.AutoSwitch) *domain.ProfileSpec {
+		return &domain.ProfileSpec{Account: account, Routing: domain.RoutingPolicy{AutoSwitch: a}}
+	}
+	for name, tc := range map[string]struct {
+		verified, current *domain.ProfileSpec
+		reverts           bool
+	}{
+		"only auto switch added, inherited":   {nil, own("", as), false},
+		"only auto switch added, own profile": {own("good", nil), own("good", as), false},
+		"only auto switch changed":            {own("good", old), own("good", as), false},
+		"broken account too, inherited":       {nil, own("broken", as), true},
+		"broken account too, own profile":     {own("good", nil), own("broken", as), true},
+		"broken account too, older setting":   {own("good", old), own("broken", as), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The image is unchanged: nothing to do unless the profile is reverted.
+			recoveryTest(t, acpImage, func(t *testing.T, e *recEnv) {
+				e.p.own = tc.current
+				e.baseline(acpImage, acpImage, tc.verified)
+				res := e.recover()
+				if !tc.reverts {
+					e.expect(res, RecoveryNoop, RecoveryReasonAlreadyOK)
+					return
+				}
+				e.expect(res, RecoveryQueued, "")
+				if !res.RevertProfile {
+					t.Fatalf("recovery = %+v", res)
+				}
+				e.finished(domain.ReplacementApplied, "")
+				account := ""
+				if tc.verified != nil {
+					account = tc.verified.Account
+				}
+				if e.p.own == nil || e.p.own.Account != account || !reflect.DeepEqual(e.p.own.Routing.AutoSwitch, as) {
+					t.Errorf("own = %+v", e.p.own)
+				}
+				// Back on the verified state, which now has the setting.
+				e.vms.vm.Health.GaveUp = true
+				e.vms.unhealthy = ReasonStartFailed
+				e.expect(e.recover(), RecoveryNoop, RecoveryReasonAlreadyOK)
+			})
+		})
+		t.Run(name+", image reverted", func(t *testing.T) {
+			recoveryTest(t, openaiImage, func(t *testing.T, e *recEnv) {
+				e.p.own = tc.current
+				e.baseline(acpImage, openaiImage, tc.verified)
+				res := e.recover()
+				e.expect(res, RecoveryQueued, "")
+				if !res.RevertImage || res.RevertProfile != tc.reverts {
+					t.Fatalf("recovery = %+v", res)
+				}
+				e.finished(domain.ReplacementApplied, "")
+				if e.p.own == nil || !reflect.DeepEqual(e.p.own.Routing.AutoSwitch, as) {
+					t.Errorf("own = %+v", e.p.own)
+				}
+			})
+		})
+	}
+}
+
+// Turning auto switch on does not make an attempted change a new one.
+func TestRecover_AutoSwitchIsNoNewAttempt(t *testing.T) {
+	recoveryTest(t, openaiImage, func(t *testing.T, e *recEnv) {
+		e.p.own = nil
+		e.baseline(acpImage, openaiImage, nil)
+		e.expect(e.recover(), RecoveryQueued, "")
+		// It ended without changing anything, e.g. the image update failed.
+		r := e.latest()
+		r.State, r.Error = domain.ReplacementFailed, "Recovery failed"
+		if err := e.store.UpdateAgentReplacement(context.Background(), r); err != nil {
+			t.Fatal(err)
+		}
+		e.p.own = &domain.ProfileSpec{Routing: domain.RoutingPolicy{AutoSwitch: &domain.AutoSwitch{Enabled: true}}}
+		e.expect(e.recover(), RecoverySkipped, RecoveryReasonAttempted)
 	})
 }

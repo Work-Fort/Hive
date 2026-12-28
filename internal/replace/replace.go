@@ -97,7 +97,8 @@ type Store interface {
 	ReactivationBlocked(ctx context.Context, agentID string) (bool, error)
 }
 
-// RestoreProfileFunc puts back an agent's own profile (nil: none) and lets its
+// RestoreProfileFunc puts back an agent's own profile (nil: none), keeping its
+// current auto switch setting (see domain.RestoredOwnProfile), and lets its
 // profile revision follow the resolved content (see
 // daemon.ProfileService.RestoreAgentProfile). Restoring the same profile again
 // must not change the revision.

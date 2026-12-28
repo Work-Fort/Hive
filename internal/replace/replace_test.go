@@ -1062,6 +1062,7 @@ func (p *fakeProfiles) restore(_ context.Context, _ *domain.Agent, spec *domain.
 	p.e.vms.mu.Lock()
 	p.e.vms.calls = append(p.e.vms.calls, "profile")
 	p.e.vms.mu.Unlock()
+	spec = domain.RestoredOwnProfile(p.own, spec)
 	if (spec == nil) == (p.own == nil) && (spec == nil || spec.Account == p.own.Account) {
 		return nil
 	}

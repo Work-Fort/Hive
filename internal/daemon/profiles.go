@@ -390,9 +390,15 @@ func (s *ProfileService) ComputeSpec(ctx context.Context, agent *domain.Agent, s
 }
 
 // RestoreAgentProfile puts back an agent's own profile as it was (nil: none)
-// without validating it again and without a restart. The revision follows the
+// without validating it again and without a restart. The current auto switch
+// setting stays (see domain.RestoredOwnProfile). The revision follows the
 // resolved content.
 func (s *ProfileService) RestoreAgentProfile(ctx context.Context, agent *domain.Agent, spec *domain.ProfileSpec) error {
+	current, err := s.ownProfile(ctx, agent.ID)
+	if err != nil {
+		return err
+	}
+	spec = domain.RestoredOwnProfile(current, spec)
 	if spec == nil {
 		if err := s.store.DeleteAgentProfile(ctx, agent.ID); err != nil && !errors.Is(err, domain.ErrNotFound) {
 			return err
@@ -400,7 +406,7 @@ func (s *ProfileService) RestoreAgentProfile(ctx context.Context, agent *domain.
 	} else if err := s.store.PutAgentProfile(ctx, &domain.AgentProfile{AgentID: agent.ID, ProfileSpec: *spec}); err != nil {
 		return err
 	}
-	_, err := s.Resolve(ctx, agent)
+	_, err = s.Resolve(ctx, agent)
 	return err
 }
 
