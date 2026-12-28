@@ -1788,7 +1788,7 @@ change that team's prompts; moving a prompt needs access to both its old and new
 
 ### Agents
 
-- `GET /v1/agents` — list agents (optional `?team_id=`, `?assigned=`, `?workflow_id=`, `?role=`, `?project=` filters)
+- `GET /v1/agents` — list agents (optional `?team_id=`, `?assigned=`, `?workflow_id=`, `?role=`, `?project=` filters). Without `team_id` it returns the agents of the teams on which the caller holds `agent:read` or `agent:manage`; agents without a team need the permission across all teams. 403 when the caller may read the agents of no team, or not those of the given `team_id`
 - `POST /v1/agents` — create agent. A new ID must match `^[A-Za-z0-9._-]{1,128}$` (it is used in Flow and Sharkfin
   hold targets), otherwise 422; existing agents are not checked
 - `GET /v1/agents/:id` — get agent with role assignments

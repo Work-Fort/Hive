@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -647,16 +648,56 @@ func authorizeProject(ctx context.Context, store domain.Store, authz *AuthzServi
 	return authz.AuthorizeREST(ctx, "agent:manage", p.TeamID)
 }
 
+// readableAgents returns the listed agents. With a teamID the caller is
+// authorized already; without one it keeps only the agents of teams whose agents
+// the caller may read, and refuses a caller who may read those of no team.
+func readableAgents(ctx context.Context, store domain.Store, authz *AuthzService, teamID string, agents []*domain.Agent) (*AgentListOutput, error) {
+	readable := map[string]bool{}
+	canRead := func(id string) bool {
+		ok, seen := readable[id]
+		if !seen {
+			ok = authz.AuthorizeRESTAny(ctx, id, "agent:read", "agent:manage") == nil
+			readable[id] = ok
+		}
+		return ok
+	}
+	resp := make([]agentResponse, 0, len(agents))
+	for _, a := range agents {
+		if teamID != "" || canRead(a.TeamID) {
+			resp = append(resp, agentToResponse(a))
+		}
+	}
+	if teamID != "" || len(resp) > 0 {
+		return &AgentListOutput{Body: resp}, nil
+	}
+	// authorizeAnyTeam covers a global grant and the caller's own team only; a
+	// grant on another team without (matching) agents also allows an empty list.
+	if denied := authorizeAnyTeam(ctx, store, authz, "agent:read", "agent:manage"); denied != nil {
+		teams, err := store.ListTeams(ctx)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if !slices.ContainsFunc(teams, func(t *domain.Team) bool { return canRead(t.ID) }) {
+			return nil, mapDomainErr(denied)
+		}
+	}
+	return &AgentListOutput{Body: resp}, nil
+}
+
 func registerAgentRoutes(api huma.API, store domain.Store, provisioning *ProvisioningService, authz *AuthzService) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-agents",
 		Method:      http.MethodGet,
 		Path:        "/v1/agents",
 		Summary:     "List agents",
-		Tags:        []string{"Agents"},
+		Description: "Without team_id, returns the agents of every team the caller may read (agent:read or agent:manage); agents without a team need the permission across all teams. " +
+			"Refused with 403 when the caller may read the agents of no team, or not those of the given team_id.",
+		Tags: []string{"Agents"},
 	}, func(ctx context.Context, input *ListAgentsInput) (*AgentListOutput, error) {
-		if err := authz.AuthorizeRESTAny(ctx, input.TeamID, "agent:read", "agent:manage"); err != nil {
-			return nil, mapDomainErr(err)
+		if input.TeamID != "" {
+			if err := authz.AuthorizeRESTAny(ctx, input.TeamID, "agent:read", "agent:manage"); err != nil {
+				return nil, mapDomainErr(err)
+			}
 		}
 		var assigned *bool
 		if input.Assigned == "true" {
@@ -676,21 +717,13 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 			if err != nil {
 				return nil, mapDomainErr(err)
 			}
-			resp := make([]agentResponse, len(agents))
-			for i, a := range agents {
-				resp[i] = agentToResponse(a)
-			}
-			return &AgentListOutput{Body: resp}, nil
+			return readableAgents(ctx, store, authz, input.TeamID, agents)
 		}
 		agents, err := store.ListAgents(ctx, input.TeamID)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		resp := make([]agentResponse, len(agents))
-		for i, a := range agents {
-			resp[i] = agentToResponse(a)
-		}
-		return &AgentListOutput{Body: resp}, nil
+		return readableAgents(ctx, store, authz, input.TeamID, agents)
 	})
 
 	huma.Register(api, huma.Operation{
