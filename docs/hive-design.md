@@ -1103,6 +1103,9 @@ notes and proofs. These changes count:
   assignments, removing group members, renaming or deleting a team, moving a project to another team, renaming a role or changing its parent,
   changing organization memory, and deleting or moving any shared document.
 
+Edits of a `--policy-file` (deprecated) are not in the database, so they don't advance the generation. Handoffs written
+before such an edit stay until something else invalidates them. The database policy has no such gap.
+
 **Writer proof.** Each `GET /v1/agents/me/provisioning` returns a new `handoff_context_ref`, bound to the agent and its
 generation before anything else is read. It is a secret: Hive stores only its SHA-256 hash, `get-provisioning`
 doesn't print it, and nobody else's provisioning has it. The runtime keeps the one from boot and gives it to
