@@ -182,6 +182,28 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
+-- For statements that delete many rows: one step for all of them, because each
+-- step locks every agent.
+-- +goose StatementBegin
+CREATE FUNCTION handoff_revoke_all_once() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM gone) THEN
+        PERFORM handoff_revoke(ARRAY(SELECT agent_id FROM agent_authz));
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+CREATE FUNCTION handoff_revoke_documents() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM gone WHERE kind <> 'memory') THEN
+        PERFORM handoff_revoke(ARRAY(SELECT agent_id FROM agent_authz));
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
 -- +goose StatementBegin
 CREATE FUNCTION handoff_revoke_team() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -263,8 +285,8 @@ CREATE TRIGGER handoff_revoke_projects_del AFTER DELETE ON projects FOR EACH ROW
 EXECUTE FUNCTION handoff_revoke_project();
 -- +goose StatementEnd
 -- +goose StatementBegin
-CREATE TRIGGER handoff_revoke_policy_rules_del AFTER DELETE ON policy_rules FOR EACH ROW
-EXECUTE FUNCTION handoff_revoke_all();
+CREATE TRIGGER handoff_revoke_policy_rules_del AFTER DELETE ON policy_rules REFERENCING OLD TABLE AS gone FOR EACH STATEMENT
+EXECUTE FUNCTION handoff_revoke_all_once();
 -- +goose StatementEnd
 -- +goose StatementBegin
 CREATE TRIGGER handoff_revoke_policy_rules_upd AFTER UPDATE OF team, principals_json, capabilities_json ON policy_rules FOR EACH ROW
@@ -272,8 +294,8 @@ WHEN (NEW.team IS DISTINCT FROM OLD.team OR NEW.principals_json IS DISTINCT FROM
 EXECUTE FUNCTION handoff_revoke_all();
 -- +goose StatementEnd
 -- +goose StatementBegin
-CREATE TRIGGER handoff_revoke_policy_group_members_del AFTER DELETE ON policy_group_members FOR EACH ROW
-EXECUTE FUNCTION handoff_revoke_all();
+CREATE TRIGGER handoff_revoke_policy_group_members_del AFTER DELETE ON policy_group_members REFERENCING OLD TABLE AS gone FOR EACH STATEMENT
+EXECUTE FUNCTION handoff_revoke_all_once();
 -- +goose StatementEnd
 -- +goose StatementBegin
 CREATE TRIGGER handoff_revoke_policy_bundles_del AFTER DELETE ON policy_bundles FOR EACH ROW
@@ -300,9 +322,8 @@ WHEN (OLD.kind = 'memory')
 EXECUTE FUNCTION handoff_revoke_agent_id();
 -- +goose StatementEnd
 -- +goose StatementBegin
-CREATE TRIGGER handoff_revoke_documents_shared_del AFTER DELETE ON documents FOR EACH ROW
-WHEN (OLD.kind <> 'memory')
-EXECUTE FUNCTION handoff_revoke_all();
+CREATE TRIGGER handoff_revoke_documents_shared_del AFTER DELETE ON documents REFERENCING OLD TABLE AS gone FOR EACH STATEMENT
+EXECUTE FUNCTION handoff_revoke_documents();
 -- +goose StatementEnd
 -- +goose StatementBegin
 CREATE TRIGGER handoff_revoke_documents_moved AFTER UPDATE OF kind, role_id, agent_id, team_id, project_id ON documents FOR EACH ROW
@@ -417,6 +438,12 @@ DROP FUNCTION handoff_revoke_key_principal();
 -- +goose StatementEnd
 -- +goose StatementBegin
 DROP FUNCTION handoff_revoke_all();
+-- +goose StatementEnd
+-- +goose StatementBegin
+DROP FUNCTION handoff_revoke_all_once();
+-- +goose StatementEnd
+-- +goose StatementBegin
+DROP FUNCTION handoff_revoke_documents();
 -- +goose StatementEnd
 -- +goose StatementBegin
 DROP FUNCTION handoff_revoke_team();
