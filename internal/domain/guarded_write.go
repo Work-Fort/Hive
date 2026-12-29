@@ -48,6 +48,7 @@ type GuardedWriter interface {
 	CreateAgent(ctx context.Context, a *Agent) error
 	UpdateAgent(ctx context.Context, a *Agent) error
 	DeleteAgent(ctx context.Context, id string, actor Actor) error
+	SetAgentAccess(ctx context.Context, agentID string, access AgentAccess) error
 	SetAgentRoles(ctx context.Context, agentID string, roles []AgentRole) error
 	UpdateRole(ctx context.Context, id, name, parentID string) error
 	DeleteRole(ctx context.Context, id string, actor Actor) error

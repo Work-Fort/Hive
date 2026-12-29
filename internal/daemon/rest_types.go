@@ -348,6 +348,8 @@ type agentResponse struct {
 	UpdatedAt         time.Time `json:"UpdatedAt" doc:"Last update timestamp"`
 
 	Switch agentSwitchResponse `json:"Switch" doc:"Whether the agent is switched on"`
+
+	AccessState string `json:"access_state,omitempty" enum:"AGENT_ACCESS_STATE_ACTIVE,AGENT_ACCESS_STATE_DISABLED" doc:"Whether the agent may act; independent of Switch. Only AGENT_ACCESS_STATE_ACTIVE allows it"`
 }
 
 // agentSwitchResponse tells tools that act on agents which ones to leave alone.
@@ -378,6 +380,7 @@ type agentDetailResponse struct {
 	UpdatedAt         time.Time           `json:"UpdatedAt" doc:"Last update timestamp"`
 	Roles             []agentRoleResponse `json:"roles" doc:"Assigned roles"`
 	Switch            agentSwitchResponse `json:"Switch" doc:"Whether the agent is switched on"`
+	AccessState       string              `json:"access_state,omitempty" enum:"AGENT_ACCESS_STATE_ACTIVE,AGENT_ACCESS_STATE_DISABLED" doc:"Whether the agent may act; independent of Switch. Only AGENT_ACCESS_STATE_ACTIVE allows it"`
 }
 
 type agentRoleResponse struct {

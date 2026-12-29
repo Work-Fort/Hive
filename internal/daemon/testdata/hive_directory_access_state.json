@@ -1,0 +1,457 @@
+{
+  "version": 1,
+  "description": "Contract vectors for agent access; the rules are under \"Agent access\" in proto/workfort/hive/v1/agent_api.proto. All IDs and etags are synthetic. `directories` are PrincipalDirectory bodies: `states` is the state a reader gets for each principal, `allowed` are the principals that pass the access check of an agent, and nobody else does. `unknown_directories` hold a state of a newer Hive: a reader either refuses the body or gets a state that is not active. `records` are AgentRecord bodies. `requests` are SetAgentAccessRequest bodies: Hive refuses each one that is not `valid` with 400; `access_state` is the state of a valid one. `transitions` are the two changes, with the directory and the record before and after: the etag changes, the switch doesn't, and `changed_by` is the authenticated actor.",
+  "directories": [
+    {
+      "id": "active",
+      "title": "An explicitly active agent is allowed",
+      "states": {
+        "agt_dev": "AGENT_ACCESS_STATE_ACTIVE"
+      },
+      "allowed": [
+        "agt_dev"
+      ],
+      "body": {
+        "etag": "dir_1",
+        "principals": [
+          {
+            "kind": "agent",
+            "principal": "agt_dev",
+            "username": "example-dev",
+            "team_id": "team_1",
+            "agent_access_state": "AGENT_ACCESS_STATE_ACTIVE"
+          }
+        ]
+      }
+    },
+    {
+      "id": "disabled",
+      "title": "A disabled agent is denied",
+      "states": {
+        "agt_dev": "AGENT_ACCESS_STATE_DISABLED"
+      },
+      "allowed": [],
+      "body": {
+        "etag": "dir_2",
+        "principals": [
+          {
+            "kind": "agent",
+            "principal": "agt_dev",
+            "username": "example-dev",
+            "team_id": "team_1",
+            "agent_access_state": "AGENT_ACCESS_STATE_DISABLED"
+          }
+        ]
+      }
+    },
+    {
+      "id": "legacy-omitted",
+      "title": "An older Hive leaves the state out: unspecified, denied",
+      "states": {
+        "agt_dev": "AGENT_ACCESS_STATE_UNSPECIFIED"
+      },
+      "allowed": [],
+      "body": {
+        "etag": "dir_3",
+        "principals": [
+          {
+            "kind": "agent",
+            "principal": "agt_dev",
+            "username": "example-dev",
+            "team_id": "team_1"
+          }
+        ]
+      }
+    },
+    {
+      "id": "user-omits-state",
+      "title": "A user has no agent access state and never passes the check of an agent",
+      "states": {
+        "248289761001": "AGENT_ACCESS_STATE_UNSPECIFIED"
+      },
+      "allowed": [],
+      "body": {
+        "etag": "dir_4",
+        "principals": [
+          {
+            "kind": "user",
+            "principal": "248289761001",
+            "username": "alice",
+            "display_name": "Alice"
+          }
+        ]
+      }
+    },
+    {
+      "id": "mixed",
+      "title": "Each agent has its own state",
+      "states": {
+        "248289761001": "AGENT_ACCESS_STATE_UNSPECIFIED",
+        "agt_dev": "AGENT_ACCESS_STATE_ACTIVE",
+        "agt_ops": "AGENT_ACCESS_STATE_UNSPECIFIED",
+        "agt_qa": "AGENT_ACCESS_STATE_DISABLED"
+      },
+      "allowed": [
+        "agt_dev"
+      ],
+      "body": {
+        "etag": "dir_5",
+        "principals": [
+          {
+            "kind": "user",
+            "principal": "248289761001",
+            "username": "alice",
+            "display_name": "Alice"
+          },
+          {
+            "kind": "agent",
+            "principal": "agt_dev",
+            "username": "example-dev",
+            "team_id": "team_1",
+            "agent_access_state": "AGENT_ACCESS_STATE_ACTIVE"
+          },
+          {
+            "kind": "agent",
+            "principal": "agt_ops",
+            "username": "example-ops",
+            "team_id": "team_1"
+          },
+          {
+            "kind": "agent",
+            "principal": "agt_qa",
+            "username": "example-qa",
+            "team_id": "team_1",
+            "agent_access_state": "AGENT_ACCESS_STATE_DISABLED"
+          }
+        ]
+      }
+    },
+    {
+      "id": "missing-principal",
+      "title": "A missing principal is denied",
+      "states": {
+        "agt_other": "AGENT_ACCESS_STATE_ACTIVE",
+        "agt_dev": "AGENT_ACCESS_STATE_UNSPECIFIED"
+      },
+      "allowed": [
+        "agt_other"
+      ],
+      "body": {
+        "etag": "dir_6",
+        "principals": [
+          {
+            "kind": "agent",
+            "principal": "agt_other",
+            "username": "example-other",
+            "team_id": "team_1",
+            "agent_access_state": "AGENT_ACCESS_STATE_ACTIVE"
+          }
+        ]
+      }
+    }
+  ],
+  "unknown_directories": [
+    {
+      "id": "unknown-name",
+      "title": "A state name from the future is not active",
+      "body": {
+        "etag": "dir_7",
+        "principals": [
+          {
+            "kind": "agent",
+            "principal": "agt_dev",
+            "username": "example-dev",
+            "team_id": "team_1",
+            "agent_access_state": "AGENT_ACCESS_STATE_FROM_THE_FUTURE"
+          }
+        ]
+      }
+    },
+    {
+      "id": "unknown-number",
+      "title": "A state number from the future is not active",
+      "body": {
+        "etag": "dir_8",
+        "principals": [
+          {
+            "kind": "agent",
+            "principal": "agt_dev",
+            "username": "example-dev",
+            "team_id": "team_1",
+            "agent_access_state": 99
+          }
+        ]
+      }
+    }
+  ],
+  "records": [
+    {
+      "id": "active",
+      "title": "Active and switched on",
+      "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+      "body": {
+        "id": "agt_dev",
+        "name": "example-dev",
+        "team_id": "team_1",
+        "switch": {
+          "enabled": true,
+          "step": "on"
+        },
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE"
+      }
+    },
+    {
+      "id": "disabled",
+      "title": "Disabled",
+      "access_state": "AGENT_ACCESS_STATE_DISABLED",
+      "body": {
+        "id": "agt_dev",
+        "name": "example-dev",
+        "team_id": "team_1",
+        "switch": {
+          "enabled": true,
+          "step": "on"
+        },
+        "access_state": "AGENT_ACCESS_STATE_DISABLED"
+      }
+    },
+    {
+      "id": "off-stays-active",
+      "title": "Switched off: access is not revoked",
+      "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+      "body": {
+        "id": "agt_dev",
+        "name": "example-dev",
+        "team_id": "team_1",
+        "switch": {
+          "step": "off"
+        },
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE"
+      }
+    },
+    {
+      "id": "on-stays-disabled",
+      "title": "Switched on: the disabled access stays",
+      "access_state": "AGENT_ACCESS_STATE_DISABLED",
+      "body": {
+        "id": "agt_dev",
+        "name": "example-dev",
+        "team_id": "team_1",
+        "switch": {
+          "enabled": true,
+          "step": "on"
+        },
+        "current_workflow_id": "wf_1",
+        "access_state": "AGENT_ACCESS_STATE_DISABLED"
+      }
+    },
+    {
+      "id": "legacy-omitted",
+      "title": "An older Hive leaves the state out",
+      "access_state": "AGENT_ACCESS_STATE_UNSPECIFIED",
+      "body": {
+        "id": "agt_dev",
+        "name": "example-dev",
+        "team_id": "team_1",
+        "switch": {
+          "enabled": true,
+          "step": "on"
+        }
+      }
+    }
+  ],
+  "requests": [
+    {
+      "id": "activate",
+      "title": "Active, without a reason",
+      "valid": true,
+      "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+      "body": {
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE"
+      }
+    },
+    {
+      "id": "disable",
+      "title": "Disabled, with a reason",
+      "valid": true,
+      "access_state": "AGENT_ACCESS_STATE_DISABLED",
+      "body": {
+        "access_state": "AGENT_ACCESS_STATE_DISABLED",
+        "reason": "Credential review"
+      }
+    },
+    {
+      "id": "missing",
+      "title": "No state",
+      "valid": false,
+      "access_state": "AGENT_ACCESS_STATE_UNSPECIFIED",
+      "body": {
+        "reason": "Credential review"
+      }
+    },
+    {
+      "id": "empty",
+      "title": "Empty body",
+      "valid": false,
+      "access_state": "AGENT_ACCESS_STATE_UNSPECIFIED",
+      "body": {}
+    },
+    {
+      "id": "null",
+      "title": "Null is missing",
+      "valid": false,
+      "access_state": "AGENT_ACCESS_STATE_UNSPECIFIED",
+      "body": {
+        "access_state": null
+      }
+    },
+    {
+      "id": "unspecified",
+      "title": "Unspecified by name",
+      "valid": false,
+      "access_state": "AGENT_ACCESS_STATE_UNSPECIFIED",
+      "body": {
+        "access_state": "AGENT_ACCESS_STATE_UNSPECIFIED"
+      }
+    },
+    {
+      "id": "unspecified-number",
+      "title": "Unspecified by number",
+      "valid": false,
+      "access_state": "AGENT_ACCESS_STATE_UNSPECIFIED",
+      "body": {
+        "access_state": 0
+      }
+    },
+    {
+      "id": "unknown-name",
+      "title": "A name nobody knows",
+      "valid": false,
+      "access_state": "AGENT_ACCESS_STATE_UNSPECIFIED",
+      "body": {
+        "access_state": "AGENT_ACCESS_STATE_FROM_THE_FUTURE"
+      }
+    },
+    {
+      "id": "unknown-number",
+      "title": "A number nobody knows",
+      "valid": false,
+      "access_state": "AGENT_ACCESS_STATE_UNSPECIFIED",
+      "body": {
+        "access_state": 99
+      }
+    }
+  ],
+  "transitions": [
+    {
+      "id": "active-to-disabled",
+      "title": "Disabling an agent that is switched on",
+      "before": {
+        "etag": "dir_10",
+        "principals": [
+          {
+            "kind": "agent",
+            "principal": "agt_dev",
+            "username": "example-dev",
+            "team_id": "team_1",
+            "agent_access_state": "AGENT_ACCESS_STATE_ACTIVE"
+          }
+        ]
+      },
+      "record_before": {
+        "id": "agt_dev",
+        "name": "example-dev",
+        "switch": {
+          "enabled": true,
+          "step": "on"
+        },
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE"
+      },
+      "request": {
+        "access_state": "AGENT_ACCESS_STATE_DISABLED",
+        "reason": "Credential review"
+      },
+      "response": {
+        "agent_id": "agt_dev",
+        "access_state": "AGENT_ACCESS_STATE_DISABLED",
+        "reason": "Credential review",
+        "changed_by": "alice",
+        "changed_at": "2026-12-29T00:10:00Z"
+      },
+      "after": {
+        "etag": "dir_11",
+        "principals": [
+          {
+            "kind": "agent",
+            "principal": "agt_dev",
+            "username": "example-dev",
+            "team_id": "team_1",
+            "agent_access_state": "AGENT_ACCESS_STATE_DISABLED"
+          }
+        ]
+      },
+      "record_after": {
+        "id": "agt_dev",
+        "name": "example-dev",
+        "switch": {
+          "enabled": true,
+          "step": "on"
+        },
+        "access_state": "AGENT_ACCESS_STATE_DISABLED"
+      }
+    },
+    {
+      "id": "disabled-to-active",
+      "title": "Enabling an agent that is switched off, without a reason",
+      "before": {
+        "etag": "dir_11",
+        "principals": [
+          {
+            "kind": "agent",
+            "principal": "agt_dev",
+            "username": "example-dev",
+            "team_id": "team_1",
+            "agent_access_state": "AGENT_ACCESS_STATE_DISABLED"
+          }
+        ]
+      },
+      "record_before": {
+        "id": "agt_dev",
+        "name": "example-dev",
+        "switch": {
+          "step": "off"
+        },
+        "access_state": "AGENT_ACCESS_STATE_DISABLED"
+      },
+      "request": {
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE"
+      },
+      "response": {
+        "agent_id": "agt_dev",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "changed_by": "alice",
+        "changed_at": "2026-12-29T00:20:00Z"
+      },
+      "after": {
+        "etag": "dir_12",
+        "principals": [
+          {
+            "kind": "agent",
+            "principal": "agt_dev",
+            "username": "example-dev",
+            "team_id": "team_1",
+            "agent_access_state": "AGENT_ACCESS_STATE_ACTIVE"
+          }
+        ]
+      },
+      "record_after": {
+        "id": "agt_dev",
+        "name": "example-dev",
+        "switch": {
+          "step": "off"
+        },
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE"
+      }
+    }
+  ]
+}

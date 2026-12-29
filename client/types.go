@@ -132,6 +132,25 @@ type Agent struct {
 	UpdatedAt         time.Time `json:"UpdatedAt"`
 	// Switch is nil when the server is too old to switch agents.
 	Switch *AgentSwitch `json:"Switch,omitempty"`
+	// AccessState says whether the agent may act, whatever Switch says. Only
+	// AgentAccessActive allows it; "" (an older server) doesn't.
+	AccessState string `json:"access_state,omitempty"`
+}
+
+// The access states of an agent (workfort.hive.v1.AgentAccessState).
+const (
+	AgentAccessActive   = "AGENT_ACCESS_STATE_ACTIVE"
+	AgentAccessDisabled = "AGENT_ACCESS_STATE_DISABLED"
+)
+
+// AgentAccess is the answer of SetAgentAccess: the state after the change, and
+// who made it.
+type AgentAccess struct {
+	AgentID     string     `json:"agent_id"`
+	AccessState string     `json:"access_state"`
+	Reason      string     `json:"reason,omitempty"`
+	ChangedBy   string     `json:"changed_by,omitempty"`
+	ChangedAt   *time.Time `json:"changed_at,omitempty"`
 }
 
 // AgentSwitch tells whether an agent is switched on. Enabled is the wanted

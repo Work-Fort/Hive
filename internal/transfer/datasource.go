@@ -44,6 +44,8 @@ type DataSource interface {
 	UpdateAgent(ctx context.Context, a *domain.Agent) error
 	LookupAgentByName(ctx context.Context, name string) (*domain.Agent, error)
 	GetAgentRoles(ctx context.Context, agentID string) ([]domain.AgentRole, error)
+	// DisableAgentAccess quarantines the agent.
+	DisableAgentAccess(ctx context.Context, agentID, reason string) error
 	SetAgentRoles(ctx context.Context, agentID string, roles []domain.AgentRole) error
 	GetAgentPermissions(ctx context.Context, agentID string) ([]domain.AgentPermission, error)
 	SetAgentPermissions(ctx context.Context, agentID string, perms []domain.AgentPermission) error

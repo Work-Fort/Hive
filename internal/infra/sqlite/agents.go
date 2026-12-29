@@ -14,7 +14,7 @@ import (
 
 const agentBaseCols = "id, name, team_id, model, runtime, assigned_role, current_project, current_workflow_id, lease_expires_at, created_at, updated_at, lead_id, nexus_vm_id, tool_set, project"
 
-const agentCols = agentBaseCols + ", enabled, switch_step, switch_now, switch_revision, switch_error, switch_changed_by, switch_changed_at, switch_version"
+const agentCols = agentBaseCols + ", enabled, switch_step, switch_now, switch_revision, switch_error, switch_changed_by, switch_changed_at, switch_version, access_state, access_reason, access_changed_by, access_changed_at"
 
 func scanAgent(row interface {
 	Scan(dest ...any) error
@@ -28,6 +28,7 @@ func scanAgent(row interface {
 		&role, &project, &workflowID, &leaseExpires,
 		&a.CreatedAt, &a.UpdatedAt, &leadID, &nexusVMID, &toolSet, &agentProject,
 		&a.Switch.Enabled, &a.Switch.Step, &a.Switch.Now, &a.Switch.TargetRevision, &a.Switch.Error, &a.Switch.ChangedBy, replacementTime{&a.Switch.ChangedAt}, &a.Switch.Version,
+		&a.Access.State, &a.Access.Reason, &a.Access.ChangedBy, replacementTime{&a.Access.ChangedAt},
 	); err != nil {
 		return nil, err
 	}
@@ -83,6 +84,7 @@ func insertAgent(ctx context.Context, tx *sql.Tx, a *domain.Agent) error {
 		a.UpdatedAt = now
 	}
 	a.Switch = domain.AgentSwitch{Enabled: true, Step: domain.SwitchOn}
+	a.Access = domain.AgentAccess{State: domain.AgentAccessActive}
 	role, project, workflowID, leaseExpires := toNullable(a)
 
 	if err := requireLiveTeam(ctx, tx, a.TeamID); err != nil {

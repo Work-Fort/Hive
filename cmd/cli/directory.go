@@ -55,6 +55,7 @@ func newDirectoryCmd() *cobra.Command {
 				if p.IsLead {
 					lead = "\tlead"
 				}
+				lead += accessSuffix(p.AgentAccessState)
 				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\t%s\t%s%s\n",
 					p.Kind, p.Principal, p.Username, p.DisplayName, strings.Join(p.Teams, ","), lead)
 			}

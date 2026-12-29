@@ -222,6 +222,7 @@ func NewServer(cfg ServerConfig) *http.Server {
 			ReservedSubject:     cfg.LocalHumanSub,
 			OnOIDCAuthenticated: oidcObserverFor(cfg.Store),
 			AgentExists:         agentExistsFor(cfg.Store),
+			AgentAccessDenied:   agentAccessDeniedFor(cfg.Store),
 		})
 		handler = publicPathSkip(mw(mux), mux)
 	}
@@ -249,6 +250,7 @@ func NewServers(cfg ServerConfig) (*http.Server, *http.Server, error) {
 			ReservedSubject:     cfg.LocalHumanSub,
 			OnOIDCAuthenticated: oidcObserverFor(cfg.Store),
 			AgentExists:         agentExistsFor(cfg.Store),
+			AgentAccessDenied:   agentAccessDeniedFor(cfg.Store),
 		})
 		mainHandler = publicPathSkip(mw(mux), mux)
 	}
@@ -280,8 +282,9 @@ func NewServers(cfg ServerConfig) (*http.Server, *http.Server, error) {
 			}
 			return cfg.Enrollment.CheckCertificate(ctx, state.VerifiedChains[0][0])
 		},
-		MTLSSANSuffix:   cfg.MTLSConfig.SANSuffix,
-		ReservedSubject: cfg.LocalHumanSub,
+		MTLSSANSuffix:     cfg.MTLSConfig.SANSuffix,
+		ReservedSubject:   cfg.LocalHumanSub,
+		AgentAccessDenied: agentAccessDeniedFor(cfg.Store),
 	})
 	mtlsSrv := &http.Server{
 		Addr:         cfg.MTLSConfig.Addr,
