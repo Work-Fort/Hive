@@ -211,20 +211,16 @@ func TestShares_DetachRefused(t *testing.T) {
 		e.withCredential(domain.AccountKindOpenAICompatible, "")
 		e.vms.needRef = ""
 		e.vms.fail["shares"] = errState
-		restored := false
-		e.svc.RestoreProfile = func(context.Context, *domain.Agent, *domain.ProfileSpec) error { restored = true; return nil }
 		e.vms.hook = func(op string) {
-			if op == "start" && !restored {
+			if op == "start" && e.prof.CredentialRef != "old" {
 				t.Error("started before the previous profile was back")
 			}
 		}
-		if _, err := e.svc.RequestWithPrevProfile(context.Background(), e.agent, "kim", domain.ReplacementSourceProfile, &domain.ProfileSpec{Account: "old"}); err != nil {
-			t.Fatal(err)
-		}
+		e.requestSwitch("old")
 		e.ended(asleep, domain.ReplacementFailed, "HTTP 409")
 		e.shares("models", "auth/old", "authority/x")
-		if n := countCalls(e, "shares"); n != maxAttempts || !restored {
-			t.Errorf("%d share changes, restored %t", n, restored)
+		if n := countCalls(e, "shares"); n != maxAttempts || e.prof.CredentialRef != "old" {
+			t.Errorf("%d share changes, credential_ref %q", n, e.prof.CredentialRef)
 		}
 	})
 }
@@ -259,31 +255,156 @@ func TestShares_CheckedRightBeforeStart(t *testing.T) {
 				}
 			}
 		}
-		e.request(domain.ReplacementSourceManual)
+		e.requestSwitch("old")
 		e.ended(asleep, domain.ReplacementFailed, "auth/late")
 		e.shares("models", "auth/old", "authority/x")
 		e.config(acpImage, oldSecret, false)
 	})
 }
 
-// A rollback gives the folders back, but never the parent: the folder of the
-// restored profile takes its place.
+// A rollback leaves only the folder of the restored profile: neither the parent
+// nor the folder of another account comes back.
 func TestShares_RollBackNeverAttachesParent(t *testing.T) {
-	bothStates(t, func(t *testing.T, e *env, asleep bool) {
-		e.prof.Runtime = "adjutant-openai"
+	for name, have := range map[string][]string{
+		"parent":       {"auth", "auth/extra"},
+		"other folder": {"auth/old", "auth/extra"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bothStates(t, func(t *testing.T, e *env, asleep bool) {
+				e.prof.Runtime = "adjutant-openai"
+				e.withCredential(domain.AccountKindOpenAICompatible, "")
+				e.vms.needRef = ""
+				e.vms.vm.Shares = append([]string{"models"}, have...)
+				e.vms.fail["env"], e.vms.failTimes["env"] = errState, 3
+				e.requestSwitch("old")
+				e.ended(asleep, domain.ReplacementFailed, "HTTP 409")
+				e.shares("models", "auth/old")
+			})
+		})
+	}
+}
+
+// Without a profile to restore, the rollback keeps to the current one. A VM
+// that still has a folder which that does not allow is not started.
+func TestShares_RollBackLeavesStopped(t *testing.T) {
+	noLogin := func(e *env) {
 		e.withCredential(domain.AccountKindOpenAICompatible, "")
 		e.vms.needRef = ""
-		e.vms.vm.Shares = []string{"models", "auth", "auth/extra"}
+	}
+	for name, tc := range map[string]struct {
+		setup   func(e *env)
+		request func(e *env)
+		want    string
+		left    []string
+	}{
+		"empty set, readback mismatch": {func(e *env) {
+			noLogin(e)
+			e.vms.ignoreRemove = true
+		}, nil, "not verified", []string{"auth/old"}},
+		"empty set, detach refused": {func(e *env) {
+			noLogin(e)
+			e.vms.fail["shares"] = errState
+		}, nil, "HTTP 409", []string{"auth/old"}},
+		"stale folder, detach refused": {func(e *env) {
+			e.vms.fail["shares"] = errState
+		}, nil, "HTTP 409", []string{"auth/old"}},
+		"parent, detach refused": {func(e *env) {
+			noLogin(e)
+			e.vms.vm.Shares = []string{"auth"}
+			e.vms.fail["shares"] = errState
+		}, nil, "HTTP 409", []string{"auth"}},
+		"parent, detach refused, profile restored": {func(e *env) {
+			noLogin(e)
+			e.vms.vm.Shares = []string{"auth"}
+			e.vms.fail["shares"] = errState
+		}, func(e *env) { e.requestSwitch("old") }, "HTTP 409", []string{"auth"}},
+		"extra folder, detach refused, profile restored": {func(e *env) {
+			noLogin(e)
+			e.vms.vm.Shares = []string{"auth/old", "auth/extra"}
+			e.vms.fail["shares"] = errState
+		}, func(e *env) { e.requestSwitch("old") }, "HTTP 409", []string{"auth/old", "auth/extra"}},
+		"restored profile cannot be classified": {func(e *env) {
+			noLogin(e)
+			e.vms.fail["shares"], e.vms.failTimes["shares"] = errState, maxAttempts
+		}, func(e *env) {
+			e.requestSwitch("old")
+			restore := e.svc.RestoreProfile
+			e.svc.RestoreProfile = func(ctx context.Context, a *domain.Agent, p *domain.ProfileSpec) error {
+				err := restore(ctx, a, p)
+				e.withCredential("custom", "old")
+				return err
+			}
+		}, "unknown whether credential_ref", []string{"auth/old"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bothStates(t, func(t *testing.T, e *env, _ bool) {
+				e.vms.vm.Shares = []string{"auth/old"}
+				tc.setup(e)
+				if tc.request == nil {
+					e.request(domain.ReplacementSourceManual)
+				} else {
+					tc.request(e)
+				}
+				e.leftStopped(tc.want)
+				if n := countCalls(e, "start"); n != 0 {
+					t.Errorf("started %d times", n)
+				}
+				if !slices.Equal(e.vms.vm.Shares, tc.left) {
+					t.Errorf("shares = %v, want %v", e.vms.vm.Shares, tc.left)
+				}
+			})
+		})
+	}
+}
+
+// Something else started the VM before its folders were removed: the rollback
+// stops it, although nothing was changed.
+func TestShares_RollBackStopsStaleFolder(t *testing.T) {
+	shareTest(t, func(t *testing.T, e *env) {
+		e.withCredential(domain.AccountKindOpenAICompatible, "")
+		e.vms.needRef = ""
+		e.vms.fail["shares"] = errState
+		n := 0
+		e.vms.hook = func(op string) {
+			if op != "shares" {
+				return
+			}
+			if n++; n == maxAttempts {
+				e.set(func(f *fakeVMs) { f.vm.State, f.vm.ExitReason = "running", "" })
+			}
+		}
+		e.request(domain.ReplacementSourceManual)
+		e.leftStopped("HTTP 409")
+		if n := countCalls(e, "stop"); n != 2 {
+			t.Errorf("stopped %d times, want 2", n)
+		}
+	})
+}
+
+// The previous account was mounted by a fixed share of its own. The rollback
+// does not attach its folder at the same path, which Nexus would refuse.
+func TestShares_RollBackLegacyShare(t *testing.T) {
+	bothStates(t, func(t *testing.T, e *env, asleep bool) {
+		e.prof.Runtime = "adjutant-openai"
+		e.vms.vm.Shares = []string{"old"}
 		e.vms.fail["env"], e.vms.failTimes["env"] = errState, 3
-		e.svc.RestoreProfile = func(context.Context, *domain.Agent, *domain.ProfileSpec) error {
-			e.withCredential(domain.AccountKindClaudeACP, "old")
-			return nil
-		}
-		if _, err := e.svc.RequestWithPrevProfile(context.Background(), e.agent, "kim", domain.ReplacementSourceProfile, &domain.ProfileSpec{Account: "old"}); err != nil {
-			t.Fatal(err)
-		}
+		e.requestSwitch("old")
 		e.ended(asleep, domain.ReplacementFailed, "HTTP 409")
-		e.shares("models", "auth/extra", "auth/old")
+		e.shares("old")
+	})
+}
+
+// Only the agent's own report told where the credential is. The stopped agent
+// cannot repeat it, but the profile is the one it was checked for.
+func TestShares_RollBackSourceFromReport(t *testing.T) {
+	shareTest(t, func(t *testing.T, e *env) {
+		e.prof.Runtime = "adjutant-openai"
+		e.withCredential("custom", "new")
+		e.vms.vm.Shares, e.vms.authRefs = []string{"auth/new", "auth/old"}, []string{"new", "old"}
+		e.vms.fail["env"], e.vms.failTimes["env"] = errState, 3
+		e.request(domain.ReplacementSourceManual)
+		e.finished(domain.ReplacementFailed, "HTTP 409")
+		e.shares("auth/new")
 	})
 }
 

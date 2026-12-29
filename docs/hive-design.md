@@ -1236,10 +1236,13 @@ or no `credential_ref`:
 - **Readback**: Hive reads the VM again after the `PATCH` and right before it starts the VM (or ends the switch of a
   sleeping one). With any other login shares than the wanted ones it does not start the VM and rolls back.
 - **Rollback**: `target_share` and `prev_shares` are stored with the replacement (an empty target with `prev_shares` set
-  means none), so a restarted Hive can also restore the previous folders, together with the profile, image and
-  environment. The bare `<parent>` is not attached again: the folder of the restored profile takes its place. If the
-  folders cannot be restored, the image and environment still are, but the VM stays stopped, and `error` names the
-  folders to check.
+  means none), so a restarted Hive continues with the same ones. A rollback does not restore `prev_shares` as such:
+  after the previous profile, if one was saved, it makes the folder of the agent's current profile the only login share,
+  as in **Change**. The bare `<parent>` and folders of other accounts never come back. It does not attach a folder that
+  neither the VM had before nor the replacement wanted, because an older fixed share may mount that account. If the
+  login shares cannot be set, read back or determined, the image and environment are still restored, but the VM stays
+  stopped, and `error` names the previous folders. A VM that something else started meanwhile with other login shares is
+  stopped again.
 - **Recovery**: sets the folders of the verified profile it restores. If it cannot, the VM stays stopped.
 - **Tool sets**: a `tool_set` replacement that also changed the folders does not mark its image as failed, because the
   folder may be the cause.

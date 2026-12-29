@@ -85,8 +85,9 @@ type AgentReplacement struct {
 	// have none.
 	TargetShare string `json:"-"`
 	// PrevShares are the VM's login shares (<parent> and <parent>/<account>)
-	// from before the change, for a rollback. When it is nil and TargetShare
-	// is empty, the replacement leaves the shares alone.
+	// from before the change. A rollback does not restore them as such, but
+	// only the folder of the agent's profile. When it is nil and TargetShare is
+	// empty, the replacement leaves the shares alone.
 	PrevShares []string `json:"-"`
 	// Error is safe to show: it never holds environment values.
 	Error string

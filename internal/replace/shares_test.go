@@ -29,6 +29,25 @@ func newShareEnv(t *testing.T) *env {
 	return e
 }
 
+// requestSwitch requests the replacement for a change of the agent's own
+// profile, which used the login folder ref ("": none). A rollback restores it.
+func (e *env) requestSwitch(ref string) {
+	e.t.Helper()
+	prev := *e.prof
+	prev.AccountKind, prev.CredentialRef = domain.AccountKindClaudeACP, ref
+	if ref == "" {
+		prev.AccountKind = domain.AccountKindOpenAICompatible
+	}
+	e.svc.RestoreProfile = func(context.Context, *domain.Agent, *domain.ProfileSpec) error {
+		prev.ProfileRevision = e.prof.ProfileRevision + 1
+		e.prof = &prev
+		return nil
+	}
+	if _, err := e.svc.RequestWithPrevProfile(context.Background(), e.agent, "kim", domain.ReplacementSourceProfile, &domain.ProfileSpec{Account: "prev"}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 func (e *env) shares(want ...string) {
 	e.t.Helper()
 	got := slices.Sorted(slices.Values(e.vms.vm.Shares))
@@ -123,7 +142,7 @@ func TestShares_LegacyShares(t *testing.T) {
 	})
 }
 
-// Whatever fails after the stop, the old folder comes back with the image and
+// Whatever fails after the stop, the old folder comes back with the profile, image and
 // environment, and the wake spec keeps it.
 func TestShares_RollBack(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -141,7 +160,7 @@ func TestShares_RollBack(t *testing.T) {
 				e.prof.Runtime = "adjutant-openai"
 				e.wakeSpec("auth/old")
 				tc.setup(e)
-				e.request(domain.ReplacementSourceManual)
+				e.requestSwitch("old")
 				e.finished(domain.ReplacementFailed, tc.want)
 				e.shares("models", "auth/old", "authority/x")
 				e.config(acpImage, oldSecret, false)
@@ -169,7 +188,7 @@ func failSecondPatch(e *env) {
 func TestShares_RollBackSharesOnly(t *testing.T) {
 	shareTest(t, func(t *testing.T, e *env) {
 		e.vms.needRef = "other"
-		e.request(domain.ReplacementSourceManual)
+		e.requestSwitch("old")
 		e.svc.RunPending(context.Background())
 		if r := e.latest(); r.State != domain.ReplacementFailed {
 			t.Fatalf("replacement = %+v", r)
@@ -205,7 +224,7 @@ func TestShares_RollBackFails(t *testing.T) {
 				}
 			}
 		}
-		e.request(domain.ReplacementSourceManual)
+		e.requestSwitch("old")
 		e.leftStopped("login folders [auth/old]")
 		e.config(acpImage, oldSecret, false)
 		if n := countCalls(e, "start"); n != 1 {
@@ -278,7 +297,7 @@ func TestShares_ResumedAfterRestart(t *testing.T) {
 			}
 		}
 		e.vms.fail["start"], e.vms.failTimes["start"] = context.Canceled, 1
-		e.request(domain.ReplacementSourceManual)
+		e.requestSwitch("old")
 		e.svc.RunPending(ctx)
 		r := e.latest()
 		if r.State != domain.ReplacementStarting || r.TargetShare != "auth/new" || !slices.Equal(r.PrevShares, []string{"auth/old"}) {

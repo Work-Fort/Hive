@@ -227,39 +227,62 @@ func (s *Service) setLoginShares(ctx context.Context, r *domain.AgentReplacement
 	return s.haveExactly(r, vm, want)
 }
 
-// restoreShares gives the stopped VM its login shares from before r. It never
-// attaches the parent share again: the folder of the agent's profile, which is
-// restored already, takes its place.
+// restoreShares makes the login folder of the agent's current profile, which a
+// rollback has restored already, the only login share of the stopped VM. It
+// never restores r.PrevShares as such: they may hold the parent or folders of
+// other accounts, with which the VM must not start again.
 func (s *Service) restoreShares(ctx context.Context, r *domain.AgentReplacement) error {
 	if !reconciles(r) {
 		return nil
-	}
-	parent := s.authParent(r)
-	if !slices.Contains(r.PrevShares, parent) {
-		return s.setLoginShares(ctx, r, r.PrevShares)
 	}
 	vm, err := s.VMs.GetVM(ctx, r.NexusVMID)
 	if err != nil {
 		return err
 	}
-	if s.sharesUnchanged(r, vm) {
-		return nil
-	}
-	agent, err := s.Store.GetAgent(ctx, r.AgentID)
+	share, err := s.rollbackShare(ctx, r, vm)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errLoginShares, err)
+	}
+	return s.setLoginShares(ctx, r, list(share))
+}
+
+// rollbackShare returns the only login share that vm may have after r was
+// rolled back, "" for none.
+func (s *Service) rollbackShare(ctx context.Context, r *domain.AgentReplacement, vm *domain.VM) (string, error) {
+	agent, err := s.Store.GetAgent(ctx, r.AgentID)
+	if err != nil {
+		return "", err
 	}
 	prof, err := s.Resolve(ctx, agent)
 	if err != nil {
-		return fmt.Errorf("%w: %w", errLoginShares, err)
+		return "", err
 	}
+	parent := s.authParent(r)
 	share, err := s.desiredShare(ctx, parent, agent, prof, vm, nil)
 	if err != nil {
-		return fmt.Errorf("%w: %w", errLoginShares, err)
+		if prof != nil && targetRevision(prof) == r.TargetRevision {
+			// The check before the drain settled it for this very revision,
+			// with the report of the agent that ran then.
+			return r.TargetShare, nil
+		}
+		return "", err
 	}
-	want := append(without(r.PrevShares, []string{parent}), list(share)...)
-	slices.Sort(want)
-	return s.setLoginShares(ctx, r, slices.Compact(want))
+	if share != r.TargetShare && !slices.Contains(r.PrevShares, share) && !slices.Contains(r.PrevShares, parent) {
+		// The agent ran without this folder before, such as with an older
+		// fixed share at the same path, where Nexus refuses a second one.
+		return "", nil
+	}
+	return share, nil
+}
+
+// sharesRestored reports whether vm has exactly the login shares that a
+// rollback of r leaves. Call it once the profile is restored.
+func (s *Service) sharesRestored(ctx context.Context, r *domain.AgentReplacement, vm *domain.VM) bool {
+	if !reconciles(r) {
+		return true
+	}
+	share, err := s.rollbackShare(ctx, r, vm)
+	return err == nil && s.haveExactly(r, vm, list(share)) == nil
 }
 
 // without returns the entries of list that are not in drop.

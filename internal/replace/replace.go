@@ -986,6 +986,19 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 		if b, ok := asHoldBlock(nexusHeld(vm)); ok {
 			return s.deferReplacement(ctx, r, b, false, "It was not rolled back; an operator must check its image and environment.")
 		}
+		// previous: the VM runs as the rollback would leave it. One that runs
+		// with other login folders is stopped to remove them.
+		previous := false
+		if vm.State == domain.VMStateRunning && !vm.Draining && vm.Image == r.PrevImage && envMatches(vm.Env, r.PrevEnv) &&
+			(profileDone || s.sharesUnchanged(r, vm)) {
+			if !profileDone {
+				if err := s.restoreProfile(ctx, r); err != nil {
+					return err
+				}
+				profileDone = true
+			}
+			previous = s.sharesRestored(ctx, r, vm)
+		}
 		switch {
 		case vm.StoppedItself() && !held && failures < maxRollbackErrors:
 			// Keep Nexus from restarting it while it is restored.
@@ -1036,13 +1049,8 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 					"Rollback failed and the VM may be stopped. An operator must check image %s and environment keys %v%s. %s Last error: %s", r.PrevImage, keys, sharesHint(r), r.Error, err))
 			}
 		case vm.Draining: // wait for the stop to finish
-		case vm.Image == r.PrevImage && envMatches(vm.Env, r.PrevEnv) && s.sharesUnchanged(r, vm):
+		case previous:
 			// Nothing was changed, or a rollback finished before Hive restarted.
-			if !profileDone {
-				if err := s.restoreProfile(ctx, r); err != nil {
-					return err
-				}
-			}
 			return s.finish(ctx, r, domain.ReplacementFailed, r.Error+" The agent runs its previous image and environment.")
 		default:
 			if b, ok := asHoldBlock(s.checkHold(ctx, r.AgentID, "rollback stop")); ok {
@@ -1136,12 +1144,13 @@ func (s *Service) tryRestoreProfile(ctx context.Context, r *domain.AgentReplacem
 	return nil
 }
 
-// restore sets the previous shares, image and environment. Shares that cannot
+// restore sets the previous image and environment, and the login folder of the
+// restored profile. Shares that cannot
 // be restored do not keep the image and environment from being restored, but
 // the VM must then not be started.
 func (s *Service) restore(ctx context.Context, r *domain.AgentReplacement) (sharesErr, imageErr error) {
 	if sharesErr = s.restoreShares(ctx, r); sharesErr != nil {
-		sharesErr = fmt.Errorf("restore the previous login folder: %w", sharesErr)
+		sharesErr = fmt.Errorf("restore the login folder: %w", sharesErr)
 	}
 	return sharesErr, s.restoreImage(ctx, r)
 }
