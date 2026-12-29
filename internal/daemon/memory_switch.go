@@ -73,9 +73,9 @@ func memoryRefused(reason string) error {
 		domain.ErrMemoryDisabled, reason)
 }
 
-// checkWrite refuses a write to doc when memory is off for the caller or for
-// the owner of doc.
-func (s memorySwitchStore) checkWrite(ctx context.Context, doc *domain.Document) error {
+// checkSwitch returns domain.ErrMemoryDisabled when memory is off for the
+// caller or for the owner of doc.
+func (s memorySwitchStore) checkSwitch(ctx context.Context, doc *domain.Document) error {
 	if doc == nil || !domain.IsMemoryKind(doc.Kind) {
 		return nil
 	}
@@ -139,7 +139,7 @@ func (s memorySwitchStore) checkTeam(ctx context.Context, teamID string) error {
 	return nil
 }
 
-// checkID is checkWrite for the stored document id. An unknown document is
+// checkID is checkSwitch for the stored document id. An unknown document is
 // left to the store, which reports it.
 func (s memorySwitchStore) checkID(ctx context.Context, id string) error {
 	doc, err := s.Store.GetDocument(ctx, id)
@@ -149,11 +149,11 @@ func (s memorySwitchStore) checkID(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return s.checkWrite(ctx, doc)
+	return s.checkSwitch(ctx, doc)
 }
 
 func (s memorySwitchStore) CreateDocument(ctx context.Context, d *domain.Document, actor domain.Actor) error {
-	if err := s.checkWrite(ctx, d); err != nil {
+	if err := s.checkSwitch(ctx, d); err != nil {
 		return err
 	}
 	return s.Store.CreateDocument(ctx, d, actor)

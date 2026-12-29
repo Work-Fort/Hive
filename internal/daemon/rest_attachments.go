@@ -135,7 +135,7 @@ func checkAttachmentWrite(ctx context.Context, store domain.Store, doc *domain.D
 		return err
 	}
 	if s, ok := store.(memorySwitchStore); ok {
-		return s.checkWrite(ctx, doc)
+		return s.checkSwitch(ctx, doc)
 	}
 	return nil
 }

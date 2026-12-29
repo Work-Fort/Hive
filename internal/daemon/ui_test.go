@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -167,7 +168,7 @@ func assertUIHealthWire(t *testing.T, raw []byte, wantVersion, wantHash string) 
 	if err := json.Unmarshal(raw, &body); err != nil {
 		t.Fatalf("decode manifest: %v (%s)", err, raw)
 	}
-	want := map[string]any{"name": "hive", "label": "Hive", "route": "/hive", "display": "nav", "commands_path": "/v1/commands"}
+	want := map[string]any{"name": "hive", "label": "Hive", "route": "/hive", "display": "nav", "commands_path": "/v1/commands", "icon": "hexagon"}
 	if wantVersion != "" {
 		want["version"] = wantVersion
 	}
@@ -178,6 +179,10 @@ func assertUIHealthWire(t *testing.T, raw []byte, wantVersion, wantHash string) 
 		t.Errorf("manifest capabilities = %v", got)
 	}
 	delete(body, "capabilities")
+	if got := body["entity_prefixes"]; fmt.Sprint(got) != "[doc_ mi_]" {
+		t.Errorf("manifest entity_prefixes = %v", got)
+	}
+	delete(body, "entity_prefixes")
 	for k, v := range want {
 		if body[k] != v {
 			t.Errorf("manifest[%q] = %v, want %v (%s)", k, body[k], v, raw)
@@ -188,7 +193,7 @@ func assertUIHealthWire(t *testing.T, raw []byte, wantVersion, wantHash string) 
 			t.Errorf("unexpected manifest key %q (%s)", k, raw)
 		}
 	}
-	for _, camel := range []string{"uiHash", "setupMode", "adminOnly", "wsPaths", "notificationPath", "commandsPath"} {
+	for _, camel := range []string{"uiHash", "setupMode", "adminOnly", "wsPaths", "notificationPath", "commandsPath", "entityPrefixes"} {
 		if _, exists := body[camel]; exists {
 			t.Errorf("manifest contains camelCase key %q (%s)", camel, raw)
 		}
@@ -209,6 +214,9 @@ func assertUIHealthWire(t *testing.T, raw []byte, wantVersion, wantHash string) 
 	}
 	if m.GetCommandsPath() != "/v1/commands" {
 		t.Errorf("round-trip commands_path = %q, want /v1/commands", m.GetCommandsPath())
+	}
+	if !slices.Equal(m.GetEntityPrefixes(), []string{"doc_", "mi_"}) || m.GetIcon() != "hexagon" {
+		t.Errorf("round-trip entity_prefixes = %v, icon = %q", m.GetEntityPrefixes(), m.GetIcon())
 	}
 	if (m.UiHash != nil) != (wantHash != "") || m.GetUiHash() != wantHash {
 		t.Errorf("round-trip ui_hash = %v, want %q", m.UiHash, wantHash)
@@ -232,7 +240,7 @@ func TestUIHealthManifest_OptionalFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := string(raw), `{"name":"hive","label":"Hive","route":"/hive","display":"nav","commands_path":"/v1/commands","capabilities":["workfort.common.v1.delegation","workfort.hive.v1.project_leads"]}`; got != want {
+	if got, want := string(raw), `{"name":"hive","label":"Hive","route":"/hive","display":"nav","commands_path":"/v1/commands","capabilities":["workfort.common.v1.delegation","workfort.hive.v1.project_leads"],"entity_prefixes":["doc_","mi_"],"icon":"hexagon"}`; got != want {
 		t.Fatalf("manifest = %s, want %s", got, want)
 	}
 }

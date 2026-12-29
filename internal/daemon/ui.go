@@ -34,6 +34,9 @@ func uiHealthManifest(version, uiHash string) *commonv1.ServiceManifest {
 		// Callers fail closed without them (delegation.proto,
 		// project_provisioning.proto).
 		Capabilities: []string{"workfort.common.v1.delegation", "workfort.hive.v1.project_leads"},
+		// The IDs POST /v1/refs resolves: documents and model issues.
+		EntityPrefixes: []string{"doc_", "mi_"},
+		Icon:           "hexagon",
 	}
 	if version != "" {
 		m.Version = proto.String(version)
