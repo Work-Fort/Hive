@@ -8,10 +8,8 @@ GET /v1/agent-profiles response
 GET /v1/agents response
 GET /v1/agents/by-identity/{handle}/card response
 GET /v1/agents/me response
-GET /v1/agents/me/handoff response
 GET /v1/agents/me/provisioning response
 GET /v1/agents/{id} response
-GET /v1/agents/{id}/handoff response
 GET /v1/agents/{id}/loaded-documents response
 GET /v1/agents/{id}/memory response
 GET /v1/agents/{id}/permissions response
@@ -162,10 +160,8 @@ POST /v1/teams/{id}/memory response
 POST /v1/tool-sets/{name}/images request
 POST /v1/tool-sets/{name}/images response
 PUT /v1/agents/me/applied-profile response
-PUT /v1/agents/me/handoff response
 PUT /v1/agents/{id} request
 PUT /v1/agents/{id} response
-PUT /v1/agents/{id}/handoff response
 PUT /v1/agents/{id}/permissions request
 PUT /v1/agents/{id}/permissions response
 PUT /v1/agents/{id}/profile request

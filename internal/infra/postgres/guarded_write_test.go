@@ -195,6 +195,25 @@ var guardedWrites = []struct {
 		_, err := w.FinishWorkerSigning(ctx, "op-finish", issuedWorker("finish"))
 		return err
 	}},
+	{"MintHandoffContextRef", func(ctx context.Context, w domain.GuardedWriter) error {
+		_, err := w.MintHandoffContextRef(ctx, "plain")
+		return err
+	}},
+	{"PutAgentHandoff", func(ctx context.Context, w domain.GuardedWriter) error {
+		ref, err := w.MintHandoffContextRef(ctx, "plain")
+		if err != nil {
+			return err
+		}
+		_, err = w.PutAgentHandoff(ctx, domain.HandoffWrite{AgentID: "plain", Content: "note", ContextRef: ref})
+		return err
+	}},
+	{"DeleteAgentHandoff", func(ctx context.Context, w domain.GuardedWriter) error {
+		h, err := w.(*Store).GetAgentHandoff(ctx, "plain")
+		if err != nil {
+			return err
+		}
+		return w.DeleteAgentHandoff(ctx, "plain", h.NoteVersion)
+	}},
 	{"RevokeEnrollment", func(ctx context.Context, w domain.GuardedWriter) error {
 		_, err := w.RevokeEnrollment(ctx, guardedCall(domain.OpRevokeEnrollment, "revoke"), "enr-old")
 		return err
@@ -248,7 +267,11 @@ func guardedState(t *testing.T, s *Store) string {
 	add(nil, s.db.QueryRow("SELECT COUNT(*) FROM policy_bundle_revisions").Scan(&revisions))
 	add(nil, s.db.QueryRow("SELECT COUNT(*) FROM agents WHERE cleanup_fence <> ''").Scan(&fenced))
 	add(nil, s.db.QueryRow("SELECT COUNT(*) FROM provisioning_operations").Scan(&ops))
-	return out + fmt.Sprint(fenced, ops, revisions)
+	var refs, notes, unverified int
+	add(nil, s.db.QueryRow("SELECT COUNT(*) FROM handoff_context_refs").Scan(&refs))
+	add(nil, s.db.QueryRow("SELECT COUNT(*) FROM agent_handoffs").Scan(&notes))
+	add(nil, s.db.QueryRow("SELECT COUNT(*) FROM agent_handoffs_unverified").Scan(&unverified))
+	return out + fmt.Sprint(fenced, ops, revisions, refs, notes, unverified)
 }
 
 // Every guarded write is undone when the guard refuses, whether it ran before

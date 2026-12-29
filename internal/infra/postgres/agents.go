@@ -333,6 +333,13 @@ func deleteAgentTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Acto
 		return fmt.Errorf("%w: agent is being switched on or off", domain.ErrHasDependencies)
 	}
 
+	// Lock the agent and its direct reports before the deletes below lock its
+	// agent_authz row (see lockAgent). The lock also keeps out new references to
+	// the agent, such as documents.
+	if _, err := tx.ExecContext(ctx, policySQL("SELECT id FROM agents WHERE id = ? OR lead_id = ? ORDER BY id"+policyForUpdate), id, id); err != nil {
+		return fmt.Errorf("lock agent and direct reports: %w", err)
+	}
+
 	// Detach direct reports explicitly (rather than relying on the FK's
 	// ON DELETE SET NULL) so updated_at is bumped consistently.
 	if _, err := tx.ExecContext(ctx,
@@ -352,9 +359,6 @@ func deleteAgentTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Acto
 	if err := fenceAgentEnrollments(ctx, tx, id); err != nil {
 		return err
 	}
-	if err := lockOwner(ctx, tx, "agents", "id", id); err != nil {
-		return err
-	}
 	if _, err := deleteDocuments(ctx, tx, actor, "d.agent_id = ?", id); err != nil {
 		return err
 	}
@@ -370,28 +374,84 @@ func deleteAgentTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Acto
 	return nil
 }
 
+// SetAgentRoles replaces the agent's roles. It deletes only roles that the agent
+// loses, because each delete invalidates its handoff (migration 066).
 func (s *Store) SetAgentRoles(ctx context.Context, agentID string, roles []domain.AgentRole) error {
 	tx, end, err := s.begin(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer end.Rollback()
+	defer end.Rollback() //nolint:errcheck
 
-	_, err = tx.ExecContext(ctx, "DELETE FROM agent_roles WHERE agent_id = $1", agentID)
-	if err != nil {
-		return fmt.Errorf("clear agent roles: %w", err)
+	if err := lockAgent(ctx, tx, agentID); err != nil {
+		return err
 	}
-
+	current, err := agentRolePriorities(ctx, tx, agentID)
+	if err != nil {
+		return err
+	}
+	kept, reordered := map[string]bool{}, false
 	for _, r := range roles {
-		_, err = tx.ExecContext(ctx,
-			"INSERT INTO agent_roles (agent_id, role_id, priority) VALUES ($1, $2, $3)",
-			agentID, r.RoleID, r.Priority)
-		if err != nil {
-			return fmt.Errorf("insert agent role: %w", err)
+		if p, ok := current[r.RoleID]; ok {
+			kept[r.RoleID] = true
+			reordered = reordered || p != r.Priority
 		}
 	}
-
+	for id := range current {
+		if kept[id] {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, policySQL("DELETE FROM agent_roles WHERE agent_id = ? AND role_id = ?"), agentID, id); err != nil {
+			return fmt.Errorf("remove agent role: %w", err)
+		}
+	}
+	if reordered {
+		// Priorities are unique, so first move the kept ones out of the way.
+		lo, hi := 0, 0
+		for _, p := range current {
+			lo, hi = min(lo, p), max(hi, p)
+		}
+		for _, r := range roles {
+			hi = max(hi, r.Priority)
+		}
+		if _, err := tx.ExecContext(ctx, policySQL("UPDATE agent_roles SET priority = priority + ? WHERE agent_id = ?"), hi-lo+1, agentID); err != nil {
+			return fmt.Errorf("reorder agent roles: %w", err)
+		}
+	}
+	for _, r := range roles {
+		if kept[r.RoleID] {
+			kept[r.RoleID] = false // a role listed twice fails to insert
+			if !reordered {
+				continue
+			}
+			_, err = tx.ExecContext(ctx, policySQL("UPDATE agent_roles SET priority = ? WHERE agent_id = ? AND role_id = ?"), r.Priority, agentID, r.RoleID)
+		} else {
+			_, err = tx.ExecContext(ctx, policySQL("INSERT INTO agent_roles (agent_id, role_id, priority) VALUES (?, ?, ?)"), agentID, r.RoleID, r.Priority)
+		}
+		if err != nil {
+			return fmt.Errorf("set agent role: %w", err)
+		}
+	}
 	return end.Commit()
+}
+
+// agentRolePriorities returns the priorities of the agent's roles by role ID.
+func agentRolePriorities(ctx context.Context, tx *sql.Tx, agentID string) (map[string]int, error) {
+	rows, err := tx.QueryContext(ctx, policySQL("SELECT role_id, priority FROM agent_roles WHERE agent_id = ?"+policyForUpdate), agentID)
+	if err != nil {
+		return nil, fmt.Errorf("get agent roles: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var id string
+		var priority int
+		if err := rows.Scan(&id, &priority); err != nil {
+			return nil, fmt.Errorf("scan agent role: %w", err)
+		}
+		out[id] = priority
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) GetAgentRoles(ctx context.Context, agentID string) ([]domain.AgentRole, error) {
@@ -481,8 +541,13 @@ func (s *Store) SweepExpiredLeases(ctx context.Context, now time.Time) ([]*domai
 	}
 	defer tx.Rollback()
 
+	// Lock and update by ascending ID: each update also locks the agent's
+	// agent_authz row (see lockAgent).
+	if err := lockAgentsTable(ctx, tx); err != nil {
+		return nil, err
+	}
 	rows, err := tx.QueryContext(ctx,
-		"SELECT "+agentCols+" FROM agents WHERE lease_expires_at IS NOT NULL AND lease_expires_at < $1",
+		"SELECT "+agentCols+" FROM agents WHERE lease_expires_at IS NOT NULL AND lease_expires_at < $1 ORDER BY id"+policyForNoKeyUpdate,
 		now.UTC())
 	if err != nil {
 		return nil, fmt.Errorf("select expired agents: %w", err)
@@ -501,11 +566,10 @@ func (s *Store) SweepExpiredLeases(ctx context.Context, now time.Time) ([]*domai
 		return nil, fmt.Errorf("iterate expired agents: %w", err)
 	}
 
-	if len(released) > 0 {
-		_, err = tx.ExecContext(ctx,
-			"UPDATE agents SET assigned_role = NULL, current_project = NULL, current_workflow_id = NULL, lease_expires_at = NULL, updated_at = NOW() WHERE lease_expires_at IS NOT NULL AND lease_expires_at < $1",
-			now.UTC())
-		if err != nil {
+	for _, a := range released {
+		if _, err := tx.ExecContext(ctx,
+			"UPDATE agents SET assigned_role = NULL, current_project = NULL, current_workflow_id = NULL, lease_expires_at = NULL, updated_at = NOW() WHERE id = $1",
+			a.ID); err != nil {
 			return nil, fmt.Errorf("clear expired leases: %w", err)
 		}
 	}

@@ -685,7 +685,18 @@ disabling it removes the field:
 ```bash
 hive base-prompts update bp_shutdown_handoff --content-file ./shutdown.md
 hive handoff get --agent agent-eng-worker
-hive handoff clear --agent agent-eng-worker
+hive handoff clear --agent agent-eng-worker --if-match <note_version>
+```
+
+Hive removes an agent's handoff itself when the agent loses access: it is
+disabled or moved, loses a role or membership, or a policy or shared memory
+changes. When that could affect anyone, it removes the handoffs of all agents.
+Handoffs from runtimes that don't send `context_ref` yet are never returned.
+Once every runtime sends it, refuse the others (`policy:admin`; `DELETE` undoes
+it, and `GET` answers 204 when it is on and 404 when it is off):
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" "$HIVE_URL/v1/settings/handoff-proof-required"
 ```
 
 ## 3. Workflow Agent Pool Leases

@@ -35,3 +35,13 @@ func migrateUpTo(s *Store, version int64) error {
 	_, err = p.UpTo(context.Background(), version)
 	return err
 }
+
+// migrateUp applies every pending migration to s.
+func migrateUp(s *Store) error {
+	p, err := migrationProvider(s)
+	if err != nil {
+		return err
+	}
+	_, err = p.Up(context.Background())
+	return err
+}

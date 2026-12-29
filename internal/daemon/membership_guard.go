@@ -266,3 +266,35 @@ func checkTeamDelete(ctx context.Context, teamID string) guardCheck {
 		return nil
 	}
 }
+
+// currentPolicy is a policy.Provider of one policy.
+type currentPolicy struct{ pol *policy.Policy }
+
+func (p currentPolicy) Current() *policy.Policy { return p.pol }
+
+// authorizedWrite runs write in a guarded write, only if the REST caller holds
+// all capabilities on the team of the agent there. Nothing is cached, so a
+// caller who lost one before the write is refused.
+func (a *AuthzService) authorizedWrite(ctx context.Context, agentID string, write func(w domain.GuardedWriter) error, capabilities ...string) error {
+	return a.store.GuardedWrite(ctx, func(tx domain.GuardedTx) error {
+		now := *a
+		now.reads, now.bundles = tx, newBundleCache(tx)
+		if a.PolicyActive() {
+			snap, err := a.currentPolicySnapshot(ctx, tx)
+			if err != nil {
+				return err
+			}
+			now.policy = currentPolicy{policy.FromSnapshot(snap)}
+		}
+		agent, err := tx.GetAgent(ctx, agentID)
+		if err != nil {
+			return err
+		}
+		for _, c := range capabilities {
+			if err := now.AuthorizeREST(ctx, c, agent.TeamID); err != nil {
+				return err
+			}
+		}
+		return write(tx)
+	})
+}

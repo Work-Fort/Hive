@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -169,16 +170,29 @@ func TestBashCLI_FullWorkflowViaHiveWorkspace(t *testing.T) {
 		t.Helper()
 		return runHiveCLI(t, workDir, stdin, append(args, "--identity", "agent-cli-worker")...)
 	}
+	// The runtime boots the session and passes its proof on in the environment.
+	agentKey, err := os.ReadFile(agentKeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot, err := client.New(hiveURL, strings.TrimSpace(string(agentKey))).GetMyProvisioning(ctx())
+	if err != nil || boot.HandoffContextRef == "" {
+		t.Fatalf("provisioning without a handoff proof (%v)", err)
+	}
+	t.Setenv("HIVE_HANDOFF_CONTEXT_REF", boot.HandoffContextRef)
 	var ho client.Handoff
 	if err := json.Unmarshal([]byte(asAgent("Resume step 3\n", "handoff", "set", "--content-file", "-", "--json")), &ho); err != nil ||
-		ho.AgentID != "agent-cli-worker" || ho.Content != "Resume step 3" || ho.UpdatedAt.IsZero() {
+		ho.AgentID != "agent-cli-worker" || ho.Content != "Resume step 3" || ho.UpdatedAt.IsZero() || ho.NoteVersion == "" {
 		t.Fatalf("handoff set: %v %+v", err, ho)
 	}
 	prov = client.ProvisioningResponse{}
 	if err := json.Unmarshal([]byte(asAgent("", "get-provisioning", "--json")), &prov); err != nil {
 		t.Fatalf("get-provisioning: %v", err)
 	}
-	if prov.Handoff == nil || prov.Handoff.Content != "Resume step 3" || !strings.Contains(prov.ShutdownHandoffPrompt, "hive handoff set") {
+	if prov.HandoffContextRef != "" {
+		t.Error("get-provisioning printed the handoff proof")
+	}
+	if prov.Handoff == nil || prov.Handoff.Content != "Resume step 3" || prov.Handoff.NoteVersion != ho.NoteVersion || !strings.Contains(prov.ShutdownHandoffPrompt, "hive handoff set") {
 		t.Fatalf("unexpected provisioning handoff: %+v", prov)
 	}
 	if out := asAgent("", "get-provisioning"); !strings.Contains(out, "## Pending Handoff") {
@@ -187,7 +201,11 @@ func TestBashCLI_FullWorkflowViaHiveWorkspace(t *testing.T) {
 	if out := runHiveCLI(t, workDir, "", "handoff", "get", "--agent", "agent-cli-worker"); !strings.Contains(out, "Resume step 3") {
 		t.Fatalf("handoff get --agent: %s", out)
 	}
-	asAgent("", "handoff", "clear")
+	var apiErr *client.APIError
+	if err := h.Client.DeleteHandoff(ctx(), "agent-cli-worker"); !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusPreconditionFailed {
+		t.Fatalf("clear without a version err = %v, want 412", err)
+	}
+	asAgent("", "handoff", "clear", "--if-match", ho.NoteVersion)
 	asAgent("", "handoff", "clear")
 	if _, err := h.Client.GetHandoff(ctx(), "agent-cli-worker"); !errors.Is(err, client.ErrNotFound) {
 		t.Fatalf("handoff after clear err = %v, want ErrNotFound", err)

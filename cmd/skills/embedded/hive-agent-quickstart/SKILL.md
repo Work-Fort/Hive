@@ -105,9 +105,13 @@ HANDOFF_EOF
 
 Saving replaces the previous handoff. After the restart it appears under `## Pending Handoff` in `hive get-provisioning`: continue from it. Your runtime normally clears it once you have resumed.
 
+`set` proves which session writes with the secret in `HIVE_HANDOFF_CONTEXT_REF`, which your runtime sets. Never print it or pass it as an argument. If `set` warns that there is no proof, your next session will not get the handoff. If Hive refuses the handoff (409 or 412), your access has changed since the session started or the proof is missing: discard the text, and don't save it again.
+
+`clear` removes only the version that you read (`note_version`), so that a newer handoff stays:
+
 ```bash
 hive handoff get --json
-hive handoff clear
+hive handoff clear --if-match <note_version>
 ```
 
 ## 5. Team Tasks

@@ -274,13 +274,27 @@ type BasePromptStore interface {
 
 // HandoffStore persists the single-slot agent handoffs.
 type HandoffStore interface {
-	// PutAgentHandoff atomically creates or replaces the agent's handoff.
-	// Returns ErrNotFound when the agent does not exist.
-	PutAgentHandoff(ctx context.Context, agentID, content string) (*AgentHandoff, error)
-	// GetAgentHandoff returns ErrNotFound when the agent has no handoff.
+	// MintHandoffContextRef returns a new writer proof for a session of the
+	// agent that starts now, bound to the agent's current authorization
+	// generation. Call it before reading anything that the session gets.
+	// SECRET: never log it.
+	MintHandoffContextRef(ctx context.Context, agentID string) (string, error)
+	// PutAgentHandoff creates or replaces the agent's handoff. It fails with
+	// ErrHandoffProofStale, or without a proof with ErrHandoffProofRequired when
+	// there is a verified handoff or every write needs a proof. Another handoff
+	// without a proof is kept apart, and nothing returns it.
+	PutAgentHandoff(ctx context.Context, w HandoffWrite) (*AgentHandoff, error)
+	// DeleteAgentHandoff deletes the agent's handoff if it has noteVersion, else
+	// it fails with ErrHandoffVersionMismatch. It succeeds when there is no
+	// verified handoff.
+	DeleteAgentHandoff(ctx context.Context, agentID, noteVersion string) error
+	// GetAgentHandoff returns ErrNotFound when the agent has no verified handoff
+	// of its current authorization generation.
 	GetAgentHandoff(ctx context.Context, agentID string) (*AgentHandoff, error)
-	// DeleteAgentHandoff is idempotent: it succeeds when there is no handoff.
-	DeleteAgentHandoff(ctx context.Context, agentID string) error
+	// HandoffProofRequired reports whether every handoff needs a writer proof.
+	HandoffProofRequired(ctx context.Context) (bool, error)
+	// SetHandoffProofRequired changes HandoffProofRequired at once.
+	SetHandoffProofRequired(ctx context.Context, required bool, actor Actor) error
 }
 
 // ProfileStore persists provider accounts, curated model presets, the

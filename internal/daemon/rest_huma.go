@@ -37,6 +37,10 @@ func mapDomainErr(err error) error {
 		return huma.NewError(http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrBuiltinReadOnly), errors.Is(err, domain.ErrMemoryDisabled):
 		return huma.NewError(http.StatusConflict, err.Error())
+	case errors.Is(err, domain.ErrHandoffProofStale):
+		return huma.NewError(http.StatusConflict, err.Error())
+	case errors.Is(err, domain.ErrHandoffProofRequired), errors.Is(err, domain.ErrHandoffVersionMismatch):
+		return huma.NewError(http.StatusPreconditionFailed, err.Error())
 	case errors.Is(err, domain.ErrInvalidAttachment):
 		return huma.NewError(http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, domain.ErrAttachmentTooLarge):
@@ -763,7 +767,8 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		Path:        "/v1/agents/me/provisioning",
 		Summary:     "Get composed provisioning for the caller",
 		Description: "Resolves the caller's identity and returns composed role hierarchy documents, current pool assignment, personal memory documents and the resolved worker profile. " +
-			"When project is set it must be the project of the caller's lead (lead_id == <project>-lead), else 403; work_item is recorded for audit only.",
+			"When project is set it must be the project of the caller's lead (lead_id == <project>-lead), else 403; work_item is recorded for audit only. " +
+			"Each answer has a new handoff_context_ref, a secret: the session keeps the one it booted with and sends it as context_ref when it saves its handoff.",
 		Tags: []string{"Agents"},
 	}, func(ctx context.Context, input *MyProvisioningInput) (*ProvisioningOutput, error) {
 		id, ok := hiveauth.IdentityFromContext(ctx)
@@ -793,10 +798,20 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if err != nil {
 			return nil, err
 		}
+		// The proof comes first: if the agent loses access while the rest is
+		// read, the session can't save what it was given.
+		var ref string
+		if err := authz.authorizedWrite(ctx, agent.ID, func(w domain.GuardedWriter) (err error) {
+			ref, err = w.MintHandoffContextRef(ctx, agent.ID)
+			return err
+		}, "role:read", "memory:read"); err != nil {
+			return nil, mapDomainErr(err)
+		}
 		resp, err := provisioning.Serve(ctx, agent.ID, opt)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
+		resp.HandoffContextRef = ref
 		return &ProvisioningOutput{Body: resp}, nil
 	})
 

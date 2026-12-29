@@ -41,6 +41,7 @@ Config hierarchy: CLI flags > env vars (`HIVE_*`) > workspace walk-up (`.hive/co
 /v1/agents/{id}/provisioning  Composed provisioning bundle for target agent
 /v1/agents/me/applied-profile PUT: the calling agent reports the profile revision it runs (agents only)
 /v1/agents/me/handoff         Single-slot handoff the caller leaves for its next session (also /v1/agents/{id}/handoff)
+/v1/settings/handoff-proof-required  Whether every handoff needs a context_ref (GET, PUT, DELETE; policy:admin)
 /v1/memory/search             Full-text search of the memory documents the caller may read (?q=&level=&owner=&limit=)
 /v1/memory/counts             Memory document counts per level and owner the caller may read
 /v1/memory/review             Memory of a level with the levels below it, for memory reviews (?level=&owner=&content=)
@@ -485,17 +486,23 @@ Guardrails for every agent whose provider, runtime and model match. A prompt wit
 no `team_id` is system-level; one with a `team_id` applies only to effective
 members of that team. Names are unique across all teams.
 
-### Agent Handoffs (migration 014)
+### Agent Handoffs (migrations 014 and 066)
 
 ```sql
 agent_handoffs (
   agent_id PRIMARY KEY REFERENCES agents ON DELETE CASCADE,
-  content TEXT NOT NULL, updated_at NOT NULL
+  content TEXT NOT NULL, updated_at NOT NULL,
+  verified, verified_generation, note_version   -- CHECKs: only verified notes
 )
+agent_authz (agent_id PRIMARY KEY, authz_generation NOT NULL DEFAULT 1)
+handoff_context_refs (ref_hash PRIMARY KEY, agent_id, source_session, authz_generation, created_at)
+agent_handoffs_unverified (agent_id PRIMARY KEY, content, updated_at)
+handoff_settings (id = 1, require_proof NOT NULL DEFAULT FALSE, updated_at, updated_by)
 ```
 
 One slot per agent for what it was doing when it was last restarted. See
-[Restart Handoff](#restart-handoff-migration-014).
+[Restart Handoff](#restart-handoff-migration-014) and
+[Handoffs and lost access](#handoffs-and-lost-access-migration-066).
 
 ### Tasks
 
@@ -1070,14 +1077,49 @@ Lets a runtime restart an agent (a rolling update, for example) without losing i
 1. Before the restart, the runtime gives the agent `shutdown_handoff_prompt` from its provisioning.
 2. The agent saves its task, decisions and next steps with `hive handoff set --content-file -`.
    Each save replaces the previous handoff.
-3. After the restart, provisioning carries `handoff: {content, updated_at}`, separate from `memory`.
-4. The runtime clears the handoff once the agent's first turn after the restart succeeds. Hive never
+3. After the restart, provisioning carries `handoff: {agent_id, content, updated_at, note_version}`, separate from `memory`.
+4. The runtime clears the handoff by its `note_version` once the agent's first turn after the restart succeeds. Hive never
    clears it on read, so a failed start can try again.
 
 Both provisioning fields are optional. `handoff` is absent when there is none. `shutdown_handoff_prompt` is
 the content of the `bp_shutdown_handoff` base prompt, absent when that row is missing or disabled. Edit it live
 with `PATCH /v1/base-prompts/bp_shutdown_handoff`; its patterns and priority have no effect, and it never
 appears in `base_prompts`.
+
+### Handoffs and lost access (migration 066)
+
+A handoff written with access that the agent has since lost must not reach a later session, on any host.
+The contract is in Proto (`workfort.hive.v1` `agent_api.proto`, "Handoff notes").
+
+**Generation.** `agent_authz.authz_generation` counts the changes that take something away from an agent. It only
+goes up, and it outlives the notes, so granting the access again never makes an old proof valid. Database triggers
+advance it in the transaction of the change, whichever code path makes it, and the same step deletes the agent's
+notes and proofs. These changes count:
+
+- for the agent: disabling or renaming it, moving it to another team or project, the end of its pool assignment, and losing a
+  role, a team membership, a project lead, a legacy permission or its own memory document; also revoking or deleting an API key of the agent, or changing its scopes;
+- for the agents of the team or project: disabling its memory, and renaming or deleting the project;
+- for every agent, because it isn't certain whom it affects: changing or deleting policy rules, bundles or
+  assignments, removing group members, renaming or deleting a team, moving a project to another team, renaming a role or changing its parent,
+  changing organization memory, and deleting or moving any shared document.
+
+Edits of a `--policy-file` (deprecated) are not in the database, so they don't advance the generation. Handoffs written
+before such an edit stay until something else invalidates them. The database policy has no such gap.
+
+**Writer proof.** Each `GET /v1/agents/me/provisioning` returns a new `handoff_context_ref`, bound to the agent and its
+generation before anything else is read. It is a secret: Hive stores only its SHA-256 hash, `get-provisioning`
+doesn't print it, and nobody else's provisioning has it. The runtime keeps the one from boot and gives it to
+`hive handoff set` in `HIVE_HANDOFF_CONTEXT_REF`. Proofs expire after 90 days.
+
+**Writes.** Hive checks the caller's permissions, the proof and the version in the transaction of the write. A stale
+proof gets 409. Without a proof, a handoff never replaces a verified one (412); otherwise it is kept in
+`agent_handoffs_unverified`, which nothing returns. Each write gets a new `note_version`, and `DELETE` needs it in
+`If-Match`.
+
+**Rollout.** Notes from before the migration move to `agent_handoffs_unverified` and are never marked as verified. An
+older Hive on the same database can't write to `agent_handoffs` or serve anything withheld. Until its runtime sends
+the proof, an agent therefore starts without its last handoff. Once all runtimes send it,
+`PUT /v1/settings/handoff-proof-required` refuses every handoff without one.
 
 ### Agent Replacement (migration 017)
 
@@ -1837,9 +1879,10 @@ change that team's prompts; moving a prompt needs access to both its old and new
 `:id` may be `me` for the authenticated caller. Authorization matches agent memory: `memory:read` or
 `memory:write` on the agent's team.
 
-- `PUT /v1/agents/:id/handoff` — save `{"content"}`, replacing any existing handoff (trimmed, not empty, max 32768 bytes)
-- `GET /v1/agents/:id/handoff` — get the handoff without clearing it (404 when there is none)
-- `DELETE /v1/agents/:id/handoff` — clear the handoff (204, also when there is none)
+- `PUT /v1/agents/:id/handoff` — save `{"content", "context_ref"}`, replacing any existing handoff (trimmed, not empty, max 32768 bytes). 409: `context_ref` is stale; 412: it is missing and needed. Both are final
+- `GET /v1/agents/:id/handoff` — get the handoff with its `note_version`, without clearing it (404 when there is none, or the agent has lost access since)
+- `DELETE /v1/agents/:id/handoff` — clear the handoff whose version is in `If-Match: "<note_version>"` (204, also when there is none; 412 when it is another one or the header is missing)
+- `GET`, `PUT`, `DELETE /v1/settings/handoff-proof-required` — see (204 or 404), turn on and turn off that every handoff needs a `context_ref` (`policy:admin`)
 
 ### Agents
 

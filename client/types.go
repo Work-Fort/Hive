@@ -422,12 +422,18 @@ type Handoff struct {
 	AgentID   string    `json:"agent_id"`
 	Content   string    `json:"content"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// NoteVersion names the write that saved the note; DeleteHandoffVersion
+	// needs it. Empty: saved without a valid proof, so no session will get it.
+	NoteVersion string `json:"note_version,omitempty"`
 }
 
 // ProvisioningHandoff is the pending handoff in a provisioning response.
 type ProvisioningHandoff struct {
+	AgentID   string    `json:"agent_id,omitempty"`
 	Content   string    `json:"content"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// NoteVersion is Handoff.NoteVersion. Empty from older servers.
+	NoteVersion string `json:"note_version,omitempty"`
 }
 
 // ProvisioningResponse is returned by GET /v1/agents/me/provisioning and
@@ -472,6 +478,10 @@ type ProvisioningResponse struct {
 	// Handoff is the note the agent saved before its last restart. Absent
 	// when there is none.
 	Handoff *ProvisioningHandoff `json:"handoff,omitempty"`
+	// HandoffContextRef is SECRET: send it back only in PutHandoffWithProof. Keep
+	// the value the session booted with; never log it or pass it as an argument.
+	// Absent from older servers.
+	HandoffContextRef string `json:"handoff_context_ref,omitempty"`
 	// ShutdownHandoffPrompt is the prompt to give the agent before a planned
 	// restart. Absent when the bp_shutdown_handoff base prompt is missing or
 	// disabled.

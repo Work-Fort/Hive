@@ -117,6 +117,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 
 	// Huma API — registers /openapi and /docs automatically on the mux.
 	humaCfg := huma.DefaultConfig("Hive API", "1.0.0")
+	humaCfg.Transformers = append(humaCfg.Transformers, hideHandoffInput)
 	// Both types have the same name and JSON; the schema is the message's.
 	humaCfg.Components.Schemas.RegisterTypeAlias(reflect.TypeFor[domain.ModelContextMetadata](), reflect.TypeFor[hivev1.ModelContextMetadata]())
 	api := humago.New(mux, humaCfg)

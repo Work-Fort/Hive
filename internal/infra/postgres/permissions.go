@@ -59,6 +59,9 @@ func (s *Store) SetAgentPermissions(ctx context.Context, agentID string, perms [
 	}
 	defer tx.Rollback()
 
+	if err := lockAgent(ctx, tx, agentID); err != nil {
+		return err
+	}
 	_, err = tx.ExecContext(ctx, "DELETE FROM agent_permissions WHERE agent_id = $1", agentID)
 	if err != nil {
 		return fmt.Errorf("clear permissions: %w", err)
