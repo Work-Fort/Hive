@@ -138,6 +138,11 @@ type Config struct {
 	Store   Store
 	VMs     VMs
 	Resolve ResolveFunc
+	// Compute is Resolve with an error for a profile that exists but does not
+	// resolve, where Resolve may return nil as for no profile. It is asked
+	// before an agent without a profile loses its login folders. Nil: Resolve
+	// returns such errors itself.
+	Compute ResolveFunc
 	// RestoreProfile gives a rolled back agent its previous own profile. Nil:
 	// a rollback only restores the VM.
 	RestoreProfile RestoreProfileFunc
@@ -164,8 +169,9 @@ type Config struct {
 	// Hive does not know. Nil: such a ref may be mounted either way.
 	CredentialSource CredentialSourceFunc
 	// AuthShare is the Nexus share whose folders are the accounts' shared
-	// logins. Hive attaches AuthShare/<credential_ref> when an agent moves to
-	// an account whose folder is not mounted. Empty: never change shares.
+	// logins. Every replacement makes AuthShare/<credential_ref> the VM's only
+	// share of it, or removes them all when the profile needs none. Empty:
+	// never change shares.
 	AuthShare string
 	// NewID generates replacement IDs.
 	NewID  func() string
@@ -514,7 +520,7 @@ func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *
 	if err != nil {
 		return false, false, err
 	}
-	r.TargetImage, r.TargetShare = image, ""
+	r.TargetImage, r.TargetShare, r.PrevShares = image, "", nil
 	if r.Source == domain.ReplacementSourceToolSet && (image == "" || !fromSet) {
 		r.TargetImage = ""
 		return true, false, nil
@@ -528,16 +534,28 @@ func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *
 			return false, false, fmt.Errorf("image %s is not on node %q", r.TargetImage, vm.NodeID)
 		}
 	}
+	plan, planErr := s.planShares(ctx, agent, prof, vm, st)
 	// A profile saved during an earlier replacement may have been applied by it.
 	// An explicit request always restarts the agent.
 	upToDate := *st.Ready && int64(*st.ProfileRevision) >= r.TargetRevision && (r.TargetRevision > 0 || *st.ProfileRevision == 0)
 	if r.Source == domain.ReplacementSourceProfile && upToDate &&
-		r.TargetImage == "" && len(s.changedEnv(r.TargetRuntime, r.AgentID, vm.Env)) == 0 {
+		r.TargetImage == "" && len(s.changedEnv(r.TargetRuntime, r.AgentID, vm.Env)) == 0 && planErr == nil && plan.done() {
 		return true, false, nil
 	}
 	// The restarted agent could not start without its credential.
-	r.TargetShare, err = s.shareToAttach(ctx, vm.ID, st, prof)
-	return false, false, err
+	if plan.want == "" && !errors.Is(planErr, domain.ErrAmbiguousShare) {
+		if err := s.checkCredential(ctx, vm.ID, st, prof); err != nil {
+			return false, false, err
+		}
+	}
+	if planErr != nil {
+		return false, false, planErr
+	}
+	if err := s.checkPlan(ctx, vm, plan); err != nil {
+		return false, false, err
+	}
+	plan.record(r)
+	return false, false, nil
 }
 
 // CheckVMAgent returns an error unless vm's saved environment says that the
@@ -665,8 +683,10 @@ func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
 		case vm.State != domain.VMStateRunning:
 			r.PrevImage, r.NodeID = vm.Image, vm.NodeID
 			r.PrevEnv = s.changedEnv(r.TargetRuntime, r.AgentID, vm.Env)
-			if r.TargetShare != "" {
-				r.PrevShares = accountShares(r, vm)
+			if reconciles(r) {
+				// An ambiguous share that came since the check is refused by
+				// the update, before it changes anything.
+				r.PrevShares, _ = s.loginShares(r, vm)
 			}
 			return s.advance(ctx, r, domain.ReplacementUpdating)
 		case vm.Draining: // wait for the stop to finish
@@ -730,7 +750,7 @@ func (s *Service) update(ctx context.Context, r *domain.AgentReplacement) error 
 	return s.advanceOrRollBack(ctx, r, domain.ReplacementStarting, "The VM could not be updated", err)
 }
 
-// updateVM attaches the login folder, sets the image and the environment of
+// updateVM sets the login folder, the image and the environment of
 // the stopped VM. changed is set when the image was, or Nexus at least tried.
 func (s *Service) updateVM(ctx context.Context, r *domain.AgentReplacement) (changed bool, err error) {
 	set := map[string]string{}
@@ -742,10 +762,8 @@ func (s *Service) updateVM(ctx context.Context, r *domain.AgentReplacement) (cha
 	}
 	err = s.attempt(ctx, r, func() error {
 		// First, so that a refused folder does not count against the image.
-		if r.TargetShare != "" {
-			if err := s.setAccountShares(ctx, r, []string{r.TargetShare}); err != nil {
-				return fmt.Errorf("attach the account's login folder: %w", err)
-			}
+		if err := s.setLoginShares(ctx, r, wantShares(r)); err != nil {
+			return fmt.Errorf("set the account's login folder: %w", err)
 		}
 		if r.TargetImage != "" {
 			if r.NodeID == "" { // Hive was restarted
@@ -832,6 +850,10 @@ func (s *Service) ensureStarted(ctx context.Context, r *domain.AgentReplacement)
 	if err := nexusHeld(vm); err != nil {
 		return err
 	}
+	// Never start the agent with another account's login.
+	if err := s.sharesExact(r, vm); err != nil {
+		return err
+	}
 	return nexusRefusal(s.mut().Start(ctx, r.NexusVMID), "start the VM")
 }
 
@@ -864,8 +886,8 @@ func (s *Service) advanceOrRollBack(ctx context.Context, r *domain.AgentReplacem
 	if err == nil {
 		return s.advance(ctx, r, next)
 	}
-	// With a new login folder, the image may not be what failed.
-	if r.Source == domain.ReplacementSourceToolSet && r.TargetImage != "" && r.TargetShare == "" {
+	// With other login folders, the image may not be what failed.
+	if r.Source == domain.ReplacementSourceToolSet && r.TargetImage != "" && !sharesChange(r) {
 		if err := s.failImage(ctx, r, s.scrub(r, what+": "+err.Error())); err != nil {
 			return err
 		}
@@ -984,10 +1006,12 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 				}
 				profileDone = true
 			}
-			err = s.restore(ctx, r)
+			sharesErr, imageErr := s.restore(ctx, r)
+			err = errors.Join(imageErr, sharesErr)
 			giveUp := err != nil && failures >= maxRollbackErrors
-			if err == nil || giveUp {
-				// Even a half-restored agent is better off running.
+			if err == nil || (giveUp && sharesErr == nil) {
+				// Even a half-restored agent is better off running, but not
+				// with logins that Hive could not verify.
 				if startErr := s.mut().Start(ctx, r.NexusVMID); startErr != nil {
 					if b, ok := asHoldBlock(nexusRefusal(startErr, "start the VM")); ok {
 						return s.deferReplacement(ctx, r, b, false, "The VM stays stopped; it was restored, but not started.")
@@ -1012,7 +1036,7 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 					"Rollback failed and the VM may be stopped. An operator must check image %s and environment keys %v%s. %s Last error: %s", r.PrevImage, keys, sharesHint(r), r.Error, err))
 			}
 		case vm.Draining: // wait for the stop to finish
-		case vm.Image == r.PrevImage && envMatches(vm.Env, r.PrevEnv) && sharesMatch(r, vm):
+		case vm.Image == r.PrevImage && envMatches(vm.Env, r.PrevEnv) && s.sharesUnchanged(r, vm):
 			// Nothing was changed, or a rollback finished before Hive restarted.
 			if !profileDone {
 				if err := s.restoreProfile(ctx, r); err != nil {
@@ -1047,7 +1071,7 @@ func (s *Service) rollBack(ctx context.Context, r *domain.AgentReplacement) erro
 		}
 		if err != nil {
 			s.log().Warn("replacement: rollback", "replacement_id", r.ID, "agent_id", r.AgentID, "err", s.scrub(r, err.Error()))
-			if _, ok := domain.AsRemoteAnswer(err); ok {
+			if _, ok := domain.AsRemoteAnswer(err); ok || errors.Is(err, errLoginShares) {
 				failures++
 			}
 		}
@@ -1113,15 +1137,13 @@ func (s *Service) tryRestoreProfile(ctx context.Context, r *domain.AgentReplacem
 }
 
 // restore sets the previous shares, image and environment. Shares that cannot
-// be restored do not keep the image and environment from being restored.
-func (s *Service) restore(ctx context.Context, r *domain.AgentReplacement) error {
-	var sharesErr error
-	if r.TargetShare != "" {
-		if sharesErr = s.setAccountShares(ctx, r, r.PrevShares); sharesErr != nil {
-			sharesErr = fmt.Errorf("restore the previous login folder: %w", sharesErr)
-		}
+// be restored do not keep the image and environment from being restored, but
+// the VM must then not be started.
+func (s *Service) restore(ctx context.Context, r *domain.AgentReplacement) (sharesErr, imageErr error) {
+	if sharesErr = s.restoreShares(ctx, r); sharesErr != nil {
+		sharesErr = fmt.Errorf("restore the previous login folder: %w", sharesErr)
 	}
-	return errors.Join(s.restoreImage(ctx, r), sharesErr)
+	return sharesErr, s.restoreImage(ctx, r)
 }
 
 // restoreImage sets the previous image and environment. The image is always set:

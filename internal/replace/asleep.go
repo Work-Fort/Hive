@@ -4,8 +4,8 @@ package replace
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/Work-Fort/Hive/internal/domain"
 )
@@ -20,7 +20,7 @@ func (s *Service) checkAsleep(ctx context.Context, r *domain.AgentReplacement, a
 	if err != nil {
 		return false, false, err
 	}
-	r.TargetImage, r.TargetShare = image, ""
+	r.TargetImage, r.TargetShare, r.PrevShares = image, "", nil
 	if r.Source == domain.ReplacementSourceToolSet && (image == "" || !fromSet) {
 		r.TargetImage = ""
 		return true, false, nil
@@ -35,17 +35,14 @@ func (s *Service) checkAsleep(ctx context.Context, r *domain.AgentReplacement, a
 		}
 	}
 	// A sleeping agent cannot say what it has mounted: the VM's shares tell.
-	if prof != nil && prof.CredentialRef != "" && s.AuthShare != "" {
-		if source, serr := s.credentialSource(ctx, prof); serr == nil && source == domain.CredentialSourceAuthShare {
-			if share, ok := domain.AccountShare(s.AuthShare, prof.CredentialRef); ok && !slices.Contains(vm.Shares, share) {
-				if cerr := s.VMs.CheckPatchShares(ctx, vm.ID, share); cerr != nil {
-					return false, false, fmt.Errorf("%w: credential_ref %q is not mounted in VM %s and Hive cannot attach it: %w",
-						domain.ErrCredentialNotMounted, prof.CredentialRef, vm.ID, cerr)
-				}
-				r.TargetShare = share
-			}
-		}
+	plan, err := s.planShares(ctx, agent, prof, vm, nil)
+	if err != nil {
+		return false, false, err
 	}
+	if err := s.checkPlan(ctx, vm, plan); err != nil {
+		return false, false, err
+	}
+	plan.record(r)
 	return false, true, nil
 }
 
@@ -63,14 +60,19 @@ func (s *Service) updateAsleep(ctx context.Context, r *domain.AgentReplacement) 
 	}
 	r.PrevImage, r.NodeID = vm.Image, vm.NodeID
 	r.PrevEnv = s.changedEnv(r.TargetRuntime, r.AgentID, vm.Env)
-	if r.TargetShare != "" {
-		r.PrevShares = accountShares(r, vm)
+	if reconciles(r) {
+		if r.PrevShares, err = s.loginShares(r, vm); err != nil {
+			return s.finish(ctx, r, domain.ReplacementFailed, "Not changed: "+err.Error())
+		}
 	}
-	_, err = s.updateVM(ctx, r)
+	if _, err = s.updateVM(ctx, r); err == nil {
+		err = s.verifyShares(ctx, r)
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if err == nil {
+		s.updateWakeShares(ctx, r)
 		return s.finish(ctx, r, domain.ReplacementApplied, AsleepNote)
 	}
 
@@ -92,7 +94,7 @@ func (s *Service) rollBackAsleep(ctx context.Context, r *domain.AgentReplacement
 		if err = s.awaitLock(ctx, r); err != nil {
 			return err
 		}
-		if err = s.restore(ctx, r); err == nil {
+		if err = errors.Join(s.restore(ctx, r)); err == nil {
 			return s.finish(ctx, r, domain.ReplacementFailed, r.Error+" The agent was returned to its previous configuration and stays asleep.")
 		}
 		if n < maxAttempts {

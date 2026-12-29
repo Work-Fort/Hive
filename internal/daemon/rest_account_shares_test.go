@@ -168,7 +168,7 @@ func newAccountSharesEnv(t *testing.T) *accountSharesEnv {
 		t.Fatal(err)
 	}
 	svc := replace.New(replace.Config{
-		Store: e.store, VMs: client, Resolve: prov.Profiles().Resolve, RestoreProfile: prov.Profiles().RestoreAgentProfile,
+		Store: e.store, VMs: client, Resolve: prov.Profiles().Resolve, Compute: prov.Profiles().Compute, RestoreProfile: prov.Profiles().RestoreAgentProfile,
 		CredentialSource: CredentialSourceFromInventory(e.store), AuthShare: "workfort-auth",
 		NewID: func() string { return NewID("rp") },
 		Timing: replace.Timing{Interval: time.Hour, DrainPoll: time.Millisecond, DrainTimeout: 10 * time.Second,
@@ -318,14 +318,14 @@ func TestRolloutAttachesAccountShares(t *testing.T) {
 	e.wantShares("w2", "claude", "models", "workfort-auth/chatgpt") // the fixed share stays
 	e.wantShares("w3", "models", "workfort-auth/chatgpt")
 
-	// And back: w2 has claude mounted, so its shares stay as they are.
+	// And back: w2 has claude from its fixed share, so it only loses the other.
 	if r := run("claude"); r.State != domain.RolloutDone {
 		t.Fatalf("rollout back = %s %s", r.State, r.Message)
 	}
 	e.wantShares("w1", "models", "workfort-auth/claude")
-	e.wantShares("w2", "claude", "models", "workfort-auth/chatgpt")
+	e.wantShares("w2", "claude", "models")
 	e.wantShares("w3", "models", "workfort-auth/claude")
-	if e.nexus.patches["vm-w1"] != 2 || e.nexus.patches["vm-w2"] != 1 {
+	if e.nexus.patches["vm-w1"] != 2 || e.nexus.patches["vm-w2"] != 2 {
 		t.Errorf("patches = %v", e.nexus.patches)
 	}
 }

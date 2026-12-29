@@ -365,12 +365,16 @@ hive agents replacements hive-dev                   # progress, failure reasons 
 - Daemon settings: `--nexus-client-cert`, `--nexus-client-key` and `--nexus-ca-cert` (or `--nexus-token-file`),
   and `--runtime-env` for variables a runtime needs (`--runtime-images` is deprecated: see below). `--runtime-env` must not contain
   `ADJUTANT_AGENT_NAME`.
-- `--nexus-auth-share <share>` (`HIVE_NEXUS_AUTH_SHARE`, for example `workfort-auth`) lets Hive attach an account's login
-  folder when an agent moves to an account that its VM does not mount: the restart adds `<share>/<credential_ref>`
-  read-only and removes the previous account's folder. Other shares stay, and a failed start puts the old folder back.
+- `--nexus-auth-share <share>` (`HIVE_NEXUS_AUTH_SHARE`, for example `workfort-auth`) lets Hive manage the accounts'
+  login folders: every replacement makes `<share>/<credential_ref>` the VM's only folder of that share, or removes them
+  all when the profile uses an API key, a local model or no credential. Other shares stay, and a failed start puts the
+  old folder back. Hive reads the VM back and never starts it with other login folders than that.
   It needs Nexus `v0.57.0` or later, `allow_subpaths: true` (best with `subpaths_only: true`) on that share in Nexus,
   and `vm:launch` on the agents' VMs for Hive's identity. Empty (default): Hive never changes shares, and an operator
   mounts each account. It is only for shared logins; API key secrets still need to be mounted by an operator.
+- "ambiguous login share": the VM has a share such as `<share>/a/b` or `<share>/`. Detach it in Nexus, then replace the
+  agent again. "it is unknown whether credential_ref ...": sync the credential inventory. The agent was left as it was.
+- "the VM's login folders are not verified": the VM stays stopped. Check its shares in Nexus before you start it.
 - "this Nexus cannot change the shares of a VM": update Nexus, or mount the folder yourself. The agent was left as it was.
 - An agent whose account changed while it was switched off may fail to start because the folder is not mounted. Run
   `hive agents replace <agent>`, which attaches it.

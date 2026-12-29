@@ -61,6 +61,8 @@ type fakeVMs struct {
 	needRef  string
 	oldNexus bool     // without PATCH /v1/vms/{id}/shares
 	patches  []string // accepted share changes
+	// ignoreRemove accepts share changes without detaching anything.
+	ignoreRemove bool
 
 	polls      int   // status polls until a drain completes; <0 = never
 	stopPolls  int   // VM reads that still show an accepted stop as draining
@@ -270,7 +272,9 @@ func (f *fakeVMs) PatchShares(_ context.Context, id string, add, remove []string
 		if i < 0 { // Nexus would ignore it, but Hive must never ask for it here.
 			return &nexus.APIError{Op: "patch shares", Status: 422, Detail: "not attached"}
 		}
-		f.vm.Shares = slices.Delete(f.vm.Shares, i, i+1)
+		if !f.ignoreRemove {
+			f.vm.Shares = slices.Delete(f.vm.Shares, i, i+1)
+		}
 	}
 	f.vm.Shares = append(f.vm.Shares, add...)
 	f.patches = append(f.patches, fmt.Sprintf("+%v -%v", add, remove))

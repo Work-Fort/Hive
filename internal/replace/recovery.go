@@ -333,6 +333,13 @@ func (s *Service) recoverPreflight(ctx context.Context, r *domain.AgentReplaceme
 	if err := CheckVMAgent(vm, agent.ID); err != nil {
 		return true, s.finish(ctx, r, domain.ReplacementFailed, "Recovery not started: "+err.Error())
 	}
+	r.TargetShare, r.PrevShares = "", nil
+	if s.AuthShare != "" {
+		// recoverUpdate sets TargetShare, once the verified profile is back.
+		if r.PrevShares, err = domain.LoginShares(s.AuthShare, vm.Shares); err != nil {
+			return true, s.finish(ctx, r, domain.ReplacementFailed, "Recovery not started: "+err.Error())
+		}
+	}
 	if vm.State == domain.VMStateRunning && !vm.Draining {
 		st, err := s.VMs.DrainStatus(ctx, vm.ID)
 		_, answered := domain.AsRemoteAnswer(err)
@@ -382,6 +389,14 @@ func (s *Service) recoverUpdate(ctx context.Context, r *domain.AgentReplacement)
 			return err
 		}
 		r.NodeID = vm.NodeID
+		if reconciles(r) {
+			if r.TargetShare, err = s.desiredShare(ctx, s.authParent(r), agent, prof, vm, nil); err != nil {
+				return err
+			}
+			if err := s.setLoginShares(ctx, r, wantShares(r)); err != nil {
+				return fmt.Errorf("set the account's login folder: %w", err)
+			}
+		}
 		if r.TargetImage != "" {
 			ok, err := s.VMs.HasImage(ctx, r.NodeID, r.TargetImage)
 			if err != nil {
@@ -427,7 +442,8 @@ func (s *Service) recoverUpdate(ctx context.Context, r *domain.AgentReplacement)
 // failRecovery ends a recovery that did not work. It never rolls back, which
 // would return the agent to the state it could not start in: the VM is started
 // and left running for an operator to inspect, and the recovery key stays, so
-// the same change is not recovered from again.
+// the same change is not recovered from again. A VM whose login folders are not
+// those of the verified profile stays stopped (see ensureStarted).
 func (s *Service) failRecovery(ctx context.Context, r *domain.AgentReplacement, what string, cause error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()

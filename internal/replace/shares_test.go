@@ -35,7 +35,7 @@ func (e *env) shares(want ...string) {
 	if slices.Sort(want); !slices.Equal(got, want) {
 		e.t.Errorf("shares = %v, want %v", got, want)
 	}
-	if slices.Contains(got, "auth") {
+	if slices.Contains(got, "auth") && !slices.Contains(want, "auth") {
 		e.t.Error("the agent has the bare parent share")
 	}
 }
@@ -79,10 +79,10 @@ func TestShares_SwitchAccount(t *testing.T) {
 		}
 		e.wakeShares("models", "auth/new")
 
-		// The folder is mounted now: another restart leaves the shares alone.
+		// The folder is the only one now: another restart leaves the shares alone.
 		e.vms.calls = nil
 		e.request(domain.ReplacementSourceManual)
-		if r := e.finished(domain.ReplacementApplied, ""); r.TargetShare != "" {
+		if r := e.finished(domain.ReplacementApplied, ""); r.TargetShare != "auth/new" {
 			t.Errorf("target share = %q", r.TargetShare)
 		}
 		e.calls("drain", "stop", "start")
@@ -110,15 +110,15 @@ func TestShares_LegacyShares(t *testing.T) {
 			e.wakeShares("old", "auth/new")
 		})
 	})
-	// The new account is mounted already through a fixed share.
+	// The new account is mounted already through a fixed share: Nexus would
+	// refuse a second one at the same path. Only the other account goes.
 	t.Run("mounts the new account", func(t *testing.T) {
 		shareTest(t, func(t *testing.T, e *env) {
 			e.vms.vm.Shares, e.vms.authRefs = []string{"new", "auth/old"}, []string{"new", "old"}
-			e.vms.oldNexus = true // not even asked
 			e.request(domain.ReplacementSourceManual)
 			e.finished(domain.ReplacementApplied, "")
-			e.calls("drain", "stop", "start")
-			e.shares("new", "auth/old")
+			e.calls("drain", "stop", "shares", "start")
+			e.shares("new")
 		})
 	})
 }
@@ -190,8 +190,9 @@ func TestShares_ConflictOnce(t *testing.T) {
 	})
 }
 
-// If the old folder cannot come back, the image and environment still do, and
-// the error names the folder.
+// If the old folder cannot come back, the image and environment still do, but
+// the agent is not started with another account's login. The error names the
+// folder.
 func TestShares_RollBackFails(t *testing.T) {
 	shareTest(t, func(t *testing.T, e *env) {
 		e.prof.Runtime = "adjutant-openai"
@@ -205,8 +206,11 @@ func TestShares_RollBackFails(t *testing.T) {
 			}
 		}
 		e.request(domain.ReplacementSourceManual)
-		e.finished(domain.ReplacementFailed, "login folders [auth/old]")
+		e.leftStopped("login folders [auth/old]")
 		e.config(acpImage, oldSecret, false)
+		if n := countCalls(e, "start"); n != 1 {
+			t.Errorf("started %d times, want only before the rollback", n)
+		}
 	})
 }
 

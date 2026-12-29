@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -147,10 +148,43 @@ func AccountShare(parent, ref string) (share string, ok bool) {
 	return parent + "/" + ref, true
 }
 
-// IsAccountShare reports whether share is <parent>/<one segment>.
-func IsAccountShare(parent, share string) bool {
-	folder, ok := strings.CutPrefix(share, parent+"/")
-	return ok && parent != "" && folder != "" && !strings.Contains(folder, "/")
+// ErrAmbiguousShare is returned for an attached share that points at or below
+// the share with the accounts' login folders, but is not written as
+// <parent> or <parent>/<folder>.
+var ErrAmbiguousShare = errors.New("ambiguous login share")
+
+// loginFolderRe is one plain folder name. It allows more than a credential_ref
+// does, so that a folder that no account can name is still recognized.
+var loginFolderRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
+
+// LoginShares returns the entries of shares that mount logins: parent itself,
+// which holds all of them, and <parent>/<folder>. The result is sorted, without
+// duplicates and never nil. Other shares are ignored, unless they lead to
+// parent in another spelling or go deeper than one folder: those are an
+// ErrAmbiguousShare, next to the entries that are clear.
+func LoginShares(parent string, shares []string) ([]string, error) {
+	out := []string{}
+	if parent == "" {
+		return out, nil
+	}
+	var err error
+	for _, share := range shares {
+		folder, below := strings.CutPrefix(share, parent+"/")
+		switch {
+		case share == parent, below && loginFolderRe.MatchString(folder) && !strings.Contains(folder, ".."):
+			out = append(out, share)
+		case below || leadsTo(parent, share):
+			err = errors.Join(err, fmt.Errorf("%w: %q is neither %s nor one folder of it", ErrAmbiguousShare, share, parent))
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), err
+}
+
+// leadsTo reports whether share, read as a path, is parent or lies below it.
+func leadsTo(parent, share string) bool {
+	p := path.Clean("/" + strings.ReplaceAll(strings.TrimSpace(share), `\`, "/"))
+	return p == "/"+parent || strings.HasPrefix(p, "/"+parent+"/")
 }
 
 // checkShare accepts <share> and <share>/<folder>.
