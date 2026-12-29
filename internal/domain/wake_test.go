@@ -101,6 +101,31 @@ func TestWakeSpecDrives(t *testing.T) {
 	}
 }
 
+func TestLoginShares(t *testing.T) {
+	other := []string{"models", "auth-work", "auth2/work", "work/auth", "", "Auth/x"}
+	got, err := LoginShares("auth", append([]string{"auth/work", "auth/B_1.x", "auth", "auth/work"}, other...))
+	if want := []string{"auth", "auth/B_1.x", "auth/work"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("shares = %v, %v, want %v", got, err, want)
+	}
+	for _, shares := range [][]string{nil, other} {
+		if got, err := LoginShares("auth", shares); err != nil || got == nil || len(got) != 0 {
+			t.Errorf("%v: shares = %#v, %v", shares, got, err)
+		}
+	}
+	if got, err := LoginShares("", []string{"/work", ""}); err != nil || got == nil || len(got) != 0 {
+		t.Errorf("without a parent: %#v, %v", got, err)
+	}
+	for _, share := range []string{
+		"auth/", "auth/a/b", "auth/a/", "auth//a", "auth/.", "auth/..", "auth/../models", "auth/a..b", "auth/.hidden",
+		"auth/a b", "auth/a:ro", `auth\a`, `auth/a\b`, "/auth", "/auth/a", "./auth/a", "x/../auth/a", " auth", "auth/a ", "auth\n",
+	} {
+		got, err := LoginShares("auth", []string{"auth/ok", share})
+		if !errors.Is(err, ErrAmbiguousShare) || !slices.Equal(got, []string{"auth/ok"}) {
+			t.Errorf("%q: shares = %v, err = %v", share, got, err)
+		}
+	}
+}
+
 func TestAccountShare(t *testing.T) {
 	if got, ok := AccountShare("auth", "work"); !ok || got != "auth/work" {
 		t.Errorf("share = %q, %t", got, ok)
@@ -110,14 +135,6 @@ func TestAccountShare(t *testing.T) {
 		if got, ok := AccountShare(c[0], c[1]); ok || got != "" {
 			t.Errorf("%v: share = %q", c, got)
 		}
-	}
-	for share, want := range map[string]bool{"auth/work": true, "auth": false, "auth/": false, "auth/a/b": false, "auth-work": false, "auth2/work": false, "work": false} {
-		if IsAccountShare("auth", share) != want {
-			t.Errorf("%s: want %t", share, want)
-		}
-	}
-	if IsAccountShare("", "/work") {
-		t.Error("account share without a parent")
 	}
 	for v, ok := range map[string]bool{"": true, "workfort-auth": true, "a/b": false, "a b": false, "..": false} {
 		if (ValidateAuthShare(v) == nil) != ok {

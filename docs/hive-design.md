@@ -1256,24 +1256,39 @@ to add, edit and remove entries, for `agent:manage` holders.
 #### Attaching an account's login folder (migration 037)
 
 An account whose `credential_ref` is a shared login (`auth_share`) needs the folder `/run/workfort-auth/<credential_ref>`
-in the agent's VM. With `--nexus-auth-share <parent>` set, a replacement, also one of an account rollout, attaches it
-when it is missing:
+in the agent's VM. With `--nexus-auth-share <parent>` set, every replacement of a running or sleeping agent, also one of
+an account rollout or a recovery, makes the VM's login shares (`<parent>` and `<parent>/<folder>`) exactly what the
+resolved profile needs: `<parent>/<credential_ref>` for an `auth_share` account, and none for an API key, a local model
+or no `credential_ref`:
 
 - **Preflight**: when the running Adjutant reports that the folder is not mounted, Hive checks that Nexus can change
   shares and lets Hive do it: it asks to detach that folder, which changes nothing. If so, the change is accepted. Otherwise it is
   refused before anything is saved or drained: an older Nexus (404 or 405) with a message that names the release needed,
   a missing permission with Nexus's answer. Secrets, and refs whose source is unknown, are refused as before. A change
   saved without a restart touches no shares; its warning says that applying it restarts the agent.
-- **Change**: in `updating`, before the image, one `PATCH` adds `<parent>/<credential_ref>` and removes the other shares of
-  the form `<parent>/<one segment>`, which are the previous account's. Every other share stays, including older fixed
-  shares per account. When the new account's folder is mounted already, however it got there, the shares do not change.
-  Nexus answers 409 while the VM is not stopped; Hive tries three times and then rolls back.
-- **Rollback**: `target_share` and `prev_shares` are stored with the replacement, so a restarted Hive can also restore the
-  previous folders, together with the profile, image and environment. If the folders cannot be restored, the image and
-  environment still are, and `error` names the folders to check.
-- **Tool sets**: a `tool_set` replacement that also attached a folder does not mark its image as failed, because the
+- **Unknown is not empty**: the replacement ends before the drain, with nothing changed, when the profile does not
+  resolve, when it is unknown whether its `credential_ref` is a login folder or a secret (neither the account kind, the
+  credential inventory nor the running agent tells), or when the VM has an ambiguous share under `<parent>`, such as
+  `<parent>/a/b`, `<parent>/` or one with `..`.
+- **Change**: in `updating`, before the image, one `PATCH` adds the wanted folder if it is missing and removes all other
+  login shares, also when the target stays the same. Every other share stays, including older fixed shares per account.
+  When the running agent has the folder from such a fixed share, Hive does not attach it a second time, which Nexus would
+  refuse, and only removes the other login shares. Nexus answers 409 while the VM is not stopped; Hive tries three times
+  and then rolls back.
+- **Readback**: Hive reads the VM again after the `PATCH` and right before it starts the VM (or ends the switch of a
+  sleeping one). With any other login shares than the wanted ones it does not start the VM and rolls back.
+- **Rollback**: `target_share` and `prev_shares` are stored with the replacement (an empty target with `prev_shares` set
+  means none), so a restarted Hive continues with the same ones. A rollback does not restore `prev_shares` as such:
+  after the previous profile, if one was saved, it makes the folder of the agent's current profile the only login share,
+  as in **Change**. The bare `<parent>` and folders of other accounts never come back. It does not attach a folder that
+  neither the VM had before nor the replacement wanted, because an older fixed share may mount that account. If the
+  login shares cannot be set, read back or determined, the image and environment are still restored, but the VM stays
+  stopped, and `error` names the previous folders. A VM that something else started meanwhile with other login shares is
+  stopped again.
+- **Recovery**: sets the folders of the verified profile it restores. If it cannot, the VM stays stopped.
+- **Tool sets**: a `tool_set` replacement that also changed the folders does not mark its image as failed, because the
   folder may be the cause.
-- **Wake spec**: once the agent is verified, the new folder replaces the previous one in its wake spec. Wake specs accept
+- **Wake spec**: once the agent is verified, or was switched while asleep, its wake spec gets the same login shares. Wake specs accept
   `<share>/<folder>` with one extra segment (the characters of a `credential_ref`, without `..`).
 - **Never the parent**: the bare `<parent>` holds every account's login. Hive never attaches it, refuses it in a wake spec
   (422) and does not recreate a VM from an older spec that has it (`not_wakeable`).

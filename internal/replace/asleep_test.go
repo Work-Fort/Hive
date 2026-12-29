@@ -98,7 +98,7 @@ func TestAsleep_UpdateFailureRollsBackAndStaysStopped(t *testing.T) {
 		e.vms.fail["env"], e.vms.failTimes["env"] = errState, 3
 		hooked := 0
 		e.svc.OnRollBack(func(context.Context, *domain.AgentReplacement) { hooked++ })
-		e.request(domain.ReplacementSourceProfile)
+		e.requestSwitch("old")
 		e.asleepRun(domain.ReplacementFailed, "stays asleep")
 		e.config(acpImage, oldSecret, false)
 		e.shares("models", "authority/x", "auth/old")

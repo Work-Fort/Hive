@@ -159,7 +159,7 @@ func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaem
 		return nil, err
 	}
 	svc := replace.New(replace.Config{
-		Store: store, VMs: client, Resolve: profiles.Resolve, RestoreProfile: profiles.RestoreAgentProfile,
+		Store: store, VMs: client, Resolve: profiles.Resolve, Compute: profiles.Compute, RestoreProfile: profiles.RestoreAgentProfile,
 		Catalog: catalog, Env: env,
 		Node: func(nodeURL string) (replace.WakeVMs, error) {
 			node, err := client.ForNode(nodeURL)
