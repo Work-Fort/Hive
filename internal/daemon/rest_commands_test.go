@@ -9,23 +9,29 @@ import (
 	"strings"
 	"testing"
 
+	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
+	"github.com/Work-Fort/Proto/wire"
+
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
 type commandsManifestBody struct {
 	Version  int `json:"version"`
 	Commands []struct {
-		Name           string `json:"name"`
-		Description    string `json:"description"`
-		Usage          string `json:"usage"`
-		ArgPlaceholder string `json:"arg_placeholder"`
-		RequiresArg    *bool  `json:"requires_arg"`
-		Shareable      *bool  `json:"shareable"`
+		Name           string   `json:"name"`
+		Aliases        []string `json:"aliases"`
+		Description    string   `json:"description"`
+		Usage          string   `json:"usage"`
+		ArgPlaceholder string   `json:"arg_placeholder"`
+		RequiresArg    *bool    `json:"requires_arg"`
+		Shareable      *bool    `json:"shareable"`
 		Action         struct {
-			Kind     string `json:"kind"`
-			Endpoint string `json:"endpoint"`
-			Route    string `json:"route"`
+			Kind       string `json:"kind"`
+			Endpoint   string `json:"endpoint"`
+			Route      string `json:"route"`
+			EmptyRoute string `json:"empty_route"`
 		} `json:"action"`
+		CompletionsEndpoint *string `json:"completions_endpoint"`
 	} `json:"commands"`
 }
 
@@ -52,16 +58,16 @@ func TestREST_CommandsManifest(t *testing.T) {
 			t.Errorf("%s: Cache-Control = %q, want no-cache", tok, cc)
 		}
 		m := decode[commandsManifestBody](t, rr.Body.Bytes())
-		if m.Version != 1 || len(m.Commands) != 2 {
+		if m.Version != 1 || len(m.Commands) != 4 {
 			t.Fatalf("manifest = %+v", m)
 		}
-		reserved := map[string]bool{"doc": true, "memory": true, "agent": true, "job": true, "vm": true,
+		reserved := map[string]bool{"job": true, "vm": true,
 			"workitem": true, "milestone": true, "repo": true, "pr": true}
 		byName := map[string]int{}
 		for i, c := range m.Commands {
 			byName[c.Name] = i
 			if reserved[c.Name] {
-				t.Errorf("manifest declares reserved portal command /%s", c.Name)
+				t.Errorf("manifest declares another service's command /%s", c.Name)
 			}
 			if c.Description == "" || !strings.HasPrefix(c.Usage, "/"+c.Name) || c.RequiresArg == nil || c.Shareable == nil {
 				t.Errorf("command %+v missing v1 fields", c)
@@ -72,10 +78,33 @@ func TestREST_CommandsManifest(t *testing.T) {
 			roster.ArgPlaceholder != "team or agent" || *roster.RequiresArg || !*roster.Shareable {
 			t.Errorf("roster = %+v", roster)
 		}
+		if roster.CompletionsEndpoint != nil {
+			t.Errorf("roster has completions %q", *roster.CompletionsEndpoint)
+		}
 		teams := m.Commands[byName["teams"]]
 		if teams.Name != "teams" || teams.Action.Kind != "navigate" || teams.Action.Route != "/teams" ||
 			teams.Action.Endpoint != "" || *teams.Shareable {
 			t.Errorf("teams = %+v", teams)
+		}
+		if teams.CompletionsEndpoint != nil {
+			t.Errorf("teams has completions %q", *teams.CompletionsEndpoint)
+		}
+		for name, want := range map[string][4]string{
+			"doc":   {"/documents/{arg}", "/memory", "/v1/commands/docs/completions", "memory"},
+			"agent": {"/agents/{arg}", "/agents", "/v1/commands/agents/completions", ""},
+		} {
+			c := m.Commands[byName[name]]
+			if c.Name != name || c.Action.Kind != "navigate" || c.Action.Route != want[0] || c.Action.EmptyRoute != want[1] ||
+				c.CompletionsEndpoint == nil || *c.CompletionsEndpoint != want[2] || strings.Join(c.Aliases, ",") != want[3] || *c.Shareable {
+				t.Errorf("%s = %+v", name, c)
+			}
+		}
+		var msg commonv1.SlashCommandManifest
+		if err := wire.Unmarshal(rr.Body.Bytes(), &msg); err != nil {
+			t.Fatalf("not a SlashCommandManifest: %v", err)
+		}
+		if msg.GetVersion() != 1 || len(msg.GetCommands()) != 4 || msg.GetCommands()[byName["doc"]].GetCompletionsEndpoint() != docCompletionsPath {
+			t.Errorf("proto manifest = %v", &msg)
 		}
 	}
 }

@@ -27,19 +27,23 @@ const rosterMaxRows = 50
 const rosterTitleMax = 120
 
 type commandAction struct {
-	Kind     string `json:"kind" enum:"markdown,navigate"`
-	Endpoint string `json:"endpoint,omitempty"`
-	Route    string `json:"route,omitempty"`
+	Kind       string `json:"kind" enum:"markdown,navigate"`
+	Endpoint   string `json:"endpoint,omitempty"`
+	Route      string `json:"route,omitempty"`
+	EmptyRoute string `json:"empty_route,omitempty" doc:"Opened instead of route when the user gives no argument"`
 }
 
 type commandDef struct {
 	Name           string        `json:"name"`
+	Aliases        []string      `json:"aliases,omitempty"`
 	Description    string        `json:"description"`
 	Usage          string        `json:"usage"`
 	ArgPlaceholder string        `json:"arg_placeholder,omitempty"`
 	RequiresArg    bool          `json:"requires_arg"`
 	Shareable      bool          `json:"shareable"`
 	Action         commandAction `json:"action"`
+
+	CompletionsEndpoint string `json:"completions_endpoint,omitempty" doc:"Path that completes the argument"`
 }
 
 type commandsManifest struct {
@@ -66,10 +70,9 @@ type RosterCommandOutput struct {
 	Body markdownCommandResponse
 }
 
-// hiveCommands is Hive's static v1 command catalog. It must never declare the
-// built-in Wave 1-2 portal names (/doc, /memory, /agent, /job, /vm,
-// /workitem, /milestone, /repo, /pr): v1 manifests have no completions and
-// would shadow Scope's live autocomplete for them (#workfort#1476).
+// hiveCommands is Hive's static v1 command catalog. It must never declare a
+// name that belongs to another service (/job, /vm, /workitem, /milestone,
+// /repo, /pr): it would shadow that service's command (#workfort#1476).
 func hiveCommands() []commandDef {
 	return []commandDef{
 		{
@@ -89,11 +92,29 @@ func hiveCommands() []commandDef {
 			Shareable:   false,
 			Action:      commandAction{Kind: "navigate", Route: "/teams"},
 		},
+		{
+			Name:                "doc",
+			Aliases:             []string{"memory"},
+			Description:         "Open a Hive document",
+			Usage:               "/doc [title or id]",
+			ArgPlaceholder:      "title or id",
+			Action:              commandAction{Kind: "navigate", Route: "/documents/{arg}", EmptyRoute: "/memory"},
+			CompletionsEndpoint: docCompletionsPath,
+		},
+		{
+			Name:                "agent",
+			Description:         "Open a Hive agent",
+			Usage:               "/agent [name or id]",
+			ArgPlaceholder:      "name or id",
+			Action:              commandAction{Kind: "navigate", Route: "/agents/{arg}", EmptyRoute: "/agents"},
+			CompletionsEndpoint: agentCompletionsPath,
+		},
 	}
 }
 
 func registerCommandRoutes(api huma.API, store domain.Store, profiles *ProfileService, authz *AuthzService) {
 	tags := []string{"Commands"}
+	registerCompletionRoutes(api, store, authz)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "list-commands",
@@ -118,8 +139,6 @@ func registerCommandRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		Tags:        tags,
 	}, func(ctx context.Context, input *RosterCommandInput) (*RosterCommandOutput, error) {
 		q := strings.TrimSpace(input.Q)
-		caps := []string{"agent:manage", "agent:configure", "agent:read"}
-
 		teams, err := store.ListTeams(ctx)
 		if err != nil {
 			return nil, mapDomainErr(err)
@@ -128,16 +147,8 @@ func registerCommandRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 		for _, tm := range teams {
 			teamByID[tm.ID] = tm
 		}
-		readable := map[string]bool{}
-		canRead := func(teamID string) bool {
-			ok, seen := readable[teamID]
-			if !seen {
-				ok = authz.AuthorizeRESTAny(ctx, teamID, caps...) == nil
-				readable[teamID] = ok
-			}
-			return ok
-		}
-		anyReadable := authorizeAnyTeam(ctx, store, authz, caps...) == nil
+		canRead := agentTeamReader(ctx, authz)
+		anyReadable := authorizeAnyTeam(ctx, store, authz, agentReadCaps...) == nil
 		for _, tm := range teams {
 			if anyReadable {
 				break
@@ -191,6 +202,24 @@ func registerCommandRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 			Shareable: true,
 		}}, nil
 	})
+}
+
+// agentReadCaps are the capabilities that each let a caller see the agents of
+// a team in slash commands.
+var agentReadCaps = []string{"agent:manage", "agent:configure", "agent:read"}
+
+// agentTeamReader reports whether the caller may read the agents of a team
+// ("" for agents without one), asking once per team.
+func agentTeamReader(ctx context.Context, authz *AuthzService) func(teamID string) bool {
+	readable := map[string]bool{}
+	return func(teamID string) bool {
+		ok, seen := readable[teamID]
+		if !seen {
+			ok = authz.AuthorizeRESTAny(ctx, teamID, agentReadCaps...) == nil
+			readable[teamID] = ok
+		}
+		return ok
+	}
 }
 
 type rosterRow struct {
