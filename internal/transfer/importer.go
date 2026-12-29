@@ -99,6 +99,9 @@ func Import(ctx context.Context, ds DataSource, dir string, opts ImportOptions) 
 		}
 	}
 	for _, af := range agents {
+		if af.Access != "" && af.Access != string(domain.AgentAccessActive) && af.Access != string(domain.AgentAccessDisabled) {
+			return nil, fmt.Errorf("agent %q: access must be active or disabled, not %q", af.Name, af.Access)
+		}
 		if err := validate.ValidateAgent(map[string]any{"name": af.Name, "team": af.Team, "lead": af.Lead}); err != nil {
 			return nil, fmt.Errorf("validate agent %q: %w", af.Name, err)
 		}
@@ -726,6 +729,13 @@ func importAgent(ctx context.Context, ds DataSource, af AgentFile, teamID, leadI
 
 	if opts.DryRun {
 		return id, updated, nil
+	}
+
+	// An import keeps a quarantine and never ends one.
+	if af.Access == string(domain.AgentAccessDisabled) && (isNew || existing.Access.Allowed()) {
+		if err := ds.DisableAgentAccess(ctx, id, "disabled in the imported data"); err != nil {
+			return "", false, fmt.Errorf("disable access: %w", err)
+		}
 	}
 
 	// Set roles

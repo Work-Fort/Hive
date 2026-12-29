@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/policy"
 )
@@ -272,19 +273,38 @@ type currentPolicy struct{ pol *policy.Policy }
 
 func (p currentPolicy) Current() *policy.Policy { return p.pol }
 
+// within returns the service with every check reading from tx. Nothing is
+// cached. It refuses a caller whose agent lost its access meanwhile.
+func (a *AuthzService) within(ctx context.Context, tx domain.GuardedTx) (*AuthzService, error) {
+	now := *a
+	now.reads, now.bundles = tx, newBundleCache(tx)
+	if a.PolicyActive() {
+		snap, err := a.currentPolicySnapshot(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		now.policy = currentPolicy{policy.FromSnapshot(snap)}
+	}
+	if id, ok := hiveauth.IdentityFromContext(ctx); ok && id.AgentID() != "" {
+		caller, err := tx.GetAgent(ctx, id.AgentID())
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return nil, err
+		}
+		if err == nil && !caller.Access.Allowed() {
+			return nil, fmt.Errorf("%w: agent access is disabled", domain.ErrPermissionDenied)
+		}
+	}
+	return &now, nil
+}
+
 // authorizedWrite runs write in a guarded write, only if the REST caller holds
 // all capabilities on the team of the agent there. Nothing is cached, so a
 // caller who lost one before the write is refused.
 func (a *AuthzService) authorizedWrite(ctx context.Context, agentID string, write func(w domain.GuardedWriter) error, capabilities ...string) error {
 	return a.store.GuardedWrite(ctx, func(tx domain.GuardedTx) error {
-		now := *a
-		now.reads, now.bundles = tx, newBundleCache(tx)
-		if a.PolicyActive() {
-			snap, err := a.currentPolicySnapshot(ctx, tx)
-			if err != nil {
-				return err
-			}
-			now.policy = currentPolicy{policy.FromSnapshot(snap)}
+		now, err := a.within(ctx, tx)
+		if err != nil {
+			return err
 		}
 		agent, err := tx.GetAgent(ctx, agentID)
 		if err != nil {

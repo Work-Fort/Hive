@@ -188,7 +188,8 @@ agents (id, name, team_id REFERENCES teams, nexus_vm_id, tool_set REFERENCES too
 
 A provisioned identity. Belongs to one team. `nexus_vm_id` (optional, unique, migration 017) registers the
 Nexus VM the agent runs in; see [Agent Replacement](#agent-replacement-migration-017). `enabled` and `switch_*` (migration 019) are
-described in [Agent Switch](#agent-switch-migration-019), `tool_set` in [Tool Sets](#tool-sets-migration-021).
+described in [Agent Switch](#agent-switch-migration-019), `access_*` (migration 067) in
+[Agent Access](#agent-access-migration-067), `tool_set` in [Tool Sets](#tool-sets-migration-021).
 
 **Role owner and lock (migration 042).** A role can belong to one team
 (`owner_team_id`). `role:write` for the role, its documents, its creation and
@@ -1333,6 +1334,29 @@ back on.
   be changed then either (409).
 - **Audit**: every request and step is an `audit` log entry (`agent.switch.*`).
 
+### Agent Access (migration 067)
+
+Quarantines an agent. `agents.access_state` is `active` (the default) or `disabled`; `access_reason`,
+`access_changed_by` and `access_changed_at` tell why, who and when.
+
+- **Independent of the switch**, the lease and the scheduling. Switching an agent off leaves its access `active`, so it
+  can still authenticate. Switching it on never ends a quarantine, and neither does an update of the agent.
+- **Enforced in authentication**: a caller that isn't a person and whose subject or username is the ID of a disabled agent
+  gets 403, by client certificate, API key and OIDC agent token, on REST and MCP. So does an API key whose principal is
+  the agent's name. If Hive can't read the state it answers 503. People and services aren't affected. `POST /v1/authz/check` answers `missing_capability` for a
+  disabled agent, and it gets no worker certificates.
+- **Handoffs**: disabling advances the agent's authorization generation in the same transaction, which removes its note
+  and writer proofs (see [Handoffs and lost access](#handoffs-and-lost-access-migration-066)). Enabling restores nothing.
+- **Changing it**: `PUT /v1/agents/{id}/access` with `{"access_state": "AGENT_ACCESS_STATE_DISABLED", "reason": "..."}`
+  (`workfort.hive.v1.SetAgentAccessRequest`), or `AGENT_ACCESS_STATE_ACTIVE`. The short names `disabled` and `active`
+  are accepted too; anything else is 400. It needs `agent:manage` on the agent's team, and `policy:admin` when the agent
+  is an admin, both checked in the transaction of the change. An agent can't change its own access. CLI:
+  `hive agents access set <id> --state disabled --reason "..."`.
+- **Reading it**: `access_state` of every agent response and `agent_access_state` of the agents in
+  `GET /v1/directory/principals`, both as the Proto enum name. Readers must allow only `AGENT_ACCESS_STATE_ACTIVE`.
+- **Export and import** keep a quarantine (`access: disabled`); an import never ends one.
+- **Audit**: every change is an `audit` log entry, `agent.access`, with the old and the new state and the reason.
+
 ### Waking Persistent Agents
 
 `POST /v1/agents/{id}/wake` brings a persistent agent back after it went idle (Flow's wake controller, Scope bootstrap,
@@ -1741,7 +1765,8 @@ token's `name` claim as `display_name`), user team members and the local-mode
 human. Agents carry their ID as `principal` and `username`, their name as
 `display_name` and their primary `team_id`. `teams` lists sorted team slugs;
 `is_lead` is true for agents that another agent reports to or that may hold a
-team's Sharkfin handle. Users come first, then agents, each ordered by username.
+team's Sharkfin handle. `agent_access_state` is an agent's
+[access](#agent-access-migration-067), whether or not it is switched on; users have none. Users come first, then agents, each ordered by username.
 IdP groups are never returned. The `ETag` covers the filters and the returned
 list; `If-None-Match` with it answers `304`.
 

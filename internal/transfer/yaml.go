@@ -77,6 +77,7 @@ type AgentFile struct {
 	Lead        string                 `yaml:"lead,omitempty"` // lead agent's name (org hierarchy)
 	ToolSet     string                 `yaml:"tool_set,omitempty"`
 	Project     string                 `yaml:"project,omitempty"` // project name
+	Access      string                 `yaml:"access,omitempty"`  // "disabled" for a quarantined agent
 	CreatedAt   time.Time              `yaml:"created_at"`
 	UpdatedAt   time.Time              `yaml:"updated_at"`
 	Roles       []AgentRoleEntry       `yaml:"roles,omitempty"`

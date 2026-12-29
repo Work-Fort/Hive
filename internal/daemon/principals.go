@@ -297,3 +297,12 @@ func agentExistsFor(store domain.Store) func(ctx context.Context, name string) (
 		}
 	}
 }
+
+// agentAccessDeniedFor returns an auth.MiddlewareOptions.AgentAccessDenied hook
+// over store, or nil without one.
+func agentAccessDeniedFor(store domain.Store) func(ctx context.Context, id string, orName bool) (bool, error) {
+	if store == nil {
+		return nil
+	}
+	return store.AgentAccessDenied
+}

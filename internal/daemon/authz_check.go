@@ -125,6 +125,11 @@ func (a *AuthzService) CheckAuthz(ctx context.Context, req AuthzCheckRequest) (A
 		}
 	}
 
+	// An agent whose access is disabled holds nothing.
+	if p.agent != nil && !p.agent.Access.Allowed() {
+		return AuthzDecision{Reason: ReasonMissingCapability}, nil
+	}
+
 	if req.Resource != nil && req.Resource.Type == AuthzResourceDevice {
 		return a.checkDevice(ctx, p, req.Resource)
 	}

@@ -134,6 +134,13 @@ func requireWorkerAgent(ctx context.Context, tx *sql.Tx, agentID, teamID string)
 	if !eligible {
 		return domain.ErrDelegationDenied
 	}
+	_, disabled, err := agentAccessDenied(ctx, tx, "id", agentID)
+	if err != nil {
+		return err
+	}
+	if disabled {
+		return domain.ErrDelegationDenied
+	}
 	return nil
 }
 

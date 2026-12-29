@@ -126,6 +126,9 @@ var guardedWrites = []struct {
 	{"SetAgentRoles", func(ctx context.Context, w domain.GuardedWriter) error {
 		return w.SetAgentRoles(ctx, "plain", []domain.AgentRole{{AgentID: "plain", RoleID: "rl-free"}})
 	}},
+	{"SetAgentAccess", func(ctx context.Context, w domain.GuardedWriter) error {
+		return w.SetAgentAccess(ctx, "update", domain.AgentAccess{State: domain.AgentAccessDisabled, ChangedBy: "test"})
+	}},
 	{"UpdateRole", func(ctx context.Context, w domain.GuardedWriter) error {
 		return w.UpdateRole(ctx, "rl-free", "renamed", "")
 	}},

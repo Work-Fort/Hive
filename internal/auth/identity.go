@@ -40,6 +40,9 @@ const (
 	AuthMethodOIDCAgent = "oidc_agent"
 )
 
+// AuthMethodAPIKey is the auth method of a Hive API key.
+const AuthMethodAPIKey = "api_key"
+
 // IsHuman reports whether the caller is a person (an OIDC token without the
 // agent claim). Humans never act as an agent, even one named like them.
 func (id Identity) IsHuman() bool {

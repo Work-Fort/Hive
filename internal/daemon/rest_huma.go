@@ -122,7 +122,7 @@ func agentToResponse(a *domain.Agent) agentResponse {
 		AssignedRole: a.AssignedRole, CurrentProject: a.CurrentProject,
 		CurrentWorkflowID: a.CurrentWorkflowID, LeaseExpiresAt: a.LeaseExpiresAt,
 		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
-		Switch: switchToResponse(a.Switch),
+		Switch: switchToResponse(a.Switch), AccessState: accessStateName(a.Access.State),
 	}
 }
 
@@ -954,6 +954,7 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 			CurrentWorkflowID: agent.CurrentWorkflowID, LeaseExpiresAt: agent.LeaseExpiresAt,
 			CreatedAt: agent.CreatedAt, UpdatedAt: agent.UpdatedAt,
 			Roles: agentRolesToResponse(roles), Switch: switchToResponse(agent.Switch),
+			AccessState: accessStateName(agent.Access.State),
 		}}, nil
 	})
 
@@ -1061,6 +1062,8 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		}
 		return &AgentOutput{Body: agentToResponse(updated)}, nil
 	})
+
+	registerAgentAccessRoute(api, store, authz)
 
 	huma.Register(api, huma.Operation{
 		OperationID:   "delete-agent",

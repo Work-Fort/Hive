@@ -72,6 +72,15 @@ type AgentStore interface {
 	UpdateAgent(ctx context.Context, a *Agent) error
 	DeleteAgent(ctx context.Context, id string, actor Actor) error
 
+	// SetAgentAccess saves the agent's access state with who set it and why. When
+	// that disables an active agent, the same transaction invalidates its handoff
+	// and writer proofs. The switch stays as it is.
+	SetAgentAccess(ctx context.Context, agentID string, access AgentAccess) error
+	// AgentAccessDenied reports whether id is an agent whose access is not
+	// active. With orName, an id of no agent is also tried as an agent's name. It
+	// is false when there is no such agent.
+	AgentAccessDenied(ctx context.Context, id string, orName bool) (bool, error)
+
 	SetAgentRoles(ctx context.Context, agentID string, roles []AgentRole) error
 	GetAgentRoles(ctx context.Context, agentID string) ([]AgentRole, error)
 	LookupAgentByName(ctx context.Context, name string) (*Agent, error)

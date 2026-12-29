@@ -25,6 +25,8 @@ type directoryPrincipal struct {
 	Teams       []string `json:"teams" doc:"Sorted slugs of the live teams the principal belongs to"`
 	TeamID      string   `json:"team_id,omitempty" doc:"Primary team ID (agents only)"`
 	IsLead      bool     `json:"is_lead" doc:"Whether the agent leads other agents or may hold a team's Sharkfin handle (always false for users)"`
+	// AgentAccessState is part of the ETag, as everything here.
+	AgentAccessState string `json:"agent_access_state,omitempty" enum:"AGENT_ACCESS_STATE_ACTIVE,AGENT_ACCESS_STATE_DISABLED" doc:"Whether the agent may act, switched on or not (agents only). Only AGENT_ACCESS_STATE_ACTIVE allows it"`
 }
 
 type principalDirectoryResponse struct {
@@ -134,6 +136,8 @@ func buildPrincipalDirectory(ctx context.Context, store domain.Store, localHuman
 			Teams:       sortedUnique(agentTeams[a.ID]),
 			TeamID:      a.TeamID,
 			IsLead:      leads[a.ID] || handleHolders[a.ID],
+
+			AgentAccessState: accessStateName(a.Access.State),
 		})
 	}
 	slices.SortFunc(out, comparePrincipals)

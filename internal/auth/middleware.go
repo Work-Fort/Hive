@@ -36,6 +36,42 @@ type MiddlewareOptions struct {
 	// and agent lookups go by name, so the human would otherwise act as, and
 	// get the grants of, that agent.
 	AgentExists func(ctx context.Context, name string) (bool, error)
+	// AgentAccessDenied, when set, reports whether id is an agent whose access
+	// is disabled. Every caller but a human is refused with 403 if its subject
+	// or username is one, and with 503 if that can't be read. orName is set for
+	// API keys, whose principal may be an agent's name instead of its ID;
+	// certificates and tokens have IDs, and a service may be named like an agent.
+	AgentAccessDenied func(ctx context.Context, id string, orName bool) (bool, error)
+}
+
+// errAgentAccess refuses an agent whose access is disabled.
+var errAgentAccess = errors.New("agent access is disabled")
+
+// checkAgentAccess applies MiddlewareOptions.AgentAccessDenied to an
+// authenticated identity. It returns an error status and message, or 0 and nil.
+func (o MiddlewareOptions) checkAgentAccess(ctx context.Context, id Identity) (int, error) {
+	if o.AgentAccessDenied == nil || id.IsHuman() {
+		return 0, nil
+	}
+	names := []string{id.Subject}
+	if id.Username != id.Subject {
+		names = append(names, id.Username)
+	}
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		denied, err := o.AgentAccessDenied(ctx, name, id.AuthMethod == AuthMethodAPIKey)
+		if err != nil {
+			log.Error("read agent access; refusing the request", "agent", name, "err", err)
+			return http.StatusServiceUnavailable, errors.New("agent access check unavailable")
+		}
+		if denied {
+			log.Warn("refused an agent whose access is disabled", "agent", name, "auth_method", id.AuthMethod)
+			return http.StatusForbidden, errAgentAccess
+		}
+	}
+	return 0, nil
 }
 
 // errAgentName refuses a human whose sub names an agent.
@@ -98,6 +134,10 @@ func NewMiddleware(opts MiddlewareOptions) func(http.Handler) http.Handler {
 					writeAuthError(w, http.StatusUnauthorized, "identity name is reserved")
 					return
 				}
+				if status, err := opts.checkAgentAccess(r.Context(), id); err != nil {
+					writeAuthError(w, status, err.Error())
+					return
+				}
 				next.ServeHTTP(w, r.WithContext(ContextWithIdentity(r.Context(), id)))
 				return
 			}
@@ -128,6 +168,10 @@ func NewMiddleware(opts MiddlewareOptions) func(http.Handler) http.Handler {
 					writeAuthError(w, http.StatusUnauthorized, "identity name is reserved")
 					return
 				}
+				if status, err := opts.checkAgentAccess(r.Context(), id); err != nil {
+					writeAuthError(w, status, err.Error())
+					return
+				}
 				next.ServeHTTP(w, r.WithContext(ContextWithIdentity(r.Context(), id)))
 				return
 			}
@@ -147,6 +191,10 @@ func NewMiddleware(opts MiddlewareOptions) func(http.Handler) http.Handler {
 			}
 			id, status, err := opts.keepHumanOffAgentNames(r.Context(), id)
 			if err != nil {
+				writeAuthError(w, status, err.Error())
+				return
+			}
+			if status, err := opts.checkAgentAccess(r.Context(), id); err != nil {
 				writeAuthError(w, status, err.Error())
 				return
 			}

@@ -199,7 +199,18 @@ func agentFromClient(a client.Agent) *domain.Agent {
 		AssignedRole: a.AssignedRole, CurrentProject: a.CurrentProject,
 		CurrentWorkflowID: a.CurrentWorkflowID, LeaseExpiresAt: a.LeaseExpiresAt,
 		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
+		Access: accessFromClient(a.AccessState),
 	}
+}
+
+func accessFromClient(state string) domain.AgentAccess {
+	switch state {
+	case client.AgentAccessActive:
+		return domain.AgentAccess{State: domain.AgentAccessActive}
+	case client.AgentAccessDisabled:
+		return domain.AgentAccess{State: domain.AgentAccessDisabled}
+	}
+	return domain.AgentAccess{}
 }
 
 func (r *restDataSource) ListAllAgents(ctx context.Context) ([]*domain.Agent, error) {
@@ -231,6 +242,11 @@ func (r *restDataSource) UpdateAgent(ctx context.Context, a *domain.Agent) error
 		in.ToolSet = &a.ToolSet
 	}
 	_, err := r.c.UpdateAgentWithInput(ctx, a.ID, in)
+	return err
+}
+
+func (r *restDataSource) DisableAgentAccess(ctx context.Context, agentID, reason string) error {
+	_, err := r.c.SetAgentAccess(ctx, agentID, client.AgentAccessDisabled, reason)
 	return err
 }
 

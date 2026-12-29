@@ -191,6 +191,18 @@ func (c *Client) DeleteAgent(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodDelete, "/v1/agents/"+id, nil, nil)
 }
 
+// SetAgentAccess sets whether the agent may act: AgentAccessActive or
+// AgentAccessDisabled, with an optional reason. Hive refuses every request of a
+// disabled agent and drops its handoff. The agent's switch stays as it is.
+func (c *Client) SetAgentAccess(ctx context.Context, id, state, reason string) (*AgentAccess, error) {
+	body := map[string]string{"access_state": state}
+	if reason != "" {
+		body["reason"] = reason
+	}
+	var out AgentAccess
+	return &out, c.do(ctx, http.MethodPut, "/v1/agents/"+url.PathEscape(id)+"/access", body, &out)
+}
+
 // SetAgentRoles replaces the role assignments for the given agent. The full
 // set of assignments is replaced atomically. Pass an empty slice to clear all
 // roles. Returns the updated list of role assignments.

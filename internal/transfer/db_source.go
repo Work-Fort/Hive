@@ -4,6 +4,7 @@ package transfer
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
 )
@@ -96,6 +97,12 @@ func (d *dbDataSource) LookupAgentByName(ctx context.Context, name string) (*dom
 
 func (d *dbDataSource) GetAgentRoles(ctx context.Context, agentID string) ([]domain.AgentRole, error) {
 	return d.store.GetAgentRoles(ctx, agentID)
+}
+
+func (d *dbDataSource) DisableAgentAccess(ctx context.Context, agentID, reason string) error {
+	return d.store.SetAgentAccess(ctx, agentID, domain.AgentAccess{
+		State: domain.AgentAccessDisabled, Reason: reason, ChangedBy: "hive import", ChangedAt: time.Now().UTC(),
+	})
 }
 
 func (d *dbDataSource) SetAgentRoles(ctx context.Context, agentID string, roles []domain.AgentRole) error {

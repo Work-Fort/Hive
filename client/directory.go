@@ -16,6 +16,9 @@ type DirectoryPrincipal struct {
 	Teams       []string `json:"teams"`             // sorted team slugs
 	TeamID      string   `json:"team_id,omitempty"` // primary team (agents only)
 	IsLead      bool     `json:"is_lead"`
+	// AgentAccessState says whether an agent may act; empty for users. Only
+	// AgentAccessActive allows it.
+	AgentAccessState string `json:"agent_access_state,omitempty"`
 }
 
 // PrincipalDirectory lists users first, then agents, each ordered by

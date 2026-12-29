@@ -202,6 +202,10 @@ type Agent struct {
 	// UpdateAgent ignores it; only UpdateAgentSwitch changes it.
 	Switch AgentSwitch
 
+	// Access says whether the agent may act. CreateAgent sets it to active and
+	// UpdateAgent ignores it; only SetAgentAccess changes it.
+	Access AgentAccess
+
 	// Current assignment — all-or-nothing. When the agent is free, all four
 	// are zero values. When claimed by a workflow, all four are set.
 	// See docs/2026-04-18-agent-assignment-schema.md for the invariant.

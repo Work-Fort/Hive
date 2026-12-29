@@ -660,6 +660,12 @@ func TestWorkerEnrollment_OnlyTheWorkerPool(t *testing.T) {
 		sw(false)
 		denied("agent switched off", "service-flow")
 		sw(true)
+		access := func(state domain.AgentAccessState) {
+			must(t, store.SetAgentAccess(ctx, "example-dev", domain.AgentAccess{State: state}))
+		}
+		access(domain.AgentAccessDisabled)
+		denied("access disabled", "service-flow")
+		access(domain.AgentAccessActive)
 		w.privileged("example-dev")
 		denied("privileged agent", "service-flow")
 		w.policy.p = parsePolicy(t, workerGrant)
@@ -678,6 +684,9 @@ func TestWorkerEnrollment_OnlyTheWorkerPool(t *testing.T) {
 		sw(false)
 		w.wantDenied("agent switched off", "sign", body)
 		sw(true)
+		access(domain.AgentAccessDisabled)
+		w.wantDenied("access disabled", "sign", body)
+		access(domain.AgentAccessActive)
 		must(t, store.UpdateAgent(ctx, &domain.Agent{ID: "example-dev", Name: "example-dev", TeamID: "team-b"}))
 		w.wantDenied("agent of another team now", "sign", body)
 		must(t, store.UpdateAgent(ctx, &domain.Agent{ID: "example-dev", Name: "example-dev", TeamID: "team-a"}))

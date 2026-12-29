@@ -41,6 +41,9 @@ func TestAgentHandoffLockOrder(t *testing.T) {
 		{"mint", func(id, _ string) error { _, err := s.MintHandoffContextRef(ctx, id); return err }, nil},
 		{"delete", func(id, _ string) error { return s.DeleteAgentHandoff(ctx, id, "") }, nil},
 		{"set roles", func(id, _ string) error { return s.SetAgentRoles(ctx, id, nil) }, nil},
+		{"set access", func(id, _ string) error {
+			return s.SetAgentAccess(ctx, id, domain.AgentAccess{State: domain.AgentAccessDisabled})
+		}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			id := "fresh " + c.name
@@ -103,6 +106,14 @@ func TestAgentHandoffNoDeadlock(t *testing.T) {
 		{"guarded change of roles", false, func(id string) error {
 			return s.GuardedWrite(ctx, func(tx domain.GuardedTx) error {
 				return tx.SetAgentRoles(ctx, id, []domain.AgentRole{{RoleID: "rl-b"}})
+			})
+		}},
+		{"disable the access of a fresh agent", false, func(id string) error {
+			return s.SetAgentAccess(ctx, id, domain.AgentAccess{State: domain.AgentAccessDisabled})
+		}},
+		{"guarded disable of the access of a used agent", true, func(id string) error {
+			return s.GuardedWrite(ctx, func(tx domain.GuardedTx) error {
+				return tx.SetAgentAccess(ctx, id, domain.AgentAccess{State: domain.AgentAccessDisabled})
 			})
 		}},
 		{"revoke the key", false, func(id string) error { return s.RevokeAPIKey(ctx, "ak-"+id, time.Now()) }},

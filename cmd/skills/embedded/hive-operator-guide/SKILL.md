@@ -520,6 +520,18 @@ hive rollout skip <agent>                                       # then resume
   the helper you would use to fix it. Keep one (ideally the infrastructure agent) with `--exclude`; starting anyway
   needs `--i-understand-all-agents`.
 
+#### Quarantining an agent
+
+```bash
+hive agents access set hive-dev --state disabled --reason "credential review"
+hive agents access get hive-dev                   # also access=disabled in `hive agents get`
+hive agents access set hive-dev --state active
+```
+
+Hive then refuses every request of the agent, whatever it authenticates with, and drops its handoff. Needs
+`agent:manage` on the agent's team; `policy:admin` for an agent that is an admin. This isn't the switch below:
+`disable` leaves the agent's access as it is, and `enable` never ends a quarantine.
+
 #### Taking agents offline
 
 ```bash

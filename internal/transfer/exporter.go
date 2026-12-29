@@ -167,6 +167,9 @@ func Export(ctx context.Context, ds DataSource, dir string) (*ExportResult, erro
 			CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
 			Roles: roleEntries, Permissions: permEntries,
 		}
+		if a.Access.State == domain.AgentAccessDisabled {
+			af.Access = string(a.Access.State)
+		}
 		if err := writeYAML(filepath.Join(dir, "agents", SanitizeName(a.Name)+".yaml"), af); err != nil {
 			return nil, fmt.Errorf("write agent %q: %w", a.Name, err)
 		}

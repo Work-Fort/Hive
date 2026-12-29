@@ -46,7 +46,7 @@ func newAgentsCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), a)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s%s\n",
-				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+toolSetSuffix(a.ToolSet)+projectSuffix(a.Project)+switchSuffix(a.Switch))
+				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+toolSetSuffix(a.ToolSet)+projectSuffix(a.Project)+switchSuffix(a.Switch)+accessSuffix(a.AccessState))
 			return nil
 		},
 	}
@@ -87,7 +87,7 @@ func newAgentsCmd() *cobra.Command {
 			}
 			for _, a := range agents {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s%s\n",
-					a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+toolSetSuffix(a.ToolSet)+projectSuffix(a.Project)+switchSuffix(a.Switch))
+					a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+toolSetSuffix(a.ToolSet)+projectSuffix(a.Project)+switchSuffix(a.Switch)+accessSuffix(a.AccessState))
 			}
 			return nil
 		},
@@ -112,7 +112,7 @@ func newAgentsCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), a)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s%s\troles=%d\n",
-				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+toolSetSuffix(a.ToolSet)+projectSuffix(a.Project)+switchSuffix(a.Switch), len(a.Roles))
+				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+toolSetSuffix(a.ToolSet)+projectSuffix(a.Project)+switchSuffix(a.Switch)+accessSuffix(a.AccessState), len(a.Roles))
 			return nil
 		},
 	}
@@ -140,7 +140,7 @@ func newAgentsCmd() *cobra.Command {
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), a)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s%s\n", a.ID, a.Name, a.TeamID, leadSuffix(a.LeadID)+toolSetSuffix(a.ToolSet)+projectSuffix(a.Project)+switchSuffix(a.Switch))
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s%s\n", a.ID, a.Name, a.TeamID, leadSuffix(a.LeadID)+toolSetSuffix(a.ToolSet)+projectSuffix(a.Project)+switchSuffix(a.Switch)+accessSuffix(a.AccessState))
 			return nil
 		},
 	}
@@ -208,7 +208,7 @@ func newAgentsCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), a)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tteam=%s\tmodel=%s\truntime=%s%s\n",
-				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+toolSetSuffix(a.ToolSet)+projectSuffix(a.Project)+switchSuffix(a.Switch))
+				a.ID, a.Name, a.TeamID, a.Model, a.Runtime, leadSuffix(a.LeadID)+toolSetSuffix(a.ToolSet)+projectSuffix(a.Project)+switchSuffix(a.Switch)+accessSuffix(a.AccessState))
 			return nil
 		},
 	}
@@ -424,7 +424,7 @@ func newAgentsCmd() *cobra.Command {
 				if jsonOut {
 					return writeJSON(cmd.OutOrStdout(), a)
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s%s\n", a.ID, a.Name, switchSuffix(a.Switch))
+				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s%s\n", a.ID, a.Name, switchSuffix(a.Switch)+accessSuffix(a.AccessState))
 				return nil
 			},
 		}
@@ -491,6 +491,7 @@ func newAgentsCmd() *cobra.Command {
 
 	cmd.AddCommand(loadedCmd, disableCmd, enableCmd, meCmd, provCmd, listCmd, getCmd, createCmd, updateCmd, deleteCmd, setRolesCmd, replaceCmd, replacementsCmd, recoverCmd, verifiedCmd)
 	cmd.AddCommand(newWakeCmds(&opts, &jsonOut)...)
+	cmd.AddCommand(newAgentAccessCmd(&opts, &jsonOut))
 	return cmd
 }
 
@@ -516,6 +517,94 @@ func switchSuffix(sw *client.AgentSwitch) string {
 		out += "\tswitch_error=" + sw.Error
 	}
 	return out
+}
+
+// accessLabel is the short name of an access state: active, disabled, or
+// unknown for anything else, such as the answer of an older server.
+func accessLabel(state string) string {
+	switch state {
+	case client.AgentAccessActive:
+		return "active"
+	case client.AgentAccessDisabled:
+		return "disabled"
+	}
+	return "unknown"
+}
+
+// accessSuffix renders "\taccess=disabled", or "" for an agent that may act or
+// a server that doesn't tell.
+func accessSuffix(state string) string {
+	if state == "" || state == client.AgentAccessActive {
+		return ""
+	}
+	return "\taccess=" + accessLabel(state)
+}
+
+func newAgentAccessCmd(opts *cliclient.Options, jsonOut *bool) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "access",
+		Short: "Show or change whether an agent may act at all",
+		Long: "A disabled agent is quarantined: Hive refuses its requests by every authentication method and\n" +
+			"drops its handoff. This is independent of \"hive agents enable\" and \"disable\", which only start\n" +
+			"and stop its VM: starting the VM never ends a quarantine.",
+	}
+
+	var state, reason string
+	set := &cobra.Command{
+		Use:     "set <id>",
+		Short:   "Disable an agent's access, or make it active again",
+		Example: "  hive agents access set hive-dev --state disabled --reason \"credential review\"\n  hive agents access set hive-dev --state active",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			wire, ok := map[string]string{"active": client.AgentAccessActive, "disabled": client.AgentAccessDisabled}[state]
+			if !ok {
+				return fmt.Errorf("--state must be active or disabled, got %q", state)
+			}
+			c, err := newClient(cmd, opts)
+			if err != nil {
+				return err
+			}
+			a, err := c.SetAgentAccess(cmd.Context(), args[0], wire, reason)
+			if err != nil {
+				return err
+			}
+			if *jsonOut {
+				return writeJSON(cmd.OutOrStdout(), a)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\taccess=%s\tchanged_by=%s", a.AgentID, accessLabel(a.AccessState), a.ChangedBy)
+			if a.Reason != "" {
+				fmt.Fprintf(cmd.OutOrStdout(), "\treason=%s", a.Reason)
+			}
+			fmt.Fprintln(cmd.OutOrStdout())
+			return nil
+		},
+	}
+	set.Flags().StringVar(&state, "state", "", "active or disabled (required)")
+	set.Flags().StringVar(&reason, "reason", "", "Why; recorded with the state and in the audit log")
+	_ = set.MarkFlagRequired("state")
+
+	get := &cobra.Command{
+		Use:   "get <id>",
+		Short: "Show whether an agent may act",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := newClient(cmd, opts)
+			if err != nil {
+				return err
+			}
+			a, err := c.GetAgent(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			if *jsonOut {
+				return writeJSON(cmd.OutOrStdout(), map[string]string{"agent_id": a.ID, "access_state": a.AccessState})
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\taccess=%s\n", a.ID, accessLabel(a.AccessState))
+			return nil
+		},
+	}
+	cmd.AddCommand(set, get)
+	return cmd
 }
 
 // leadSuffix renders "\tlead=<id>" for tabular output, or "" when no lead.

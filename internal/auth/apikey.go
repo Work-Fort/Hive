@@ -123,6 +123,6 @@ func (v *APIKeyValidator) Validate(ctx context.Context, token string) (Identity,
 		Username:   key.Principal,
 		Name:       key.Principal,
 		Scopes:     slices.Clone(key.Scopes),
-		AuthMethod: "api_key",
+		AuthMethod: AuthMethodAPIKey,
 	}, nil
 }
