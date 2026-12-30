@@ -95,7 +95,7 @@ func (s *Store) ImportLocalSeed(ctx context.Context, seed *domain.LocalSeed, bef
 			return beforeCommit()
 		}
 		return nil
-	})
+	}, policyInvalidation())
 }
 
 func (s *Store) ChangePrincipalGrants(ctx context.Context, principal string, plan func(*domain.PolicySnapshot, []*domain.APIKey) (*domain.GrantChange, error)) error {
@@ -152,12 +152,14 @@ func (s *Store) ChangePrincipalGrants(ctx context.Context, principal string, pla
 			return err
 		}
 	}
+	var events []domain.AuthzInvalidation
 	if change.UpdateRule != nil || change.CreateRule != nil {
+		events = append(events, policyInvalidation())
 		if _, err := tx.ExecContext(ctx, "UPDATE policy_meta SET revision = revision + 1 WHERE id = 1"); err != nil {
 			return fmt.Errorf("bump policy revision: %w", err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitInvalidating(ctx, tx, tx, events...); err != nil {
 		return fmt.Errorf("commit grants: %w", err)
 	}
 	return nil
@@ -197,7 +199,9 @@ func (s *Store) CreateAPIKeyWithAgent(ctx context.Context, k *domain.APIKey, a *
 		policySQL("SELECT EXISTS (SELECT 1 FROM agents WHERE id = ?)"), a.ID).Scan(boolScan{&exists}); err != nil {
 		return fmt.Errorf("look up agent: %w", err)
 	}
+	var events []domain.AuthzInvalidation
 	if !exists {
+		events = append(events, memberInvalidation(a.TeamID, a.ID))
 		if err := bumpDirectory(ctx, tx); err != nil {
 			return err
 		}
@@ -214,7 +218,7 @@ func (s *Store) CreateAPIKeyWithAgent(ctx context.Context, k *domain.APIKey, a *
 	if err := insertAPIKey(ctx, tx, k); err != nil {
 		return err
 	}
-	if err := end.Commit(); err != nil {
+	if err := s.commitInvalidating(ctx, tx, end, events...); err != nil {
 		return fmt.Errorf("commit api key: %w", err)
 	}
 	return nil

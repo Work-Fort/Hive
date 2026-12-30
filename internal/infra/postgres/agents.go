@@ -70,7 +70,7 @@ func toNullable(a *domain.Agent) (any, any, any, any) {
 }
 
 func (s *Store) CreateAgent(ctx context.Context, a *domain.Agent) error {
-	return s.withDirectoryTx(ctx, func(tx *sql.Tx) error { return insertAgent(ctx, tx, a) })
+	return s.withDirectoryTx(ctx, func(tx *sql.Tx) error { return insertAgent(ctx, tx, a) }, memberInvalidation(a.TeamID, a.ID))
 }
 
 // insertAgent requires a transaction that bumps the directory revision, as the
@@ -170,8 +170,8 @@ func (s *Store) UpdateAgent(ctx context.Context, a *domain.Agent) error {
 	if err := lockDirectory(ctx, tx); err != nil {
 		return err
 	}
-	var oldTeam string
-	err = tx.QueryRowContext(ctx, "SELECT team_id FROM agents WHERE id = $1", a.ID).Scan(&oldTeam)
+	var oldTeam, oldName string
+	err = tx.QueryRowContext(ctx, "SELECT team_id, name FROM agents WHERE id = $1", a.ID).Scan(&oldTeam, &oldName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("%w: agent %q", domain.ErrNotFound, a.ID)
 	}
@@ -211,12 +211,18 @@ func (s *Store) UpdateAgent(ctx context.Context, a *domain.Agent) error {
 	if n == 0 {
 		return fmt.Errorf("%w: agent %q", domain.ErrNotFound, a.ID)
 	}
+	var events []domain.AuthzInvalidation
+	if a.Name != oldName {
+		// Bundle assignments go by agent name too.
+		events = append(events, policyInvalidation())
+	}
 	if a.TeamID != oldTeam {
+		events = append(events, memberInvalidation(oldTeam, a.ID), memberInvalidation(a.TeamID, a.ID))
 		if err := endIneligibleLeads(ctx, tx, a.ID); err != nil {
 			return err
 		}
 	}
-	return end.Commit()
+	return s.commitInvalidating(ctx, tx, end, events...)
 }
 
 // requireProject returns ErrNotFound when name is set but names no project.
@@ -298,7 +304,7 @@ func (s *Store) DeleteAgent(ctx context.Context, id string, actor domain.Actor) 
 	if err := deleteAgentTx(ctx, tx, id, actor); err != nil {
 		return err
 	}
-	return end.Commit()
+	return s.commitInvalidating(ctx, tx, end, agentInvalidation(id))
 }
 
 func deleteAgentTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Actor) error {
@@ -399,6 +405,11 @@ func (s *Store) SetAgentRoles(ctx context.Context, agentID string, roles []domai
 			reordered = reordered || p != r.Priority
 		}
 	}
+	var events []domain.AuthzInvalidation
+	if len(kept) != len(current) || len(kept) != len(roles) {
+		// Bundle assignments go by role.
+		events = append(events, policyInvalidation())
+	}
 	for id := range current {
 		if kept[id] {
 			continue
@@ -434,7 +445,7 @@ func (s *Store) SetAgentRoles(ctx context.Context, agentID string, roles []domai
 			return fmt.Errorf("set agent role: %w", err)
 		}
 	}
-	return end.Commit()
+	return s.commitInvalidating(ctx, tx, end, events...)
 }
 
 // agentRolePriorities returns the priorities of the agent's roles by role ID.

@@ -29,7 +29,7 @@ func (s *Store) SetAgentAccess(ctx context.Context, agentID string, access domai
 		string(access.State), access.Reason, access.ChangedBy, replacementTS(access.ChangedAt), agentID); err != nil {
 		return fmt.Errorf("set agent access: %w", err)
 	}
-	return end.Commit()
+	return s.commitInvalidating(ctx, tx, end, agentInvalidation(agentID))
 }
 
 // AgentAccessDenied: see domain.AgentStore.

@@ -10,6 +10,8 @@ import (
 
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
+
+	"github.com/Work-Fort/Hive/internal/infra/wake"
 )
 
 //go:embed migrations/*.sql
@@ -25,6 +27,8 @@ type Store struct {
 	pool *sql.DB
 	// guarded is set on the Store that a guarded write hands out.
 	guarded *guardedTx
+	// invalidated is notified when the authorization invalidation log grew.
+	invalidated *wake.Notifier
 }
 
 // pragmas is the connection setup every store uses.
@@ -61,7 +65,7 @@ func open(dsn, extraPragmas string) (*Store, error) {
 		return nil, fmt.Errorf("run migrations: %w", err)
 	}
 
-	return &Store{db: db, pool: db}, nil
+	return &Store{db: db, pool: db, invalidated: &wake.Notifier{}}, nil
 }
 
 // Ping verifies that the SQLite connection is alive.

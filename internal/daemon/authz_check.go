@@ -34,6 +34,9 @@ const (
 	// ReasonGrantedTeam: the principal holds device:use and the owner's
 	// allow-list names one of its teams.
 	ReasonGrantedTeam = "granted_team"
+	// ReasonOwnerLend: the principal is eligible for a loan by the owner (it
+	// holds device:use). It says nothing about the owner's consent.
+	ReasonOwnerLend = "owner_lend"
 	// ReasonNotGranted: the principal holds device:use, but the owner's
 	// allow-list names neither it nor any of its teams.
 	ReasonNotGranted = "not_granted"
@@ -68,6 +71,9 @@ type AuthzCheckRequest struct {
 	// subject, or either with an "agent:" / "user:" prefix.
 	Principal string
 	Resource  *AuthzCheckResource
+	// OwnerLend asks whether the owner of the device may lend it to Principal
+	// for one lease, without a standing grant. For services only.
+	OwnerLend bool
 }
 
 // AuthzDecision is the answer of a check.
@@ -85,6 +91,8 @@ type checkPrincipal struct {
 	scopes []string
 	// agent is set for agent principals.
 	agent *domain.Agent
+	// unknown: no agent and no user that Hive has seen.
+	unknown bool
 }
 
 // memberKind is the kind of team membership the principal can have.
@@ -99,6 +107,19 @@ func (p *checkPrincipal) member() (domain.MemberKind, string) {
 // when the caller asks for another principal without authz:check, and
 // ErrInvalidAuthzCheck for a malformed request.
 func (a *AuthzService) CheckAuthz(ctx context.Context, req AuthzCheckRequest) (AuthzDecision, error) {
+	if req.Principal != "" || req.OwnerLend {
+		if err := a.syncPolicy(ctx); err != nil {
+			return AuthzDecision{}, err
+		}
+	}
+	if req.OwnerLend {
+		if err := a.authorizeCheckingService(ctx); err != nil {
+			return AuthzDecision{}, err
+		}
+		if err := validateOwnerLend(ctx, req); err != nil {
+			return AuthzDecision{}, err
+		}
+	}
 	if !policy.IsKnownCapability(req.Capability) {
 		return AuthzDecision{}, fmt.Errorf("%w: unknown capability %q", ErrInvalidAuthzCheck, req.Capability)
 	}
@@ -120,7 +141,7 @@ func (a *AuthzService) CheckAuthz(ctx context.Context, req AuthzCheckRequest) (A
 		if p, err = a.namedPrincipal(ctx, req.Principal); err != nil {
 			return AuthzDecision{}, err
 		}
-		if p == nil {
+		if p == nil || req.OwnerLend && p.unknown {
 			return AuthzDecision{Reason: ReasonUnknownPrincipal}, nil
 		}
 	}
@@ -131,6 +152,9 @@ func (a *AuthzService) CheckAuthz(ctx context.Context, req AuthzCheckRequest) (A
 	}
 
 	if req.Resource != nil && req.Resource.Type == AuthzResourceDevice {
+		if req.OwnerLend {
+			return a.checkOwnerLend(ctx, p)
+		}
 		return a.checkDevice(ctx, p, req.Resource)
 	}
 
@@ -150,6 +174,55 @@ func (a *AuthzService) CheckAuthz(ctx context.Context, req AuthzCheckRequest) (A
 		return AuthzDecision{Reason: ReasonMissingCapability}, nil
 	}
 	return AuthzDecision{Allowed: true, Reason: ReasonPolicyAllows}, nil
+}
+
+// authorizeCheckingService requires a service with a global authz:check. A person
+// or an agent is refused whatever it holds.
+func (a *AuthzService) authorizeCheckingService(ctx context.Context) error {
+	id, ok := hiveauth.IdentityFromContext(ctx)
+	if !ok {
+		return fmt.Errorf("%w: missing authenticated identity", domain.ErrPermissionDenied)
+	}
+	agent, err := a.callerAgent(ctx)
+	if err != nil {
+		return err
+	}
+	if agent == nil && id.AuthMethod == hiveauth.AuthMethodAPIKey {
+		// The principal of an API key may be an agent's name.
+		if agent, err = a.store.LookupAgentByName(ctx, id.CanonicalName()); err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return fmt.Errorf("resolve caller agent: %w", err)
+		}
+	}
+	if id.IsHuman() || agent != nil {
+		return fmt.Errorf("%w: only a service may do this, not a person or an agent", domain.ErrPermissionDenied)
+	}
+	return a.AuthorizeREST(ctx, CapAuthzCheck, "")
+}
+
+// validateOwnerLend checks what an owner-lend needs beyond a device check.
+func validateOwnerLend(ctx context.Context, req AuthzCheckRequest) error {
+	if req.Resource == nil || req.Resource.Type != AuthzResourceDevice {
+		return fmt.Errorf("%w: owner_lend needs a device resource", ErrInvalidAuthzCheck)
+	}
+	name := strings.TrimPrefix(strings.TrimPrefix(req.Principal, policy.AgentPrincipalPrefix), policy.UserPrincipalPrefix)
+	id, _ := hiveauth.IdentityFromContext(ctx)
+	if name == "" || name == id.Subject || name == id.CanonicalName() {
+		return fmt.Errorf("%w: owner_lend needs the principal that borrows the device, not the caller", ErrInvalidAuthzCheck)
+	}
+	return nil
+}
+
+// checkOwnerLend is checkDevice for a loan by the owner: it doesn't look at the
+// owner's allow-list, and being the owner gives nothing.
+func (a *AuthzService) checkOwnerLend(ctx context.Context, p *checkPrincipal) (AuthzDecision, error) {
+	ok, err := a.principalHolds(ctx, p, CapDeviceUse, "", true)
+	if err != nil {
+		return AuthzDecision{}, err
+	}
+	if !ok {
+		return AuthzDecision{Reason: ReasonMissingCapability}, nil
+	}
+	return AuthzDecision{Allowed: true, Reason: ReasonOwnerLend}, nil
 }
 
 // ErrInvalidAuthzCheck is returned for a malformed authz check.
@@ -310,16 +383,24 @@ func (a *AuthzService) namedPrincipal(ctx context.Context, name string) (*checkP
 			return nil, nil
 		}
 	}
-	p := &checkPrincipal{subject: name, authMethod: "oidc"}
+	p := &checkPrincipal{subject: name, authMethod: "oidc", unknown: true}
 	known, err := a.store.ListOIDCPrincipals(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("resolve principal user: %w", err)
 	}
 	for _, o := range known {
 		if o.Subject == name {
-			p.username, p.groups = o.Username, o.Groups
+			p.username, p.groups, p.unknown = o.Username, o.Groups, false
 			break
 		}
+	}
+	if p.unknown {
+		// Somebody can be put in a team before their first sign-in.
+		teams, err := a.store.ListTeamMemberships(ctx, domain.MemberKindUser, name)
+		if err != nil {
+			return nil, fmt.Errorf("resolve principal user: %w", err)
+		}
+		p.unknown = len(teams) == 0
 	}
 	return p, nil
 }

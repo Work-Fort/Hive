@@ -136,7 +136,7 @@ func (s *Store) ReplaceDeviceGrants(ctx context.Context, d domain.DeviceRef, gra
 			return fmt.Errorf("insert device grant: %w", err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitInvalidating(ctx, tx, tx, deviceInvalidation(d)); err != nil {
 		return fmt.Errorf("commit device grants: %w", err)
 	}
 	return nil
@@ -144,7 +144,12 @@ func (s *Store) ReplaceDeviceGrants(ctx context.Context, d domain.DeviceRef, gra
 
 // DeleteDeviceGrants removes the allow-list of d.
 func (s *Store) DeleteDeviceGrants(ctx context.Context, d domain.DeviceRef) error {
-	res, err := s.db.ExecContext(ctx, profileQ(
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, profileQ(
 		`DELETE FROM device_grants WHERE owner_subject = ? AND device_kind = ? AND device_serial = ?`),
 		d.Owner, d.Kind, d.Serial)
 	if err != nil {
@@ -152,6 +157,9 @@ func (s *Store) DeleteDeviceGrants(ctx context.Context, d domain.DeviceRef) erro
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("%w: grants of device %s/%s", domain.ErrNotFound, d.Kind, d.Serial)
+	}
+	if err := s.commitInvalidating(ctx, tx, tx, deviceInvalidation(d)); err != nil {
+		return fmt.Errorf("commit device grants: %w", err)
 	}
 	return nil
 }

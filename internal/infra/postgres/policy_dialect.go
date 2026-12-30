@@ -70,3 +70,7 @@ func allowHandoffDelete(ctx context.Context, tx *sql.Tx, version string) error {
 	}
 	return nil
 }
+
+// invalidationPoll is how often a watch of the invalidation log looks for
+// changes that another instance on this database made.
+const invalidationPoll = time.Second

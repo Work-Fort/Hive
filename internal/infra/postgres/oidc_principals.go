@@ -43,12 +43,30 @@ func (s *Store) UpsertOIDCPrincipal(ctx context.Context, p *domain.OIDCPrincipal
 	if seen.IsZero() {
 		seen = time.Now()
 	}
-	if _, err := s.db.ExecContext(ctx, policySQL(
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+	// Policy rules go by username and group.
+	changed, err := rowExists(ctx, tx, "SELECT 1 FROM oidc_principals WHERE subject = ? AND (username <> ? OR groups_json <> ?)",
+		p.Subject, p.Username, string(groups))
+	if err != nil {
+		return fmt.Errorf("read oidc principal %q: %w", p.Subject, err)
+	}
+	if _, err := tx.ExecContext(ctx, policySQL(
 		`INSERT INTO oidc_principals (subject, username, display_name, groups_json, last_seen_at) VALUES (?, ?, ?, ?, ?)
 		 ON CONFLICT (subject) DO UPDATE SET username = excluded.username, display_name = excluded.display_name,
 		     groups_json = excluded.groups_json, last_seen_at = excluded.last_seen_at`),
 		p.Subject, p.Username, p.DisplayName, string(groups), policyTS(seen)); err != nil {
 		return fmt.Errorf("upsert oidc principal %q: %w", p.Subject, err)
+	}
+	var events []domain.AuthzInvalidation
+	if changed {
+		events = append(events, policyInvalidation())
+	}
+	if err := s.commitInvalidating(ctx, tx, tx, events...); err != nil {
+		return fmt.Errorf("commit oidc principal %q: %w", p.Subject, err)
 	}
 	return nil
 }

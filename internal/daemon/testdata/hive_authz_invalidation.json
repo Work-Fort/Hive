@@ -1,0 +1,3139 @@
+{
+  "version": 1,
+  "description": "Contract vectors for the owner-lend check and the feed of authorization changes of Hive; the rules are in agent_api.proto (\"Owner-lend check\") and authz_invalidation.proto under proto/workfort/hive/v1. All names and values are synthetic. `owner_lend.checks` run against `principals` (`device_use`: it has device:use on its own team) and `grants`; `authz:check@team` is the capability on one team only. `reads`: whether the asking service may use the answer for an owner-lend. `lends`: every check that one lease request leads to. `feed`: what a stream sends for `query`, when the epoch's events up to `dropped_through` are gone and `live` is committed later. `consumer.sequences` run on `leases`, all active: `ask` sends a recheck, `answer` and `failed` are its outcome, `lost` and `open` are the stream, and `bridge_delete` is another node's answer to the teardown (null: none). After each step `serving` are the leases that carry traffic and accept streams, `position` the epoch and seq to resume from, and `taken` the leases whose device is not free yet.",
+  "owner_lend": {
+    "principals": [
+      {
+        "id": "agt_1",
+        "kind": "agent",
+        "access": "AGENT_ACCESS_STATE_ACTIVE",
+        "device_use": true
+      },
+      {
+        "id": "agt_granted",
+        "kind": "agent",
+        "access": "AGENT_ACCESS_STATE_ACTIVE",
+        "device_use": true
+      },
+      {
+        "id": "agt_disabled",
+        "kind": "agent",
+        "access": "AGENT_ACCESS_STATE_DISABLED",
+        "device_use": true
+      },
+      {
+        "id": "agt_unspecified",
+        "kind": "agent",
+        "access": "AGENT_ACCESS_STATE_UNSPECIFIED",
+        "device_use": true
+      },
+      {
+        "id": "agt_no_use",
+        "kind": "agent",
+        "access": "AGENT_ACCESS_STATE_ACTIVE",
+        "device_use": false
+      },
+      {
+        "id": "u-1",
+        "kind": "user",
+        "device_use": true
+      }
+    ],
+    "grants": [
+      {
+        "owner": "u-1",
+        "kind": "usb",
+        "serial": "s1",
+        "agent": "agt_granted"
+      }
+    ],
+    "checks": [
+      {
+        "id": "eligible_without_grant",
+        "caller": {
+          "type": "service",
+          "principal": "svc-nexus",
+          "capabilities": [
+            "authz:check"
+          ]
+        },
+        "body": {
+          "capability": "device:use",
+          "principal": "agt_1",
+          "resource": {
+            "type": "device",
+            "kind": "usb",
+            "serial": "s1",
+            "owner": "u-1"
+          },
+          "owner_lend": true
+        },
+        "status": 200,
+        "answer": {
+          "allowed": true,
+          "reason": "owner_lend"
+        }
+      },
+      {
+        "id": "same_recipient_without_owner_lend",
+        "caller": {
+          "type": "service",
+          "principal": "svc-nexus",
+          "capabilities": [
+            "authz:check"
+          ]
+        },
+        "body": {
+          "capability": "device:use",
+          "principal": "agt_1",
+          "resource": {
+            "type": "device",
+            "kind": "usb",
+            "serial": "s1",
+            "owner": "u-1"
+          }
+        },
+        "status": 200,
+        "answer": {
+          "reason": "not_granted"
+        }
+      },
+      {
+        "id": "standing_grant_is_not_needed_nor_reported",
+        "caller": {
+          "type": "service",
+          "principal": "svc-nexus",
+          "capabilities": [
+            "authz:check"
+          ]
+        },
+        "body": {
+          "capability": "device:use",
+          "principal": "agt_granted",
+          "resource": {
+            "type": "device",
+            "kind": "usb",
+            "serial": "s1",
+            "owner": "u-1"
+          },
+          "owner_lend": true
+        },
+        "status": 200,
+        "answer": {
+          "allowed": true,
+          "reason": "owner_lend"
+        }
+      },
+      {
+        "id": "standing_grant",
+        "caller": {
+          "type": "service",
+          "principal": "svc-nexus",
+          "capabilities": [
+            "authz:check"
+          ]
+        },
+        "body": {
+          "capability": "device:use",
+          "principal": "agt_granted",
+          "resource": {
+            "type": "device",
+            "kind": "usb",
+            "serial": "s1",
+            "owner": "u-1"
+          }
+        },
+        "status": 200,
+        "answer": {
+          "allowed": true,
+          "reason": "granted_agent"
+        }
+      },
+      {
+        "id": "unknown_recipient",
+        "caller": {
+          "type": "service",
+          "principal": "svc-nexus",
+          "capabilities": [
+            "authz:check"
+          ]
+        },
+        "body": {
+          "capability": "device:use",
+          "principal": "agt_gone",
+          "resource": {
+            "type": "device",
+            "kind": "usb",
+            "serial": "s1",
+            "owner": "u-1"
+          },
+          "owner_lend": true
+        },
+        "status": 200,
+        "answer": {
+          "reason": "unknown_principal"
+        }
+      },
+      {
+        "id": "disabled_recipient",
+        "caller": {
+          "type": "service",
+          "principal": "svc-nexus",
+          "capabilities": [
+            "authz:check"
+          ]
+        },
+        "body": {
+          "capability": "device:use",
+          "principal": "agt_disabled",
+          "resource": {
+            "type": "device",
+            "kind": "usb",
+            "serial": "s1",
+            "owner": "u-1"
+          },
+          "owner_lend": true
+        },
+        "status": 200,
+        "answer": {
+          "reason": "missing_capability"
+        }
+      },
+      {
+        "id": "unspecified_access",
+        "caller": {
+          "type": "service",
+          "principal": "svc-nexus",
+          "capabilities": [
+            "authz:check"
+          ]
+        },
+        "body": {
+          "capability": "device:use",
+          "principal": "agt_unspecified",
+          "resource": {
+            "type": "device",
+            "kind": "usb",
+            "serial": "s1",
+            "owner": "u-1"
+          },
+          "owner_lend": true
+        },
+        "status": 200,
+        "answer": {
+          "reason": "missing_capability"
+        }
+      },
+      {
+        "id": "no_device_use_on_own_team",
+        "caller": {
+          "type": "service",
+          "principal": "svc-nexus",
+          "capabilities": [
+            "authz:check"
+          ]
+        },
+        "body": {
+          "capability": "device:use",
+          "principal": "agt_no_use",
+          "resource": {
+            "type": "device",
+            "kind": "usb",
+            "serial": "s1",
+            "owner": "u-1"
+          },
+          "owner_lend": true
+        },
+        "status": 200,
+        "answer": {
+          "reason": "missing_capability"
+        }
+      },
+      {
+        "id": "service_without_capability",
+        "caller": {
+          "type": "service",
+          "principal": "svc-nexus",
+          "capabilities": []
+        },
+        "body": {
+          "capability": "device:use",
+          "principal": "agt_1",
+          "resource": {
+            "type": "device",
+            "kind": "usb",
+            "serial": "s1",
+            "owner": "u-1"
+          },
+          "owner_lend": true
+        },
+        "status": 403
+      },
+      {
+        "id": "team_scoped_capability",
+        "caller": {
+          "type": "service",
+          "principal": "svc-nexus",
+          "capabilities": [
+            "authz:check@team"
+          ]
+        },
+        "body": {
+          "capability": "device:use",
+          "principal": "agt_1",
+          "resource": {
+            "type": "device",
+            "kind": "usb",
+            "serial": "s1",
+            "owner": "u-1"
+          },
+          "owner_lend": true
+        },
+        "status": 403
+      },
+      {
+        "id": "agent_with_capability",
+        "caller": {
+          "type": "agent",
+          "principal": "agt_granted",
+          "capabilities": [
+            "authz:check"
+          ]
+        },
+        "body": {
+          "capability": "device:use",
+          "principal": "agt_1",
+          "resource": {
+            "type": "device",
+            "kind": "usb",
+            "serial": "s1",
+            "owner": "u-1"
+          },
+          "owner_lend": true
+        },
+        "status": 403
+      },
+      {
+        "id": "person_with_capability",
+        "caller": {
+          "type": "user",
+          "principal": "u-1",
+          "capabilities": [
+            "authz:check"
+          ]
+        },
+        "body": {
+          "capability": "device:use",
+          "principal": "agt_1",
+          "resource": {
+            "type": "device",
+            "kind": "usb",
+            "serial": "s1",
+            "owner": "u-1"
+          },
+          "owner_lend": true
+        },
+        "status": 403
+      },
+      {
+        "id": "unauthenticated",
+        "caller": null,
+        "body": {
+          "capability": "device:use",
+          "principal": "agt_1",
+          "resource": {
+            "type": "device",
+            "kind": "usb",
+            "serial": "s1",
+            "owner": "u-1"
+          },
+          "owner_lend": true
+        },
+        "status": 401
+      },
+      {
+        "id": "self_check_empty_principal",
+        "caller": {
+          "type": "service",
+          "principal": "svc-nexus",
+          "capabilities": [
+            "authz:check"
+          ]
+        },
+        "body": {
+          "capability": "device:use",
+          "resource": {
+            "type": "device",
+            "kind": "usb",
+            "serial": "s1",
+            "owner": "u-1"
+          },
+          "owner_lend": true
+        },
+        "status": 422
+      },
+      {
+        "id": "self_check_named",
+        "caller": {
+          "type": "service",
+          "principal": "svc-nexus",
+          "capabilities": [
+            "authz:check"
+          ]
+        },
+        "body": {
+          "capability": "device:use",
+          "principal": "svc-nexus",
+          "resource": {
+            "type": "device",
+            "kind": "usb",
+            "serial": "s1",
+            "owner": "u-1"
+          },
+          "owner_lend": true
+        },
+        "status": 422
+      },
+      {
+        "id": "no_resource",
+        "caller": {
+          "type": "service",
+          "principal": "svc-nexus",
+          "capabilities": [
+            "authz:check"
+          ]
+        },
+        "body": {
+          "capability": "device:use",
+          "principal": "agt_1",
+          "owner_lend": true
+        },
+        "status": 422
+      },
+      {
+        "id": "team_resource",
+        "caller": {
+          "type": "service",
+          "principal": "svc-nexus",
+          "capabilities": [
+            "authz:check"
+          ]
+        },
+        "body": {
+          "capability": "device:use",
+          "principal": "agt_1",
+          "resource": {
+            "type": "team",
+            "team": "team-1"
+          },
+          "owner_lend": true
+        },
+        "status": 422
+      },
+      {
+        "id": "device_without_kind",
+        "caller": {
+          "type": "service",
+          "principal": "svc-nexus",
+          "capabilities": [
+            "authz:check"
+          ]
+        },
+        "body": {
+          "capability": "device:use",
+          "principal": "agt_1",
+          "resource": {
+            "type": "device",
+            "serial": "s1",
+            "owner": "u-1"
+          },
+          "owner_lend": true
+        },
+        "status": 422
+      },
+      {
+        "id": "device_without_serial",
+        "caller": {
+          "type": "service",
+          "principal": "svc-nexus",
+          "capabilities": [
+            "authz:check"
+          ]
+        },
+        "body": {
+          "capability": "device:use",
+          "principal": "agt_1",
+          "resource": {
+            "type": "device",
+            "kind": "usb",
+            "owner": "u-1"
+          },
+          "owner_lend": true
+        },
+        "status": 422
+      },
+      {
+        "id": "device_without_owner",
+        "caller": {
+          "type": "service",
+          "principal": "svc-nexus",
+          "capabilities": [
+            "authz:check"
+          ]
+        },
+        "body": {
+          "capability": "device:use",
+          "principal": "agt_1",
+          "resource": {
+            "type": "device",
+            "kind": "usb",
+            "serial": "s1"
+          },
+          "owner_lend": true
+        },
+        "status": 422
+      },
+      {
+        "id": "other_capability",
+        "caller": {
+          "type": "service",
+          "principal": "svc-nexus",
+          "capabilities": [
+            "authz:check"
+          ]
+        },
+        "body": {
+          "capability": "device:list",
+          "principal": "agt_1",
+          "resource": {
+            "type": "device",
+            "kind": "usb",
+            "serial": "s1",
+            "owner": "u-1"
+          },
+          "owner_lend": true
+        },
+        "status": 422
+      }
+    ],
+    "reads": [
+      {
+        "id": "owner_lend",
+        "body": {
+          "allowed": true,
+          "reason": "owner_lend"
+        },
+        "use": true
+      },
+      {
+        "id": "denied",
+        "body": {
+          "reason": "missing_capability"
+        },
+        "use": false
+      },
+      {
+        "id": "older_hive_standing_grant",
+        "body": {
+          "allowed": true,
+          "reason": "granted_agent"
+        },
+        "use": false
+      },
+      {
+        "id": "older_hive_owner",
+        "body": {
+          "allowed": true,
+          "reason": "owner"
+        },
+        "use": false
+      },
+      {
+        "id": "no_reason",
+        "body": {
+          "allowed": true
+        },
+        "use": false
+      },
+      {
+        "id": "reason_without_allowed",
+        "body": {
+          "reason": "owner_lend"
+        },
+        "use": false
+      }
+    ],
+    "lends": [
+      {
+        "id": "owner_lends",
+        "requested_by": "u-1",
+        "recipient": "agt_1",
+        "device": {
+          "type": "device",
+          "kind": "usb",
+          "serial": "s1",
+          "owner": "u-1"
+        },
+        "asks": [
+          {
+            "capability": "device:use",
+            "principal": "agt_1",
+            "resource": {
+              "type": "device",
+              "kind": "usb",
+              "serial": "s1",
+              "owner": "u-1"
+            },
+            "owner_lend": true
+          }
+        ],
+        "leased": true
+      },
+      {
+        "id": "owner_lends_to_ineligible",
+        "requested_by": "u-1",
+        "recipient": "agt_disabled",
+        "device": {
+          "type": "device",
+          "kind": "usb",
+          "serial": "s1",
+          "owner": "u-1"
+        },
+        "asks": [
+          {
+            "capability": "device:use",
+            "principal": "agt_disabled",
+            "resource": {
+              "type": "device",
+              "kind": "usb",
+              "serial": "s1",
+              "owner": "u-1"
+            },
+            "owner_lend": true
+          }
+        ],
+        "leased": false
+      },
+      {
+        "id": "agent_asks_with_grant",
+        "requested_by": "agt_granted",
+        "recipient": "agt_granted",
+        "device": {
+          "type": "device",
+          "kind": "usb",
+          "serial": "s1",
+          "owner": "u-1"
+        },
+        "asks": [
+          {
+            "capability": "device:use",
+            "principal": "agt_granted",
+            "resource": {
+              "type": "device",
+              "kind": "usb",
+              "serial": "s1",
+              "owner": "u-1"
+            }
+          }
+        ],
+        "leased": true
+      },
+      {
+        "id": "denied_grant_is_not_retried",
+        "requested_by": "agt_1",
+        "recipient": "agt_1",
+        "device": {
+          "type": "device",
+          "kind": "usb",
+          "serial": "s1",
+          "owner": "u-1"
+        },
+        "asks": [
+          {
+            "capability": "device:use",
+            "principal": "agt_1",
+            "resource": {
+              "type": "device",
+              "kind": "usb",
+              "serial": "s1",
+              "owner": "u-1"
+            }
+          }
+        ],
+        "leased": false
+      }
+    ]
+  },
+  "feed": [
+    {
+      "id": "resume",
+      "epoch": "e1",
+      "dropped_through": "2",
+      "current": "6",
+      "events": [
+        {
+          "epoch": "e1",
+          "seq": "3",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+          "owner": "u-1",
+          "device_kind": "usb",
+          "device_serial": "s1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "4",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_AGENT_ACCESS",
+          "agent_id": "agt_1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "6",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_TEAM_MEMBERSHIP",
+          "agent_id": "agt_1",
+          "team_id": "team-1"
+        }
+      ],
+      "query": {
+        "after_seq": "3",
+        "epoch": "e1"
+      },
+      "live": [
+        {
+          "epoch": "e1",
+          "seq": "7",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ],
+      "delivers": [
+        {
+          "epoch": "e1",
+          "seq": "4",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_AGENT_ACCESS",
+          "agent_id": "agt_1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "6",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_TEAM_MEMBERSHIP",
+          "agent_id": "agt_1",
+          "team_id": "team-1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "7",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ]
+    },
+    {
+      "id": "up_to_date",
+      "epoch": "e1",
+      "dropped_through": "2",
+      "current": "6",
+      "events": [
+        {
+          "epoch": "e1",
+          "seq": "3",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+          "owner": "u-1",
+          "device_kind": "usb",
+          "device_serial": "s1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "4",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_AGENT_ACCESS",
+          "agent_id": "agt_1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "6",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_TEAM_MEMBERSHIP",
+          "agent_id": "agt_1",
+          "team_id": "team-1"
+        }
+      ],
+      "query": {
+        "after_seq": "6",
+        "epoch": "e1"
+      },
+      "live": [
+        {
+          "epoch": "e1",
+          "seq": "7",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ],
+      "delivers": [
+        {
+          "epoch": "e1",
+          "seq": "7",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ]
+    },
+    {
+      "id": "oldest_that_still_works",
+      "epoch": "e1",
+      "dropped_through": "2",
+      "current": "6",
+      "events": [
+        {
+          "epoch": "e1",
+          "seq": "3",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+          "owner": "u-1",
+          "device_kind": "usb",
+          "device_serial": "s1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "4",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_AGENT_ACCESS",
+          "agent_id": "agt_1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "6",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_TEAM_MEMBERSHIP",
+          "agent_id": "agt_1",
+          "team_id": "team-1"
+        }
+      ],
+      "query": {
+        "after_seq": "2",
+        "epoch": "e1"
+      },
+      "live": [
+        {
+          "epoch": "e1",
+          "seq": "7",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ],
+      "delivers": [
+        {
+          "epoch": "e1",
+          "seq": "3",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+          "owner": "u-1",
+          "device_kind": "usb",
+          "device_serial": "s1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "4",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_AGENT_ACCESS",
+          "agent_id": "agt_1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "6",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_TEAM_MEMBERSHIP",
+          "agent_id": "agt_1",
+          "team_id": "team-1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "7",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ]
+    },
+    {
+      "id": "skipped_number_is_no_loss",
+      "epoch": "e1",
+      "dropped_through": "2",
+      "current": "6",
+      "events": [
+        {
+          "epoch": "e1",
+          "seq": "3",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+          "owner": "u-1",
+          "device_kind": "usb",
+          "device_serial": "s1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "4",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_AGENT_ACCESS",
+          "agent_id": "agt_1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "6",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_TEAM_MEMBERSHIP",
+          "agent_id": "agt_1",
+          "team_id": "team-1"
+        }
+      ],
+      "query": {
+        "after_seq": "5",
+        "epoch": "e1"
+      },
+      "live": [
+        {
+          "epoch": "e1",
+          "seq": "7",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ],
+      "delivers": [
+        {
+          "epoch": "e1",
+          "seq": "6",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_TEAM_MEMBERSHIP",
+          "agent_id": "agt_1",
+          "team_id": "team-1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "7",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ]
+    },
+    {
+      "id": "before_history",
+      "epoch": "e1",
+      "dropped_through": "2",
+      "current": "6",
+      "events": [
+        {
+          "epoch": "e1",
+          "seq": "3",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+          "owner": "u-1",
+          "device_kind": "usb",
+          "device_serial": "s1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "4",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_AGENT_ACCESS",
+          "agent_id": "agt_1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "6",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_TEAM_MEMBERSHIP",
+          "agent_id": "agt_1",
+          "team_id": "team-1"
+        }
+      ],
+      "query": {
+        "after_seq": "1",
+        "epoch": "e1"
+      },
+      "live": [
+        {
+          "epoch": "e1",
+          "seq": "7",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ],
+      "delivers": [
+        {
+          "epoch": "e1",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+          "high_water_seq": "6"
+        },
+        {
+          "epoch": "e1",
+          "seq": "7",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ]
+    },
+    {
+      "id": "ahead",
+      "epoch": "e1",
+      "dropped_through": "2",
+      "current": "6",
+      "events": [
+        {
+          "epoch": "e1",
+          "seq": "3",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+          "owner": "u-1",
+          "device_kind": "usb",
+          "device_serial": "s1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "4",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_AGENT_ACCESS",
+          "agent_id": "agt_1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "6",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_TEAM_MEMBERSHIP",
+          "agent_id": "agt_1",
+          "team_id": "team-1"
+        }
+      ],
+      "query": {
+        "after_seq": "7",
+        "epoch": "e1"
+      },
+      "live": [
+        {
+          "epoch": "e1",
+          "seq": "7",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ],
+      "delivers": [
+        {
+          "epoch": "e1",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+          "high_water_seq": "6"
+        },
+        {
+          "epoch": "e1",
+          "seq": "7",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ]
+    },
+    {
+      "id": "other_epoch_with_overlapping_seq",
+      "epoch": "e1",
+      "dropped_through": "2",
+      "current": "6",
+      "events": [
+        {
+          "epoch": "e1",
+          "seq": "3",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+          "owner": "u-1",
+          "device_kind": "usb",
+          "device_serial": "s1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "4",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_AGENT_ACCESS",
+          "agent_id": "agt_1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "6",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_TEAM_MEMBERSHIP",
+          "agent_id": "agt_1",
+          "team_id": "team-1"
+        }
+      ],
+      "query": {
+        "after_seq": "4",
+        "epoch": "e0"
+      },
+      "live": [
+        {
+          "epoch": "e1",
+          "seq": "7",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ],
+      "delivers": [
+        {
+          "epoch": "e1",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+          "high_water_seq": "6"
+        },
+        {
+          "epoch": "e1",
+          "seq": "7",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ]
+    },
+    {
+      "id": "first_connect",
+      "epoch": "e1",
+      "dropped_through": "2",
+      "current": "6",
+      "events": [
+        {
+          "epoch": "e1",
+          "seq": "3",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+          "owner": "u-1",
+          "device_kind": "usb",
+          "device_serial": "s1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "4",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_AGENT_ACCESS",
+          "agent_id": "agt_1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "6",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_TEAM_MEMBERSHIP",
+          "agent_id": "agt_1",
+          "team_id": "team-1"
+        }
+      ],
+      "query": {},
+      "live": [
+        {
+          "epoch": "e1",
+          "seq": "7",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ],
+      "delivers": [
+        {
+          "epoch": "e1",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+          "high_water_seq": "6"
+        },
+        {
+          "epoch": "e1",
+          "seq": "7",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ]
+    },
+    {
+      "id": "epoch_without_seq",
+      "epoch": "e1",
+      "dropped_through": "2",
+      "current": "6",
+      "events": [
+        {
+          "epoch": "e1",
+          "seq": "3",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+          "owner": "u-1",
+          "device_kind": "usb",
+          "device_serial": "s1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "4",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_AGENT_ACCESS",
+          "agent_id": "agt_1"
+        },
+        {
+          "epoch": "e1",
+          "seq": "6",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_TEAM_MEMBERSHIP",
+          "agent_id": "agt_1",
+          "team_id": "team-1"
+        }
+      ],
+      "query": {
+        "epoch": "e1"
+      },
+      "live": [
+        {
+          "epoch": "e1",
+          "seq": "7",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ],
+      "delivers": [
+        {
+          "epoch": "e1",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+          "high_water_seq": "6"
+        },
+        {
+          "epoch": "e1",
+          "seq": "7",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ]
+    },
+    {
+      "id": "empty_epoch_history",
+      "epoch": "e1",
+      "dropped_through": "0",
+      "current": "0",
+      "events": [],
+      "query": {
+        "after_seq": "9",
+        "epoch": "e0"
+      },
+      "live": [
+        {
+          "epoch": "e1",
+          "seq": "1",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ],
+      "delivers": [
+        {
+          "epoch": "e1",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_GAP"
+        },
+        {
+          "epoch": "e1",
+          "seq": "1",
+          "occurred_at": "2026-12-30T00:00:00Z",
+          "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+        }
+      ]
+    }
+  ],
+  "consumer": {
+    "leases": [
+      {
+        "id": "granted",
+        "owner": "u-1",
+        "kind": "usb",
+        "serial": "s1",
+        "recipient": "agt_1"
+      },
+      {
+        "id": "lent",
+        "owner": "u-1",
+        "kind": "usb",
+        "serial": "s2",
+        "recipient": "agt_2",
+        "owner_lend": true
+      }
+    ],
+    "sequences": [
+      {
+        "id": "start",
+        "title": "Nothing is served before the first recheck",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "grant_deleted",
+        "title": "A deleted grant suspends only the leases of that device; the denied lease ends for good",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "6",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+              "owner": "u-1",
+              "device_kind": "usb",
+              "device_serial": "s1"
+            },
+            "serving": [
+              "lent"
+            ],
+            "position": [
+              "e1",
+              "6"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": false,
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "7",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+              "owner": "u-1",
+              "device_kind": "usb",
+              "device_serial": "s1"
+            },
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "lent"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "missed_delete",
+        "title": "A delete while the stream was down is replayed, and the recheck finds it",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "lost",
+            "serving": []
+          },
+          {
+            "do": "open",
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "6",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+              "owner": "u-1",
+              "device_kind": "usb",
+              "device_serial": "s1"
+            },
+            "serving": []
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": false,
+            "serving": []
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "lent"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "missed_delete_before_history",
+        "title": "The same, when the event itself is gone: a GAP rechecks all",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "lost",
+            "serving": []
+          },
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "90"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "90"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": false,
+            "serving": [
+              "lent"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "epoch_reset",
+        "title": "A reset history starts again with lower numbers, and they count",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "lost",
+            "serving": []
+          },
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e2",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "2"
+            },
+            "serving": [],
+            "position": [
+              "e2",
+              "2"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e2",
+              "seq": "3",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+              "owner": "u-1",
+              "device_kind": "usb",
+              "device_serial": "s1"
+            },
+            "serving": [
+              "lent"
+            ],
+            "position": [
+              "e2",
+              "3"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "epoch_changes_without_gap",
+        "title": "Another epoch without a GAP is a broken stream",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e2",
+              "seq": "6",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": []
+          },
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e2",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "6"
+            },
+            "serving": [],
+            "position": [
+              "e2",
+              "6"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "order_broken",
+        "title": "So is a seq that is not higher",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "5",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "gap_while_live",
+        "title": "A GAP at any time suspends everything",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "40"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "40"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "change_during_recheck",
+        "title": "An event during a check voids its answer",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "6",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+              "owner": "u-1",
+              "device_kind": "usb",
+              "device_serial": "s1"
+            },
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "7",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+              "owner": "u-1",
+              "device_kind": "usb",
+              "device_serial": "s1"
+            },
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "other_change_during_recheck",
+        "title": "An event for another lease does not",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "6",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+              "owner": "u-1",
+              "device_kind": "usb",
+              "device_serial": "s1"
+            },
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "7",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_AGENT_ACCESS",
+              "agent_id": "agt_2"
+            },
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "lost_during_recheck",
+        "title": "An answer from before the stream was lost counts for nothing",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "6",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+            },
+            "serving": []
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "lost",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": []
+          },
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": []
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "check_fails",
+        "title": "A check without an answer allows nothing, and can be repeated",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "6",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+            },
+            "serving": []
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "failed",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "team_move",
+        "title": "A move is two events; each voids what was asked before it",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "6",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_TEAM_MEMBERSHIP",
+              "agent_id": "agt_1",
+              "team_id": "team-1"
+            },
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "7",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_TEAM_MEMBERSHIP",
+              "agent_id": "agt_1",
+              "team_id": "team-2"
+            },
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": false,
+            "serving": [
+              "lent"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "member_is_no_agent",
+        "title": "A membership without agent_id can be anybody's",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "6",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_TEAM_MEMBERSHIP",
+              "team_id": "team-1"
+            },
+            "serving": []
+          }
+        ]
+      },
+      {
+        "id": "policy_revoke",
+        "title": "A policy change rechecks all, lent devices too",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "6",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_POLICY"
+            },
+            "serving": []
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": false,
+            "serving": [
+              "granted"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "access_disabled",
+        "title": "A disabled recipient loses a lent device",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "6",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_AGENT_ACCESS",
+              "agent_id": "agt_2"
+            },
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": false,
+            "serving": [
+              "granted"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "unknown_kind",
+        "title": "A kind from a newer Hive rechecks all",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "6",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": 99
+            },
+            "serving": []
+          }
+        ]
+      },
+      {
+        "id": "unspecified_kind",
+        "title": "So does one without a kind",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "6",
+              "occurred_at": "2026-12-30T00:00:00Z"
+            },
+            "serving": []
+          }
+        ]
+      },
+      {
+        "id": "whole_owner",
+        "title": "An empty selector fits every device of the owner",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "6",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+              "owner": "u-1"
+            },
+            "serving": []
+          }
+        ]
+      },
+      {
+        "id": "other_device",
+        "title": "A grant of another device changes nothing",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "6",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+              "owner": "u-1",
+              "device_kind": "usb",
+              "device_serial": "s3"
+            },
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "peer_teardown",
+        "title": "A denied lease of another node's VM: no stream from the denial on, but the device is free only after the 204",
+        "steps": [
+          {
+            "do": "open",
+            "serving": []
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_GAP",
+              "high_water_seq": "5"
+            },
+            "serving": [],
+            "position": [
+              "e1",
+              "5"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": []
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": true,
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "lent",
+            "serving": [
+              "granted"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "lent",
+            "allowed": true,
+            "serving": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "event",
+            "event": {
+              "epoch": "e1",
+              "seq": "6",
+              "occurred_at": "2026-12-30T00:00:00Z",
+              "kind": "AUTHZ_INVALIDATION_KIND_DEVICE_GRANT",
+              "owner": "u-1",
+              "device_kind": "usb",
+              "device_serial": "s1"
+            },
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "ask",
+            "lease": "granted",
+            "serving": [
+              "lent"
+            ]
+          },
+          {
+            "do": "answer",
+            "lease": "granted",
+            "allowed": false,
+            "serving": [
+              "lent"
+            ],
+            "taken": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "bridge_delete",
+            "lease": "granted",
+            "status": null,
+            "serving": [
+              "lent"
+            ],
+            "taken": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "bridge_delete",
+            "lease": "granted",
+            "status": 404,
+            "serving": [
+              "lent"
+            ],
+            "taken": [
+              "granted",
+              "lent"
+            ]
+          },
+          {
+            "do": "bridge_delete",
+            "lease": "granted",
+            "status": 204,
+            "serving": [
+              "lent"
+            ],
+            "taken": [
+              "lent"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

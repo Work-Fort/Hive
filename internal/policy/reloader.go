@@ -31,6 +31,7 @@ type Reloader struct {
 	stopCh   chan struct{}
 	doneCh   chan struct{}
 	closed   atomic.Bool
+	onChange atomic.Pointer[func()]
 }
 
 // NewReloader loads filePath immediately (failing if missing or invalid) and
@@ -92,6 +93,17 @@ func (r *Reloader) reloadChecked() (bool, error) {
 	}
 	sum := sha256.Sum256(data)
 
+	changed, err := r.swap(data, sum)
+	if fn := r.onChange.Load(); changed && fn != nil {
+		(*fn)()
+	}
+	return changed, err
+}
+
+// OnChange sets fn to be called after every later change of the active policy.
+func (r *Reloader) OnChange(fn func()) { r.onChange.Store(&fn) }
+
+func (r *Reloader) swap(data []byte, sum [32]byte) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 

@@ -96,10 +96,18 @@ type AuthzCheckRequest struct {
 	// authz:check.
 	Principal string         `json:"principal,omitempty"`
 	Resource  *AuthzResource `json:"resource,omitempty"`
+	// OwnerLend asks whether the owner of the device may lend it to Principal
+	// for one lease, without a standing grant. Only a service with a global
+	// authz:check may set it (403 otherwise), with a device resource and a
+	// Principal other than itself (422 otherwise). The answer says nothing about
+	// the owner's consent. Lend only when Allowed is true and Reason is
+	// "owner_lend": an older Hive ignores the field. Never set it to try again
+	// after a denial.
+	OwnerLend bool `json:"owner_lend,omitempty"`
 }
 
 // AuthzDecision is the answer of CheckAuthz. Reason is one of owner,
-// granted_agent, granted_team, not_granted, policy_allows,
+// granted_agent, granted_team, owner_lend, not_granted, policy_allows,
 // missing_capability and unknown_principal.
 type AuthzDecision struct {
 	Allowed bool   `json:"allowed"`

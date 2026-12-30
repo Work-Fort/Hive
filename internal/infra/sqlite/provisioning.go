@@ -80,6 +80,12 @@ func handleHolders(ctx context.Context, q policyQuerier) (map[string][]string, e
 // withProvisioningTx runs fn under the directory lock, which serializes
 // provisioning with itself and with changes of teams and agents.
 func (s *Store) withProvisioningTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
+	return s.withInvalidatingProvisioningTx(ctx, func(tx *sql.Tx) ([]domain.AuthzInvalidation, error) { return nil, fn(tx) })
+}
+
+// withInvalidatingProvisioningTx is withProvisioningTx for an fn that returns what
+// to add to the authorization invalidation log.
+func (s *Store) withInvalidatingProvisioningTx(ctx context.Context, fn func(tx *sql.Tx) ([]domain.AuthzInvalidation, error)) error {
 	tx, end, err := s.begin(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -88,10 +94,11 @@ func (s *Store) withProvisioningTx(ctx context.Context, fn func(tx *sql.Tx) erro
 	if err := lockDirectory(ctx, tx); err != nil {
 		return err
 	}
-	if err := fn(tx); err != nil {
+	events, err := fn(tx)
+	if err != nil {
 		return err
 	}
-	if err := end.Commit(); err != nil {
+	if err := s.commitInvalidating(ctx, tx, end, events...); err != nil {
 		return fmt.Errorf("commit provisioning: %w", err)
 	}
 	return nil
@@ -179,24 +186,24 @@ func finishProvisioningOp(ctx context.Context, tx *sql.Tx, o *domain.Provisionin
 
 // provisionOnce runs create, which returns the new resource's ID, unless call
 // was recorded already, and records its answer in the same transaction.
-func (s *Store) provisionOnce(ctx context.Context, call domain.ProvisioningCall, create func(tx *sql.Tx) (string, error), encode func() ([]byte, error)) (op *domain.ProvisioningOperation, replayed bool, err error) {
-	err = s.withProvisioningTx(ctx, func(tx *sql.Tx) error {
+func (s *Store) provisionOnce(ctx context.Context, call domain.ProvisioningCall, create func(tx *sql.Tx) (string, error), encode func() ([]byte, error), events ...domain.AuthzInvalidation) (op *domain.ProvisioningOperation, replayed bool, err error) {
+	err = s.withInvalidatingProvisioningTx(ctx, func(tx *sql.Tx) ([]domain.AuthzInvalidation, error) {
 		found, err := findProvisioningOp(ctx, tx, call)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if found != nil {
 			op, replayed = &found.ProvisioningOperation, true
-			return nil
+			return nil, nil
 		}
 		op = &domain.ProvisioningOperation{ProvisioningCall: call, Done: true, CreateRevision: 1}
 		if op.ResourceID, err = create(tx); err != nil {
-			return err
+			return nil, err
 		}
 		if op.Response, err = encode(); err != nil {
-			return err
+			return nil, err
 		}
-		return insertProvisioningOp(ctx, tx, op, 0)
+		return events, insertProvisioningOp(ctx, tx, op, 0)
 	})
 	if err != nil {
 		return nil, false, err
@@ -224,7 +231,7 @@ func (s *Store) ProvisionTeam(ctx context.Context, call domain.ProvisioningCall,
 		}
 		first.Explicit = true
 		return t.ID, nil
-	}, encode)
+	}, encode, teamMemberInvalidation(t.ID, first.Kind, first.Principal))
 }
 
 func insertHandleHolder(ctx context.Context, tx *sql.Tx, projectID, agentID string) error {
@@ -333,7 +340,7 @@ func (s *Store) ProvisionAgent(ctx context.Context, call domain.ProvisioningCall
 			}
 		}
 		return a.ID, markProvisioned(ctx, tx, "agents", a.ID, call.OperationID)
-	}, encode)
+	}, encode, memberInvalidation(a.TeamID, a.ID))
 }
 
 const provisioningDriveCols = `operation_id, role, agent_id, child_key, node_url, name, size, mount_path, drive_id,
@@ -654,27 +661,28 @@ func checkAgentUnused(ctx context.Context, tx *sql.Tx, id string, agent *provisi
 
 // FinishAgentCleanup: see domain.ProvisioningStore.
 func (s *Store) FinishAgentCleanup(ctx context.Context, opID string, actor domain.Actor, response []byte) (op *domain.ProvisioningOperation, err error) {
-	err = s.withProvisioningTx(ctx, func(tx *sql.Tx) error {
+	err = s.withInvalidatingProvisioningTx(ctx, func(tx *sql.Tx) (events []domain.AuthzInvalidation, err error) {
 		found, err := queryProvisioningOp(ctx, tx, "id = ?", opID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		op = &found.ProvisioningOperation
 		if op.Done {
-			return nil
+			return nil, nil
 		}
 		agent, err := lockProvisioningAgent(ctx, tx, op.ResourceID, profileForUpdate)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if agent != nil && agent.fence == opID {
 			created, err := queryProvisioningOp(ctx, tx, "id = ?", agent.provisionedBy)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if err := deleteAgentTx(ctx, tx, op.ResourceID, actor); err != nil {
-				return err
+				return nil, err
 			}
+			events = append(events, agentInvalidation(op.ResourceID))
 			// What the same run created in a resource and removed again is no
 			// use of it; belonging to anything else stays recorded.
 			if _, err := tx.ExecContext(ctx, policySQL(`DELETE FROM provisioning_links WHERE agent_id = ? AND target_id IN (
@@ -682,10 +690,10 @@ func (s *Store) FinishAgentCleanup(ctx context.Context, opID string, actor domai
 				WHERE o.caller = ? AND o.team_id = ? AND o.run_id = ? AND o.status = 'done'
 				  AND o.operation = CASE provisioning_links.target_kind WHEN 'agent' THEN 'agent.create' ELSE 'project.create' END)`),
 				op.ResourceID, created.Caller, created.TeamID, created.RunID); err != nil {
-				return fmt.Errorf("unlink agent: %w", err)
+				return nil, fmt.Errorf("unlink agent: %w", err)
 			}
 		}
-		return finishProvisioningOp(ctx, tx, op, response)
+		return events, finishProvisioningOp(ctx, tx, op, response)
 	})
 	if err != nil {
 		return nil, err

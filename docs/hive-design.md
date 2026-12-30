@@ -552,7 +552,7 @@ Seeded permissions:
 | `agent:worker-enroll` | Flow's service identity: request, read and retire the certificates of ephemeral worker attempts (`/v1/worker-enrollments`, below) for agents of the team that are in the worker pool. Explicit-only like `provisioning:delegate`, and neither gives the other. No default grant |
 | `project:lead:manage` | Choose the Leads of the projects of target teams (`PUT /v1/projects/{id}/leads`, and `is_project_lead` when provisioning an agent, below). Protected: only `policy:admin` may grant it. Neither `agent:manage` nor `team:manage` implies it, and an agent can never add itself |
 | `history:purge` | Purge the old versions of documents (title and content removed for good), checked against the team of the target; organization memory, roles and documents whose owner is gone need `team: "*"`. No default grant |
-| `authz:check` | Services (Nexus's service identity): `POST /v1/authz/check` with a `principal`, i.e. on behalf of someone else. Checking oneself needs no capability |
+| `authz:check` | Services (Nexus's service identity): `POST /v1/authz/check` with a `principal`, i.e. on behalf of someone else. Services alone, and only with a global grant: `owner_lend` and `GET /v1/authz/invalidations/stream`. Checking oneself needs no capability |
 
 ```sql
 agent_permissions (
@@ -1807,6 +1807,57 @@ never on Nexus's device ID, which is new on every tunnel connect.
   evaluator, globally or on `{"type":"team","team":"<ID or name>"}`:
   `policy_allows` or `missing_capability`. An unknown `agent:` principal is
   `unknown_principal`; an unknown capability or malformed resource is 422.
+  A check with a `principal` uses every policy and bundle change committed
+  before it, also those of another instance.
+- **Owner-lend:** `"owner_lend": true` in the same body asks whether the owner
+  may lend the device to `principal` for one lease, without a standing grant.
+  Everything is checked but the allow-list, and nothing is written: `owner_lend`
+  when eligible, `missing_capability` (no `device:use` on its own team, or a
+  disabled agent), or `unknown_principal` (no agent, no signed-in user and no
+  team member). It says nothing about the owner's consent, which the lending
+  service proves itself, and is never a second try after a denial. Only a
+  service with a global `authz:check` may set it: people and agents get 403
+  whatever they hold. 422 without a device resource, or when `principal` is
+  empty or the caller.
+- `GET /v1/authz/invalidations/stream?after_seq=<n>&epoch=<epoch>` —
+  server-sent events that tell a service which answers may no longer hold; see
+  below. Same callers as owner-lend.
+
+#### Authorization invalidations
+
+The contract is `workfort.hive.v1` `authz_invalidation.proto`. Each event is an
+`AuthzInvalidationEvent` with IDs only, and a hint to ask `/v1/authz/check`
+again. Consumers fail closed: on a lost stream or a `GAP` they suspend, open the
+stream, and then recheck.
+
+| Kind | Sent for |
+|------|----------|
+| `DEVICE_GRANT` | A device's allow-list was replaced or removed |
+| `AGENT_ACCESS` | An agent was disabled, enabled or deleted |
+| `TEAM_MEMBERSHIP` | A member was added or removed, an agent was created or moved to another primary team (two events, the old team first), or a team was deleted. `agent_id` is empty for people and for a deleted team |
+| `POLICY` | Any change of rules, groups, bundles or assignments, and of what they go by: roles, the names of agents, teams and roles, and a person's username and groups |
+| `GAP` | Hive can't go on from the caller's position: no or another `epoch`, or an `after_seq` that is too old or too high |
+
+- **Log.** `authz_invalidations` (migration 069) keeps the latest 10,000 events,
+  and `authz_invalidation_state` has the epoch, the last number and the last
+  dropped one. A write adds its events in its own transaction, as the last
+  statement: the row of `authz_invalidation_state` is locked from there to the
+  end of the commit, so numbers are in commit order and the row can't be part of
+  a deadlock. **New writes that can change a check must commit through
+  `commitInvalidating`.**
+- **Stream.** The handler watches first and then reads the log after its cursor,
+  at the start and at every wake-up alike, so nothing is lost or repeated between
+  stored and live events. Writes of the same process wake it at once. On
+  PostgreSQL it also looks every second for writes of other instances, and
+  everywhere every 10 seconds, when it sends a keepalive.
+- **End.** Before it sends events and at every keepalive, Hive checks the
+  caller's credentials and capability again, and ends the stream when they are
+  gone. It also ends at shutdown.
+- **Policy file.** With the deprecated `--policy-file`, each instance adds a
+  `POLICY` event when it loads a changed file.
+- **Upgrade and restore.** During a rolling upgrade, writes through an instance
+  older than this feature add no events. After restoring a database backup,
+  change the epoch (see the operator guide).
 
 Flow sends the worker agent as the VM-level principal on Nexus VM/job create
 (#workfort#1756); Nexus passes it as `principal` with the serial and owner of

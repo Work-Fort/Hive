@@ -545,6 +545,7 @@ type Store interface {
 	OIDCPrincipalStore
 	UserPreferenceStore
 	DeviceGrantStore
+	AuthzInvalidationStore
 	ProvisioningStore
 	EnrollmentStore
 	WorkerEnrollmentStore
