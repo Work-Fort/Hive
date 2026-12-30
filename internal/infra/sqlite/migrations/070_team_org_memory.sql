@@ -16,8 +16,20 @@ CREATE TABLE restricted_agent_ids (
     recorded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 -- +goose StatementEnd
+-- Restricting a team takes organization memory away from its agents, so their
+-- handoff notes go too, as for the other changes of migration 066.
+-- +goose StatementBegin
+CREATE TRIGGER handoff_revoke_teams_org_memory AFTER UPDATE OF org_memory ON teams
+WHEN NEW.org_memory <> 'full' AND OLD.org_memory = 'full'
+BEGIN
+    UPDATE agent_authz SET authz_generation = authz_generation + 1 WHERE agent_id IN (SELECT id FROM agents WHERE team_id = OLD.id);
+END;
+-- +goose StatementEnd
 
 -- +goose Down
+-- +goose StatementBegin
+DROP TRIGGER handoff_revoke_teams_org_memory;
+-- +goose StatementEnd
 -- +goose StatementBegin
 DROP TABLE restricted_agent_ids;
 -- +goose StatementEnd

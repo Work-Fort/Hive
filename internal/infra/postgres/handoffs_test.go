@@ -287,6 +287,10 @@ func TestAgentHandoffRevocation(t *testing.T) {
 			mode := domain.MemoryDisabled
 			return s.UpdateTeam(ctx, "tm_1", domain.TeamUpdate{Memory: &mode})
 		}},
+		{"team without org memory", both, func(s *Store) error {
+			mode := domain.OrgMemoryNone
+			return s.UpdateTeam(ctx, "tm_1", domain.TeamUpdate{OrgMemory: &mode})
+		}},
 		{"project memory disabled", onlyA1, func(s *Store) error { _, err := s.SetProjectMemory(ctx, "prj_1", domain.MemoryDisabled); return err }},
 		{"project moved to a team", both, func(s *Store) error { _, err := s.UpdateProject(ctx, "prj_1", "", "tm_2"); return err }},
 		{"org memory changed", both, func(s *Store) error {
@@ -318,6 +322,10 @@ func TestAgentHandoffRevocation(t *testing.T) {
 		{"person leaves a team", none, func(s *Store) error { return s.RemoveTeamMember(ctx, "tm_2", domain.MemberKindUser, "sub-1") }},
 		{"rule added", none, func(s *Store) error {
 			return s.CreatePolicyRule(ctx, &domain.PolicyRule{ID: "more", Team: "*", Principals: []string{"a1"}, Capabilities: []string{"task:read"}})
+		}},
+		{"team keeps org memory", none, func(s *Store) error {
+			mode := domain.OrgMemoryFull
+			return s.UpdateTeam(ctx, "tm_1", domain.TeamUpdate{OrgMemory: &mode})
 		}},
 		{"rule described", none, func(s *Store) error {
 			return s.UpdatePolicyRule(ctx, &domain.PolicyRule{ID: "rule", Team: "*", Principals: []string{"group:ops"}, Capabilities: []string{"task:read", "task:write"}, Description: "x"})
