@@ -29,7 +29,7 @@ func (s *Store) CreateTask(ctx context.Context, t *domain.Task) error {
 		flowTaskRef = &t.FlowTaskRef
 	}
 
-	_, err := s.db.ExecContext(ctx,
+	_, err := s.referringTo(t.AgentID).ExecContext(ctx,
 		"INSERT INTO tasks (id, team_id, agent_id, title, description, status, flow_task_ref, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
 		t.ID, t.TeamID, agentID, t.Title, t.Description, t.Status, flowTaskRef, t.CreatedAt.UTC(), t.UpdatedAt.UTC())
 	if err != nil {
@@ -96,7 +96,7 @@ func (s *Store) UpdateTask(ctx context.Context, id string, t *domain.Task) error
 		flowTaskRef = &t.FlowTaskRef
 	}
 
-	res, err := s.db.ExecContext(ctx,
+	res, err := s.referringTo(t.AgentID).ExecContext(ctx,
 		"UPDATE tasks SET title = $1, description = $2, status = $3, agent_id = $4, flow_task_ref = $5, updated_at = NOW() WHERE id = $6",
 		t.Title, t.Description, t.Status, agentID, flowTaskRef, id)
 	if err != nil {

@@ -61,6 +61,11 @@ func (s *Store) CreateDocument(ctx context.Context, d *domain.Document, actor do
 		return err
 	}
 	return s.withLiveTeamTx(ctx, d.TeamID, func(tx *sql.Tx) error {
+		if d.AgentID != "" {
+			if err := lockReferredAgent(ctx, tx, d.AgentID); err != nil {
+				return err
+			}
+		}
 		_, err := tx.ExecContext(ctx,
 			policySQL("INSERT INTO documents ("+documentCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
 			d.ID, d.Kind, d.Title, d.Content, nullableString(d.RoleID), nullableString(d.AgentID), nullableString(d.TeamID),
