@@ -72,6 +72,7 @@ func TestLocalSeed_FlowReadsDirectories(t *testing.T) {
 				{"flow", flowKey, "/v1/directory/teams", c.flowTeams},
 				{"flow", flowKey, "/v1/directory/principals", http.StatusOK},
 				{"other-admin", otherKey, "/v1/directory/teams", http.StatusForbidden},
+				{"other-admin", otherKey, "/v1/directory/principals", http.StatusOK},
 			} {
 				req := httptest.NewRequest(http.MethodGet, r.path, nil)
 				req.Header.Set("Authorization", "Bearer "+r.key)
@@ -79,6 +80,13 @@ func TestLocalSeed_FlowReadsDirectories(t *testing.T) {
 				srv.Handler.ServeHTTP(rr, req)
 				if rr.Code != r.want {
 					t.Errorf("%s: GET %s = %d, want %d: %s", r.who, r.path, rr.Code, r.want, rr.Body.String())
+				}
+				// Only the Flow service sees people it shares no team with.
+				if strings.HasSuffix(r.path, "/principals") {
+					full := r.who == "flow" && c.flowType == "service"
+					if got := strings.Contains(rr.Body.String(), "human-sub"); got != full {
+						t.Errorf("%s: full principal directory = %v, want %v: %s", r.who, got, full, rr.Body.String())
+					}
 				}
 			}
 		})

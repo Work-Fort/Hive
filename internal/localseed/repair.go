@@ -16,16 +16,18 @@ import (
 // seededFlowKeyRe matches the names that build gives Flow's keys.
 var seededFlowKeyRe = regexp.MustCompile(`^seed:` + flowUsername + `:[0-9]+$`)
 
-// FlowReadRepair says what gives the seeded Flow identity team:read in a
-// database from before new seeds included it.
+// FlowReadRepair says what gives the seeded Flow identity team:read and
+// directory:read in a database from before new seeds included them.
 type FlowReadRepair struct {
 	Principal string
 	// Keys are Flow's active seeded keys.
 	Keys []FlowReadKey
 	// Rules are the policy rules that name Flow, directly or through a group.
 	Rules []domain.PolicyRule
-	// UpdateRule is Flow's own rule with team:read added, CreateRule a new
-	// rule for Flow alone. Both are nil if the policy already grants it.
+	// RuleAdds are the capabilities that the policy doesn't grant Flow yet.
+	RuleAdds []string
+	// UpdateRule is Flow's own rule with RuleAdds added, CreateRule a new
+	// rule for Flow alone. Both are nil if the policy already grants them.
 	UpdateRule, CreateRule *domain.PolicyRule
 }
 
@@ -33,8 +35,9 @@ type FlowReadRepair struct {
 type FlowReadKey struct {
 	ID, Name string
 	Scopes   []string
-	// NewScopes is nil if the key already allows team:read.
-	NewScopes []string
+	// Adds are the capabilities that the key doesn't allow yet, and NewScopes
+	// its scopes with them. Both are nil if it allows them all.
+	Adds, NewScopes []string
 }
 
 // Satisfied reports whether there is nothing to change.
@@ -66,8 +69,8 @@ func PreviewFlowRead(ctx context.Context, store domain.Store) (*FlowReadRepair, 
 	return planFlowRead(snap, keys, time.Now())
 }
 
-// ApplyFlowRead makes the repair and returns it. It only adds team:read, and
-// only for Flow. It is an error if Flow has no active seeded key or no longer
+// ApplyFlowRead makes the repair and returns it. It only adds
+// flowReadCapabilities, and only for Flow. It is an error if Flow has no active seeded key or no longer
 // has its admin rule, because an operator may have removed them on purpose.
 func ApplyFlowRead(ctx context.Context, store domain.Store) (*FlowReadRepair, error) {
 	if err := requireLocalMode(ctx, store); err != nil {
@@ -104,8 +107,11 @@ func planFlowRead(snap *domain.PolicySnapshot, keys []*domain.APIKey, now time.T
 		}
 		key := FlowReadKey{ID: k.ID, Name: k.Name, Scopes: k.Scopes}
 		// A key without scopes is not limited; adding one would limit it.
-		if len(k.Scopes) > 0 && !hasCapability(k.Scopes, teamRead) {
-			key.NewScopes = append(slices.Clone(k.Scopes), teamRead)
+		if len(k.Scopes) > 0 {
+			key.Adds = missing(func(c string) bool { return hasCapability(k.Scopes, c) })
+		}
+		if key.Adds != nil {
+			key.NewScopes = slices.Concat(k.Scopes, key.Adds)
 		}
 		out.Keys = append(out.Keys, key)
 	}
@@ -131,7 +137,7 @@ func planFlowRead(snap *domain.PolicySnapshot, keys []*domain.APIKey, now time.T
 			continue
 		}
 		admin = true
-		// A rule with any other principal would give team:read to that too.
+		// A rule with any other principal would give the reads to that too.
 		if own < 0 && !slices.ContainsFunc(r.Principals, func(p string) bool { return !isFlow(p) }) {
 			own = len(out.Rules) - 1
 		}
@@ -141,20 +147,35 @@ func planFlowRead(snap *domain.PolicySnapshot, keys []*domain.APIKey, now time.T
 	}
 
 	// As the daemon decides for a request with one of the keys.
-	if policy.FromSnapshot(snap).CanWithAuthMethod(flowUsername, flowUsername, nil, "api_key", teamRead, "", "") {
+	pol := policy.FromSnapshot(snap)
+	out.RuleAdds = missing(func(c string) bool {
+		return pol.CanWithAuthMethod(flowUsername, flowUsername, nil, "api_key", c, "", "")
+	})
+	if out.RuleAdds == nil {
 		return out, nil
 	}
 	if own >= 0 {
 		r := out.Rules[own]
-		r.Capabilities = append(slices.Clone(r.Capabilities), teamRead)
+		r.Capabilities = slices.Concat(r.Capabilities, out.RuleAdds)
 		out.UpdateRule = &r
 	} else {
 		out.CreateRule = &domain.PolicyRule{
-			ID: policy.NewRuleID(), Team: "*", Principals: []string{flowUsername}, Capabilities: []string{teamRead},
-			Description: "Flow reads the team directory",
+			ID: policy.NewRuleID(), Team: "*", Principals: []string{flowUsername}, Capabilities: out.RuleAdds,
+			Description: "Flow reads the team and principal directories",
 		}
 	}
 	return out, nil
+}
+
+// missing returns the flowReadCapabilities that has denies, or nil.
+func missing(has func(string) bool) []string {
+	var out []string
+	for _, c := range flowReadCapabilities {
+		if !has(c) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func hasCapability(list []string, want string) bool {

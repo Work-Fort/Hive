@@ -544,6 +544,7 @@ Seeded permissions:
 | `usage:read` | The opt-in telemetry sender: `GET /v1/usage/snapshot`, the range of the number of configured agents, never IDs, names or exact counts. Read-only and global only: a grant on a team other than `*` allows nothing. Does not include `agent:read`, nor the other way round |
 | `profile:resolve` | Dispatchers (Flow's service identity): `POST /v1/profiles/resolve-candidates`, the routing candidates of an agent including `credential_ref` and `base_url`; read-only, grants no agent management |
 | `team:read` | Read teams, team members and the team directory |
+| `directory:read` | Services that need everyone (Flow, Nexus, Pylon, Uplink): the whole [principal directory](#principal-directory) instead of the caller's own part. Global only: a grant on a team other than `*` allows nothing. Protected: only `policy:admin` may grant it. No other capability implies it, and wildcard bundle grants (`*:*:read`) don't give it |
 | `team:memory:write` | Create, change and delete the shared memory of target teams (implied by `team:manage`). Members need no permission to read it |
 | `team:manage` | Everything in `team:read`, plus manage target teams, their members, memory and base prompts. Also needed, on top of `agent:manage`, to create an agent, change its `team_id` (on both teams) or rename it, since these change team membership |
 | `device:use` | Use the devices of other owners (Scope Device Bridge) whose allow-list names the principal or one of its teams. Team-scoped: evaluated on the principal's own team, so `team: "self"` and team globs apply. No default grant; owners always use their own devices without it |
@@ -1756,9 +1757,29 @@ the resolved device (#workfort#1753).
 
 ### Principal directory
 
-- `GET /v1/directory/principals` — every known human and agent; readable by any
-  authenticated caller (no `team:read` needed). Optional `?kind=user|agent` and
-  `?q=` (case-insensitive substring of `principal`, `username` or `display_name`).
+- `GET /v1/directory/principals` — humans and agents with their teams, for any
+  authenticated caller. Optional `?kind=user|agent` and `?q=` (case-insensitive
+  substring of `principal`, `username` or `display_name`).
+
+What a caller sees:
+
+- With a global `directory:read` (or `*`, or as a bootstrap admin): every known
+  human and agent, with all their teams.
+- Otherwise: itself, and the principals it currently shares a live team with.
+  Their `teams` list only the shared teams, and an agent's `team_id` is left out
+  unless the caller is in that team. The caller's teams are its effective
+  memberships in the team directory, by OIDC sub or agent ID; token claims don't
+  count. A person without a team sees only itself, and a service that is not a
+  registered agent gets an empty list. `team:read` and `agent:read` change nothing.
+- `kind` and `q` search only what the caller sees.
+
+**Before upgrading** to the first version with `directory:read`, services that
+need everyone must get it, or they receive a short or empty list with `200`. An
+older daemon's API refuses the capability as unknown, so save the grant straight
+to the database with the new version's CLI; the older daemon ignores it:
+`hive policy rule create --db <DSN> --team '*' --principal agent:<service> --cap directory:read`.
+Local mode: see
+[local-mode.md](local-mode.md#give-flow-its-directory-reads-in-an-older-database).
 
 Users are the union, keyed by OIDC sub, of observed OIDC principals (with the
 token's `name` claim as `display_name`), user team members and the local-mode
@@ -1767,8 +1788,10 @@ human. Agents carry their ID as `principal` and `username`, their name as
 `is_lead` is true for agents that another agent reports to or that may hold a
 team's Sharkfin handle. `agent_access_state` is an agent's
 [access](#agent-access-migration-067), whether or not it is switched on; users have none. Users come first, then agents, each ordered by username.
-IdP groups are never returned. The `ETag` covers the filters and the returned
-list; `If-None-Match` with it answers `304`.
+IdP groups are never returned. The `ETag` covers the caller, the filters and the
+returned list, so one caller's `ETag` never matches for another, nor after the
+caller left a team; `If-None-Match` with the current one answers `304`. Answers
+carry `Cache-Control: private, no-store`.
 
 ### User preferences (migration 033)
 
@@ -2124,7 +2147,7 @@ Agents and service callers connect to `--mtls-addr` presenting client certificat
 
 When `--policy-file` is configured, Hive parses `"groups"` and `"hive"` rules from a shared or dedicated HuJSON policy file (ignoring unknown top-level keys owned by sibling services), merges OIDC token groups with policy `"groups"`, hot-reloads on parent-directory `fsnotify` events and `SIGHUP`, and enforces default-deny authorization across both REST and MCP. `hive policy check <policy-file> [tests-file]` validates policies offline.
 
-**Shared bundles and privileged scope (`workfort.policy.v1`).** Central bundle assignments and bundle grants may carry a scope; Hive's only scope key is `team`, with the values `*` (every team, global checks included), `self` (the caller's own team) and `team:<pattern>` (a team whose ID or slug matches). Global-only permissions (`policy:manage`, `policy:admin` and the privileged permissions of other services) come only from unscoped assignments and grants; Hive's other protected capabilities (`agent:manage`, `agent:wake`, `role:lock`, `profile:resolve`, `history:purge`, `device:use`) make a bundle privileged too, but may be limited to a team. `role:write` is privileged unless the grant is limited to a named team (`self` or `team:<slug>` without globs). A wildcard resource (`hive:*:manage`) never gives a protected capability. Following policy v1 (Proto v0.30.1), a scope whose every value is `*` (`{"team": "*"}`) matches every resource and counts as unscoped, so it keeps global-only permissions; any other value, including `self` and the pattern `team:*`, is scoped. The same rule (`domain.IsUnscoped`) decides evaluation, bundle grant validation, the store's privileged-bundle assignment checks and revision rollback validation.
+**Shared bundles and privileged scope (`workfort.policy.v1`).** Central bundle assignments and bundle grants may carry a scope; Hive's only scope key is `team`, with the values `*` (every team, global checks included), `self` (the caller's own team) and `team:<pattern>` (a team whose ID or slug matches). Global-only permissions (`policy:manage`, `policy:admin`, `directory:read` and the privileged permissions of other services) come only from unscoped assignments and grants; Hive's other protected capabilities (`agent:manage`, `agent:wake`, `role:lock`, `profile:resolve`, `history:purge`, `device:use`) make a bundle privileged too, but may be limited to a team. `role:write` is privileged unless the grant is limited to a named team (`self` or `team:<slug>` without globs). A wildcard resource (`hive:*:manage`) never gives a protected capability. Following policy v1 (Proto v0.30.1), a scope whose every value is `*` (`{"team": "*"}`) matches every resource and counts as unscoped, so it keeps global-only permissions; any other value, including `self` and the pattern `team:*`, is scoped. The same rule (`domain.IsUnscoped`) decides evaluation, bundle grant validation, the store's privileged-bundle assignment checks and revision rollback validation.
 
 **Version check on bundle saves.** The bundles revision (one counter for all bundles and central assignments, the same one revision history uses) is the version. `GET /v1/policy/bundles` and `/v1/policy/assignments` return it as `revision` in the body and as `ETag: "<rev>"`; the single-item gets and the create and replace answers return it as `revision` too, and every get and write in `ETag` and `X-Bundles-Revision`. Bundle and assignment writes (`POST`/`PUT`/`DELETE` under `/v1/policy/bundles` and `/v1/policy/assignments`) and `POST /v1/policy/bundles/rollback` accept `If-Match: "<rev>"`. Create and replace bodies are `workfort.policy.v1` `CreateBundleRequest`, `UpdateBundleRequest`, `CreateBundleAssignmentRequest` and `UpdateBundleAssignmentRequest` (Proto v0.43.0), whose optional `base_revision` (a JSON string or number) means the same as `If-Match`; when both are set and differ the write is refused with `400` (rollback, older, with `422`). A `base_revision` below 1 is never current and gets `409` like a stale one (it never means no check). A `revision` read with GET and sent back is ignored, so a read item saves back unchanged. The store compares it with the current revision inside the write's transaction, which holds the revision row, so racing saves serialize and exactly one of them wins; the others get `409` with the current revision in `ETag`, `X-Bundles-Revision` and the error detail's `value`, and nothing is saved. Without `If-Match` (or with `*`) writes save unconditionally as before. The CLI passes it with `--base-revision`; the Go client with `client.IfBundlesRevision`.
 

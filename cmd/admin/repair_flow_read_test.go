@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -128,6 +129,25 @@ func readGrants(t *testing.T, store domain.Store) grants {
 // expectStatus sends real requests with the plaintext key.
 func expectStatus(t *testing.T, store domain.Store, key string, want map[string]int) {
 	t.Helper()
+	for path, code := range want {
+		if rr := get(t, store, key, path); rr.Code != code {
+			t.Errorf("GET %s = %d, want %d: %s", path, rr.Code, code, rr.Body.String())
+		}
+	}
+}
+
+// expectFullDirectory checks whether key sees a person that it shares no team
+// with.
+func expectFullDirectory(t *testing.T, store domain.Store, key string, want bool) {
+	t.Helper()
+	rr := get(t, store, key, principalsPath)
+	if got := strings.Contains(rr.Body.String(), "human-sub"); rr.Code != http.StatusOK || got != want {
+		t.Errorf("full principal directory = %v (%d), want %v: %s", got, rr.Code, want, rr.Body.String())
+	}
+}
+
+func get(t *testing.T, store domain.Store, key, path string) *httptest.ResponseRecorder {
+	t.Helper()
 	prov, err := policy.NewDBProvider(context.Background(), store, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -136,15 +156,11 @@ func expectStatus(t *testing.T, store domain.Store, key string, want map[string]
 	srv := daemon.NewServer(daemon.ServerConfig{
 		APIKeyValidator: hiveauth.NewAPIKeyValidator(store), Policy: prov, Health: daemon.NewHealthService(), Store: store,
 	})
-	for path, code := range want {
-		r := httptest.NewRequest(http.MethodGet, path, nil)
-		r.Header.Set("Authorization", "Bearer "+key)
-		rr := httptest.NewRecorder()
-		srv.Handler.ServeHTTP(rr, r)
-		if rr.Code != code {
-			t.Errorf("GET %s = %d, want %d: %s", path, rr.Code, code, rr.Body.String())
-		}
-	}
+	r := httptest.NewRequest(http.MethodGet, path, nil)
+	r.Header.Set("Authorization", "Bearer "+key)
+	rr := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rr, r)
+	return rr
 }
 
 const (
@@ -166,13 +182,14 @@ func TestRepairLocalFlowRead_SharedRule(t *testing.T) {
 			}
 		}
 		expectStatus(t, store, repairFlowKey, map[string]int{teamsPath: 403})
+		expectFullDirectory(t, store, repairFlowKey, false)
 		before := readGrants(t, store) // after the request, which touched last_used_at
 
 		out, err := runRepair(dsn)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{"Principal: flow", "ak_flow (seed:flow:0)", "pr_admins", "pr_extra", "+ team:read", "New policy rule: team *, principals [flow], capabilities [team:read]", "Preview only"} {
+		for _, want := range []string{"Principal: flow", "ak_flow (seed:flow:0)", "pr_admins", "pr_extra", "+ team:read, directory:read -> scopes", "New policy rule: team *, principals [flow], capabilities [team:read, directory:read]", "Preview only"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("preview lacks %q:\n%s", want, out)
 			}
@@ -204,7 +221,7 @@ func TestRepairLocalFlowRead_SharedRule(t *testing.T) {
 				continue
 			}
 			added++
-			if r.Team != "*" || !reflect.DeepEqual(r.Principals, []string{"flow"}) || !reflect.DeepEqual(r.Capabilities, []string{"team:read"}) {
+			if r.Team != "*" || !reflect.DeepEqual(r.Principals, []string{"flow"}) || !reflect.DeepEqual(r.Capabilities, []string{"team:read", "directory:read"}) {
 				t.Errorf("new rule = %+v", r)
 			}
 		}
@@ -214,7 +231,7 @@ func TestRepairLocalFlowRead_SharedRule(t *testing.T) {
 		for i, k := range after.Keys {
 			want := *before.Keys[i]
 			if k.ID == "ak_flow" {
-				want.Scopes = []string{"agent:manage", "team:read"}
+				want.Scopes = []string{"agent:manage", "team:read", "directory:read"}
 			}
 			if !reflect.DeepEqual(*k, want) {
 				t.Errorf("key = %+v, want %+v", *k, want)
@@ -223,6 +240,8 @@ func TestRepairLocalFlowRead_SharedRule(t *testing.T) {
 		expectStatus(t, store, repairFlowKey, map[string]int{teamsPath: 200, principalsPath: 200})
 		expectStatus(t, store, repairOtherKey, map[string]int{teamsPath: 403})
 		expectStatus(t, store, repairOldKey, map[string]int{teamsPath: 401})
+		expectFullDirectory(t, store, repairFlowKey, true)
+		expectFullDirectory(t, store, repairOtherKey, false)
 
 		after = readGrants(t, store) // the requests touched last_used_at
 		for _, args := range [][]string{{"--apply"}, {}} {
@@ -255,14 +274,50 @@ func TestRepairLocalFlowRead_OwnRule(t *testing.T) {
 			t.Errorf("rules = %+v", got.Policy.Rules)
 		}
 		r, err = store.GetPolicyRule(context.Background(), "pr_admins")
-		if err != nil || !reflect.DeepEqual(r.Capabilities, []string{"agent:manage", "task:read", "team:read"}) || r.Description != "admins" {
+		if err != nil || !reflect.DeepEqual(r.Capabilities, []string{"agent:manage", "task:read", "team:read", "directory:read"}) || r.Description != "admins" {
 			t.Errorf("rule = %+v, %v", r, err)
 		}
 		expectStatus(t, store, repairFlowKey, map[string]int{teamsPath: 200, principalsPath: 200})
 	})
 }
 
-// A group's other members must not get team:read either.
+// A database whose seed or earlier repair already gave Flow team:read gets
+// directory:read alone.
+func TestRepairLocalFlowRead_OnlyDirectoryMissing(t *testing.T) {
+	forEachRepairDB(t, func(t *testing.T, dsn string, store domain.Store) {
+		ctx := context.Background()
+		importOldSeed(t, store, "flow")
+		err := store.ChangePrincipalGrants(ctx, "flow", func(snap *domain.PolicySnapshot, _ []*domain.APIKey) (*domain.GrantChange, error) {
+			for _, r := range snap.Rules {
+				if r.ID == "pr_admins" {
+					r.Capabilities = []string{"agent:manage", "team:read"}
+					return &domain.GrantChange{KeyScopes: map[string][]string{"ak_flow": {"agent:manage", "team:read"}}, UpdateRule: &r}, nil
+				}
+			}
+			return nil, errors.New("no pr_admins")
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		expectStatus(t, store, repairFlowKey, map[string]int{teamsPath: 200})
+		expectFullDirectory(t, store, repairFlowKey, false)
+
+		out, err := runRepair(dsn, "--apply")
+		if err != nil || strings.Count(out, "  + directory:read -> ") != 2 || strings.Contains(out, "+ team:read") {
+			t.Fatalf("apply: %v\n%s", err, out)
+		}
+		r, err := store.GetPolicyRule(ctx, "pr_admins")
+		if err != nil || !reflect.DeepEqual(r.Capabilities, []string{"agent:manage", "team:read", "directory:read"}) {
+			t.Errorf("rule = %+v, %v", r, err)
+		}
+		expectFullDirectory(t, store, repairFlowKey, true)
+		if out, err := runRepair(dsn, "--apply"); err != nil || !strings.Contains(out, "Already satisfied") {
+			t.Errorf("repeat: %v\n%s", err, out)
+		}
+	})
+}
+
+// A group's other members must not get the reads either.
 func TestRepairLocalFlowRead_Group(t *testing.T) {
 	forEachRepairDB(t, func(t *testing.T, dsn string, store domain.Store) {
 		ctx := context.Background()

@@ -197,6 +197,18 @@ func (a *AuthzService) HasCapability(ctx context.Context, capability string) boo
 	return true
 }
 
+// ReadsFullDirectory reports whether the REST caller holds directory:read on
+// every team. A caller without it still reads its own part of the directory,
+// so this is no denial.
+func (a *AuthzService) ReadsFullDirectory(ctx context.Context) (bool, error) {
+	err := a.authorizeRESTAny(ctx, "", capDirectoryRead)
+	if errors.Is(err, domain.ErrPermissionDenied) {
+		recordProbe(ctx, capDirectoryRead)
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func hasScopeOrUnscoped(scopes []string, capability string) bool {
 	if len(scopes) == 0 {
 		return true

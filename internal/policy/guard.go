@@ -36,8 +36,8 @@ type Guard struct {
 	bundles  *BundleSnapshot
 	rules    *BundleRules
 	subjects []GuardSubject
-	// bundleHolders lists, per global-only capability, who holds it through
-	// a central bundle assignment.
+	// bundleHolders lists, per capability of adminCapabilities, who holds it
+	// through a central bundle assignment.
 	bundleHolders map[string]map[bundleHolder]struct{}
 
 	// admins caches isPrivileged. A Guard serves one request and is not safe

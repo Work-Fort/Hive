@@ -187,7 +187,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	profiles.OnAppliedReported(rollouts.AppliedReported)
 	registerRolloutRoutes(api, cfg.Store, rollouts, authz)
 	registerCommandRoutes(api, cfg.Store, profiles, authz)
-	registerDirectoryRoutes(api, cfg.Store, cfg.LocalHumanSub)
+	registerDirectoryRoutes(api, cfg.Store, authz, cfg.LocalHumanSub)
 	registerPreferenceRoutes(api, cfg.Store)
 	registerDeviceRoutes(api, cfg.Store, authz)
 

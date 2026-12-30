@@ -19,7 +19,7 @@ func defaultRules(t *testing.T) *BundleRules {
 func team(v string) map[string]string { return map[string]string{"team": v} }
 
 func TestPrivilegedCapabilities(t *testing.T) {
-	for _, c := range []string{"*", "policy:admin", "policy:manage", "agent:manage", "role:lock", "agent:wake", "profile:resolve", "history:purge", "device:use", "provisioning:delegate", "agent:worker-enroll", "project:lead:manage", "hive:project:lead:manage", "hive:agent:manage"} {
+	for _, c := range []string{"*", "policy:admin", "policy:manage", "agent:manage", "role:lock", "agent:wake", "profile:resolve", "history:purge", "device:use", "directory:read", "hive:directory:read", "provisioning:delegate", "agent:worker-enroll", "project:lead:manage", "hive:project:lead:manage", "hive:agent:manage"} {
 		for _, on := range []string{"*", "self", "core"} {
 			if !IsPrivilegedCapabilityOn(c, on) {
 				t.Errorf("%s on %s should be privileged", c, on)
@@ -48,6 +48,9 @@ func TestBundleRules_Privileged(t *testing.T) {
 		{grant("hive:agent:manage", team("self")), true, false},
 		{grant("*:history:purge", team("team:core")), true, false},
 		{grant("hive:project:lead:manage", team("team:core")), true, false},
+		{grant("hive:directory:read", nil), true, true},
+		{grant("*:directory:read", team("self")), true, true},
+		{grant("*:*:read", nil), false, false},
 		{grant("hive:team:memory:write", nil), false, false},
 		{grant("hive:role:lock", nil), true, false},
 		{grant("hive:role:write", nil), true, false},

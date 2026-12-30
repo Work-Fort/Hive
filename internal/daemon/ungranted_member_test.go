@@ -126,8 +126,12 @@ func TestREST_UngrantedTeamMemberDenied(t *testing.T) {
 						t.Errorf("GET %s = %d %s, want 200 []", path, code, out)
 					}
 				}
-				// By design, every signed-in caller may read the principal directory.
-				e.expect(http.StatusOK, http.MethodGet, "/v1/directory/principals", m.token, nil)
+				// Of the principal directory they read only their own team.
+				out := e.expect(http.StatusOK, http.MethodGet, "/v1/directory/principals", m.token, nil)
+				if s := string(out); strings.Contains(s, marker) || strings.Contains(s, agentB.ID) || strings.Contains(s, "team-b") ||
+					strings.Contains(s, teamB.ID) || !strings.Contains(s, m.sub) {
+					t.Errorf("principal directory = %s, want the own team only", s)
+				}
 			})
 		}
 

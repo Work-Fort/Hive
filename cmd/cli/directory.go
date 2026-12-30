@@ -26,7 +26,7 @@ func newDirectoryCmd() *cobra.Command {
 	var in client.PrincipalDirectoryOptions
 	principalsCmd := &cobra.Command{
 		Use:   "principals",
-		Short: "List every known human and agent with their teams",
+		Short: "List the humans and agents you may see, with their teams (everyone with directory:read)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if in.Kind != "" && in.Kind != "user" && in.Kind != "agent" {

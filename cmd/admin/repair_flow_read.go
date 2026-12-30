@@ -18,10 +18,11 @@ func newRepairLocalFlowReadCmd() *cobra.Command {
 	var apply bool
 	cmd := &cobra.Command{
 		Use:   "repair-local-flow-read",
-		Short: "Give local mode's Flow service team:read in an older database (needs access to the database)",
-		Long: `Give the Flow service that a local-mode seed set up team:read, which newer seeds include.
+		Short: "Give local mode's Flow service team:read and directory:read in an older database (needs access to the database)",
+		Long: `Give the Flow service that a local-mode seed set up team:read and
+directory:read, which newer seeds include.
 
-Without --apply it only shows the change. It adds team:read to Flow's active
+Without --apply it only shows the change. It adds what is missing to Flow's active
 seeded API keys (seed:flow:*) and to the policy, for Flow alone, and changes
 nothing else. It never creates or reactivates a key, and refuses if Flow has no
 active seeded key or lost its agent:manage rule.`,
@@ -65,13 +66,13 @@ func printFlowReadRepair(w io.Writer, r *localseed.FlowReadRepair, applied bool)
 	for _, k := range r.Keys {
 		fmt.Fprintf(w, "API key %s (%s): scopes %s\n", k.ID, k.Name, list(k.Scopes))
 		if k.NewScopes != nil {
-			fmt.Fprintf(w, "  + team:read -> scopes %s\n", list(k.NewScopes))
+			fmt.Fprintf(w, "  + %s -> scopes %s\n", strings.Join(k.Adds, ", "), list(k.NewScopes))
 		}
 	}
 	for i := range r.Rules {
 		fmt.Fprintf(w, "Policy rule %s: %s\n", r.Rules[i].ID, rule(&r.Rules[i]))
 		if r.UpdateRule != nil && r.UpdateRule.ID == r.Rules[i].ID {
-			fmt.Fprintf(w, "  + team:read -> capabilities %s\n", list(r.UpdateRule.Capabilities))
+			fmt.Fprintf(w, "  + %s -> capabilities %s\n", strings.Join(r.RuleAdds, ", "), list(r.UpdateRule.Capabilities))
 		}
 	}
 	if r.CreateRule != nil {

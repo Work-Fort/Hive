@@ -109,6 +109,18 @@ Creating an agent or moving it to another team changes membership, so it needs
 upgrading, add `team:manage` to the rules of operators who do this. Deploy a Hive
 build that knows `team:read` before granting it. Every change is written to the daemon log as an `audit` entry.
 
+`hive directory principals` lists humans and agents with their teams. Any signed-in caller sees itself and those it
+shares a team with, and only the shared teams. A service that needs everyone (Flow, Nexus, Pylon, Uplink) needs
+`directory:read` on every team; `team:read`, `agent:read` and team-limited grants don't give it:
+
+```bash
+hive policy rule create --team '*' --principal agent:<service> --cap directory:read   # needs policy:admin
+```
+
+Without it such a service gets a short or empty list, not an error. So grant it before upgrading to the first version
+that knows it: run the command above with the new version's CLI and `--db <DSN>`, since the older daemon refuses it. In local mode, `hive admin repair-local-flow-read`
+adds it for Flow in an older database.
+
 `hive export` keeps team slugs, display names and handles, tool sets and the agents' references to them, projects,
 agents' projects and organization, team and project memory, but not explicit members, base prompts or the images
 reported for tool sets.
@@ -782,7 +794,7 @@ Principals are bare (`alice`, `local-worker-*`), typed, or `group:<name>`. A bar
 | `policy:manage` | delegated operators (`group:agent-operations`) | Manage non-protected groups and members, rules without protected capabilities that apply to no admin, ordinary bundles that are assigned to no admin, and central assignments that apply to no admin. No bundle rollback. |
 | `policy:admin` (or `*`) | super-admins (`group:admin`, `--bootstrap-admin`) | Everything above plus protected groups, protected capabilities in rules and bundles, everything that applies to an admin, `POST /v1/policy/import`, `POST /v1/policy/bundles/rollback`, keys for any principal, and agents named by the policy |
 
-- Protected capabilities, which only `policy:admin` may grant, change or revoke: `*`, `policy:admin`, `policy:manage`, `agent:manage`, `agent:wake`, `role:lock`, `profile:resolve`, `history:purge`, `device:use`, `provisioning:delegate`, `agent:worker-enroll`, `project:lead:manage`, and `role:write` unless it is limited to a named team (`self` or a team name; every glob counts as unnamed). Existing holders keep them. In bundles, `hive:*:manage` and other wildcard resources never give a protected capability; name it. All but `policy:*` may be limited to a team. `provisioning:delegate` and `agent:worker-enroll` are also explicit-only: only a rule that names the capability and the caller (or a group of the caller) gives it, never `*`, a wildcard principal, a bundle or a bootstrap admin.
+- Protected capabilities, which only `policy:admin` may grant, change or revoke: `*`, `policy:admin`, `policy:manage`, `agent:manage`, `agent:wake`, `role:lock`, `profile:resolve`, `history:purge`, `device:use`, `directory:read`, `provisioning:delegate`, `agent:worker-enroll`, `project:lead:manage`, and `role:write` unless it is limited to a named team (`self` or a team name; every glob counts as unnamed). Existing holders keep them. In bundles, `hive:*:manage` and other wildcard resources never give a protected capability; name it. All but `policy:*` and `directory:read` may be limited to a team. `provisioning:delegate` and `agent:worker-enroll` are also explicit-only: only a rule that names the capability and the caller (or a group of the caller) gives it, never `*`, a wildcard principal, a bundle or a bootstrap admin.
 - An admin is a bootstrap admin or anyone holding `policy:admin` or `policy:manage`, through a rule, a group, a token group or a central bundle assignment.
 - A protected group is `admin`, any group with `protected: true`, any group referenced by a rule that grants a protected capability (this covers OIDC-only groups that have no DB row), or any group with an admin in it.
 - Callers without `policy:admin` get `403` when they try to change a protected group, add an admin to any group, or create, edit, or delete a rule or central assignment that grants a protected capability or applies to an admin: by name, through a group, team or role, or through `*`, `agent:*`, `user:*` or a prefix.

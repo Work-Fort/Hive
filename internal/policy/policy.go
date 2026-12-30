@@ -66,6 +66,12 @@ var KnownCapabilities = map[string]struct{}{
 	// team:manage implies it on every endpoint.
 	"team:read":   {},
 	"team:manage": {},
+	// directory:read lets a service (Flow, Nexus, Pylon, Uplink) read the
+	// whole principal directory (GET /v1/directory/principals): everyone and
+	// all their teams. Without it a caller sees itself and those it shares a
+	// team with. Only a global grant (team "*") counts, and no other
+	// capability implies it.
+	"directory:read": {},
 	// team:memory:write covers changes to the shared memory of a team;
 	// team:manage implies it.
 	"team:memory:write": {},
@@ -116,6 +122,7 @@ var PrivilegedCapabilities = map[string]struct{}{
 	"profile:resolve": {},
 	"history:purge":   {},
 	"device:use":      {},
+	"directory:read":  {},
 
 	"project:lead:manage":   {},
 	"provisioning:delegate": {},
@@ -141,8 +148,9 @@ func IsExplicitOnlyCapability(capability string) bool {
 // team: a bundle gives them only through unscoped grants and assignments.
 // The other protected capabilities also work limited to a team.
 var GlobalOnlyCapabilities = map[string]struct{}{
-	"policy:admin":  {},
-	"policy:manage": {},
+	"policy:admin":   {},
+	"policy:manage":  {},
+	"directory:read": {},
 }
 
 // roleWriteCapability is protected unless it is limited to named teams.

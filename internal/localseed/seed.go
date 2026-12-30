@@ -43,8 +43,9 @@ const (
 	// the policy, gives it access.
 	roleAuthKeeper = "auth-keeper"
 
-	flowUsername = "flow"
-	teamRead     = "team:read"
+	flowUsername  = "flow"
+	teamRead      = "team:read"
+	directoryRead = "directory:read"
 )
 
 var (
@@ -52,8 +53,12 @@ var (
 
 	adminCapabilities = []string{"agent:manage"}
 	// flowCapabilities are for the Flow service alone, not for other admins:
-	// it also reads /v1/directory/teams.
-	flowCapabilities   = []string{"agent:manage", teamRead}
+	// it also reads /v1/directory/teams and all of /v1/directory/principals.
+	flowCapabilities = append([]string{"agent:manage"}, flowReadCapabilities...)
+	// flowReadCapabilities are those that older seeds lacked. The repair adds
+	// them.
+	flowReadCapabilities = []string{teamRead, directoryRead}
+
 	keeperCapabilities = []string{"account:keep"}
 	workerCapabilities = []string{"role:read", "memory:read", "memory:write", "task:read", "task:write"}
 )
@@ -318,7 +323,7 @@ func (s *seed) build() (*domain.LocalSeed, error) {
 	}
 	addRule("*", []string{s.Human.Sub}, []string{"*"}, "Local user (OIDC sub)")
 	if len(flow) > 0 {
-		addRule("*", flow, flowCapabilities, "Flow: manages agents and their API keys, reads the team directory")
+		addRule("*", flow, flowCapabilities, "Flow: manages agents and their API keys, reads the team and principal directories")
 	}
 	if len(admins) > 0 {
 		addRule("*", admins, adminCapabilities, "Services that manage agents and their API keys")
