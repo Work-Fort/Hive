@@ -35,9 +35,9 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: jdx/mise-action@v3
-      - name: Run mise run ci
+      - name: Run lint and unit tests
         shell: bash # fails when mise does, not only when tee does
-        run: mise run ci 2>&1 | tee "$RUNNER_TEMP/ci.log"
+        run: '{ mise run lint && mise run test; } 2>&1 | tee "$RUNNER_TEMP/ci.log"'
       # The log needs a sign-in with admin rights, annotations do not.
       - name: Show the failure as an annotation
         if: failure()
@@ -62,6 +62,19 @@ jobs:
           npm run build
       - name: Test Go UI build (-tags ui)
         run: go test -tags ui -race ./web/... ./internal/daemon
+
+  e2e-sqlite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: jdx/mise-action@v3
+      - name: Run e2e tests on SQLite
+        shell: bash # fails when mise does, not only when tee does
+        run: '{ mise run build:dev && mise run e2e; } 2>&1 | tee "$RUNNER_TEMP/ci.log"'
+      # The log needs a sign-in with admin rights, annotations do not.
+      - name: Show the failure as an annotation
+        if: failure()
+        run: bash .github/annotate-failure.sh "$RUNNER_TEMP/ci.log"
 
   e2e-postgres:
     runs-on: ubuntu-latest

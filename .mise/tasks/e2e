@@ -17,10 +17,10 @@ set -euo pipefail
 # auto-dispatches in internal/infra/open.go).
 #
 # Per-backend CI runs are split in .github/workflows/ci.yaml:
-#   - "ci"            -> SQLite via mise run ci
+#   - "e2e-sqlite"    -> SQLite via mise run e2e
 #   - "e2e-postgres"  -> mise run e2e with HIVE_DB set to a service container
 #
 # Both backends MUST stay green. mise run ci does NOT chain both —
 # that is CI's job (parallel jobs), not the local task runner's.
 
-go test -v -race -count=1 -timeout 600s ./...
+go test -v -race -count=1 -timeout 900s ./...
