@@ -4,10 +4,13 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Work-Fort/Hive/internal/domain"
 )
 
 // policySQL rebinds '?' placeholders to PostgreSQL '$n' placeholders.
@@ -59,6 +62,50 @@ func lockAgentsTable(ctx context.Context, tx *sql.Tx) error {
 		return fmt.Errorf("lock agents table: %w", err)
 	}
 	return nil
+}
+
+// lockReferredAgent locks the agent's row (see lockAgent) before tx adds a row
+// that refers to it. The foreign key alone locks it FOR KEY SHARE, and triggers
+// then go on to update it: a FOR UPDATE that comes in between, as in
+// FenceAgentCleanup, would deadlock with that. A missing agent is left to the
+// foreign key to report.
+func lockReferredAgent(ctx context.Context, tx *sql.Tx, agentID string) error {
+	if err := lockAgent(ctx, tx, agentID); err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
+	return nil
+}
+
+// agentReferrer runs each statement in a transaction of its own that first locks
+// the agent that the statement refers to.
+type agentReferrer struct {
+	s       *Store
+	agentID string
+}
+
+func (r agentReferrer) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	tx, end, err := r.s.begin(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
+	defer end.Rollback() //nolint:errcheck
+	if err := lockReferredAgent(ctx, tx, r.agentID); err != nil {
+		return nil, err
+	}
+	res, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return res, end.Commit()
+}
+
+// referringTo is for single statements that add a row that refers to the agent;
+// with agentID "" they refer to none.
+func (s *Store) referringTo(agentID string) provisioningExecer {
+	if agentID == "" {
+		return s.db
+	}
+	return agentReferrer{s, agentID}
 }
 
 // allowHandoffDelete lets tx delete the note with this version. The trigger

@@ -85,6 +85,9 @@ func restoreDeleted(ctx context.Context, tx *sql.Tx, rev *domain.DocumentRevisio
 	case domain.DocumentKindRole:
 		roleID = rev.OwnerID
 	case domain.DocumentKindMemory:
+		if err := lockReferredAgent(ctx, tx, rev.OwnerID); err != nil {
+			return err
+		}
 		agentID = rev.OwnerID
 	case domain.DocumentKindTeamMemory:
 		if err := lockDirectory(ctx, tx); err != nil {

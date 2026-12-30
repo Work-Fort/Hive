@@ -44,7 +44,7 @@ func (s *Store) GetAgentWakeSpec(ctx context.Context, agentID string) (*domain.A
 
 // PutAgentWakeSpec creates or replaces the agent's wake spec.
 func (s *Store) PutAgentWakeSpec(ctx context.Context, w *domain.AgentWakeSpec) error {
-	if err := putWakeSpec(ctx, s.db, w); err != nil {
+	if err := putWakeSpec(ctx, s.referringTo(w.AgentID), w); err != nil {
 		return err
 	}
 	got, err := s.GetAgentWakeSpec(ctx, w.AgentID)
