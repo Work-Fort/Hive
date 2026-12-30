@@ -54,3 +54,29 @@ func TestClient_DeviceGrantsAndAuthzCheck(t *testing.T) {
 		t.Errorf("check body = %v", lastBody)
 	}
 }
+
+func TestClient_ListMyDeviceGrants(t *testing.T) {
+	answer := `{}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/me/devices/grants" {
+			t.Errorf("request = %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = w.Write([]byte(answer))
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "tok")
+
+	got, err := c.ListMyDeviceGrants(context.Background())
+	if err != nil || len(got.GetDevices()) != 0 {
+		t.Fatalf("empty = %v, %v", got, err)
+	}
+	answer = `{"devices":[{"owner":"sub-kim","kind":"android","serial":"R1","grants":[{"kind":"agent","id":"dev","created_by":"kim","created_at":"2026-12-19T10:00:00Z"}]}]}`
+	got, err = c.ListMyDeviceGrants(context.Background())
+	if err != nil || len(got.GetDevices()) != 1 {
+		t.Fatalf("list = %v, %v", got, err)
+	}
+	d := got.GetDevices()[0]
+	if d.GetSerial() != "R1" || len(d.GetGrants()) != 1 || d.GetGrants()[0].GetId() != "dev" || !d.GetGrants()[0].GetCreatedAt().IsValid() {
+		t.Errorf("device = %v", d)
+	}
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { accountsTabFromRoute, agentIDFromRoute, isHiveRoute, rolesViewFromRoute, routeForState, sectionFromRoute } from './App';
 
-describe('routes of the five domains', () => {
+describe('routes of the domains', () => {
   it.each([
     ['/hive', 'agents'],
     ['/hive/agents', 'agents'],
@@ -17,6 +17,8 @@ describe('routes of the five domains', () => {
     ['/hive/base-prompts', 'roles'],
     ['/hive/prompts', 'roles'],
     ['/hive/memory', 'memory'],
+    ['/hive/devices', 'devices'],
+    ['/forts/kaz/hive/devices', 'devices'],
     ['/hive/accounts', 'accounts'],
     ['/hive/presets', 'accounts'],
     ['/hive/images', 'accounts'],
@@ -62,6 +64,7 @@ describe('routeForState', () => {
     ['roles', 'roles', 'presets', 'roles'],
     ['roles', 'prompts', 'accounts', 'base-prompts'],
     ['memory', 'prompts', 'presets', 'memory'],
+    ['devices', 'roles', 'accounts', 'devices'],
     ['accounts', 'prompts', 'accounts', 'accounts'],
     ['accounts', 'roles', 'presets', 'presets'],
     ['accounts', 'roles', 'images', 'images'],

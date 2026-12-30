@@ -280,7 +280,7 @@ export function ConfirmDialog(props: {
 /** Drawer holding a form, with its buttons always in view; cannot close while saving. */
 export function FormDrawer(props: {
   title: string;
-  description: string;
+  description?: string;
   busy: boolean;
   submitLabel: string;
   submitDisabled?: boolean;
@@ -298,7 +298,9 @@ export function FormDrawer(props: {
   return (
     <void-drawer open size="lg" ref={on('void-drawer', { 'void-close': (ev) => (props.busy ? ev.preventDefault() : props.onClose()) })}>
       <void-drawer-title>{props.title}</void-drawer-title>
-      <void-drawer-description>{props.description}</void-drawer-description>
+      <Show when={props.description}>
+        <void-drawer-description>{props.description}</void-drawer-description>
+      </Show>
       <void-drawer-body>
         <form
           novalidate

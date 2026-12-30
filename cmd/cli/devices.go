@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 
@@ -9,6 +10,7 @@ import (
 
 	"github.com/Work-Fort/Hive/client"
 	"github.com/Work-Fort/Hive/internal/cliclient"
+	"github.com/Work-Fort/Proto/wire"
 )
 
 func newDevicesCmd() *cobra.Command {
@@ -21,7 +23,8 @@ func newDevicesCmd() *cobra.Command {
 		Long: "Your devices are keyed on kind and serial (not Nexus's per-connect device ID). You can always use your own\n" +
 			"devices; agents and teams on a device's allow-list may use it when they also hold device:use.\n" +
 			"Only the owner, signed in with OIDC, manages a device's allow-list.",
-		Example: "  hive devices grants list android R58M123\n" +
+		Example: "  hive devices grants list\n" +
+			"  hive devices grants list android R58M123\n" +
 			"  hive devices grants add android R58M123 --agent dev-claude --team mobile\n" +
 			"  hive devices grants remove android R58M123 --agent dev-claude\n" +
 			"  hive devices grants set android R58M123 --team mobile\n" +
@@ -29,7 +32,7 @@ func newDevicesCmd() *cobra.Command {
 	}
 	bindClientFlags(cmd, &opts, &jsonOut)
 
-	grantsCmd := &cobra.Command{Use: "grants", Short: "List and change the allow-list of one of your devices"}
+	grantsCmd := &cobra.Command{Use: "grants", Short: "List and change the allow-lists of your devices"}
 	cmd.AddCommand(grantsCmd)
 
 	show := func(cmd *cobra.Command, g *client.DeviceGrants) error {
@@ -47,13 +50,23 @@ func newDevicesCmd() *cobra.Command {
 	}
 
 	grantsCmd.AddCommand(&cobra.Command{
-		Use:   "list <kind> <serial>",
-		Short: "List the agents and teams that may use the device",
-		Args:  cobra.ExactArgs(2),
+		Use:   "list [<kind> <serial>]",
+		Short: "List the agents and teams that may use the device, or every device with grants",
+		Long: "With a kind and serial, lists the agents and teams that may use the device. Without, lists every device of\n" +
+			"yours that has grants, one line per grant: kind, serial, grantee kind and ID. Devices without grants are not listed.",
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) != 0 && len(args) != 2 {
+				return fmt.Errorf("give both <kind> and <serial>, or neither to list every device with grants")
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newClient(cmd, &opts)
 			if err != nil {
 				return err
+			}
+			if len(args) == 0 {
+				return listMyDeviceGrants(cmd, c, jsonOut)
 			}
 			g, err := c.GetDeviceGrants(cmd.Context(), args[0], args[1])
 			if err != nil {
@@ -144,4 +157,33 @@ func newDevicesCmd() *cobra.Command {
 		},
 	})
 	return cmd
+}
+
+// listMyDeviceGrants prints every device of the caller that has grants.
+func listMyDeviceGrants(cmd *cobra.Command, c *client.Client, jsonOut bool) error {
+	list, err := c.ListMyDeviceGrants(cmd.Context())
+	if err != nil {
+		return err
+	}
+	out := cmd.OutOrStdout()
+	if jsonOut {
+		// Always an array, though ProtoJSON leaves an empty list out.
+		devices := make([]json.RawMessage, len(list.GetDevices()))
+		for i, d := range list.GetDevices() {
+			if devices[i], err = wire.Marshal(d); err != nil {
+				return err
+			}
+		}
+		return writeJSON(out, map[string]any{"devices": devices})
+	}
+	if len(list.GetDevices()) == 0 {
+		fmt.Fprintln(out, "No devices with grants")
+		return nil
+	}
+	for _, d := range list.GetDevices() {
+		for _, g := range d.GetGrants() {
+			fmt.Fprintf(out, "%s\t%s\t%s\t%s\n", d.GetKind(), d.GetSerial(), g.GetKind(), g.GetId())
+		}
+	}
+	return nil
 }

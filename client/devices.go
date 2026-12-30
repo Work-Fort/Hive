@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
 )
 
 // DeviceGrant lets an agent, or every member of a team, use a device of its
@@ -27,6 +29,17 @@ type DeviceGrants struct {
 
 func deviceGrantsPath(kind, serial string) string {
 	return "/v1/me/devices/" + url.PathEscape(kind) + "/" + url.PathEscape(serial) + "/grants"
+}
+
+// ListMyDeviceGrants returns the caller's devices that have grants, by kind
+// and then serial. It is not a list of the caller's devices, which only Nexus
+// has. Only a person signed in with OIDC may call it.
+func (c *Client) ListMyDeviceGrants(ctx context.Context) (*hivev1.ListDeviceGrantsResponse, error) {
+	out := &hivev1.ListDeviceGrantsResponse{}
+	if err := c.doProto(ctx, http.MethodGet, "/v1/me/devices/grants", nil, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // GetDeviceGrants returns the allow-list of the caller's device. Devices are

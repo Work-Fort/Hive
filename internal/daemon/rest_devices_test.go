@@ -2,9 +2,18 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"os"
 	"testing"
+
+	"google.golang.org/protobuf/encoding/prototext"
+	"google.golang.org/protobuf/proto"
+
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+	"github.com/Work-Fort/Proto/wire"
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
@@ -144,4 +153,157 @@ func TestREST_DeviceGrantsAndAuthzCheck(t *testing.T) {
 		wantCheck("agent-tok", deviceUse(""), false, ReasonNotGranted)
 		wantCheck("carol-tok", deviceUse(""), true, ReasonOwner)
 	})
+}
+
+const myDeviceGrantsPath = "/v1/me/devices/grants"
+
+// myDeviceGrants lists the caller's device grants over REST.
+func (e *dbPolicyEnv) myDeviceGrants(token string) *hivev1.ListDeviceGrantsResponse {
+	e.t.Helper()
+	out := &hivev1.ListDeviceGrantsResponse{}
+	if err := wire.Unmarshal(e.expect(http.StatusOK, http.MethodGet, myDeviceGrantsPath, token, nil), out); err != nil {
+		e.t.Fatalf("decode device grants: %v", err)
+	}
+	return out
+}
+
+func TestREST_ListMyDeviceGrants(t *testing.T) {
+	forEachTestStore(t, func(t *testing.T, store domain.Store) {
+		e := newDBPolicyEnvOn(t, store, []string{"root-admin"})
+
+		e.expect(http.StatusUnauthorized, http.MethodGet, myDeviceGrantsPath, "", nil)
+		e.expect(http.StatusForbidden, http.MethodGet, myDeviceGrantsPath, "agent-tok", nil)
+		if out := e.expect(http.StatusOK, http.MethodGet, myDeviceGrantsPath, "carol-tok", nil); string(out) != "{}" && string(out) != "{}\n" {
+			t.Errorf("empty list = %s", out)
+		}
+
+		put := func(token, kind, serial string, grants ...map[string]string) {
+			t.Helper()
+			e.expect(http.StatusOK, http.MethodPut, "/v1/me/devices/"+kind+"/"+serial+"/grants", token, map[string]any{"grants": grants})
+		}
+		agent, team := map[string]string{"kind": "agent", "id": e.agentA.ID}, map[string]string{"kind": "team", "id": e.teamA.ID}
+		put("carol-tok", "usb", "A1", agent)
+		put("carol-tok", "android", "S2", team, agent)
+		put("carol-tok", "android", "S10", agent)
+		put("reader-tok", "android", "RITA", agent)
+
+		devices := e.myDeviceGrants("carol-tok").GetDevices()
+		var names []string
+		for _, d := range devices {
+			names = append(names, d.GetKind()+"/"+d.GetSerial())
+			// Each is what the route of that device answers.
+			one := &hivev1.DeviceGrants{}
+			if err := wire.Unmarshal(e.expect(http.StatusOK, http.MethodGet, "/v1/me/devices/"+names[len(names)-1]+"/grants", "carol-tok", nil), one); err != nil {
+				t.Fatal(err)
+			}
+			if !proto.Equal(d, one) {
+				t.Errorf("%s = %v, its own route has %v", names[len(names)-1], d, one)
+			}
+		}
+		if len(names) != 3 || names[0] != "android/S10" || names[1] != "android/S2" || names[2] != "usb/A1" {
+			t.Fatalf("devices = %v", names)
+		}
+		if g := devices[1].GetGrants(); len(g) != 2 || g[0].GetKind() != "agent" || g[1].GetKind() != "team" || g[0].GetCreatedBy() != "carol" {
+			t.Errorf("grants of S2 = %v", g)
+		}
+		// Another person sees only their own devices.
+		if ds := e.myDeviceGrants("reader-tok").GetDevices(); len(ds) != 1 || ds[0].GetSerial() != "RITA" || ds[0].GetOwner() != "sub-rita" {
+			t.Errorf("rita's devices = %v", ds)
+		}
+
+		// A device whose list is removed is no longer listed.
+		e.expect(http.StatusNoContent, http.MethodDelete, "/v1/me/devices/usb/A1/grants", "carol-tok", nil)
+		put("carol-tok", "android", "S10")
+		if ds := e.myDeviceGrants("carol-tok").GetDevices(); len(ds) != 1 || ds[0].GetSerial() != "S2" {
+			t.Errorf("devices after removal = %v", ds)
+		}
+	})
+}
+
+func TestREST_ListMyDeviceGrants_NotCached(t *testing.T) {
+	store, err := openTestStore(t)
+	must(t, err)
+	t.Cleanup(func() { store.Close() })
+	e := newDBPolicyEnvOn(t, store, []string{"root-admin"})
+	r := httptest.NewRequest(http.MethodGet, myDeviceGrantsPath, nil)
+	r.Header.Set("Authorization", "Bearer carol-tok")
+	rr := httptest.NewRecorder()
+	e.srv.Handler.ServeHTTP(rr, r)
+	if got := rr.Header().Get("Cache-Control"); rr.Code != http.StatusOK || got != "private, no-store" {
+		t.Errorf("%d, Cache-Control = %q", rr.Code, got)
+	}
+}
+
+// TestDeviceGrantVectors runs the device_grants part of Proto's
+// contract-tests/hive_device_grants_and_runtime_settings.json.
+func TestDeviceGrantVectors(t *testing.T) {
+	raw, err := os.ReadFile("testdata/hive_device_grants_and_runtime_settings.json")
+	must(t, err)
+	var file struct {
+		DeviceGrants struct {
+			Lists []struct {
+				ID     string
+				Stored []json.RawMessage
+				Body   json.RawMessage
+			}
+			Callers []struct {
+				ID         string
+				AuthMethod string `json:"auth_method"`
+				Subject    string
+				Status     int
+			}
+		} `json:"device_grants"`
+	}
+	must(t, json.Unmarshal(raw, &file))
+	if len(file.DeviceGrants.Lists) == 0 || len(file.DeviceGrants.Callers) == 0 {
+		t.Fatal("no vectors")
+	}
+	for _, c := range file.DeviceGrants.Lists {
+		t.Run(c.ID, func(t *testing.T) {
+			forEachTestStore(t, func(t *testing.T, store domain.Store) {
+				e := newDBPolicyEnvOn(t, store, []string{"root-admin"})
+				e.tokens["alice"] = hiveauth.Identity{Subject: "sub-1", Username: "alice", AuthMethod: hiveauth.AuthMethodOIDC}
+				ctx := context.Background()
+				must(t, store.CreateTeam(ctx, &domain.Team{ID: "tm_1", Name: "vector-team"}))
+				for _, id := range []string{"agt_1", "agt_2"} {
+					must(t, store.CreateAgent(ctx, &domain.Agent{ID: id, Name: id, TeamID: "tm_1"}))
+				}
+				for _, s := range c.Stored {
+					var d hivev1.DeviceGrants
+					must(t, wire.Unmarshal(s, &d))
+					grants := []map[string]string{}
+					for _, g := range d.GetGrants() {
+						grants = append(grants, map[string]string{"kind": g.GetKind(), "id": g.GetId()})
+					}
+					e.expect(http.StatusOK, http.MethodPut, "/v1/me/devices/"+d.GetKind()+"/"+d.GetSerial()+"/grants", "alice", map[string]any{"grants": grants})
+				}
+				var want hivev1.ListDeviceGrantsResponse
+				must(t, wire.Unmarshal(c.Body, &want))
+				got := e.myDeviceGrants("alice")
+				// The store sets the time of a grant.
+				for _, l := range []*hivev1.ListDeviceGrantsResponse{&want, got} {
+					for _, d := range l.GetDevices() {
+						for _, g := range d.GetGrants() {
+							if !g.GetCreatedAt().IsValid() {
+								t.Errorf("%s: no created_at", d.GetSerial())
+							}
+							g.CreatedAt = nil
+						}
+					}
+				}
+				if !proto.Equal(got, &want) {
+					t.Errorf("list = %s\nwant %s", prototext.Format(got), prototext.Format(&want))
+				}
+			})
+		})
+	}
+
+	store, err := openTestStore(t)
+	must(t, err)
+	t.Cleanup(func() { store.Close() })
+	e := newDBPolicyEnvOn(t, store, []string{"root-admin"})
+	for _, c := range file.DeviceGrants.Callers {
+		e.tokens[c.ID] = hiveauth.Identity{Subject: c.Subject, Username: "alice", AuthMethod: c.AuthMethod}
+		e.expect(c.Status, http.MethodGet, myDeviceGrantsPath, c.ID, nil)
+	}
 }

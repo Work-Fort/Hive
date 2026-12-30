@@ -997,9 +997,10 @@ Enforced in two places:
 - Provisioning carries the resolved `profile` block (absent when none resolves).
   `GET /v1/agents/me/provisioning?project=<p>&work_item=<wi>`: `project` must match the caller's lead
   (`<p>-lead`), else 403; `work_item` is logged only.
-- **Web UI** (`web/src`, on Voidable 0.37): a left sidebar with five domains and no top bar of its own (Scope owns it).
+- **Web UI** (`web/src`, on Voidable 0.37): a left sidebar with six domains and no top bar of its own (Scope owns it).
   *Fleet*: **Agents** (the default), **Teams** (team default profiles and projects), **Roles & Prompts** (role
-  documents along each inheritance chain, and base prompts) and **Memory** (org, team, project and agent);
+  documents along each inheritance chain, and base prompts), **Memory** (org, team, project and agent) and
+  **My devices** (`/devices`: the caller's saved device grants, for OIDC users);
   *Providers*: **Accounts & Models** (accounts and presets), shown to `agent:manage` holders only. Every earlier
   route still lands in its domain: `/agents`, `/pool`, `/profiles` and `/tasks` (retired) show the agents;
   `/teams` and `/team-defaults` the teams; `/roles`, `/docs`, `/base-prompts` and `/prompts` roles and prompts;
@@ -1737,6 +1738,12 @@ never on Nexus's device ID, which is new on every tunnel connect.
   (stored by team ID; `[]` empties it); unknown agents or teams are 404.
   `DELETE` removes the list (404 when empty). Grants disappear with their
   agent or team. CLI: `hive devices grants list|set|add|remove|clear <kind> <serial>`.
+- `GET /v1/me/devices/grants` — every device of the calling OIDC user that has
+  grants, with its allow-list, by kind and then serial in byte order
+  (`workfort.hive.v1.ListDeviceGrantsResponse`; `{}` when there are none).
+  Self only, like the routes above. It lists saved allow-lists, not the
+  devices themselves, which only Nexus knows. CLI: `hive devices grants list`.
+  Web UI: **My devices** (`/hive/devices`).
 - `POST /v1/authz/check` — body
   `{"capability":"device:use","principal":"<optional>","resource":{"type":"device","kind":"android","serial":"R58M123","owner":"<owner sub>"}}`,
   answer `{"allowed":bool,"reason":string}` (a denial is 200). Without

@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+	"github.com/Work-Fort/Proto/wire"
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
 	"github.com/Work-Fort/Hive/internal/domain"
@@ -52,6 +54,18 @@ type DeviceGrantsOutput struct {
 	Body deviceGrantsResponse
 }
 
+// myDeviceGrantsBody is a workfort.hive.v1 ListDeviceGrantsResponse.
+type myDeviceGrantsBody struct {
+	protoBody[hivev1.ListDeviceGrantsResponse, *hivev1.ListDeviceGrantsResponse]
+}
+
+func (b myDeviceGrantsBody) MarshalJSON() ([]byte, error) { return wire.Marshal(b.Message()) }
+
+type MyDeviceGrantsOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         myDeviceGrantsBody
+}
+
 // AuthzCheckInput reads a workfort.hive.v1 CheckAuthzRequest.
 type AuthzCheckInput struct {
 	Body authzCheckBody
@@ -84,15 +98,40 @@ type AuthzCheckOutput struct {
 	}
 }
 
-// deviceOwner returns the device the caller owns: device grants belong to
-// human (OIDC) owners and only they manage them.
-func deviceOwner(ctx context.Context, in DevicePathInput) (domain.DeviceRef, error) {
+// deviceGrantsOwner returns the OIDC subject of the caller: device grants
+// belong to human (OIDC) owners and only they manage them.
+func deviceGrantsOwner(ctx context.Context) (string, error) {
 	id, ok := hiveauth.IdentityFromContext(ctx)
 	if !ok || id.AuthMethod != "oidc" || id.Subject == "" {
-		return domain.DeviceRef{}, fmt.Errorf("%w: device grants are managed by the device's human owner (OIDC sign-in)", domain.ErrPermissionDenied)
+		return "", fmt.Errorf("%w: device grants are managed by the device's human owner (OIDC sign-in)", domain.ErrPermissionDenied)
 	}
-	d := domain.DeviceRef{Owner: id.Subject, Kind: in.Kind, Serial: in.Serial}
+	return id.Subject, nil
+}
+
+// deviceOwner returns the device the caller owns.
+func deviceOwner(ctx context.Context, in DevicePathInput) (domain.DeviceRef, error) {
+	owner, err := deviceGrantsOwner(ctx)
+	if err != nil {
+		return domain.DeviceRef{}, err
+	}
+	d := domain.DeviceRef{Owner: owner, Kind: in.Kind, Serial: in.Serial}
 	return d, d.Validate()
+}
+
+func ownerDeviceGrantsProto(devices []domain.OwnerDeviceGrants) *hivev1.ListDeviceGrantsResponse {
+	out := &hivev1.ListDeviceGrantsResponse{}
+	for _, d := range devices {
+		p := &hivev1.DeviceGrants{Owner: d.Device.Owner, Kind: d.Device.Kind, Serial: d.Device.Serial}
+		for _, g := range d.Grants {
+			e := &hivev1.DeviceGrant{Kind: "agent", Id: g.AgentID, CreatedBy: g.CreatedBy, CreatedAt: timestamppb.New(g.CreatedAt)}
+			if g.TeamID != "" {
+				e.Kind, e.Id = "team", g.TeamID
+			}
+			p.Grants = append(p.Grants, e)
+		}
+		out.Devices = append(out.Devices, p)
+	}
+	return out
 }
 
 func deviceGrantsOut(d domain.DeviceRef, grants []domain.DeviceGrant) *DeviceGrantsOutput {
@@ -117,6 +156,28 @@ func mapDeviceErr(err error) error {
 func registerDeviceRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 	const path = "/v1/me/devices/{kind}/{serial}/grants"
 	tags := []string{"Devices"}
+
+	huma.Register(api, huma.Operation{
+		OperationID: "list-my-device-grants",
+		Method:      http.MethodGet,
+		Path:        "/v1/me/devices/grants",
+		Summary:     "List the allow-lists of all your devices",
+		Description: "Self only: the devices with grants of the calling OIDC user, by kind and then serial. " +
+			"This is not a device inventory, which only Nexus has: a device without grants is not listed, and a listed one may be offline or gone.",
+		Tags: tags,
+	}, func(ctx context.Context, _ *struct{}) (*MyDeviceGrantsOutput, error) {
+		owner, err := deviceGrantsOwner(ctx)
+		if err != nil {
+			return nil, mapDeviceErr(err)
+		}
+		devices, err := store.ListOwnerDeviceGrants(ctx, owner)
+		if err != nil {
+			return nil, mapDeviceErr(err)
+		}
+		out := &MyDeviceGrantsOutput{CacheControl: "private, no-store"}
+		out.Body.Msg = ownerDeviceGrantsProto(devices)
+		return out, nil
+	})
 
 	huma.Register(api, huma.Operation{
 		OperationID: "list-device-grants",

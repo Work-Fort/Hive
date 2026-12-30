@@ -11,14 +11,15 @@ import { RuntimeImagesView } from './profiles/RuntimeImagesView';
 import { ErrorAlert, ListProblem, listProblem } from './profiles/shared';
 import { ROLLOUT_POLL_MS } from './profiles/rollout';
 import { createProfilesStore } from './profiles/store';
+import { MyDevices } from './devices/MyDevices';
 import { MemoryFocus, MemoryLevel } from './memory/MemoryList';
 import { MemoryPanel } from './memory/MemoryPanel';
 import { RolesDomain, RolesView } from './roles/RolesDomain';
 import { TeamsDomain } from './teams/TeamsDomain';
 import { HIVE_CSS, plural } from './ui';
 
-/** The five domains of the sidebar. */
-export type HiveSection = 'agents' | 'teams' | 'roles' | 'memory' | 'accounts' | 'model-issues';
+/** The domains of the sidebar, and the model issues. */
+export type HiveSection = 'agents' | 'teams' | 'roles' | 'memory' | 'devices' | 'accounts' | 'model-issues';
 
 export type AccountsTab = 'accounts' | 'presets' | 'images';
 
@@ -56,6 +57,7 @@ export function sectionFromRoute(route?: string): HiveSection {
   if (s.includes('base-prompts') || s.includes('prompts') || s.includes('roles') || s.includes('docs')) return 'roles';
   if (s.includes('memory')) return 'memory';
   if (s.includes('teams') || s.includes('team-defaults')) return 'teams';
+  if (s.includes('devices')) return 'devices';
   return 'agents';
 }
 
@@ -185,6 +187,7 @@ const NAV: { section: HiveSection; label: string; path: string; group: 'fleet' |
   { section: 'teams', label: 'Teams', path: 'teams', group: 'fleet' },
   { section: 'roles', label: 'Roles & Prompts', path: 'roles', group: 'fleet' },
   { section: 'memory', label: 'Memory', path: 'memory', group: 'fleet' },
+  { section: 'devices', label: 'My devices', path: 'devices', group: 'fleet' },
   { section: 'accounts', label: 'Accounts & Models', path: 'accounts', group: 'providers' },
 ];
 
@@ -206,6 +209,7 @@ export function App(props: HiveAppProps) {
   const teamsOpened = opened('teams');
   const rolesOpened = opened('roles');
   const memoryOpened = opened('memory');
+  const devicesOpened = opened('devices');
   const accountsOpened = opened('accounts');
 
   const [refreshCount, setRefreshCount] = createSignal(0);
@@ -712,6 +716,11 @@ export function App(props: HiveAppProps) {
                   syncHistory('roles', 'push');
                 }}
               />
+            </Show>
+          </Page>
+          <Page section="devices">
+            <Show when={devicesOpened()}>
+              <MyDevices client={client()} refresh={refreshCount()} />
             </Show>
           </Page>
           <Page section="model-issues">
