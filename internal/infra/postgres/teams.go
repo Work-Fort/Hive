@@ -15,12 +15,13 @@ import (
 // This file is shared verbatim (modulo package clause) between the sqlite and
 // postgres stores; only the dialect hooks differ.
 
-const teamCols = "id, name, slug, display_name, sharkfin_handle, roles_locked, memory, org_memory, created_at, updated_at"
+const teamCols = "id, name, slug, display_name, sharkfin_handle, roles_locked, memory, org_memory, created_seq, creation_history_digest, created_at, updated_at"
 
 func scanTeam(row interface{ Scan(dest ...any) error }) (*domain.Team, error) {
 	var t domain.Team
 	var handle sql.NullString
 	if err := row.Scan(&t.ID, &t.Name, &t.Slug, &t.DisplayName, &handle, &t.RolesLocked, &t.Memory, &t.OrgMemory,
+		&t.CreatedSeq, &t.CreationHistoryDigest,
 		tsScan{&t.CreatedAt}, tsScan{&t.UpdatedAt}); err != nil {
 		return nil, err
 	}
@@ -117,7 +118,21 @@ func (s *Store) CreateTeam(ctx context.Context, t *domain.Team) error {
 	return s.withDirectoryTx(ctx, func(tx *sql.Tx) error { return insertTeam(ctx, tx, t) })
 }
 
-// insertTeam requires a transaction that bumps the directory revision.
+// readTeamHistoryTip returns the epoch of the directory, the number of the last
+// team ever created and the history digest there.
+func readTeamHistoryTip(ctx context.Context, tx *sql.Tx, lock string) (*domain.TeamCreationCheckpoint, error) {
+	var c domain.TeamCreationCheckpoint
+	if err := tx.QueryRowContext(ctx,
+		"SELECT epoch, team_creation_seq, team_creation_digest FROM directory_meta WHERE id = 1"+lock).
+		Scan(&c.Epoch, &c.Watermark, &c.WatermarkDigest); err != nil {
+		return nil, fmt.Errorf("get team creation history: %w", err)
+	}
+	return &c, nil
+}
+
+// insertTeam adds t to the creation history. It requires a transaction that
+// bumps the directory revision: the row lock of that makes creators wait for
+// each other, so that the history has neither gaps nor forks.
 func insertTeam(ctx context.Context, tx *sql.Tx, t *domain.Team) error {
 	if err := t.Normalize(); err != nil {
 		return err
@@ -132,11 +147,22 @@ func insertTeam(ctx context.Context, tx *sql.Tx, t *domain.Team) error {
 	if t.UpdatedAt.IsZero() {
 		t.UpdatedAt = now
 	}
+	tip, err := readTeamHistoryTip(ctx, tx, profileForUpdate)
+	if err != nil {
+		return err
+	}
+	t.CreatedSeq = tip.Watermark + 1
+	t.CreationHistoryDigest = domain.NextTeamHistoryDigest(tip.WatermarkDigest, t.CreatedSeq, t.ID)
 	if _, err := tx.ExecContext(ctx,
-		policySQL("INSERT INTO teams ("+teamCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+		policySQL("INSERT INTO teams ("+teamCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
 		t.ID, t.Name, t.Slug, t.DisplayName, nullableString(t.SharkfinHandle), t.RolesLocked, string(t.Memory.Effective()), string(t.OrgMemory),
-		t.CreatedAt.UTC(), t.UpdatedAt.UTC()); err != nil {
+		t.CreatedSeq, t.CreationHistoryDigest, t.CreatedAt.UTC(), t.UpdatedAt.UTC()); err != nil {
 		return teamConflict(err, "insert")
+	}
+	if _, err := tx.ExecContext(ctx,
+		policySQL("UPDATE directory_meta SET team_creation_seq = ?, team_creation_digest = ? WHERE id = 1"),
+		t.CreatedSeq, t.CreationHistoryDigest); err != nil {
+		return fmt.Errorf("advance team creation history: %w", err)
 	}
 	return nil
 }
@@ -400,7 +426,8 @@ func (s *Store) GetTeamDirectory(ctx context.Context) (*domain.TeamDirectory, er
 
 	dir := &domain.TeamDirectory{}
 	if err := tx.QueryRowContext(ctx,
-		"SELECT epoch, revision FROM directory_meta WHERE id = 1").Scan(&dir.Epoch, &dir.Revision); err != nil {
+		"SELECT epoch, revision, team_creation_seq, team_creation_digest FROM directory_meta WHERE id = 1").
+		Scan(&dir.Epoch, &dir.Revision, &dir.CreationWatermark, &dir.CreationDigest); err != nil {
 		return nil, fmt.Errorf("get directory revision: %w", err)
 	}
 	teams, err := listTeams(ctx, tx, "slug")
@@ -454,4 +481,35 @@ func (s *Store) GetTeamDirectory(ctx context.Context) (*domain.TeamDirectory, er
 		return nil, fmt.Errorf("commit directory snapshot: %w", err)
 	}
 	return dir, nil
+}
+
+func (s *Store) GetTeamCreationCheckpoint(ctx context.Context, seq int64) (*domain.TeamCreationCheckpoint, error) {
+	tx, end, err := s.begin(ctx, policySnapshotTxOptions())
+	if err != nil {
+		return nil, fmt.Errorf("begin team history snapshot: %w", err)
+	}
+	defer end.Rollback() //nolint:errcheck
+
+	c, err := readTeamHistoryTip(ctx, tx, "")
+	if err != nil {
+		return nil, err
+	}
+	c.Seq = seq
+	if seq == 0 {
+		c.Digest = domain.TeamHistoryGenesis(c.Epoch)
+	} else {
+		// Deleted teams count: they keep their place in the history.
+		err := tx.QueryRowContext(ctx,
+			policySQL("SELECT creation_history_digest FROM teams WHERE created_seq = ?"), seq).Scan(&c.Digest)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("%w: team number %d in the creation history", domain.ErrNotFound, seq)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("get team history digest: %w", err)
+		}
+	}
+	if err := end.Commit(); err != nil {
+		return nil, fmt.Errorf("commit team history snapshot: %w", err)
+	}
+	return c, nil
 }

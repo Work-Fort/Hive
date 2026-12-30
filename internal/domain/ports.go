@@ -13,7 +13,8 @@ import (
 // transaction. Soft-deleted teams are invisible to every read.
 type TeamStore interface {
 	// CreateTeam normalizes t (see Team.Normalize) and stores it. Names and
-	// slugs of deleted teams stay reserved and return ErrAlreadyExists.
+	// slugs of deleted teams stay reserved and return ErrAlreadyExists. It sets
+	// the team's place in the creation history.
 	CreateTeam(ctx context.Context, t *Team) error
 	GetTeam(ctx context.Context, id string) (*Team, error)
 	ListTeams(ctx context.Context) ([]*Team, error)
@@ -37,6 +38,10 @@ type TeamStore interface {
 	RemoveTeamMember(ctx context.Context, teamID string, kind MemberKind, principal string) error
 	// GetTeamDirectory returns a consistent snapshot ordered by slug.
 	GetTeamDirectory(ctx context.Context) (*TeamDirectory, error)
+	// GetTeamCreationCheckpoint returns the creation history at number seq, also
+	// when that team was deleted; 0 is the start, before any team. It returns
+	// ErrNotFound when no team has that number yet.
+	GetTeamCreationCheckpoint(ctx context.Context, seq int64) (*TeamCreationCheckpoint, error)
 }
 
 // RoleStore persists role metadata and handles inheritance queries.
