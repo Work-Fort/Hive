@@ -3,7 +3,7 @@ module github.com/Work-Fort/Hive
 go 1.26.0
 
 require (
-	github.com/Work-Fort/Proto v0.153.1-0.20261230072839-80073e1015b0
+	github.com/Work-Fort/Proto v0.155.0
 	github.com/charmbracelet/log v1.0.0
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/danielgtaylor/huma/v2 v2.37.2
