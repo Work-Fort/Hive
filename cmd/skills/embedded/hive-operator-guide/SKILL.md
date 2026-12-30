@@ -365,12 +365,11 @@ hive policy rule create --team '*' --principal <flow-identity> --cap profile:res
 
 #### Device access (Scope Device Bridge)
 
-Owners manage who may use their devices with `hive devices grants` (signed in with OIDC); grantees also need
-`device:use`, which nobody has by default. Nexus asks `POST /v1/authz/check` on behalf of the agent and needs
-`authz:check`. Deploy a Hive build that knows both before granting them.
+Owners manage who may use their devices with `hive devices grants` (signed in with OIDC). The allow-list is
+sufficient: the agents and teams on it need no `device:use` policy rule. Disabled agents are refused even when listed.
+Nexus asks `POST /v1/authz/check` on behalf of the agent and needs `authz:check`.
 
 ```bash
-hive policy rule create --team self --principal group:device-users --cap device:use
 hive policy rule create --team '*' --principal <nexus-identity> --cap authz:check
 hive devices grants add android R58M123 --agent dev-claude --team mobile
 hive devices grants list   # every device of yours that has grants
@@ -380,7 +379,8 @@ Two more things need `authz:check` on `--team '*'`, and only a service gets them
 person nor a registered agent; those get 403 even with `*`):
 
 - `"owner_lend": true` in `POST /v1/authz/check`: may the owner lend the device to this principal for one lease? The
-  borrower needs `device:use` but no standing grant, and none is made.
+  borrower needs a `device:use` policy rule (nobody has one by default) but no standing grant, and none is made:
+  `hive policy rule create --team self --principal group:device-users --cap device:use`.
 - `GET /v1/authz/invalidations/stream`: server-sent events when a grant, an agent's access, a team or the policy
   changes, so that Nexus can end device leases at once. A proxy in front of Hive must not buffer it or cut it off
   while keepalives arrive (every 10 seconds).

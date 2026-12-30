@@ -21,7 +21,7 @@ func newDevicesCmd() *cobra.Command {
 		Use:   "devices",
 		Short: "Manage who may use your devices (Scope Device Bridge)",
 		Long: "Your devices are keyed on kind and serial (not Nexus's per-connect device ID). You can always use your own\n" +
-			"devices; agents and teams on a device's allow-list may use it when they also hold device:use.\n" +
+			"devices; agents and teams on a device's allow-list may use it too, with no device:use policy rule.\n" +
 			"Only the owner, signed in with OIDC, manages a device's allow-list.",
 		Example: "  hive devices grants list\n" +
 			"  hive devices grants list android R58M123\n" +

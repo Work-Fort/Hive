@@ -93,18 +93,13 @@ func TestREST_DeviceGrantsAndAuthzCheck(t *testing.T) {
 
 		// The owner may always use their own device, with no capability.
 		wantCheck("carol-tok", deviceUse(""), true, ReasonOwner)
-		// On the list without device:use: denied.
-		wantCheck("agent-tok", deviceUse(""), false, ReasonMissingCapability)
-
-		// device:use is team-scoped like the other capabilities.
-		e.grant(agentA, "self", "device:use")
-		e.grant(ops, "team-a", "device:use")
-		// On the list with device:use: allowed.
+		// On the list: allowed, with no device:use policy rule.
 		wantCheck("agent-tok", deviceUse(""), true, ReasonGrantedAgent)
-		// device:use but not on the list: denied.
+		// A device:use policy rule doesn't replace the list.
+		e.grant(ops, "team-a", "device:use")
 		wantCheck("ops-tok", deviceUse(""), false, ReasonNotGranted)
-		// A non-owner human without device:use.
-		wantCheck("reader-tok", deviceUse(""), false, ReasonMissingCapability)
+		// A human who is neither the owner nor on the list.
+		wantCheck("reader-tok", deviceUse(""), false, ReasonNotGranted)
 
 		// Granting the team covers its members.
 		// A team named by both name and ID is one grant.
@@ -123,10 +118,10 @@ func TestREST_DeviceGrantsAndAuthzCheck(t *testing.T) {
 		wantCheck("nexus-tok", deviceUse("agent:"+ops), true, ReasonGrantedTeam)
 		wantCheck("nexus-tok", deviceUse("user:sub-carol"), true, ReasonOwner)
 		wantCheck("nexus-tok", deviceUse("sub-carol"), true, ReasonOwner)
-		wantCheck("nexus-tok", deviceUse("sub-rita"), false, ReasonMissingCapability)
+		wantCheck("nexus-tok", deviceUse("sub-rita"), false, ReasonNotGranted)
 		wantCheck("nexus-tok", deviceUse("agent:ghost"), false, ReasonUnknownPrincipal)
-		// The checking service itself holds no device:use.
-		wantCheck("nexus-tok", deviceUse(""), false, ReasonMissingCapability)
+		// The checking service itself is not on the list.
+		wantCheck("nexus-tok", deviceUse(""), false, ReasonNotGranted)
 
 		// Ordinary capabilities use the policy evaluator.
 		wantCheck("agent-tok", map[string]any{"capability": "task:read"}, false, ReasonMissingCapability)
@@ -152,6 +147,84 @@ func TestREST_DeviceGrantsAndAuthzCheck(t *testing.T) {
 		e.expect(http.StatusNotFound, http.MethodDelete, deviceGrantsPath, "carol-tok", nil)
 		wantCheck("agent-tok", deviceUse(""), false, ReasonNotGranted)
 		wantCheck("carol-tok", deviceUse(""), true, ReasonOwner)
+	})
+}
+
+// The owner's allow-list is sufficient to use a device: no device:use policy
+// rule is needed (#scope#4859). Everyone it doesn't name, and every disabled
+// agent, is refused.
+func TestOwnerDeviceAllowListWorksWithoutExtraPolicy(t *testing.T) {
+	forEachTestStore(t, func(t *testing.T, store domain.Store) {
+		ctx := context.Background()
+		e := newDBPolicyEnvOn(t, store, []string{"root-admin"})
+		agent, other := e.agentA.ID, e.opsName
+		must(t, store.CreateTeam(ctx, &domain.Team{ID: "tm-b", Name: "team-b"}))
+		must(t, store.CreateAgent(ctx, &domain.Agent{ID: "outsider", Name: "outsider", TeamID: "tm-b"}))
+		e.tokens["outsider-tok"] = hiveauth.Identity{Subject: "outsider", Username: "outsider", AuthMethod: "mtls"}
+		e.tokens["nexus-tok"] = hiveauth.Identity{Subject: "nexus-svc", Username: "nexus-svc", AuthMethod: "mtls"}
+		e.tokens["scoped-tok"] = hiveauth.Identity{Subject: agent, Username: agent, AuthMethod: hiveauth.AuthMethodAPIKey, Scopes: []string{"task:read"}}
+		e.tokens["device-scoped-tok"] = hiveauth.Identity{Subject: agent, Username: agent, AuthMethod: hiveauth.AuthMethodAPIKey, Scopes: []string{"device:use"}}
+		e.grant("nexus-svc", "*", "authz:check") // the only policy rule
+
+		tokens := map[string]string{agent: "agent-tok", other: "ops-tok", "outsider": "outsider-tok"}
+		body := func() map[string]any {
+			return map[string]any{"capability": "device:use", "resource": carolDevice()}
+		}
+		check := func(token string, body map[string]any, want string) {
+			t.Helper()
+			wantAllowed := want == ReasonGrantedAgent || want == ReasonGrantedTeam
+			if allowed, reason := e.authzCheck(token, body); allowed != wantAllowed || reason != want {
+				t.Errorf("check %v as %s = (%v, %q), want (%v, %q)", body, token, allowed, reason, wantAllowed, want)
+			}
+		}
+		// wantUse checks an agent that asks for itself, and Nexus asking for it.
+		wantUse := func(agentID, want string) {
+			t.Helper()
+			check(tokens[agentID], body(), want)
+			onBehalf := body()
+			onBehalf["principal"] = agentID
+			check("nexus-tok", onBehalf, want)
+		}
+		allow := func(grants ...map[string]string) {
+			t.Helper()
+			e.expect(http.StatusOK, http.MethodPut, deviceGrantsPath, "carol-tok", map[string]any{"grants": append([]map[string]string{}, grants...)})
+		}
+		setAccess := func(state domain.AgentAccessState) {
+			t.Helper()
+			must(t, store.SetAgentAccess(ctx, agent, domain.AgentAccess{State: state}))
+		}
+
+		wantUse(agent, ReasonNotGranted)
+
+		for _, c := range []struct {
+			grant        map[string]string
+			agent, other string // reasons
+		}{
+			{map[string]string{"kind": "agent", "id": agent}, ReasonGrantedAgent, ReasonNotGranted},
+			{map[string]string{"kind": "team", "id": e.teamA.ID}, ReasonGrantedTeam, ReasonGrantedTeam},
+		} {
+			allow(c.grant)
+			wantUse(agent, c.agent)
+			wantUse(other, c.other)
+			wantUse("outsider", ReasonNotGranted)
+
+			// The scopes of an API key still limit it.
+			check("scoped-tok", body(), ReasonMissingCapability)
+			check("device-scoped-tok", body(), c.agent)
+
+			// Disabled while still listed.
+			setAccess(domain.AgentAccessDisabled)
+			onBehalf := body()
+			onBehalf["principal"] = agent
+			check("nexus-tok", onBehalf, ReasonMissingCapability)
+			setAccess(domain.AgentAccessActive)
+			wantUse(agent, c.agent)
+
+			// Removed from the list.
+			allow()
+			wantUse(agent, ReasonNotGranted)
+			wantUse(other, ReasonNotGranted)
+		}
 	})
 }
 

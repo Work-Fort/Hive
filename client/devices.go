@@ -11,7 +11,7 @@ import (
 )
 
 // DeviceGrant lets an agent, or every member of a team, use a device of its
-// owner. Grantees also need the device:use capability.
+// owner. No policy rule for device:use is needed.
 type DeviceGrant struct {
 	Kind      string    `json:"kind"` // "agent" or "team"
 	ID        string    `json:"id"`   // agent ID, or team ID (a team name is accepted on input)
