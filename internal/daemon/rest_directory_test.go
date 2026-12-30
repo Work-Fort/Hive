@@ -82,7 +82,9 @@ func TestREST_PrincipalDirectory(t *testing.T) {
 		t.Fatalf("unauthenticated = %d", rr.Code)
 	}
 
-	// reader-tok has no grants at all (no team:read); agent-tok is an mTLS agent.
+	// A person and an mTLS agent with directory:read see everything.
+	e.grant("user:sub-rita", "*", "directory:read")
+	e.grant("agent:"+e.agentA.ID, "*", "hive:directory:read")
 	var etag string
 	for _, tok := range []string{"reader-tok", "agent-tok"} {
 		rr := e.getDirectory("/v1/directory/principals", tok, "")
@@ -106,7 +108,7 @@ func TestREST_PrincipalDirectory(t *testing.T) {
 			}
 		}
 		want := []string{
-			"user:sub-dana", "user:sub-erin", "user:sub-rita", "user:sub-local",
+			"user:sub-dana", "user:sub-erin", "user:sub-rita", "user:sub-root", "user:sub-local",
 			"agent:agent-alpha-claude", "agent:agent-beta", "agent:agent-gamma", "agent:agent-infrastructure-antigravity",
 		}
 		if !slices.Equal(got, want) {
@@ -168,7 +170,7 @@ func TestREST_PrincipalDirectory(t *testing.T) {
 		t.Errorf("unfiltered ETag matched the filtered list: %d", rr.Code)
 	}
 	rr = e.getDirectory("/v1/directory/principals?kind=user", "reader-tok", "")
-	if users := decode[principalDirectoryBody](t, rr.Body.Bytes()); len(users.Principals) != 4 || users.Principals[3].Kind != "user" {
+	if users := decode[principalDirectoryBody](t, rr.Body.Bytes()); len(users.Principals) != 5 || users.Principals[4].Kind != "user" {
 		t.Fatalf("kind=user = %s", rr.Body.String())
 	}
 	if rr := e.getDirectory("/v1/directory/principals?kind=robot", "reader-tok", ""); rr.Code != http.StatusUnprocessableEntity {

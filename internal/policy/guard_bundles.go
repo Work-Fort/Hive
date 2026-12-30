@@ -45,6 +45,10 @@ type bundleHolder struct {
 	kind principalKind
 }
 
+// adminCapabilities make their holder an admin. The other global-only
+// capabilities (directory:read) don't.
+var adminCapabilities = []string{"policy:admin", "policy:manage"}
+
 // WithBundles makes g aware of Hive's central bundle assignments: snap holds
 // them, rules says which bundles are privileged, and subjects lists the
 // agents and humans that team, role and name targets reach. It returns g.
@@ -55,7 +59,7 @@ func (g *Guard) WithBundles(snap *BundleSnapshot, rules *BundleRules, subjects [
 	if snap == nil {
 		return g
 	}
-	for capability := range GlobalOnlyCapabilities {
+	for _, capability := range adminCapabilities {
 		holders := map[bundleHolder]struct{}{}
 		for _, a := range snap.Assignments {
 			// These capabilities ignore teams, so any caller that the target
@@ -99,8 +103,8 @@ func targetCaller(target string) BundleCaller {
 	return BundleCaller{Names: []string{target}}
 }
 
-// holdsByBundle reports whether c holds any of the global-only capabilities
-// caps through a central bundle assignment.
+// holdsByBundle reports whether c holds any of caps (of adminCapabilities)
+// through a central bundle assignment.
 func (g *Guard) holdsByBundle(c candidate, caps []string) bool {
 	for _, capability := range caps {
 		holders := g.bundleHolders[capability]

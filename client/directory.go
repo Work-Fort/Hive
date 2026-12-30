@@ -40,8 +40,9 @@ type PrincipalDirectoryOptions struct {
 	ETag string
 }
 
-// GetPrincipalDirectory returns every known human and agent. Any
-// authenticated caller may read it.
+// GetPrincipalDirectory returns every known human and agent to a caller with a
+// global directory:read. Any other authenticated caller gets itself and those
+// it shares a team with, and of their Teams and TeamID only the shared teams.
 func (c *Client) GetPrincipalDirectory(ctx context.Context, opts PrincipalDirectoryOptions) (*PrincipalDirectory, error) {
 	params := url.Values{}
 	if opts.Kind != "" {

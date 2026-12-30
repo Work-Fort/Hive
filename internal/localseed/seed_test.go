@@ -90,7 +90,7 @@ func TestApply_FirstStart(t *testing.T) {
 		t.Errorf("worker team = %+v, %v", team, err)
 	}
 	id, err := hiveauth.NewAPIKeyValidator(s).Validate(ctx, testKey)
-	if err != nil || id.Username != "flow" || !reflect.DeepEqual(id.Scopes, []string{"agent:manage", "team:read"}) {
+	if err != nil || id.Username != "flow" || !reflect.DeepEqual(id.Scopes, []string{"agent:manage", "team:read", "directory:read"}) {
 		t.Errorf("seeded key = %+v, %v", id, err)
 	}
 
@@ -115,7 +115,7 @@ func TestApply_FirstStart(t *testing.T) {
 		if pol.Can("other-sub", "localuser", nil, c, "any-team", "") {
 			t.Errorf("the human's username grants %s", c)
 		}
-		if got := pol.Can("flow", "flow", nil, c, "any-team", ""); got != (c == "agent:manage" || c == "team:read") {
+		if got := pol.Can("flow", "flow", nil, c, "any-team", ""); got != (c == "agent:manage" || c == "team:read" || c == "directory:read") {
 			t.Errorf("flow %s = %v", c, got)
 		}
 		if got := pol.Can("local-worker-wi-1", "local-worker-wi-1", nil, c, WorkerTeam, WorkerTeam); got != worker[c] {
@@ -127,10 +127,10 @@ func TestApply_FirstStart(t *testing.T) {
 	}
 }
 
-// Only the exact Flow service gets team:read, in its key and in its rule.
+// Only the exact Flow service gets team:read and directory:read, in its key and in its rule.
 func TestApply_OnlyFlowServiceReadsTeams(t *testing.T) {
 	otherKey := "hvk_" + strings.Repeat("1b2c3d4e", 8)
-	admin, flow := []string{"agent:manage"}, []string{"agent:manage", "team:read"}
+	admin, flow := []string{"agent:manage"}, []string{"agent:manage", "team:read", "directory:read"}
 	for _, c := range []struct {
 		name, username, typ string
 		want                []string

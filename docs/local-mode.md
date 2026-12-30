@@ -104,7 +104,7 @@ and nothing else from the seed, in plaintext in a file with mode `0600`:
 |---|---|
 | `human`, by token `sub` | Everything, on every team. Only `policy:admin` holders can change their rights |
 | `identities` with the role `admin` | `agent:manage`: agents, the API keys of local workers, and the first key of an agent without any rights |
-| The Flow service: exactly `username` `flow`, `type` `service`, `role` `admin` | `agent:manage` as above, and `team:read`: teams, their members and `GET /v1/directory/teams`. It has its own policy rule, so no other `admin` gets `team:read` |
+| The Flow service: exactly `username` `flow`, `type` `service`, `role` `admin` | `agent:manage` as above, `team:read`: teams, their members and `GET /v1/directory/teams`, and `directory:read`: everyone in `GET /v1/directory/principals`. It has its own policy rule, so no other `admin` gets these reads |
 | `identities` with the role `auth-keeper` (the ChatGPT keeper) | `account:keep`: the sign-ins and models of the accounts whose `keeper` it is, and nothing else. Set `--default-keeper` to the same username |
 | `<principal_prefix>*`, and `identities` with the role `local-worker` | `role:read`, `memory:read`, `memory:write`, `task:read`, `task:write` on their own team |
 
@@ -118,10 +118,11 @@ and nothing else from the seed, in plaintext in a file with mode `0600`:
 - An identity with a role that this Hive does not know is skipped with a warning:
   its keys do not work. The rest of the seed is imported.
 
-### Give Flow `team:read` in an older database
+### Give Flow its directory reads in an older database
 
 Databases that were set up before Flow's seed included `team:read` answer Flow's
-`GET /v1/directory/teams` with `403`. Hive never widens access on its own at a
+`GET /v1/directory/teams` with `403`. Those from before it included
+`directory:read` answer its `GET /v1/directory/principals` with an empty list. Hive never widens access on its own at a
 start, so an operator repairs them, with access to the database:
 
 ```bash
@@ -132,7 +133,7 @@ hive admin repair-local-flow-read --db /path/to/hive.db --apply  # saves it
 Without `--db` it uses `HIVE_DB`, else Hive's own database. A running daemon
 follows within seconds (`--policy-poll-interval`).
 
-- It adds `team:read` to the scopes of Flow's active seeded keys (`seed:flow:*`)
+- It adds `team:read` and `directory:read`, where missing, to the scopes of Flow's active seeded keys (`seed:flow:*`)
   and to the policy: to Flow's own rule, or, if that rule also names anyone else,
   in a new rule for `flow` alone. Everything else stays as it is.
 - It never creates or reactivates a key, and does not restore a removed rule. It
