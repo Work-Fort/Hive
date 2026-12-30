@@ -214,6 +214,29 @@ func TestREST_AppliedProfileReportRuntimes(t *testing.T) {
 	}
 	e.expect(http.StatusUnprocessableEntity, http.MethodPut, me, "agent-tok",
 		map[string]any{"applied_profile_revision": 1, "runtimes": []string{"Bad Name"}})
+	tooMany := make([]string, MaxReportedRuntimes+1)
+	for i := range tooMany {
+		tooMany[i] = "adjutant-acp"
+	}
+	for _, bad := range []any{tooMany, "adjutant-acp", []any{1}, []any{nil}} {
+		e.expect(http.StatusUnprocessableEntity, http.MethodPut, me, "agent-tok",
+			map[string]any{"applied_profile_revision": 1, "runtimes": bad})
+	}
+	// Refused reports change nothing.
+	if got := served(); strings.Join(got, ",") != "adjutant-acp,adjutant-native" {
+		t.Errorf("served after refused reports = %v", got)
+	}
+	// Fields Hive doesn't know are ignored; null is the same as absent.
+	body["not_a_field_yet"] = []string{"x"}
+	e.expect(http.StatusOK, http.MethodPut, me, "agent-tok", body)
+	if got := served(); strings.Join(got, ",") != "adjutant-acp,adjutant-native" {
+		t.Errorf("served with an unknown field = %v", got)
+	}
+	body["runtimes"] = nil
+	e.expect(http.StatusOK, http.MethodPut, me, "agent-tok", body)
+	if got := served(); strings.Join(got, ",") != "adjutant-acp" {
+		t.Errorf("served with null runtimes = %v", got)
+	}
 	delete(body, "runtimes")
 	e.expect(http.StatusOK, http.MethodPut, me, "agent-tok", body)
 	if got := served(); strings.Join(got, ",") != "adjutant-acp" {
