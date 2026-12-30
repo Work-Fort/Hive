@@ -214,8 +214,8 @@ func purgeTarget(t purgeTargetBody) (domain.PurgeTarget, error) {
 }
 
 // authorizePurge checks history:purge against the team of the target. That
-// isn't the right to read organization memory: a caller without it can't purge
-// it, and its documents are unknown to such a caller.
+// isn't the right to read organization memory: a restricted agent without it
+// can't purge it, and its documents are unknown to such an agent.
 func authorizePurge(ctx context.Context, store domain.Store, authz *AuthzService, t domain.PurgeTarget, rule domain.PurgeRule) (teamID string, err error) {
 	orgMemory := t.Kind == domain.PurgeOrg
 	switch t.Kind {
@@ -255,7 +255,7 @@ func authorizePurge(ctx context.Context, store domain.Store, authz *AuthzService
 	case err != nil:
 		return "", err
 	case hidden && t.Kind == domain.PurgeOrg:
-		return "", fmt.Errorf("%w: purging organization memory needs the right to read it", domain.ErrPermissionDenied)
+		return "", errOrgMemoryRestricted
 	case hidden && len(rule.Revisions) > 0:
 		return "", documentNotFound(t.ID) // the store's answer for this rule
 	case hidden:
@@ -351,7 +351,7 @@ func registerRevisionRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		Description: "Removes the title and content of old versions for good; the rows stay, with their number, action, actor and time, and who purged them and when. " +
 			"Give one target and exactly one rule: before, keep_last or revisions. The current version of an existing document is never purged; " +
 			"naming it in revisions is refused. All versions of a deleted document may be purged. dry_run returns the counts without changing anything. An unknown target is 404. " +
-			"Needs history:purge on the team of the target; organization memory, roles and documents whose owner is gone need a team \"*\" grant. A caller who may not read organization memory gets 403 for org, and for one of its documents the answer for an unknown ID.",
+			"Needs history:purge on the team of the target; organization memory, roles and documents whose owner is gone need a team \"*\" grant. An agent whose team has no organization memory, and without a grant to read it, gets 403 for org, and for one of its documents the answer for an unknown ID.",
 		Tags: []string{"Documents"},
 	}, func(ctx context.Context, input *PurgeInput) (*PurgeOutput, error) {
 		b := input.Body

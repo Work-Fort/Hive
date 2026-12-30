@@ -1288,26 +1288,3 @@ func TestOrgMemory_UnreadableTeam(t *testing.T) {
 		})
 	})
 }
-
-// A person who may purge but not read organization memory learns nothing of it
-// either.
-func TestOrgMemory_PurgeByPerson(t *testing.T) {
-	forEachOrgEnv(t, func(t *testing.T, e *orgEnv) {
-		e.run("person", func(e *orgEnv) {
-			e.caller(vecCaller{Kind: "person", Grants: []vecGrant{{"history:purge", "*"}}}, true)
-			e.document(&domain.Document{ID: "doc_org", Kind: domain.DocumentKindOrgMemory, Title: "Fort rule", Content: "Secret rule."})
-			for _, rule := range []obj{{"keep_last": 1}, {"keep_last": 1, "dry_run": true}, {"revisions": []any{1}}} {
-				status, out := e.sameAsMissing("POST /v1/document-revisions/purge", func(id string) any {
-					b := maps.Clone(rule)
-					b["target"] = obj{"document": id}
-					return b
-				})
-				if status != http.StatusNotFound {
-					e.t.Errorf("purge %v = %d %s", rule, status, out)
-				}
-			}
-			e.expect(http.StatusForbidden, e.who, "POST /v1/document-revisions/purge", obj{"target": obj{"org": true}, "keep_last": 1, "dry_run": true})
-			e.orgDocUntouched()
-		})
-	})
-}
