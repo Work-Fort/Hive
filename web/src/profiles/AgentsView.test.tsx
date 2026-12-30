@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flush } from 'solid-js';
 import { mount, unmount } from '../index';
+import { menu } from '../testing';
 
 const effective = (account: string, provider: string, model = 'm') => ({
   account, account_kind: 'k', runtime: 'r', harness: 'h', provider, model, settings: {},
@@ -47,10 +48,9 @@ describe('agent filters', () => {
     select(label)!.dispatchEvent(new CustomEvent('void-change', { detail: { value } }));
     flush();
   };
-  const clear = () => [...el.querySelectorAll('void-button')].find((b) => b.textContent?.trim() === 'Clear all');
+  const clear = () => [...el.querySelectorAll('void-toolbar[aria-label="Active filters"] void-button')].find((b) => b.textContent?.trim() === 'Clear all');
   const advanced = () => {
-    [...el.querySelectorAll('void-button')].find((b) => b.textContent?.trim() === 'Advanced columns')!.dispatchEvent(new CustomEvent('void-click'));
-    flush();
+    menu(el.querySelector('void-toolbar[aria-label="Agent filters"]')!, 'More actions', 'advanced');
   };
 
   it('filters by provider and credential, and clears in one click', async () => {
@@ -166,9 +166,8 @@ describe('agent model filter', () => {
     expect(remove).toBeDefined();
     table()!.dispatchEvent(new CustomEvent('void-change', { detail: { value: ['a1'] } }));
     flush();
-    button('Select all 2 matching')!.dispatchEvent(new CustomEvent('void-click'));
-    flush();
     const bar = el.querySelector('void-toolbar[aria-label="Selected agents"]')!;
+    menu(bar, 'More actions', 'all');
     await vi.waitFor(() => expect(bar.querySelector('strong')?.textContent).toBe('2'));
 
     remove.dispatchEvent(new CustomEvent('void-remove'));

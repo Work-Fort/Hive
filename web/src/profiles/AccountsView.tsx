@@ -158,7 +158,7 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
                             {again(a) ? 'Sign in again' : 'Sign in'}
                           </void-button>
                         </Show>
-                        <Show when={unused(a)}>
+                        <Show when={unused(a) && !needsSignIn(a.name)}>
                           <void-button size="sm" aria-label={`Choose a model for ${a.name}`} ref={on('void-button', { 'void-click': () => setUsing(a) })}>
                             Choose a model
                           </void-button>

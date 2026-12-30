@@ -37,7 +37,7 @@ describe('runtimes an agent cannot switch to', () => {
   }
 
   const option = (value: string) =>
-    [...el.querySelectorAll<HTMLOptionElement>(`void-field[label="Account"] option[value="${value}"], void-field[label="Provider account"] option[value="${value}"]`)][0];
+    [...el.querySelectorAll<HTMLOptionElement>(`void-drawer :is(void-field[label="Account"], void-field[label="Provider account"]) option[value="${value}"]`)][0];
 
   afterEach(() => {
     unmount(el);

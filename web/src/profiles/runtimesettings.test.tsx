@@ -23,7 +23,9 @@ function open(route: string, routes: Record<string, unknown>) {
   mount(el, { apiBase: '', route });
 }
 
-const tabs = () => [...el.querySelectorAll('void-segmented-control[aria-label="Accounts or presets"] void-segmented-control-item')].map((t) => t.getAttribute('value'));
+/** Every view offered. */
+const tabs = () =>
+  [...el.querySelectorAll('void-tabs-list[aria-label="Accounts & Models"] void-tabs-trigger')].map((t) => t.getAttribute('value'));
 
 describe('runtime environment', () => {
   let entries: RuntimeEnv[];

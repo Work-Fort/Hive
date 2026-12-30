@@ -11,6 +11,8 @@ export const HIVE_CSS = `
 [data-hive-app] void-table tbody tr[aria-current="true"] { background: var(--void-item-surface-selected); }
 [data-hive-app] void-table tbody tr[aria-current="true"] > :first-child { box-shadow: inset var(--void-item-border-width-selected) 0 0 var(--void-item-border-selected); }
 [data-hive-app] void-table tbody tr[data-inspectable] { cursor: pointer; }
+/* Browsers read align="end" of the popover as text alignment too. */
+[data-hive-app] void-popover-content { text-align: start; }
 `;
 
 /** Markdown rendered safely (escaped first) inside <void-prose>. */
@@ -83,6 +85,17 @@ export interface MenuItem {
   separated?: boolean;
 }
 
+/** The three horizontal dots every WorkFort app puts on its overflow menus. */
+function DotsIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <circle cx="5" cy="12" r="2" />
+      <circle cx="12" cy="12" r="2" />
+      <circle cx="19" cy="12" r="2" />
+    </svg>
+  );
+}
+
 /** Secondary row actions behind one button. */
 export function RowMenu(props: { label: string; items: MenuItem[]; onSelect: (value: string) => void }) {
   return (
@@ -90,7 +103,7 @@ export function RowMenu(props: { label: string; items: MenuItem[]; onSelect: (va
       <void-dropdown-menu align="end" ref={on('void-dropdown-menu', { 'void-select': (ev) => props.onSelect(ev.detail.value) })}>
         <void-dropdown-menu-trigger>
           <void-button variant="ghost" size="sm" aria-label={props.label}>
-            ⋯
+            <DotsIcon />
           </void-button>
         </void-dropdown-menu-trigger>
         <void-dropdown-menu-content>
