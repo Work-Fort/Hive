@@ -3,7 +3,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -364,27 +363,10 @@ type PutAppliedProfileInput struct {
 
 type appliedProfileBody struct {
 	protoBody[hivev1.ReportAppliedProfileRequest, *hivev1.ReportAppliedProfileRequest]
-	// Runtimes is the optional runtimes list (#infrastructure#6728), read
-	// beside the Proto message until workfort.hive.v1 carries it.
-	Runtimes []string
 }
 
 // MaxReportedRuntimes bounds the runtimes an applied-profile report lists.
 const MaxReportedRuntimes = 16
-
-func (b *appliedProfileBody) UnmarshalJSON(data []byte) error {
-	if err := b.protoBody.UnmarshalJSON(data); err != nil {
-		return err
-	}
-	var extra struct {
-		Runtimes []string `json:"runtimes"`
-	}
-	if err := json.Unmarshal(data, &extra); err != nil {
-		return fmt.Errorf("runtimes: %w", err)
-	}
-	b.Runtimes = extra.Runtimes
-	return nil
-}
 
 // validRuntimes checks the reported runtimes and drops duplicates.
 func validRuntimes(in []string) ([]string, error) {
@@ -1563,7 +1545,7 @@ func registerProfileRoutes(api huma.API, store domain.Store, profiles *ProfileSe
 			return nil, mapDomainErr(err)
 		}
 		b := input.Body.Message()
-		runtimes, err := validRuntimes(input.Body.Runtimes)
+		runtimes, err := validRuntimes(b.GetRuntimes())
 		if err != nil {
 			return nil, huma.Error422UnprocessableEntity("runtimes: " + err.Error())
 		}
