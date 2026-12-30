@@ -85,6 +85,10 @@ var guardedWrites = []struct {
 	method string
 	write  func(ctx context.Context, w domain.GuardedWriter) error
 }{
+	{"UpdateTeam", func(ctx context.Context, w domain.GuardedWriter) error {
+		name, mode := "renamed", domain.OrgMemoryNone
+		return w.UpdateTeam(ctx, "tm-empty", domain.TeamUpdate{Name: &name, OrgMemory: &mode})
+	}},
 	{"CreatePolicyGroup", func(ctx context.Context, w domain.GuardedWriter) error {
 		return w.CreatePolicyGroup(ctx, &domain.PolicyGroup{Name: "new", Members: []string{"plain"}})
 	}},

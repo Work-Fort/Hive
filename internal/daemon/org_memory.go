@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/charmbracelet/log"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -56,21 +57,23 @@ var errOrgMemoryRestricted = fmt.Errorf("%w: the agent's team has no organizatio
 // restricted (a scoped API key needs memory:read). Without a policy, which
 // lets callers through, there are no grants: a restricted agent is refused.
 func (a *AuthzService) AuthorizeOrgMemoryRead(ctx context.Context) error {
-	granted := a.AuthorizeRESTAny(ctx, "", "memory:read", "agent:read", "agent:manage")
-	if granted == nil && a.PolicyActive() {
-		return nil
-	}
 	agent, err := a.callerAgent(ctx)
 	if err != nil {
 		return err
 	}
+	if agent != nil && !agent.Access.Allowed() {
+		return errOrgMemoryRestricted
+	}
+	granted := a.AuthorizeRESTAny(ctx, "", "memory:read", "agent:read", "agent:manage")
 	switch {
+	case granted == nil && a.PolicyActive():
+		return nil
 	case agent == nil:
 		if granted == nil {
 			return a.refuseRestrictedCredential(ctx)
 		}
 		return granted
-	case !agent.Access.Allowed() || restrictedFromOrgMemory(ctx, a.store, agent.TeamID):
+	case restrictedFromOrgMemory(ctx, a.store, agent.TeamID):
 		return errOrgMemoryRestricted
 	case errors.Is(granted, domain.ErrPermissionDenied) && hasScopeOrUnscoped(callerScopes(ctx), "memory:read"):
 		return nil
@@ -220,9 +223,10 @@ func (a *AuthzService) checkRestrictedAgentID(ctx context.Context, tx domain.Gua
 	return now.authorizeOrgMemoryWidening(ctx, "creating this agent ID again")
 }
 
-// checkTeamFields refuses fields of a new team that Hive doesn't know: the
-// wire helpers ignore them, so a misspelled org_memory would give a team with
-// full organization memory.
+// checkTeamFields refuses, with 422 like POST /v1/teams, an org_memory of a
+// new team that isn't a mode, and fields that Hive doesn't know: the wire
+// helpers ignore them, so a misspelled org_memory would give a team with full
+// organization memory.
 func checkTeamFields(raw []byte) error {
 	var body struct {
 		Team json.RawMessage `json:"team"`
@@ -230,8 +234,17 @@ func checkTeamFields(raw []byte) error {
 	if err := json.Unmarshal(raw, &body); err != nil || len(body.Team) == 0 {
 		return nil // reported by the ordinary checks
 	}
-	if err := (protojson.UnmarshalOptions{}).Unmarshal(body.Team, &hivev1.CreateTeamRequest{}); err != nil {
-		return refuse(codeInvalid, "team has a field that Hive doesn't know or can't read.")
+	var team hivev1.CreateTeamRequest
+	refused := refuse(codeInvalid, "team has a field that Hive doesn't know or can't read.")
+	refused.status = http.StatusUnprocessableEntity
+	if err := (protojson.UnmarshalOptions{}).Unmarshal(body.Team, &team); err != nil {
+		return refused
+	}
+	if team.OrgMemory != nil {
+		if _, err := domain.ParseOrgMemoryMode(team.GetOrgMemory()); err != nil {
+			refused.msg.Message = err.Error()
+			return refused
+		}
 	}
 	return nil
 }

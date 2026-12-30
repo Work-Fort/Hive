@@ -92,10 +92,10 @@ func TestREST_LoadedDocuments(t *testing.T) {
 			}
 		}
 
-		// Who may not read a document does not see it, only a count.
+		// Organization memory is left out without a count for who may not read it.
 		if code, _ := e.do(http.MethodGet, "/v1/documents/"+orgDoc, "dave-tok", nil); code != http.StatusOK {
 			dave := get("dave-tok", time.Time{})
-			if dave.Hidden != 1 || len(dave.Documents) != 1 || dave.Documents[0].DocumentID != teamDoc {
+			if dave.Hidden != 0 || len(dave.Documents) != 1 || dave.Documents[0].DocumentID != teamDoc {
 				t.Errorf("dave = %+v", dave)
 			}
 		}
