@@ -163,8 +163,12 @@ type Config struct {
 	// Catalog reads the images of each runtime from the database, so that
 	// changes take effect without a restart. Nil: Images.
 	Catalog *RuntimeImageCatalog
-	// Env maps a runtime to the VM environment variables it needs.
+	// Env maps a runtime to the VM environment variables it needs. EnvCatalog,
+	// when set, replaces it.
 	Env map[string]map[string]string
+	// EnvCatalog reads the environment variables of each runtime from the
+	// database, so that changes take effect without a restart. Nil: Env.
+	EnvCatalog *RuntimeEnvCatalog
 	// CredentialSource classifies the credential_ref of account kinds that
 	// Hive does not know. Nil: such a ref may be mounted either way.
 	CredentialSource CredentialSourceFunc
@@ -539,7 +543,7 @@ func (s *Service) check(ctx context.Context, r *domain.AgentReplacement, agent *
 	// An explicit request always restarts the agent.
 	upToDate := *st.Ready && int64(*st.ProfileRevision) >= r.TargetRevision && (r.TargetRevision > 0 || *st.ProfileRevision == 0)
 	if r.Source == domain.ReplacementSourceProfile && upToDate &&
-		r.TargetImage == "" && len(s.changedEnv(r.TargetRuntime, r.AgentID, vm.Env)) == 0 && planErr == nil && plan.done() {
+		r.TargetImage == "" && len(changedEnv(s.wantEnv(ctx, r.TargetRuntime, r.AgentID), vm.Env)) == 0 && planErr == nil && plan.done() {
 		return true, false, nil
 	}
 	// The restarted agent could not start without its credential.
@@ -574,10 +578,10 @@ func CheckVMAgent(vm *domain.VM, agentID string) error {
 }
 
 // changedEnv returns the previous values of the environment keys that differ
-// from what runtime and the agent need (see wantEnv).
-func (s *Service) changedEnv(runtime, agentID string, env map[string]string) map[string]*string {
+// from want (see wantEnv).
+func changedEnv(want, env map[string]string) map[string]*string {
 	prev := map[string]*string{}
-	for k, want := range s.wantEnv(runtime, agentID) {
+	for k, want := range want {
 		if have, ok := env[k]; !ok {
 			prev[k] = nil
 		} else if have != want {
@@ -682,7 +686,7 @@ func (s *Service) stop(ctx context.Context, r *domain.AgentReplacement) error {
 			continue
 		case vm.State != domain.VMStateRunning:
 			r.PrevImage, r.NodeID = vm.Image, vm.NodeID
-			r.PrevEnv = s.changedEnv(r.TargetRuntime, r.AgentID, vm.Env)
+			r.PrevEnv = changedEnv(s.wantEnv(ctx, r.TargetRuntime, r.AgentID), vm.Env)
 			if reconciles(r) {
 				// An ambiguous share that came since the check is refused by
 				// the update, before it changes anything.
@@ -754,7 +758,7 @@ func (s *Service) update(ctx context.Context, r *domain.AgentReplacement) error 
 // the stopped VM. changed is set when the image was, or Nexus at least tried.
 func (s *Service) updateVM(ctx context.Context, r *domain.AgentReplacement) (changed bool, err error) {
 	set := map[string]string{}
-	want := s.wantEnv(r.TargetRuntime, r.AgentID)
+	want := s.wantEnv(ctx, r.TargetRuntime, r.AgentID)
 	for k := range r.PrevEnv {
 		if v, ok := want[k]; ok {
 			set[k] = v
@@ -1362,7 +1366,7 @@ func (s *Service) scrub(r *domain.AgentReplacement, msg string) string {
 			values = append(values, *v)
 		}
 	}
-	for _, v := range s.envFor(r.TargetRuntime) {
+	for _, v := range s.envFor(context.Background(), r.TargetRuntime) {
 		values = append(values, v)
 	}
 	return scrubValues(msg, values)

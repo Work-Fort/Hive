@@ -194,7 +194,7 @@ func TestEnvFor_NativeAlias(t *testing.T) {
 		{"no alias for acp", map[string]map[string]string{"adjutant-openai": openai}, "adjutant-acp", nil},
 	} {
 		s := New(Config{Env: tc.env})
-		if got := s.envFor(tc.runtime); got["K"] != tc.want["K"] || len(got) != len(tc.want) {
+		if got := s.envFor(context.Background(), tc.runtime); got["K"] != tc.want["K"] || len(got) != len(tc.want) {
 			t.Errorf("%s: envFor(%q) = %v, want %v", tc.name, tc.runtime, got, tc.want)
 		}
 	}

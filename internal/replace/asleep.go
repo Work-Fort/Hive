@@ -59,7 +59,7 @@ func (s *Service) updateAsleep(ctx context.Context, r *domain.AgentReplacement) 
 		return s.finish(ctx, r, domain.ReplacementFailed, "Not changed: the agent woke up while it was being switched. Try again.")
 	}
 	r.PrevImage, r.NodeID = vm.Image, vm.NodeID
-	r.PrevEnv = s.changedEnv(r.TargetRuntime, r.AgentID, vm.Env)
+	r.PrevEnv = changedEnv(s.wantEnv(ctx, r.TargetRuntime, r.AgentID), vm.Env)
 	if reconciles(r) {
 		if r.PrevShares, err = s.loginShares(r, vm); err != nil {
 			return s.finish(ctx, r, domain.ReplacementFailed, "Not changed: "+err.Error())

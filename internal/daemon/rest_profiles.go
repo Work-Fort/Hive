@@ -778,9 +778,9 @@ func authorizeModelReport(ctx context.Context, store domain.Store, authz *AuthzS
 	return keeperErr
 }
 
-// registerCatalogRoutes registers the provider catalog. defaultKeeper keeps
-// the sign-in of new openai-chatgpt accounts that name no keeper ("" = none).
-func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService, defaultKeeper string) {
+// registerCatalogRoutes registers the provider catalog. The default keeper in
+// the database keeps new openai-chatgpt accounts that name no keeper.
+func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 	tags := []string{"Catalog"}
 	readCaps := []string{"agent:manage", "agent:configure"}
 
@@ -827,7 +827,11 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 			Tier: in.Tier, Routable: in.Routable == nil || *in.Routable,
 			AllotProvider: in.AllotProvider, AllotAccount: in.AllotAccount, Keeper: in.Keeper,
 		}
-		domain.ApplySignInDefaults(a, defaultKeeper)
+		keepers, err := store.GetKeeperSettings(ctx)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		domain.ApplySignInDefaults(a, keepers.DefaultKeeper)
 		if err := domain.ValidateProviderAccount(a); err != nil {
 			return nil, mapDomainErr(err)
 		}
@@ -893,7 +897,11 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 			a.Routable = *in.Routable
 		}
 		if a.Kind != old.Kind {
-			domain.ApplySignInDefaults(a, defaultKeeper)
+			keepers, err := store.GetKeeperSettings(ctx)
+			if err != nil {
+				return nil, mapDomainErr(err)
+			}
+			domain.ApplySignInDefaults(a, keepers.DefaultKeeper)
 		} else if a.CredentialRef == "" && a.HasSignIn() &&
 			(a.Keeper != old.Keeper || !domain.KnownAccountKinds[a.Kind].CredentialRequired) {
 			// The keeper keeps the sign-in in a folder of this name in the auth

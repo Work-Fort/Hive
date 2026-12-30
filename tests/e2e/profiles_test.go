@@ -131,6 +131,20 @@ func TestCatalogCredentials_CLI(t *testing.T) {
 	}
 }
 
+func TestRuntimeEnvFlag(t *testing.T) {
+	h := newHarnessWithOpts(t, harnessOptions{ExtraArgs: []string{"--runtime-env", `{"Adjutant-ACP":{"LOG_LEVEL":"info"}}`}})
+	list, err := h.Client.ListRuntimeEnv(ctx())
+	if err != nil || len(list.GetRuntimes()) != 1 || list.GetRuntimes()[0].GetRuntime() != "adjutant-acp" || list.GetRuntimes()[0].GetEnv()["LOG_LEVEL"] != "info" {
+		t.Fatalf("imported = %v, %v", list, err)
+	}
+	if err := h.Client.DeleteRuntimeEnv(ctx(), "adjutant-acp"); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := h.Client.ListRuntimeEnv(ctx()); err != nil || len(list.GetRuntimes()) != 0 {
+		t.Fatalf("after delete = %v, %v", list, err)
+	}
+}
+
 func TestDefaultKeeper(t *testing.T) {
 	h := newHarnessWithOpts(t, harnessOptions{ExtraArgs: []string{"--default-keeper", "e2e-keeper"}})
 	a, err := h.Client.CreateProviderAccount(ctx(), client.CreateProviderAccountRequest{Name: "chatgpt", Kind: "openai-chatgpt"})

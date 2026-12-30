@@ -51,24 +51,9 @@ func registerRuntimeImageTools(s *server.MCPServer, deps MCPDeps) {
 	)
 }
 
-// requireRuntimeImageAdmin resolves the agent and checks org-wide agent:manage.
-func requireRuntimeImageAdmin(ctx context.Context, deps MCPDeps) (context.Context, *mcp.CallToolResult) {
-	ctx, agent, errResult := requireAgent(ctx, deps.Store)
-	if errResult != nil {
-		return ctx, errResult
-	}
-	if err := deps.Authz.CheckPermission(ctx, agent.ID, "agent:manage", ""); err != nil {
-		return ctx, mcp.NewToolResultError(err.Error())
-	}
-	if err := deps.Authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
-		return ctx, mcp.NewToolResultError(err.Error())
-	}
-	return ctx, nil
-}
-
 func makeListRuntimeImages(deps MCPDeps) server.ToolHandlerFunc {
 	return func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		ctx, errResult := requireRuntimeImageAdmin(ctx, deps)
+		ctx, errResult := requireOrgCapability(ctx, deps, "agent:manage")
 		if errResult != nil {
 			return errResult, nil
 		}
@@ -86,7 +71,7 @@ func makeListRuntimeImages(deps MCPDeps) server.ToolHandlerFunc {
 
 func makeSetRuntimeImage(deps MCPDeps) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		ctx, errResult := requireRuntimeImageAdmin(ctx, deps)
+		ctx, errResult := requireOrgCapability(ctx, deps, "agent:manage")
 		if errResult != nil {
 			return errResult, nil
 		}
@@ -104,7 +89,7 @@ func makeSetRuntimeImage(deps MCPDeps) server.ToolHandlerFunc {
 
 func makeDeleteRuntimeImage(deps MCPDeps) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		ctx, errResult := requireRuntimeImageAdmin(ctx, deps)
+		ctx, errResult := requireOrgCapability(ctx, deps, "agent:manage")
 		if errResult != nil {
 			return errResult, nil
 		}

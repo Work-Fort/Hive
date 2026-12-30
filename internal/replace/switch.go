@@ -489,8 +489,8 @@ func (s *Service) switchUpdate(ctx context.Context, w *switchWork) (time.Duratio
 		s.recordManagedImage(ctx, w.ID, image)
 	}
 	set := map[string]string{}
-	want := s.wantEnv(runtime, w.ID)
-	for k := range s.changedEnv(runtime, w.ID, w.vm.Env) {
+	want := s.wantEnv(ctx, runtime, w.ID)
+	for k := range changedEnv(want, w.vm.Env) {
 		set[k] = want[k]
 	}
 	if len(set) > 0 {
@@ -638,7 +638,7 @@ func (s *Service) saveSwitch(ctx context.Context, w *switchWork) error {
 // echoed one.
 func (s *Service) scrubSwitch(w *switchWork, msg string) string {
 	var values []string
-	for _, vars := range s.Env {
+	for _, vars := range s.runtimeEnv(context.Background()) {
 		for _, v := range vars {
 			values = append(values, v)
 		}

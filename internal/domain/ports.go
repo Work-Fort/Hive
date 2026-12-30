@@ -536,6 +536,8 @@ type Store interface {
 	WakeSpecStore
 	ToolSetStore
 	RuntimeImageStore
+	RuntimeEnvStore
+	KeeperSettingsStore
 	ToolAccountStore
 	SwitchStore
 	LocalModeStore

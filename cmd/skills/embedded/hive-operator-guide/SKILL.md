@@ -302,7 +302,7 @@ runtime, harness or provider overrides. Its profiles take `context_window`, `com
 
 Users add one in Hive's page, inside the WorkFort desktop app: Accounts & Models > Add account > ChatGPT >
 "Continue with ChatGPT". Its sign-in is kept by one principal, the account's `--keeper`. New accounts get the daemon's
-`--default-keeper` / `HIVE_DEFAULT_KEEPER` (for example the Adjutant keeper) and a credential named after the account;
+the default keeper (for example the Adjutant keeper; `hive settings keepers set --default-keeper <name>`) and a credential named after the account;
 explicit `--keeper` and `--credential-ref` values win, but a credential name that another account or the `auth_share`
 inventory already has is refused (409). Without a default keeper the page says sign-in isn't available.
 The last step sets a model on the account as the default profile of the chosen teams; until a team or agent selects the
@@ -315,7 +315,7 @@ reading the key from the agents' secrets directory. With one, the credential is 
 keeper: the user's click calls `POST /v1/catalog/accounts/{account}/sign-in/start` (global `agent:manage`), the keeper
 sees `start_id` in `GET /v1/catalog/sign-ins` and answers with `PUT .../sign-in/request` carrying `start_id` and the
 link `url`. A start expires after 5 minutes. Setting a keeper on an existing `claude-acp` or `agy-acp` account keeps its `credential_ref`
-(its login folder is already in the inventory); `github-copilot` gets the full 409 check. `--default-login-keeper` / `HIVE_DEFAULT_LOGIN_KEEPER` is only shown
+(its login folder is already in the inventory); `github-copilot` gets the full 409 check. The suggested login keeper (`hive settings keepers set --default-login-keeper <name>`) is only shown
 to the app (`default_login_keeper`); Hive never fills it in. Without a keeper nothing changes, and a keeper may still
 report and read the account's models.
 The keeper lists its accounts with `GET /v1/catalog/sign-ins` and may push their models.
@@ -391,8 +391,21 @@ hive agents replacements hive-dev                   # progress, failure reasons 
 - One agent is replaced at a time. An agent that does not become idle within 35 minutes keeps running and the
   replacement fails. If the new version does not come up, Hive restores the previous image and environment.
 - Daemon settings: `--nexus-client-cert`, `--nexus-client-key` and `--nexus-ca-cert` (or `--nexus-token-file`),
-  and `--runtime-env` for variables a runtime needs (`--runtime-images` is deprecated: see below). `--runtime-env` must not contain
-  `ADJUTANT_AGENT_NAME`.
+  and `--nexus-auth-share` (below). `--runtime-images`, `--runtime-env`, `--default-keeper` and `--default-login-keeper` are
+  deprecated: see below.
+- The environment variables that the VMs of a runtime get live in Hive's database: `hive runtime-env list`,
+  `hive runtime-env set <runtime> KEY=VALUE...` (replaces all of them; `--empty` for none) and
+  `hive runtime-env delete <runtime>` (agent:manage on every team), or Accounts & Models → Runtime environment. A change
+  needs no restart of Hive and reaches a VM at its next wake, switch-on or replacement; a removed variable stays on
+  an existing VM until that is created again. They are never for secrets: Hive refuses secret-like names (such as
+  `API_KEY`, `GITHUB_TOKEN` or `DB_PASSWORD`) and `ADJUTANT_AGENT_NAME`. Without an entry a runtime uses that of its
+  alias (see `adjutant-native` below).
+- The default keepers live there too: `hive settings keepers get` and `hive settings keepers set` (policy:admin), or
+  Accounts & Models → Default keepers. A flag that is left out stays, an empty value clears that keeper.
+- `--runtime-env`, and `--default-keeper` with `--default-login-keeper`, are imported once, on the first start that has
+  them, unless the setting was changed before. Then they are ignored with a warning, and deleted or cleared values never
+  come back: remove the flags. When the first import has a refused variable name Hive does not start: take the
+  variable out of the flag, and mount secrets instead.
 - `--nexus-auth-share <share>` (`HIVE_NEXUS_AUTH_SHARE`, for example `workfort-auth`) lets Hive manage the accounts'
   login folders: every replacement makes `<share>/<credential_ref>` the VM's only folder of that share, or removes them
   all when the profile uses an API key, a local model or no credential. Other shares stay, and a failed start puts the
@@ -419,9 +432,9 @@ hive agents replacements hive-dev                   # progress, failure reasons 
 - Agents without a profile use the runtime of their agent record. Keep Adjutant's names there (`acp`, `claude`,
   `claude-agent-acp`, `agy`, `antigravity`, `openai`, `native`), because Adjutant does not start on `adjutant-acp`.
   Hive looks them up as `adjutant-acp`, `adjutant-openai` or `adjutant-native`, unless the runtime images or
-  `--runtime-env` list the name itself.
+  the runtime environment list the name itself.
 - `adjutant-native` (`native`) is Adjutant's newer name for `adjutant-openai` (`openai`); the two are aliases both
-  ways. When the runtime images or `--runtime-env` list only one of them, agents of the other use it. Once both
+  ways. When the runtime images or the runtime environment list only one of them, agents of the other use it. Once both
   are listed, each agent uses its own exactly, so an `adjutant-native` agent moves from an `adjutant-openai` image
   to the `adjutant-native` one. Tool-set images reported for one also serve agents of the other until an image for
   their own runtime is reported, which then wins.

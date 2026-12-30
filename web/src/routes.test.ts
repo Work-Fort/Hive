@@ -22,6 +22,8 @@ describe('routes of the domains', () => {
     ['/hive/accounts', 'accounts'],
     ['/hive/presets', 'accounts'],
     ['/hive/images', 'accounts'],
+    ['/hive/runtime-env', 'accounts'],
+    ['/hive/keepers', 'accounts'],
   ])('%s -> %s', (route, section) => {
     expect(sectionFromRoute(route)).toBe(section);
   });
@@ -33,6 +35,8 @@ describe('routes of the domains', () => {
     expect(accountsTabFromRoute('/hive/presets')).toBe('presets');
     expect(accountsTabFromRoute('/hive/accounts')).toBe('accounts');
     expect(accountsTabFromRoute('/hive/images')).toBe('images');
+    expect(accountsTabFromRoute('/hive/runtime-env')).toBe('runtime-env');
+    expect(accountsTabFromRoute('/hive/keepers')).toBe('keepers');
     expect(accountsTabFromRoute('/hive/teams')).toBeUndefined();
   });
 });

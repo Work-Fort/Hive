@@ -821,7 +821,8 @@ Enforced in two places:
   Custom kinds supply `runtime`, `harness` and `provider`. `base_url` is any http(s) URL (no allowlist,
   no embedded credentials); required for `openai-compatible`.
   `openai-chatgpt` refuses `base_url`, `runtime`, `harness` and `provider` (422). On creation, or when an account changes
-  to this kind, an empty `credential_ref` becomes the account name and an empty `keeper` becomes the daemon's `--default-keeper`.
+  to this kind, an empty `credential_ref` becomes the account name and an empty `keeper` becomes the
+  [default keeper](#default-keepers-migration-068).
   A new `credential_ref`, generated or explicit, is refused (409) when another account uses it or the `auth_share`
   inventory lists it, because the keeper stores each sign-in in a folder of that name next to other logins.
   Other updates fill in nothing, so existing accounts keep their values.
@@ -831,7 +832,7 @@ Enforced in two places:
   token. The optional account field `keeper` (set with global `agent:manage`) names the one principal whose
   canonical name may make the keeper calls; no policy grant is needed and it gives no other access, and a
   scoped API key needs `account:keep`. Changing `keeper` or the kind deletes the sign-in.
-  The three API key kinds are opt-in: `--default-keeper` is never filled in for them, on creation or on a kind change,
+  The three API key kinds are opt-in: the default keeper is never filled in for them, on creation or on a kind change,
   and an account without a keeper behaves as before (the key is a file in the agents' secrets directory, credential
   source `secret`). With a keeper the same encrypted delivery carries an API key
   (`{"version":1,"kind":"api-key","request_id","account_id","host_id","api_key"}`; Hive never checks the content), the
@@ -858,15 +859,15 @@ Enforced in two places:
   as a failed renewal, only updates the state and leaves a pending start and an open request alone. A keeper set
   on an existing `claude-acp` or `agy-acp` account without changing its `credential_ref` skips the `auth_share` inventory
   check (its login folder is there); `github-copilot` gets the full check (without a keeper its `credential_ref` names a
-  secret file). Another account's use of the name is 409 for all three. `--default-login-keeper` /
-  `HIVE_DEFAULT_LOGIN_KEEPER` is returned as `default_login_keeper` in `GET /v1/catalog/sign-in-settings`; Hive never
+  secret file). Another account's use of the name is 409 for all three.
+  The suggested login keeper is returned as `default_login_keeper` in `GET /v1/catalog/sign-in-settings`; Hive never
   fills it in. The keeper of a program account may also report and read its models.
   One principal may keep many accounts: `GET /v1/catalog/sign-ins` returns the caller's, and no others, as
   `[{account, kind, credential_ref, state, connected}]`. Deleted and reassigned accounts drop off it; a failure is an
   error, never a shorter list, so a keeper may remove a stored sign-in after a successful answer without the account.
-  `--default-keeper` / `HIVE_DEFAULT_KEEPER` names the keeper of new accounts (none by default);
-  `GET /v1/catalog/sign-in-settings` (global `agent:manage`) returns it as `{default_keeper, local_worker_team_id}`;
-  the second is the team local workers join, empty outside local mode.
+  The default keeper names the keeper of new accounts (none by default, see [Default keepers](#default-keepers-migration-068));
+  `GET /v1/catalog/sign-in-settings` (global `agent:manage`) returns it as
+  `{default_keeper, default_login_keeper, local_worker_team_id}`; the last is the team local workers join, empty outside local mode.
   Keeper: `PUT /request` (open or replace; `account_id` = account name, `public_key` `age1...`, expiry at
   most 48 h; replacing drops an uncollected delivery), `GET /sealed` (`{request_id, sealed}` or 204; reading
   does not delete), `PUT /state` (`sign_in_required`, `connected` or `failed` with `connected`, `reason` and
@@ -1160,7 +1161,7 @@ stopped. A failure before the stop leaves the agent running as it was.
   `vm:launch` or `vm:exec` on the VM. Hive checks this before the drain and before it compares any other variable.
 - **Flow hold target**: every VM Hive starts for a persistent agent also gets `FLOW_HOLD_TARGET=agent:<Hive agent ID>`,
   so the Adjutant runner can send `hold_target` on Flow hold cards. The agent's ID wins over a value in the wake spec's
-  `env` or in `--runtime-env`. Hive keeps it like the runtime's variables: a wake, a switch-on or a replacement sets it
+  `env` or in the runtime environment. Hive keeps it like the runtime's variables: a wake, a switch-on or a replacement sets it
   when it is missing or wrong, a rollback restores the previous value (or removes it), and running VMs are not patched
   outside these.
 - **Stops are async**: Hive sends `{"async": true, "grace_sec": 10}`, gets a 202 and reads the VM until it is no longer
@@ -1196,7 +1197,7 @@ stopped. A failure before the stop leaves the agent running as it was.
 - **Runtime names**: a profile's runtime is used as it is. Without a profile Hive uses the agent record's `Runtime`,
   which has Adjutant's own names, and looks up images and environment under `adjutant-acp` for `acp`, `claude`,
   `claude-agent-acp`, `agy` and `antigravity`, under `adjutant-openai` for `openai`, and under `adjutant-native` for
-  `native` (the two are aliases both ways). If the runtime images or `--runtime-env` list the record's own name,
+  `native` (the two are aliases both ways). If the runtime images or the runtime environment list the record's own name,
   that one is used for both. Any other name is used as it is. The record never changes, because Adjutant refuses to start on a name it does not know.
 - **Lock**: whoever drains, stops or updates an agent's VM, Hive or a rollout tool, holds its expiring lock in
   `agent_replacement_locks`. Hive waits while someone else holds it.
@@ -1223,7 +1224,8 @@ stopped. A failure before the stop leaves the agent running as it was.
 | `--worker-ca-max-cert-ttl` | Longest lifetime of a worker attempt's certificate (4h, at most 24h). It ends with the attempt's lease if that is earlier |
 | `--worker-ca-min-cert-ttl` | Shortest lifetime that the CA issues (5m). An attempt whose lease ends sooner gets no certificate |
 | `--runtime-images` | **Deprecated.** Runtime to variant to image, as a JSON object or a map in the config file. Imported into the database once (see below), then ignored with a warning; remove it after that start |
-| `--runtime-env` | JSON object of runtime to the VM environment variables it needs. Hive does not start if it contains `ADJUTANT_AGENT_NAME` |
+| `--runtime-env` | **Deprecated.** JSON object of runtime to the VM environment variables it needs. Imported into the database once (see [Runtime environment](#runtime-environment-migration-068)), then ignored with a warning; remove it after that start |
+| `--default-keeper`, `--default-login-keeper` | **Deprecated.** Imported into the database once, together (see [Default keepers](#default-keepers-migration-068)), then ignored with a warning; remove them after that start |
 
 #### Runtime images (migration 052)
 
@@ -1255,6 +1257,54 @@ CLI: `hive runtime-images` (list or resolve), `hive runtime-images set <runtime>
 `hive runtime-images delete <runtime> <tool-set>`. MCP: `list_runtime_images`, `set_runtime_image`,
 `delete_runtime_image` (agents with `agent:manage` on every team). Web: **Accounts & Models → Runtime images**, a table
 to add, edit and remove entries, for `agent:manage` holders.
+
+#### Runtime environment (migration 068)
+
+The environment variables that the VMs of each runtime get live in `runtime_env` and `runtime_env_vars` (SQLite and
+PostgreSQL). They are settings, never secrets. Hive reads them each time it wakes, switches on or replaces an agent, so
+a change needs no restart of Hive; it reaches a VM at its next wake, switch-on or replacement. Hive sets variables on
+an existing VM but doesn't take any away: a removed one is gone once the VM is created again. A change made through
+another Hive on the same database counts within 10 seconds.
+
+- **Names**: runtimes are stored trimmed and in lower case. Every route works on the exact name. Only the lookup for a
+  VM uses the entry of the alias (`adjutant-openai` and `adjutant-native`, `openai` and `native`), and only when the
+  runtime itself has no entry. The two are never merged, and an entry without variables stops the alias.
+- **Refused variables** (422, and the import stops the start): names that don't match `[A-Za-z_][A-Za-z0-9_]{0,127}`,
+  `ADJUTANT_AGENT_NAME` in any case, and secret-like names: with `SECRET`, `PASSWORD`, `PASSWD`, `PASSPHRASE`,
+  `CREDENTIAL`, `APIKEY`, `ACCESSKEY` or `PRIVATEKEY` in them once the `_` are gone, with a word that is `PAT`
+  or ends with `TOKEN`, or with `KEY` as the last of several words. The rules are those of Proto's
+  `runtime_env.proto`. `AUTH` alone is allowed, as in `ADJUTANT_AUTH_SHARE_DIR`.
+- **Values** never appear in errors, logs or audit events (`runtime_env.put`, `runtime_env.delete`), which have the
+  runtime and the variable names.
+- **Import**: the first start with `--runtime-env` imports it in one transaction, unless the runtime environment was
+  changed before. The import, or the first change, is recorded in `setting_imports`; from then on the flag is ignored
+  with a warning, also when every entry is deleted. A bad flag stops that first start and stores nothing.
+
+| Route (`agent:manage` on every team) | |
+|---|---|
+| `GET /v1/runtime-env` | `workfort.hive.v1.ListRuntimeEnvResponse`, ordered by runtime |
+| `PUT /v1/runtime-env/{runtime}` | body `PutRuntimeEnvRequest`: replaces all variables; an empty `env` keeps an entry without any. Returns the `RuntimeEnv`. 422 for a refused variable or an unknown field |
+| `DELETE /v1/runtime-env/{runtime}` | 204; 404 without the entry |
+
+`profile:resolve`, `agent:read` and `policy:admin` alone are not enough. CLI: `hive runtime-env list`,
+`hive runtime-env set <runtime> KEY=VALUE...` (replaces all; `--empty` for none), `hive runtime-env delete <runtime>`.
+MCP: `list_runtime_env`, `set_runtime_env`, `delete_runtime_env` (`agent:manage` on every team). Web: **Accounts &
+Models → Runtime environment**.
+
+#### Default keepers (migration 068)
+
+`keeper_settings` holds `default_keeper`, the keeper of new `openai-chatgpt` accounts that name none, and
+`default_login_keeper`, which apps suggest for `claude-acp`, `agy-acp` and `github-copilot` accounts and Hive never
+fills in. Accounts and the sign-in settings read them each time, so a change needs no restart. Accounts that have a
+keeper keep it.
+
+`GET /v1/settings/keepers` returns a `workfort.hive.v1.KeeperSettings`. `PUT` takes a `PutKeeperSettingsRequest`: a
+field that is left out stays and an empty one is cleared; when one is not a principal name (1 to 256 printable
+characters without spaces) nothing changes (422). Both need `policy:admin`. The first start with `--default-keeper` or
+`--default-login-keeper` imports both, unless they were changed before; from then on the flags are ignored, so a
+cleared keeper never comes back. CLI: `hive settings keepers get` and
+`hive settings keepers set [--default-keeper <name>] [--default-login-keeper <name>]`. MCP: `get_keeper_settings`,
+`set_keeper_settings`. Web: **Accounts & Models → Default keepers**.
 
 #### Attaching an account's login folder (migration 037)
 

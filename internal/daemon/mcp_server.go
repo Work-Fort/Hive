@@ -22,6 +22,8 @@ type MCPDeps struct {
 	Metrics      *metrics.Metrics // nil: not recorded
 	// RuntimeImages backs the runtime image tools; nil hides them.
 	RuntimeImages *replace.RuntimeImageCatalog
+	// RuntimeEnv backs the runtime environment tools; nil hides them.
+	RuntimeEnv *replace.RuntimeEnvCatalog
 	// MaxAttachmentBytes limits uploaded files as in ServerConfig.
 	MaxAttachmentBytes int64
 }
@@ -53,6 +55,11 @@ var permissionMap = map[string][]string{
 	"list_runtime_images":        {"agent:manage"},
 	"set_runtime_image":          {"agent:manage"},
 	"delete_runtime_image":       {"agent:manage"},
+	"list_runtime_env":           {"agent:manage"},
+	"set_runtime_env":            {"agent:manage"},
+	"delete_runtime_env":         {"agent:manage"},
+	"get_keeper_settings":        {"policy:admin"},
+	"set_keeper_settings":        {"policy:admin"},
 }
 
 // NewMCPHandler creates the mcp-go StreamableHTTPServer and returns it as
@@ -123,6 +130,8 @@ func hasAllPermissions(ctx context.Context, authz *AuthzService, agentID, teamID
 // registerTools registers the MCP tools on the server.
 func registerTools(s *server.MCPServer, deps MCPDeps) {
 	registerRuntimeImageTools(s, deps)
+	registerRuntimeEnvTools(s, deps)
+	registerKeeperSettingsTools(s, deps)
 	registerAttachmentTools(s, deps)
 
 	// --- Provisioning ---

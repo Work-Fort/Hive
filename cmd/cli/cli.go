@@ -36,6 +36,8 @@ func Commands() []*cobra.Command {
 		newAgentsCmd(),
 		newToolSetsCmd(),
 		newRuntimeImagesCmd(),
+		newRuntimeEnvCmd(),
+		newSettingsCmd(),
 		newProjectsCmd(),
 		newPoolCmd(),
 		newRolloutCmd(),

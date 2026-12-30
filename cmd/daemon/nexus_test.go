@@ -43,11 +43,11 @@ func TestRuntimeConfig(t *testing.T) {
 			t.Errorf("accepted images %v", v)
 		}
 	}
-	set("runtime-env", `{"adjutant-acp":{"MixedCase":"v"}}`)
-	if m, err := runtimeEnv(); err != nil || m["adjutant-acp"]["MixedCase"] != "v" {
-		t.Errorf("env = %v, %v", m, err)
+	set("runtime-env", `{"Adjutant-ACP":{"MixedCase":"v"}}`)
+	if l, err := runtimeEnv(); err != nil || len(l) != 1 || l[0].Runtime != "adjutant-acp" || l[0].Env["MixedCase"] != "v" {
+		t.Errorf("env = %v, %v", l, err)
 	}
-	for _, v := range []string{`{"a":{"K":hunter22}}`, `{"a":{"K=":"hunter22"}}`} {
+	for _, v := range []string{`{"a":{"K":hunter22}}`, `{"a":{"K=":"hunter22"}}`, `{"a":{"hunter22!":"x"}}`, `{"a":{"API_KEY":"hunter22"}}`} {
 		set("runtime-env", v)
 		if _, err := runtimeEnv(); err == nil || strings.Contains(err.Error(), "hunter22") {
 			t.Errorf("%s: err = %v", v, err)
@@ -55,7 +55,7 @@ func TestRuntimeConfig(t *testing.T) {
 	}
 	for _, k := range []string{"ADJUTANT_AGENT_NAME", "adjutant_Agent_name"} {
 		set("runtime-env", `{"adjutant-acp":{"OK":"v","`+k+`":"hunter22"}}`)
-		if _, err := runtimeEnv(); err == nil || !strings.Contains(err.Error(), "ADJUTANT_AGENT_NAME must not be set") || strings.Contains(err.Error(), "hunter22") {
+		if _, err := runtimeEnv(); err == nil || !strings.Contains(err.Error(), k+" must not be set") || strings.Contains(err.Error(), "hunter22") {
 			t.Errorf("%s: err = %v", k, err)
 		}
 	}

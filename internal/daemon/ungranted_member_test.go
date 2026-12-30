@@ -65,7 +65,7 @@ func TestREST_UngrantedTeamMemberDenied(t *testing.T) {
 		teamBPath, projectBPath := "/v1/teams/"+teamB.ID, "/v1/projects/"+projectB.ID
 		doc := map[string]any{"title": "New", "content": "new"}
 		reads := []string{
-			"/v1/policy", "/v1/policy/bundles", "/v1/runtime-images", "/v1/api-keys",
+			"/v1/policy", "/v1/policy/bundles", "/v1/runtime-images", "/v1/runtime-env", "/v1/settings/keepers", "/v1/api-keys",
 			"/v1/teams", "/v1/teams/" + e.teamA.ID, "/v1/teams/" + testerTeam.ID, teamBPath, "/v1/directory/teams",
 			teamBPath + "/tasks", teamBPath + "/memory", projectBPath, projectBPath + "/memory",
 			"/v1/org/memory", "/v1/agents/" + agentB.ID,
@@ -78,6 +78,8 @@ func TestREST_UngrantedTeamMemberDenied(t *testing.T) {
 			{http.MethodPost, "/v1/policy/rules", map[string]any{
 				"team": "*", "principals": []string{"sub-mia", "tester:abc-123"}, "capabilities": []string{"team:read"}}, http.StatusCreated},
 			{http.MethodPut, "/v1/runtime-images/adjutant-acp/member-test", map[string]any{"image": "registry.example/member-test:1"}, http.StatusOK},
+			{http.MethodPut, "/v1/runtime-env/adjutant-acp", map[string]any{"env": map[string]string{"MEMBER": "test"}}, http.StatusOK},
+			{http.MethodPut, "/v1/settings/keepers", map[string]any{"default_keeper": "member-test"}, http.StatusOK},
 			{http.MethodPost, "/v1/api-keys", map[string]any{
 				"name": "k", "principal": agentB.ID, "scopes": []string{"task:read"}}, http.StatusCreated},
 			{http.MethodPost, "/v1/tasks", map[string]any{"team_id": teamB.ID, "title": "New"}, http.StatusCreated},

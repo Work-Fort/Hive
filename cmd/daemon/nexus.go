@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/log"
@@ -30,7 +32,7 @@ func addNexusFlags(flags *pflag.FlagSet) {
 	flags.String("nexus-token-file", "", "Path to a file with Hive's Bearer token for Nexus")
 	flags.String("nexus-auth-share", "", "Nexus share whose folders are the accounts' shared logins, e.g. workfort-auth; lets Hive attach <share>/<credential_ref> when an agent switches account (empty: never change a VM's shares)")
 	flags.String("runtime-images", "", `Deprecated: imported into the database once, while it lists no runtime images, then ignored; use hive runtime-images set|delete. JSON object of runtime to variant to image, e.g. {"adjutant-acp":{"sharkfin":"localhost/adjutant-acp-sharkfin:v1"}}`)
-	flags.String("runtime-env", "", `JSON object of runtime to the VM environment variables it needs, e.g. {"adjutant-acp":{"KEY":"value"}}`)
+	flags.String("runtime-env", "", `Deprecated: imported into the database once, then ignored; use hive runtime-env set|delete. Never secrets. JSON object of runtime to the VM environment variables it needs, e.g. {"adjutant-acp":{"KEY":"value"}}`)
 }
 
 // runtimeImages reads runtime-images: a JSON string, or a map in the config file.
@@ -83,26 +85,75 @@ func importRuntimeImages(ctx context.Context, catalog *replace.RuntimeImageCatal
 
 // runtimeEnv reads runtime-env. It is always a JSON string, because the config
 // file reader lowercases map keys. Errors never quote the values.
-func runtimeEnv() (map[string]map[string]string, error) {
+func runtimeEnv() ([]*domain.RuntimeEnv, error) {
 	raw := strings.TrimSpace(viper.GetString("runtime-env"))
 	if raw == "" {
 		return nil, nil
 	}
 	var env map[string]map[string]string
 	if json.Unmarshal([]byte(raw), &env) != nil {
-		return nil, errors.New("runtime-env must be a JSON object of runtime to an object of string values")
+		return nil, errors.New("must be a JSON object of runtime to an object of string values")
 	}
-	for runtime, vars := range env {
-		for k := range vars {
-			if k == "" || strings.ContainsAny(k, "=\x00") {
-				return nil, fmt.Errorf("runtime-env: invalid variable name %q for runtime %q", k, runtime)
-			}
-			if strings.EqualFold(k, replace.AgentNameEnv) {
-				return nil, fmt.Errorf("runtime-env: %s must not be set (runtime %q): it identifies the agent of each VM", replace.AgentNameEnv, runtime)
-			}
+	var list []*domain.RuntimeEnv
+	for _, runtime := range slices.Sorted(maps.Keys(env)) {
+		list = append(list, &domain.RuntimeEnv{Runtime: runtime, Env: env[runtime], UpdatedBy: "--runtime-env"})
+	}
+	return list, domain.NormalizeRuntimeEnvs(list)
+}
+
+// importRuntimeEnv imports the deprecated --runtime-env flag into the
+// database once. After that, or after the first change of the runtime
+// environment, the flag is ignored: deleted entries never come back.
+func importRuntimeEnv(ctx context.Context, catalog *replace.RuntimeEnvCatalog) error {
+	if strings.TrimSpace(viper.GetString("runtime-env")) == "" {
+		return nil
+	}
+	ended, err := catalog.Store.RuntimeEnvImported(ctx)
+	if err != nil {
+		return err
+	}
+	if !ended {
+		envs, err := runtimeEnv()
+		if err != nil {
+			return fmt.Errorf("--runtime-env: %w", err)
+		}
+		if len(envs) == 0 {
+			return nil
+		}
+		imported, err := catalog.Import(ctx, envs)
+		if err != nil {
+			return fmt.Errorf("import --runtime-env: %w", err)
+		}
+		if imported {
+			log.Warn("imported --runtime-env into the database; the flag is now ignored and can be removed (change the variables with hive runtime-env set|delete)", "runtimes", len(envs))
+			return nil
 		}
 	}
-	return env, nil
+	log.Warn("--runtime-env is ignored: the runtime environment is in the database (change it with hive runtime-env set|delete); remove the flag")
+	return nil
+}
+
+// importKeeperSettings imports the deprecated --default-keeper and
+// --default-login-keeper flags into the database once, together. After that,
+// or after the first change of the default keepers, they are ignored: a
+// cleared value never comes back.
+func importKeeperSettings(ctx context.Context, store domain.KeeperSettingsStore) error {
+	flags := domain.KeeperSettings{
+		DefaultKeeper: viper.GetString("default-keeper"), DefaultLoginKeeper: viper.GetString("default-login-keeper"),
+	}.Trimmed()
+	if flags == (domain.KeeperSettings{}) {
+		return nil
+	}
+	imported, err := store.ImportKeeperSettings(ctx, flags, "--default-keeper")
+	if err != nil {
+		return fmt.Errorf("import --default-keeper and --default-login-keeper: %w", err)
+	}
+	if imported {
+		log.Warn("imported --default-keeper and --default-login-keeper into the database; the flags are now ignored and can be removed (change the default keepers with hive settings keepers set)")
+		return nil
+	}
+	log.Warn("--default-keeper and --default-login-keeper are ignored: the default keepers are in the database (change them with hive settings keepers set); remove the flags")
+	return nil
 }
 
 // nexusAuthShare reads nexus-auth-share.
@@ -136,7 +187,7 @@ func newNexusClient() (*nexus.Client, error) {
 // newReplacements builds the replacement service, or returns nil without a
 // nexus-url. Profile changes with apply_immediately then only raise
 // restart_requested_revision.
-func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaemon.ProfileService, catalog *replace.RuntimeImageCatalog) (*replace.Service, error) {
+func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaemon.ProfileService, catalog *replace.RuntimeImageCatalog, env *replace.RuntimeEnvCatalog) (*replace.Service, error) {
 	if strings.TrimSpace(viper.GetString("nexus-url")) == "" {
 		if open, err := store.ListOpenReplacements(ctx); err == nil && len(open) > 0 {
 			log.Warn("agent replacements are unfinished, but no --nexus-url is configured; their VMs may be stopped", "count", len(open))
@@ -150,8 +201,8 @@ func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaem
 	if err != nil {
 		return nil, err
 	}
-	env, err := runtimeEnv()
-	if err != nil {
+	// Read once now, so that there is always a last known environment.
+	if _, err := env.Env(ctx); err != nil {
 		return nil, err
 	}
 	authShare, err := nexusAuthShare()
@@ -160,7 +211,7 @@ func newReplacements(ctx context.Context, store domain.Store, profiles *hiveDaem
 	}
 	svc := replace.New(replace.Config{
 		Store: store, VMs: client, Resolve: profiles.Resolve, Compute: profiles.Compute, RestoreProfile: profiles.RestoreAgentProfile,
-		Catalog: catalog, Env: env,
+		Catalog: catalog, EnvCatalog: env,
 		Node: func(nodeURL string) (replace.WakeVMs, error) {
 			node, err := client.ForNode(nodeURL)
 			if err != nil {

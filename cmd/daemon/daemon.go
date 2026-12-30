@@ -78,9 +78,9 @@ func NewCmd(version string) *cobra.Command {
 	flags.String("mtls-san-suffix", "", "Expected DNS SAN suffix on agent/service client certs")
 
 	flags.String("metrics-listen-addr", "", "Listen address of the unauthenticated Prometheus metrics listener, e.g. 127.0.0.1:9464 (default off)")
-	flags.String("default-keeper", "", "Principal that keeps the sign-in of new openai-chatgpt accounts that name no keeper")
+	flags.String("default-keeper", "", "Deprecated: imported into the database once, then ignored; use hive settings keepers set. Principal that keeps the sign-in of new openai-chatgpt accounts that name no keeper")
 
-	flags.String("default-login-keeper", "", "Principal the app offers as keeper of claude-acp, agy-acp and github-copilot accounts (env HIVE_DEFAULT_LOGIN_KEEPER); never filled in by Hive")
+	flags.String("default-login-keeper", "", "Deprecated: imported into the database once, then ignored; use hive settings keepers set. Principal the app offers as keeper of claude-acp, agy-acp and github-copilot accounts (env HIVE_DEFAULT_LOGIN_KEEPER); never filled in by Hive")
 
 	flags.String("public-url", "", "Address at which a person opens Hive's pages in the browser, including any path in front of them (env HIVE_PUBLIC_URL); the link of a model issue")
 
@@ -131,20 +131,6 @@ func run(version string) error {
 	localMode, err := parseLocalMode(viper.GetString("local-mode"), seedFile, policyFile, bootstrapAdmins)
 	if err != nil {
 		return err
-	}
-
-	defaultKeeper := strings.TrimSpace(viper.GetString("default-keeper"))
-	if defaultKeeper != "" {
-		if err := domain.ValidatePrincipalName("--default-keeper", defaultKeeper); err != nil {
-			return err
-		}
-	}
-
-	defaultLoginKeeper := strings.TrimSpace(viper.GetString("default-login-keeper"))
-	if defaultLoginKeeper != "" {
-		if err := domain.ValidatePrincipalName("--default-login-keeper", defaultLoginKeeper); err != nil {
-			return err
-		}
 	}
 
 	publicURL, err := hiveDaemon.ValidatePublicURL(viper.GetString("public-url"))
@@ -322,12 +308,19 @@ func run(version string) error {
 	if err := importRuntimeImages(rootCtx, runtimeImages); err != nil {
 		return err
 	}
+	runtimeEnvs := replace.NewRuntimeEnvCatalog(store)
+	if err := importRuntimeEnv(rootCtx, runtimeEnvs); err != nil {
+		return err
+	}
+	if err := importKeeperSettings(rootCtx, store); err != nil {
+		return err
+	}
 	authShare, err := nexusAuthShare()
 	if err != nil {
 		return err
 	}
 	provisioning.Profiles().SetAuthShare(authShare)
-	replacements, err := newReplacements(rootCtx, store, provisioning.Profiles(), runtimeImages)
+	replacements, err := newReplacements(rootCtx, store, provisioning.Profiles(), runtimeImages, runtimeEnvs)
 	if err != nil {
 		return err
 	}
@@ -401,11 +394,10 @@ func run(version string) error {
 		UIAssets:           web.Assets(),
 		Replacements:       replacements,
 		RuntimeImages:      runtimeImages,
+		RuntimeEnv:         runtimeEnvs,
 		Wake:               wake,
 		Rollouts:           rollouts,
 		Metrics:            mtr,
-		DefaultKeeper:      defaultKeeper,
-		DefaultLoginKeeper: defaultLoginKeeper,
 		PublicURL:          publicURL,
 		OIDCIssuer:         oidcIssuer,
 		Drives:             drives,

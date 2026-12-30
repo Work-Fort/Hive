@@ -51,7 +51,7 @@ func NewImages(m map[string]map[string]string) (Images, error) {
 }
 
 // adjutantRuntimes maps the names an agent record may use for its runtime, which
-// are those Adjutant accepts, to the names in the runtime images and --runtime-env.
+// are those Adjutant accepts, to the names in the runtime images and the runtime environment.
 var adjutantRuntimes = map[string]string{
 	"acp":              "adjutant-acp",
 	"claude":           "adjutant-acp",
@@ -78,30 +78,33 @@ func lookupFold[M ~map[string]V, V any](m M, key string) (V, bool) {
 	return zero, false
 }
 
-// configured reports whether runtime has images or environment variables.
-func (s *Service) configured(images Images, runtime string) bool {
-	_, img := lookupFold(images, runtime)
-	_, env := lookupFold(s.Env, runtime)
-	return img || env
+// configured reports whether runtime has images or an entry of environment
+// variables, which may be empty.
+func configured(images Images, env map[string]map[string]string, runtime string) bool {
+	_, hasImages := lookupFold(images, runtime)
+	_, hasEnv := lookupFold(env, runtime)
+	return hasImages || hasEnv
 }
 
 // envFor returns the environment variables of runtime, or of its alias (see
-// domain.PairedRuntime) when only that is configured.
-func (s *Service) envFor(runtime string) map[string]string {
-	if env, ok := lookupFold(s.Env, runtime); ok {
+// domain.PairedRuntime) when only that is configured. The two are never
+// merged, and an entry without variables stops the alias.
+func (s *Service) envFor(ctx context.Context, runtime string) map[string]string {
+	all := s.runtimeEnv(ctx)
+	if env, ok := lookupFold(all, runtime); ok {
 		return env
 	}
 	if alias, ok := domain.PairedRuntime(runtime); ok {
-		env, _ := lookupFold(s.Env, alias)
+		env, _ := lookupFold(all, alias)
 		return env
 	}
 	return nil
 }
 
 // wantEnv returns the environment that Hive keeps on the VM of the agent:
-// what runtime needs, and FlowHoldTargetEnv, which nothing overrides.
-func (s *Service) wantEnv(runtime, agentID string) map[string]string {
-	env := maps.Clone(s.envFor(runtime))
+// what runtime needs now, and FlowHoldTargetEnv, which nothing overrides.
+func (s *Service) wantEnv(ctx context.Context, runtime, agentID string) map[string]string {
+	env := maps.Clone(s.envFor(ctx, runtime))
 	if env == nil {
 		env = map[string]string{}
 	}
@@ -114,10 +117,10 @@ func (s *Service) wantEnv(runtime, agentID string) map[string]string {
 // is configured for the name but for its alias (see domain.PairedRuntime),
 // it returns the alias.
 func (s *Service) runtime(ctx context.Context, agent *domain.Agent, prof *domain.ResolvedProfile) string {
-	images := s.images(ctx)
-	name := s.ownRuntime(images, agent, prof)
-	if !s.configured(images, name) {
-		if alias, ok := domain.PairedRuntime(name); ok && s.configured(images, alias) {
+	images, env := s.images(ctx), s.runtimeEnv(ctx)
+	name := ownRuntime(images, env, agent, prof)
+	if !configured(images, env, name) {
+		if alias, ok := domain.PairedRuntime(name); ok && configured(images, env, alias) {
 			return alias
 		}
 	}
@@ -125,16 +128,16 @@ func (s *Service) runtime(ctx context.Context, agent *domain.Agent, prof *domain
 }
 
 // ownRuntime is runtime without the alias fallback.
-func (s *Service) ownRuntime(images Images, agent *domain.Agent, prof *domain.ResolvedProfile) string {
+func ownRuntime(images Images, env map[string]map[string]string, agent *domain.Agent, prof *domain.ResolvedProfile) string {
 	if prof != nil {
 		return prof.Runtime
 	}
 	own := strings.ToLower(agent.Runtime)
 	name, ok := adjutantRuntimes[own]
-	if !ok || s.Env[agent.Runtime] != nil {
+	if !ok || env[agent.Runtime] != nil {
 		return agent.Runtime
 	}
-	if images[own] != nil || s.Env[own] != nil {
+	if images[own] != nil || env[own] != nil {
 		return own
 	}
 	return name
