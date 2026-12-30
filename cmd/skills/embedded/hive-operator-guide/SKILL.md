@@ -850,7 +850,7 @@ Principals are bare (`alice`, `local-worker-*`), typed, or `group:<name>`. A bar
 
 ### Zero-downtime cutover from `--policy-file`
 
-`--policy-file` is deprecated. While it is set, the daemon serves the file and every mutating `/v1/policy/*` call returns `409`.
+`--policy-file` is deprecated. While it is set, the daemon serves the file and every mutating `/v1/policy/*` call returns `409`, except those under `/v1/policy/setup-grants`.
 
 ```bash
 hive policy import permissions.hujson --db "$HIVE_DB" --replace --tests hive-policy-tests.hujson --dry-run

@@ -164,18 +164,25 @@ func newProvEnv(t *testing.T, store domain.Store, change ...func(*ServerConfig))
 	node.Start()
 	t.Cleanup(node.Close)
 	e.nodeURL = node.URL
-	client, err := nexus.New(nexus.Config{URL: node.URL})
+	e.srv = serveProvisioning(t, e, change...)
+	return e
+}
+
+// serveProvisioning starts a daemon on the store, policy and node of e.
+func serveProvisioning(t *testing.T, e *provEnv, change ...func(*ServerConfig)) *httptest.Server {
+	t.Helper()
+	client, err := nexus.New(nexus.Config{URL: e.nodeURL})
 	must(t, err)
 	cfg := ServerConfig{
-		Health: NewHealthService(), Store: store, Policy: e.policy, BootstrapAdmins: []string{"boot"}, OIDCIssuer: testIssuer,
+		Health: NewHealthService(), Store: e.store, Policy: e.policy, BootstrapAdmins: []string{"boot"}, OIDCIssuer: testIssuer,
 		Drives:             func(u string) (NexusDrives, error) { return client.ForNode(u) },
-		ProvisioningLimits: ProvisioningLimits{Nodes: []ProvisioningNode{{URL: node.URL, ID: "node-1"}}, Shares: []string{"tools"}},
+		ProvisioningLimits: ProvisioningLimits{Nodes: []ProvisioningNode{{URL: e.nodeURL, ID: "node-1"}}, Shares: []string{"tools"}},
 	}
 	for _, c := range change {
 		c(&cfg)
 	}
 	mux := buildMux(cfg)
-	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := hiveauth.Identity{Subject: r.Header.Get("X-Caller"), Username: r.Header.Get("X-Caller"), AuthMethod: "mtls"}
 		if user, ok := strings.CutPrefix(id.Subject, "user:"); ok {
 			id = hiveauth.Identity{Subject: user, Username: map[string]string{"person-1": "person-one"}[user], AuthMethod: "oidc"}
@@ -186,8 +193,8 @@ func newProvEnv(t *testing.T, store domain.Store, change ...func(*ServerConfig))
 		}
 		mux.ServeHTTP(w, r.WithContext(ctx))
 	}))
-	t.Cleanup(e.srv.Close)
-	return e
+	t.Cleanup(srv.Close)
+	return srv
 }
 
 func must(t testing.TB, err error) {

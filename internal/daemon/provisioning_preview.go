@@ -44,7 +44,7 @@ func namesExecutionContext(raw []byte) bool {
 }
 
 // preview says what provisioning would do for the person now. It stores
-// nothing.
+// nothing but a setup grant for the call itself.
 func (p *provisioner) preview(ctx context.Context, req *hivev1.PreviewProjectProvisioningRequest, raw []byte) ([]byte, error) {
 	c := req.GetContext()
 	if err := checkContextFields(map[string]string{
@@ -55,7 +55,7 @@ func (p *provisioner) preview(ctx context.Context, req *hivev1.PreviewProjectPro
 	if namesExecutionContext(raw) {
 		return nil, refuse(codeInvalid, "A preview takes a preview context.")
 	}
-	d, err := p.accept(ctx, c.GetActorIssuer(), c.GetActorSubject(), c.GetTeamId())
+	d, err := p.accept(ctx, c.GetActorIssuer(), c.GetActorSubject(), c.GetTeamId(), domain.SetupOpPreview)
 	if err != nil {
 		return nil, err
 	}
@@ -66,6 +66,9 @@ func (p *provisioner) preview(ctx context.Context, req *hivev1.PreviewProjectPro
 		if err := p.authz.AuthorizeRESTAny(d.ctx, "", "team:read", "team:manage", "agent:manage"); err != nil {
 			return nil, err
 		}
+	}
+	if err := p.useSetupGrant(ctx, d); err != nil {
+		return nil, err
 	}
 	if len(req.GetAgents()) > maxPlannedAgents {
 		return nil, refuse(codeLimit, "A project may start with at most %d agents.", maxPlannedAgents)

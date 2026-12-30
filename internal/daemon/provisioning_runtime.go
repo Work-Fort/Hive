@@ -273,6 +273,9 @@ func (p *provisioner) runtime(ctx context.Context, req *hivev1.ProvisionAgentRun
 	if err := p.may(d, "agent:manage"); err != nil {
 		return nil, err
 	}
+	if err := p.useSetupGrant(ctx, d); err != nil {
+		return nil, err
+	}
 	if raw, done, err := p.replay(ctx, call); done || err != nil {
 		if err == nil {
 			auditDelegated(d, call, agent.ID, true)
