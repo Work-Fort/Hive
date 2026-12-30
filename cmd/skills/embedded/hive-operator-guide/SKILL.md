@@ -144,6 +144,21 @@ hive project suggest --team <team-id>  # only that team (agent:read on it is eno
 hive memory list --project sharkfin
 ```
 
+A project's Leads are assigned explicitly, never inferred from agent names. Changing them
+needs `project:lead:manage` on the project's team, and an agent can't add itself:
+
+```bash
+hive project leads get sharkfin                         # ID, name, revision and Leads (alias: list)
+hive project leads set sharkfin sharkfin-lead           # replaces the whole list
+hive project leads set prj_abc123 sharkfin-lead sharkfin-dev --revision 3
+hive project leads set sharkfin --clear                 # removes every Lead
+```
+
+Without `--revision`, `set` replaces whatever is current. To change a list you read earlier,
+pass its revision and the project ID (a name may belong to another project by now): a stale
+revision is refused with 409, so read the Leads again and decide again. With `--json` both
+commands print `project_id`, `lead_agent_ids` (left out when there are none) and `revision` (a string).
+
 Memory documents have a load: `always` (default) or `reference`. Reference
 documents are left out of provisioning (which reports `reference_counts` per
 level) and found on demand with `hive memory search` / MCP `search_memory`; use

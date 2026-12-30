@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
 )
 
 // Project is an application or service that some agents of a team work on.
@@ -70,4 +72,30 @@ func (c *Client) SetProjectMemory(ctx context.Context, ref, mode string) (*Proje
 // agents belong to the project.
 func (c *Client) DeleteProject(ctx context.Context, ref string) error {
 	return c.do(ctx, http.MethodDelete, "/v1/projects/"+url.PathEscape(ref), nil, nil)
+}
+
+func projectLeadsPath(ref string) string {
+	return "/v1/projects/" + url.PathEscape(ref) + "/leads"
+}
+
+// GetProjectLeads returns the Leads of a project (ID or name): its ID, the
+// agent IDs of its Leads and the revision that SetProjectLeads needs.
+func (c *Client) GetProjectLeads(ctx context.Context, ref string) (*hivev1.ProjectLeadsResponse, error) {
+	out := &hivev1.ProjectLeadsResponse{}
+	return out, c.doProto(ctx, http.MethodGet, projectLeadsPath(ref), nil, out)
+}
+
+// SetProjectLeads replaces all Leads of a project with agentIDs and returns
+// the new state. An empty agentIDs removes every Lead. projectID must be the
+// project's ID, as in ProjectLeadsResponse; Hive refuses a name.
+// expectedRevision is the revision the change is based on. It fails with
+// ErrConflict when that isn't current: read the Leads again and decide again.
+func (c *Client) SetProjectLeads(ctx context.Context, projectID string, expectedRevision int64, agentIDs []string) (*hivev1.ProjectLeadsResponse, error) {
+	in := &hivev1.SetProjectLeadsRequest{
+		LeadAgentIds:     agentIDs,
+		ExpectedRevision: expectedRevision,
+		ClearAll:         len(agentIDs) == 0,
+	}
+	out := &hivev1.ProjectLeadsResponse{}
+	return out, c.doProto(ctx, http.MethodPut, projectLeadsPath(projectID), in, out)
 }

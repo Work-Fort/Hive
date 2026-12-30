@@ -2537,7 +2537,8 @@ switched on, and not being removed.
 `revision` of the last answer: 409 when it isn't current, 400 when it is missing.
 Removing everybody takes `clear_all`, because an empty and a missing list look the
 same. The path takes only the ID (`prj_...`): a name could belong to another project
-by now, with the same revision.
+by now, with the same revision. `hive project leads get|set` does the same from the
+CLI: `set` looks up the ID of a name, and the revision unless `--revision` gives it.
 
 **Ending.** Switching the agent off, deleting or fencing it, or its leaving the team
 ends its assignments in the same transaction, and moving a project ends all of the
