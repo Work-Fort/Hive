@@ -899,6 +899,25 @@ func TestOrgMemory_Purge(t *testing.T) {
 				e.caller(vecCaller{Kind: "agent", Primary: "none", Grants: grants}, true)
 				e.document(&domain.Document{ID: "doc_org", Kind: domain.DocumentKindOrgMemory, Title: "Fort rule", Content: "Secret rule."})
 				tool := makePurgeMemoryRevisions(e.mcp())
+				// A deleted document is as unknown as one that never was.
+				e.document(&domain.Document{ID: "doc_old", Kind: domain.DocumentKindOrgMemory, Title: "Old rule", Content: "Secret."})
+				must(e.t, e.store.DeleteDocument(context.Background(), "doc_old", domain.ActorNamed("alice")))
+				for _, call := range []string{"GET /v1/documents/%s/revisions", "GET /v1/documents/%s/revisions/1", "POST /v1/documents/%s/revisions/1/restore"} {
+					old := e.expect(http.StatusNotFound, e.who, fmt.Sprintf(call, "doc_old"), nil)
+					if missing := e.expect(http.StatusNotFound, e.who, fmt.Sprintf(call, "doc_xyz"), nil); strings.ReplaceAll(old, "doc_old", "doc_xyz") != missing {
+						e.t.Errorf(call+": %s, but a missing ID: %s", "deleted", old, missing)
+					}
+				}
+				for _, rule := range []obj{{"keep_last": 1, "dry_run": true}, {"revisions": []any{1}}} {
+					ask := func(id string) string {
+						b := maps.Clone(rule)
+						b["target"] = obj{"document": id}
+						return strings.ReplaceAll(e.expect(http.StatusNotFound, e.who, "POST /v1/document-revisions/purge", b), id, "{id}")
+					}
+					if old, missing := ask("doc_old"), ask("doc_xyz"); old != missing {
+						e.t.Errorf("purge of a deleted document %v: %s, but a missing ID: %s", rule, old, missing)
+					}
+				}
 				rules := []obj{{"keep_last": 1}, {"keep_last": 1, "dry_run": true}, {"revisions": []any{1}}, {"revisions": []any{1}, "dry_run": true}, {"revisions": []any{7}}}
 				for _, rule := range rules {
 					status, out := e.sameAsMissing("POST /v1/document-revisions/purge", func(id string) any {
