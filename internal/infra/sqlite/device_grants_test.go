@@ -7,6 +7,7 @@ package sqlite
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/Work-Fort/Hive/internal/domain"
@@ -88,5 +89,55 @@ func TestDeviceGrantStore(t *testing.T) {
 	}
 	if got, _ = s.ListDeviceGrants(ctx, dev); len(got) != 0 {
 		t.Fatalf("after delete = %+v", got)
+	}
+}
+
+func TestListOwnerDeviceGrants(t *testing.T) {
+	s := newReplacementStore(t)
+	ctx := context.Background()
+
+	if got, err := s.ListOwnerDeviceGrants(ctx, "sub-kim"); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("empty list = %v, %v", got, err)
+	}
+	put := func(owner, kind, serial string, grants ...domain.DeviceGrant) {
+		t.Helper()
+		if err := s.ReplaceDeviceGrants(ctx, domain.DeviceRef{Owner: owner, Kind: kind, Serial: serial}, grants); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a1, a2, team := domain.DeviceGrant{AgentID: "a1"}, domain.DeviceGrant{AgentID: "a2"}, domain.DeviceGrant{TeamID: "tm_1"}
+	put("sub-kim", "usb", "A1", a1)
+	put("sub-kim", "android", "s1", a1)
+	put("sub-kim", "android", "S2", team)
+	put("sub-kim", "android", "S10", team, a2, a1)
+	put("sub-lee", "android", "S1", a1)
+	put("sub-kim", "android", "S3", a1)
+	put("sub-kim", "android", "S3")
+
+	got, err := s.ListOwnerDeviceGrants(ctx, "sub-kim")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, d := range got {
+		names = append(names, d.Device.Kind+"/"+d.Device.Serial)
+		if d.Device.Owner != "sub-kim" {
+			t.Errorf("owner of %s = %q", names[len(names)-1], d.Device.Owner)
+		}
+		// Each device has the same list as its own read.
+		one, err := s.ListDeviceGrants(ctx, d.Device)
+		if err != nil || !slices.Equal(d.Grants, one) {
+			t.Errorf("%s: grants = %+v, want %+v (%v)", names[len(names)-1], d.Grants, one, err)
+		}
+	}
+	// Byte order: 10 before 2, upper case before lower case.
+	if want := []string{"android/S10", "android/S2", "android/s1", "usb/A1"}; !slices.Equal(names, want) {
+		t.Fatalf("devices = %v, want %v", names, want)
+	}
+	if g := got[0].Grants; len(g) != 3 || g[0].AgentID != "a1" || g[1].AgentID != "a2" || g[2].TeamID != "tm_1" {
+		t.Errorf("grants of S10 = %+v", g)
+	}
+	if got, err := s.ListOwnerDeviceGrants(ctx, "sub-lee"); err != nil || len(got) != 1 || got[0].Device.Serial != "S1" {
+		t.Errorf("other owner = %+v, %v", got, err)
 	}
 }

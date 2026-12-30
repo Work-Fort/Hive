@@ -5,8 +5,10 @@ package postgres
 // internal/infra/sqlite/device_grants.go.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
@@ -34,6 +36,39 @@ func (s *Store) ListDeviceGrants(ctx context.Context, d domain.DeviceRef) ([]dom
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list device grants: %w", err)
 	}
+	return out, nil
+}
+
+// ListOwnerDeviceGrants returns the devices of owner that have grants.
+func (s *Store) ListOwnerDeviceGrants(ctx context.Context, owner string) ([]domain.OwnerDeviceGrants, error) {
+	rows, err := s.db.QueryContext(ctx, profileQ(
+		`SELECT device_kind, device_serial, COALESCE(agent_id, ''), COALESCE(team_id, ''), created_by, created_at
+		 FROM device_grants WHERE owner_subject = ?
+		 ORDER BY device_kind, device_serial, CASE WHEN agent_id IS NULL THEN 1 ELSE 0 END, agent_id, team_id`), owner)
+	if err != nil {
+		return nil, fmt.Errorf("list owner device grants: %w", err)
+	}
+	defer rows.Close()
+	out := []domain.OwnerDeviceGrants{}
+	for rows.Next() {
+		d := domain.DeviceRef{Owner: owner}
+		var g domain.DeviceGrant
+		if err := rows.Scan(&d.Kind, &d.Serial, &g.AgentID, &g.TeamID, &g.CreatedBy, profileTime{&g.CreatedAt}); err != nil {
+			return nil, fmt.Errorf("scan owner device grant: %w", err)
+		}
+		if n := len(out); n == 0 || out[n-1].Device != d {
+			out = append(out, domain.OwnerDeviceGrants{Device: d})
+		}
+		last := &out[len(out)-1]
+		last.Grants = append(last.Grants, g)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list owner device grants: %w", err)
+	}
+	// Byte order, whatever the collation of the database.
+	slices.SortFunc(out, func(a, b domain.OwnerDeviceGrants) int {
+		return cmp.Or(cmp.Compare(a.Device.Kind, b.Device.Kind), cmp.Compare(a.Device.Serial, b.Device.Serial))
+	})
 	return out, nil
 }
 

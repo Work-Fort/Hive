@@ -373,6 +373,7 @@ Owners manage who may use their devices with `hive devices grants` (signed in wi
 hive policy rule create --team self --principal group:device-users --cap device:use
 hive policy rule create --team '*' --principal <nexus-identity> --cap authz:check
 hive devices grants add android R58M123 --agent dev-claude --team mobile
+hive devices grants list   # every device of yours that has grants
 ```
 
 #### Replacing agents through Nexus

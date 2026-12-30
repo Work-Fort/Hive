@@ -762,6 +762,38 @@ export interface PurgeResult {
   DryRun: boolean;
 }
 
+/** Lets an agent, or every member of a team, use a device. */
+export interface DeviceGrant {
+  kind: 'agent' | 'team';
+  id: string;
+  created_by?: string;
+  created_at?: string;
+}
+
+/** The agents and teams that may use one device of the caller. */
+export interface DeviceGrants {
+  owner: string;
+  kind: string;
+  serial: string;
+  grants: DeviceGrant[];
+}
+
+/** An entry of the principal directory. */
+export interface DirectoryPrincipal {
+  kind: 'user' | 'agent';
+  /** The agent ID, or the OIDC subject of a user. */
+  principal: string;
+  /** Empty when unknown. */
+  display_name: string;
+}
+
+/** An entry of the team directory. */
+export interface DirectoryTeam {
+  id: string;
+  slug: string;
+  display_name: string;
+}
+
 export class APIError extends Error {
   constructor(
     public readonly status: number,
@@ -770,6 +802,9 @@ export class APIError extends Error {
     super(message);
   }
 }
+
+const deviceGrantsPath = (kind: string, serial: string) =>
+  `/v1/me/devices/${encodeURIComponent(kind)}/${encodeURIComponent(serial)}/grants`;
 
 export class HiveClient {
   private readonly base: string;
@@ -818,6 +853,36 @@ export class HiveClient {
 
   health(): Promise<HealthReport> {
     return this.get<HealthReport>('/v1/health');
+  }
+
+  /** The caller's devices with saved grants, by kind and serial. Not a list of the devices themselves. */
+  async listMyDeviceGrants(): Promise<DeviceGrants[]> {
+    // ProtoJSON leaves empty lists out.
+    const out = await this.get<{ devices?: DeviceGrants[] }>('/v1/me/devices/grants');
+    return (out.devices ?? []).map((d) => ({ ...d, grants: d.grants ?? [] }));
+  }
+
+  async getDeviceGrants(kind: string, serial: string): Promise<DeviceGrants> {
+    const out = await this.get<DeviceGrants>(deviceGrantsPath(kind, serial));
+    return { ...out, grants: out.grants ?? [] };
+  }
+
+  /** Replaces every grant of the device. */
+  putDeviceGrants(kind: string, serial: string, grants: Pick<DeviceGrant, 'kind' | 'id'>[]): Promise<DeviceGrants> {
+    return this.request<DeviceGrants>('PUT', deviceGrantsPath(kind, serial), { grants });
+  }
+
+  /** Removes every grant of the device; 404 when it has none. */
+  deleteDeviceGrants(kind: string, serial: string): Promise<void> {
+    return this.request<void>('DELETE', deviceGrantsPath(kind, serial));
+  }
+
+  async listDirectoryAgents(): Promise<DirectoryPrincipal[]> {
+    return (await this.get<{ principals?: DirectoryPrincipal[] }>('/v1/directory/principals?kind=agent')).principals ?? [];
+  }
+
+  async listDirectoryTeams(): Promise<DirectoryTeam[]> {
+    return (await this.get<{ teams?: DirectoryTeam[] }>('/v1/directory/teams')).teams ?? [];
   }
 
   listTeams(): Promise<Team[]> {

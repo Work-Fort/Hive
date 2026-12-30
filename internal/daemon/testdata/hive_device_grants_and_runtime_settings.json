@@ -1,0 +1,1529 @@
+{
+  "version": 1,
+  "description": "Contract vectors for the device grants list, runtime environment and default keepers of Hive; the rules are in user_settings_api.proto, runtime_env.proto and keeper_settings.proto under proto/workfort/hive/v1. All names and values are synthetic. `device_grants.lists`: `stored` is what the caller has, in no order, and `body` the ListDeviceGrantsResponse. `device_grants.callers`: `oidc` people get 200, all others 403. `runtime_env.names`: the result of the name rules. `runtime_env.lookups`: the variables a VM of `runtime` gets, null when neither the name nor its alias has an entry. `sequences` run in order on one empty database. A `start` is a start of Hive with the old setting (null: not set): `ok` says whether it starts and `imported` whether it imported. A refused `put` or `start` changes nothing; `error` has the reason, and the variable name only when it may be repeated. `audit` is what a successful write records. No error or audit event may contain a value. `access`: `grants` are the caller's capabilities, on every team (`global`) or on one (`team`).",
+  "device_grants": {
+    "lists": [
+      {
+        "id": "empty",
+        "title": "No grants is an empty list",
+        "stored": [],
+        "body": {}
+      },
+      {
+        "id": "ordered",
+        "title": "By kind, then serial, in byte order: upper case before lower case, and 10 before 2",
+        "stored": [
+          {
+            "owner": "sub-1",
+            "kind": "usb",
+            "serial": "A1",
+            "grants": [
+              {
+                "kind": "agent",
+                "id": "agt_1",
+                "created_by": "alice",
+                "created_at": "2026-12-17T08:30:00Z"
+              }
+            ]
+          },
+          {
+            "owner": "sub-1",
+            "kind": "android",
+            "serial": "sample1",
+            "grants": [
+              {
+                "kind": "agent",
+                "id": "agt_1",
+                "created_by": "alice",
+                "created_at": "2026-12-17T08:30:00Z"
+              }
+            ]
+          },
+          {
+            "owner": "sub-1",
+            "kind": "android",
+            "serial": "SAMPLE2",
+            "grants": [
+              {
+                "kind": "team",
+                "id": "tm_1",
+                "created_by": "alice",
+                "created_at": "2026-12-17T08:30:00Z"
+              }
+            ]
+          },
+          {
+            "owner": "sub-1",
+            "kind": "android",
+            "serial": "SAMPLE1",
+            "grants": [
+              {
+                "kind": "agent",
+                "id": "agt_1",
+                "created_by": "alice",
+                "created_at": "2026-12-17T08:30:00Z"
+              },
+              {
+                "kind": "team",
+                "id": "tm_1",
+                "created_by": "alice",
+                "created_at": "2026-12-17T08:30:00Z"
+              }
+            ]
+          },
+          {
+            "owner": "sub-1",
+            "kind": "android",
+            "serial": "SAMPLE10",
+            "grants": [
+              {
+                "kind": "agent",
+                "id": "agt_2",
+                "created_by": "alice",
+                "created_at": "2026-12-17T08:30:00Z"
+              }
+            ]
+          }
+        ],
+        "body": {
+          "devices": [
+            {
+              "owner": "sub-1",
+              "kind": "android",
+              "serial": "SAMPLE1",
+              "grants": [
+                {
+                  "kind": "agent",
+                  "id": "agt_1",
+                  "created_by": "alice",
+                  "created_at": "2026-12-17T08:30:00Z"
+                },
+                {
+                  "kind": "team",
+                  "id": "tm_1",
+                  "created_by": "alice",
+                  "created_at": "2026-12-17T08:30:00Z"
+                }
+              ]
+            },
+            {
+              "owner": "sub-1",
+              "kind": "android",
+              "serial": "SAMPLE10",
+              "grants": [
+                {
+                  "kind": "agent",
+                  "id": "agt_2",
+                  "created_by": "alice",
+                  "created_at": "2026-12-17T08:30:00Z"
+                }
+              ]
+            },
+            {
+              "owner": "sub-1",
+              "kind": "android",
+              "serial": "SAMPLE2",
+              "grants": [
+                {
+                  "kind": "team",
+                  "id": "tm_1",
+                  "created_by": "alice",
+                  "created_at": "2026-12-17T08:30:00Z"
+                }
+              ]
+            },
+            {
+              "owner": "sub-1",
+              "kind": "android",
+              "serial": "sample1",
+              "grants": [
+                {
+                  "kind": "agent",
+                  "id": "agt_1",
+                  "created_by": "alice",
+                  "created_at": "2026-12-17T08:30:00Z"
+                }
+              ]
+            },
+            {
+              "owner": "sub-1",
+              "kind": "usb",
+              "serial": "A1",
+              "grants": [
+                {
+                  "kind": "agent",
+                  "id": "agt_1",
+                  "created_by": "alice",
+                  "created_at": "2026-12-17T08:30:00Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "without-grants",
+        "title": "A device whose grants were removed is not in the list",
+        "stored": [
+          {
+            "owner": "sub-1",
+            "kind": "android",
+            "serial": "SAMPLE2",
+            "grants": [
+              {
+                "kind": "team",
+                "id": "tm_1",
+                "created_by": "alice",
+                "created_at": "2026-12-17T08:30:00Z"
+              }
+            ]
+          },
+          {
+            "owner": "sub-1",
+            "kind": "android",
+            "serial": "SAMPLE1"
+          }
+        ],
+        "body": {
+          "devices": [
+            {
+              "owner": "sub-1",
+              "kind": "android",
+              "serial": "SAMPLE2",
+              "grants": [
+                {
+                  "kind": "team",
+                  "id": "tm_1",
+                  "created_by": "alice",
+                  "created_at": "2026-12-17T08:30:00Z"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "callers": [
+      {
+        "id": "person",
+        "auth_method": "oidc",
+        "subject": "sub-1",
+        "status": 200
+      },
+      {
+        "id": "no-subject",
+        "auth_method": "oidc",
+        "subject": "",
+        "status": 403
+      },
+      {
+        "id": "api-key",
+        "auth_method": "api_key",
+        "subject": "sub-1",
+        "status": 403
+      },
+      {
+        "id": "service",
+        "auth_method": "mtls",
+        "subject": "example-service",
+        "status": 403
+      }
+    ]
+  },
+  "runtime_env": {
+    "names": [
+      {
+        "name": "LOG_LEVEL",
+        "result": "ok"
+      },
+      {
+        "name": "_X",
+        "result": "ok"
+      },
+      {
+        "name": "a1",
+        "result": "ok"
+      },
+      {
+        "name": "MAX_OUTPUT_TOKENS",
+        "result": "ok"
+      },
+      {
+        "name": "TOKENIZER",
+        "result": "ok"
+      },
+      {
+        "name": "KEY",
+        "result": "ok"
+      },
+      {
+        "name": "KEYBOARD_LAYOUT",
+        "result": "ok"
+      },
+      {
+        "name": "PATH_PREFIX",
+        "result": "ok"
+      },
+      {
+        "name": "COMPAT",
+        "result": "ok"
+      },
+      {
+        "name": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "result": "ok"
+      },
+      {
+        "name": "",
+        "result": "invalid"
+      },
+      {
+        "name": "1A",
+        "result": "invalid"
+      },
+      {
+        "name": "A-B",
+        "result": "invalid"
+      },
+      {
+        "name": "A B",
+        "result": "invalid"
+      },
+      {
+        "name": "A=B",
+        "result": "invalid"
+      },
+      {
+        "name": "A\u0000",
+        "result": "invalid"
+      },
+      {
+        "name": "\u00c9TAT",
+        "result": "invalid"
+      },
+      {
+        "name": "A\n",
+        "result": "invalid"
+      },
+      {
+        "name": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "result": "invalid"
+      },
+      {
+        "name": "ADJUTANT_AGENT_NAME",
+        "result": "reserved"
+      },
+      {
+        "name": "adjutant_Agent_name",
+        "result": "reserved"
+      },
+      {
+        "name": "CLIENT_SECRET",
+        "result": "secret"
+      },
+      {
+        "name": "secretValue",
+        "result": "secret"
+      },
+      {
+        "name": "PGPASSWORD",
+        "result": "secret"
+      },
+      {
+        "name": "DB_PASSWD",
+        "result": "secret"
+      },
+      {
+        "name": "SSH_PASSPHRASE",
+        "result": "secret"
+      },
+      {
+        "name": "GOOGLE_APPLICATION_CREDENTIALS",
+        "result": "secret"
+      },
+      {
+        "name": "OPENAI_API_KEY",
+        "result": "secret"
+      },
+      {
+        "name": "apikey",
+        "result": "secret"
+      },
+      {
+        "name": "AWS_ACCESS_KEY_ID",
+        "result": "secret"
+      },
+      {
+        "name": "PRIVATE_KEY_PATH",
+        "result": "secret"
+      },
+      {
+        "name": "TOKEN",
+        "result": "secret"
+      },
+      {
+        "name": "GITHUB_TOKEN",
+        "result": "secret"
+      },
+      {
+        "name": "githubtoken",
+        "result": "secret"
+      },
+      {
+        "name": "TOKEN_FILE",
+        "result": "secret"
+      },
+      {
+        "name": "GITHUB_PAT",
+        "result": "secret"
+      },
+      {
+        "name": "SIGNING_KEY",
+        "result": "secret"
+      },
+      {
+        "name": "signing_key_",
+        "result": "secret"
+      }
+    ],
+    "lookups": [
+      {
+        "id": "own-entry",
+        "title": "The entry of the name wins, and is not merged with that of the alias",
+        "stored": [
+          {
+            "runtime": "adjutant-native",
+            "env": {
+              "MODE": "b",
+              "LOG_LEVEL": "c"
+            }
+          },
+          {
+            "runtime": "adjutant-openai",
+            "env": {
+              "MODE": "a"
+            }
+          }
+        ],
+        "runtime": "adjutant-openai",
+        "env": {
+          "MODE": "a"
+        }
+      },
+      {
+        "id": "alias",
+        "title": "Without an entry the alias is used",
+        "stored": [
+          {
+            "runtime": "adjutant-native",
+            "env": {
+              "MODE": "b"
+            }
+          }
+        ],
+        "runtime": "Adjutant-OpenAI",
+        "env": {
+          "MODE": "b"
+        }
+      },
+      {
+        "id": "short-alias",
+        "title": "openai and native are aliases too",
+        "stored": [
+          {
+            "runtime": "openai",
+            "env": {
+              "MODE": "a"
+            }
+          }
+        ],
+        "runtime": "native",
+        "env": {
+          "MODE": "a"
+        }
+      },
+      {
+        "id": "empty-entry",
+        "title": "An empty entry stops the alias",
+        "stored": [
+          {
+            "runtime": "adjutant-native",
+            "env": {
+              "MODE": "b"
+            }
+          },
+          {
+            "runtime": "adjutant-openai"
+          }
+        ],
+        "runtime": "adjutant-openai",
+        "env": {}
+      },
+      {
+        "id": "none",
+        "title": "Neither has an entry",
+        "stored": [
+          {
+            "runtime": "adjutant-acp",
+            "env": {
+              "MODE": "a"
+            }
+          }
+        ],
+        "runtime": "adjutant-openai",
+        "env": null
+      }
+    ],
+    "sequences": [
+      {
+        "id": "replace",
+        "title": "PUT replaces the whole map",
+        "steps": [
+          {
+            "do": "list",
+            "body": {}
+          },
+          {
+            "do": "put",
+            "runtime": "adjutant-acp",
+            "body": {
+              "env": {
+                "LOG_LEVEL": "example-value-1",
+                "MODE": "example-value-2"
+              }
+            },
+            "status": 200,
+            "answer": {
+              "runtime": "adjutant-acp",
+              "env": {
+                "LOG_LEVEL": "example-value-1",
+                "MODE": "example-value-2"
+              }
+            },
+            "audit": {
+              "action": "put",
+              "runtime": "adjutant-acp",
+              "names": [
+                "LOG_LEVEL",
+                "MODE"
+              ]
+            }
+          },
+          {
+            "do": "put",
+            "runtime": " Adjutant-ACP ",
+            "body": {
+              "env": {
+                "MODE": "example-value-3"
+              }
+            },
+            "status": 200,
+            "answer": {
+              "runtime": "adjutant-acp",
+              "env": {
+                "MODE": "example-value-3"
+              }
+            },
+            "audit": {
+              "action": "put",
+              "runtime": "adjutant-acp",
+              "names": [
+                "MODE"
+              ]
+            }
+          },
+          {
+            "do": "put",
+            "runtime": "adjutant",
+            "body": {
+              "env": {
+                "MODE": ""
+              }
+            },
+            "status": 200,
+            "answer": {
+              "runtime": "adjutant",
+              "env": {
+                "MODE": ""
+              }
+            },
+            "audit": {
+              "action": "put",
+              "runtime": "adjutant",
+              "names": [
+                "MODE"
+              ]
+            }
+          },
+          {
+            "do": "list",
+            "body": {
+              "runtimes": [
+                {
+                  "runtime": "adjutant",
+                  "env": {
+                    "MODE": ""
+                  }
+                },
+                {
+                  "runtime": "adjutant-acp",
+                  "env": {
+                    "MODE": "example-value-3"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "empty-and-delete",
+        "title": "An empty map keeps the entry, DELETE removes it, and neither follows an alias",
+        "steps": [
+          {
+            "do": "put",
+            "runtime": "adjutant-native",
+            "body": {
+              "env": {
+                "LOG_LEVEL": "example-value-1",
+                "MODE": "example-value-2"
+              }
+            },
+            "status": 200,
+            "answer": {
+              "runtime": "adjutant-native",
+              "env": {
+                "LOG_LEVEL": "example-value-1",
+                "MODE": "example-value-2"
+              }
+            },
+            "audit": {
+              "action": "put",
+              "runtime": "adjutant-native",
+              "names": [
+                "LOG_LEVEL",
+                "MODE"
+              ]
+            }
+          },
+          {
+            "do": "delete",
+            "runtime": "adjutant-openai",
+            "status": 404
+          },
+          {
+            "do": "put",
+            "runtime": "adjutant-openai",
+            "body": {},
+            "status": 200,
+            "answer": {
+              "runtime": "adjutant-openai"
+            },
+            "audit": {
+              "action": "put",
+              "runtime": "adjutant-openai",
+              "names": []
+            }
+          },
+          {
+            "do": "list",
+            "body": {
+              "runtimes": [
+                {
+                  "runtime": "adjutant-native",
+                  "env": {
+                    "LOG_LEVEL": "example-value-1",
+                    "MODE": "example-value-2"
+                  }
+                },
+                {
+                  "runtime": "adjutant-openai"
+                }
+              ]
+            }
+          },
+          {
+            "do": "put",
+            "runtime": "adjutant-native",
+            "body": {
+              "env": {}
+            },
+            "status": 200,
+            "answer": {
+              "runtime": "adjutant-native"
+            },
+            "audit": {
+              "action": "put",
+              "runtime": "adjutant-native",
+              "names": []
+            }
+          },
+          {
+            "do": "delete",
+            "runtime": "Adjutant-OpenAI",
+            "status": 204,
+            "audit": {
+              "action": "delete",
+              "runtime": "adjutant-openai",
+              "names": []
+            }
+          },
+          {
+            "do": "delete",
+            "runtime": "adjutant-openai",
+            "status": 404
+          },
+          {
+            "do": "list",
+            "body": {
+              "runtimes": [
+                {
+                  "runtime": "adjutant-native"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "refused",
+        "title": "A refused write changes nothing and repeats no value",
+        "steps": [
+          {
+            "do": "put",
+            "runtime": "adjutant-acp",
+            "body": {
+              "env": {
+                "LOG_LEVEL": "example-value-1",
+                "MODE": "example-value-2"
+              }
+            },
+            "status": 200,
+            "answer": {
+              "runtime": "adjutant-acp",
+              "env": {
+                "LOG_LEVEL": "example-value-1",
+                "MODE": "example-value-2"
+              }
+            },
+            "audit": {
+              "action": "put",
+              "runtime": "adjutant-acp",
+              "names": [
+                "LOG_LEVEL",
+                "MODE"
+              ]
+            }
+          },
+          {
+            "do": "put",
+            "runtime": "adjutant-acp",
+            "body": {
+              "env": {
+                "MODE": "example-value-4",
+                "adjutant_agent_name": "example-value-5"
+              }
+            },
+            "status": 422,
+            "error": {
+              "reason": "reserved",
+              "name": "adjutant_agent_name"
+            }
+          },
+          {
+            "do": "put",
+            "runtime": "adjutant-acp",
+            "body": {
+              "env": {
+                "MODE": "example-value-4",
+                "API_KEY": "example-value-5"
+              }
+            },
+            "status": 422,
+            "error": {
+              "reason": "secret",
+              "name": "API_KEY"
+            }
+          },
+          {
+            "do": "put",
+            "runtime": "adjutant-acp",
+            "body": {
+              "env": {
+                "example-value-5": "example-value-6"
+              }
+            },
+            "status": 422,
+            "error": {
+              "reason": "invalid",
+              "name": ""
+            }
+          },
+          {
+            "do": "put",
+            "runtime": "adjutant-acp",
+            "body": {
+              "envs": {
+                "MODE": "example-value-4"
+              }
+            },
+            "status": 422,
+            "error": {
+              "reason": "body",
+              "name": ""
+            }
+          },
+          {
+            "do": "put",
+            "runtime": "adjutant-acp",
+            "body": {
+              "env": {
+                "MODE": [
+                  "example-value-4"
+                ]
+              }
+            },
+            "status": 422,
+            "error": {
+              "reason": "body",
+              "name": ""
+            }
+          },
+          {
+            "do": "put",
+            "runtime": " ",
+            "body": {
+              "env": {
+                "MODE": "example-value-4"
+              }
+            },
+            "status": 422,
+            "error": {
+              "reason": "runtime",
+              "name": ""
+            }
+          },
+          {
+            "do": "put",
+            "runtime": "a/b",
+            "body": {
+              "env": {
+                "MODE": "example-value-4"
+              }
+            },
+            "status": 422,
+            "error": {
+              "reason": "runtime",
+              "name": ""
+            }
+          },
+          {
+            "do": "list",
+            "body": {
+              "runtimes": [
+                {
+                  "runtime": "adjutant-acp",
+                  "env": {
+                    "LOG_LEVEL": "example-value-1",
+                    "MODE": "example-value-2"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "import-once",
+        "title": "The setting is imported once, and deleted entries never come back",
+        "steps": [
+          {
+            "do": "start",
+            "setting": null,
+            "ok": true,
+            "imported": false
+          },
+          {
+            "do": "start",
+            "setting": {},
+            "ok": true,
+            "imported": false
+          },
+          {
+            "do": "start",
+            "setting": {
+              "Adjutant-ACP": {
+                "LOG_LEVEL": "example-value-1",
+                "MODE": "example-value-2"
+              },
+              "adjutant": {}
+            },
+            "ok": true,
+            "imported": true
+          },
+          {
+            "do": "list",
+            "body": {
+              "runtimes": [
+                {
+                  "runtime": "adjutant"
+                },
+                {
+                  "runtime": "adjutant-acp",
+                  "env": {
+                    "LOG_LEVEL": "example-value-1",
+                    "MODE": "example-value-2"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "do": "put",
+            "runtime": "adjutant-acp",
+            "body": {
+              "env": {
+                "MODE": "example-value-3"
+              }
+            },
+            "status": 200,
+            "answer": {
+              "runtime": "adjutant-acp",
+              "env": {
+                "MODE": "example-value-3"
+              }
+            },
+            "audit": {
+              "action": "put",
+              "runtime": "adjutant-acp",
+              "names": [
+                "MODE"
+              ]
+            }
+          },
+          {
+            "do": "start",
+            "setting": {
+              "Adjutant-ACP": {
+                "LOG_LEVEL": "example-value-1",
+                "MODE": "example-value-2"
+              },
+              "adjutant": {}
+            },
+            "ok": true,
+            "imported": false
+          },
+          {
+            "do": "list",
+            "body": {
+              "runtimes": [
+                {
+                  "runtime": "adjutant"
+                },
+                {
+                  "runtime": "adjutant-acp",
+                  "env": {
+                    "MODE": "example-value-3"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "do": "delete",
+            "runtime": "adjutant",
+            "status": 204,
+            "audit": {
+              "action": "delete",
+              "runtime": "adjutant",
+              "names": []
+            }
+          },
+          {
+            "do": "delete",
+            "runtime": "adjutant-acp",
+            "status": 204,
+            "audit": {
+              "action": "delete",
+              "runtime": "adjutant-acp",
+              "names": []
+            }
+          },
+          {
+            "do": "start",
+            "setting": {
+              "Adjutant-ACP": {
+                "LOG_LEVEL": "example-value-1",
+                "MODE": "example-value-2"
+              }
+            },
+            "ok": true,
+            "imported": false
+          },
+          {
+            "do": "list",
+            "body": {}
+          }
+        ]
+      },
+      {
+        "id": "write-before-import",
+        "title": "A write before any import ends it too, but a refused write does not",
+        "steps": [
+          {
+            "do": "start",
+            "setting": null,
+            "ok": true,
+            "imported": false
+          },
+          {
+            "do": "put",
+            "runtime": "adjutant-acp",
+            "body": {
+              "env": {
+                "API_KEY": "example-value-5"
+              }
+            },
+            "status": 422,
+            "error": {
+              "reason": "secret",
+              "name": "API_KEY"
+            }
+          },
+          {
+            "do": "delete",
+            "runtime": "adjutant-acp",
+            "status": 404
+          },
+          {
+            "do": "put",
+            "runtime": "adjutant-acp",
+            "body": {
+              "env": {
+                "MODE": "example-value-1"
+              }
+            },
+            "status": 200,
+            "answer": {
+              "runtime": "adjutant-acp",
+              "env": {
+                "MODE": "example-value-1"
+              }
+            },
+            "audit": {
+              "action": "put",
+              "runtime": "adjutant-acp",
+              "names": [
+                "MODE"
+              ]
+            }
+          },
+          {
+            "do": "delete",
+            "runtime": "adjutant-acp",
+            "status": 204,
+            "audit": {
+              "action": "delete",
+              "runtime": "adjutant-acp",
+              "names": []
+            }
+          },
+          {
+            "do": "start",
+            "setting": {
+              "adjutant-acp": {
+                "LOG_LEVEL": "example-value-1",
+                "MODE": "example-value-2"
+              }
+            },
+            "ok": true,
+            "imported": false
+          },
+          {
+            "do": "list",
+            "body": {}
+          }
+        ]
+      },
+      {
+        "id": "import-refused",
+        "title": "A bad import stops the start and records nothing, so a corrected one is imported",
+        "steps": [
+          {
+            "do": "start",
+            "setting": {
+              "adjutant": {
+                "LOG_LEVEL": "example-value-1",
+                "MODE": "example-value-2"
+              },
+              "adjutant-acp": {
+                "SIGNING_KEY": "example-value-5"
+              }
+            },
+            "ok": false,
+            "imported": false,
+            "error": {
+              "reason": "secret",
+              "name": "SIGNING_KEY"
+            }
+          },
+          {
+            "do": "start",
+            "setting": {
+              "adjutant-acp": {
+                "ADJUTANT_AGENT_NAME": "example-value-5"
+              }
+            },
+            "ok": false,
+            "imported": false,
+            "error": {
+              "reason": "reserved",
+              "name": "ADJUTANT_AGENT_NAME"
+            }
+          },
+          {
+            "do": "start",
+            "setting": {
+              "adjutant-acp": {
+                "A-B": "example-value-5"
+              }
+            },
+            "ok": false,
+            "imported": false,
+            "error": {
+              "reason": "invalid",
+              "name": ""
+            }
+          },
+          {
+            "do": "start",
+            "setting": {
+              "adjutant-acp": {
+                "LOG_LEVEL": "example-value-1",
+                "MODE": "example-value-2"
+              },
+              "ADJUTANT-ACP": {}
+            },
+            "ok": false,
+            "imported": false,
+            "error": {
+              "reason": "runtime",
+              "name": ""
+            }
+          },
+          {
+            "do": "list",
+            "body": {}
+          },
+          {
+            "do": "start",
+            "setting": {
+              "adjutant-acp": {
+                "LOG_LEVEL": "example-value-1",
+                "MODE": "example-value-2"
+              }
+            },
+            "ok": true,
+            "imported": true
+          },
+          {
+            "do": "list",
+            "body": {
+              "runtimes": [
+                {
+                  "runtime": "adjutant-acp",
+                  "env": {
+                    "LOG_LEVEL": "example-value-1",
+                    "MODE": "example-value-2"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "do": "start",
+            "setting": {
+              "adjutant-acp": {
+                "SIGNING_KEY": "example-value-5"
+              }
+            },
+            "ok": true,
+            "imported": false
+          },
+          {
+            "do": "list",
+            "body": {
+              "runtimes": [
+                {
+                  "runtime": "adjutant-acp",
+                  "env": {
+                    "LOG_LEVEL": "example-value-1",
+                    "MODE": "example-value-2"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "keepers": {
+    "sequences": [
+      {
+        "id": "omitted-and-empty",
+        "title": "A missing or null field stays and an empty one clears",
+        "steps": [
+          {
+            "do": "get",
+            "body": {}
+          },
+          {
+            "do": "put",
+            "body": {
+              "default_keeper": "example-keeper",
+              "default_login_keeper": "example-login"
+            },
+            "status": 200,
+            "answer": {
+              "default_keeper": "example-keeper",
+              "default_login_keeper": "example-login"
+            }
+          },
+          {
+            "do": "put",
+            "body": {},
+            "status": 200,
+            "answer": {
+              "default_keeper": "example-keeper",
+              "default_login_keeper": "example-login"
+            }
+          },
+          {
+            "do": "put",
+            "body": {
+              "default_keeper": "other-keeper"
+            },
+            "status": 200,
+            "answer": {
+              "default_keeper": "other-keeper",
+              "default_login_keeper": "example-login"
+            }
+          },
+          {
+            "do": "put",
+            "body": {
+              "default_keeper": null,
+              "default_login_keeper": "other-login"
+            },
+            "status": 200,
+            "answer": {
+              "default_keeper": "other-keeper",
+              "default_login_keeper": "other-login"
+            }
+          },
+          {
+            "do": "put",
+            "body": {
+              "default_keeper": ""
+            },
+            "status": 200,
+            "answer": {
+              "default_login_keeper": "other-login"
+            }
+          },
+          {
+            "do": "put",
+            "body": {
+              "default_keeper": "example-keeper",
+              "default_login_keeper": ""
+            },
+            "status": 200,
+            "answer": {
+              "default_keeper": "example-keeper"
+            }
+          },
+          {
+            "do": "get",
+            "body": {
+              "default_keeper": "example-keeper"
+            }
+          }
+        ]
+      },
+      {
+        "id": "atomic",
+        "title": "One bad value refuses both",
+        "steps": [
+          {
+            "do": "put",
+            "body": {
+              "default_keeper": "example-keeper",
+              "default_login_keeper": "example-login"
+            },
+            "status": 200,
+            "answer": {
+              "default_keeper": "example-keeper",
+              "default_login_keeper": "example-login"
+            }
+          },
+          {
+            "do": "put",
+            "body": {
+              "default_keeper": "other-keeper",
+              "default_login_keeper": "two words"
+            },
+            "status": 422
+          },
+          {
+            "do": "put",
+            "body": {
+              "default_keeper": " other-keeper",
+              "default_login_keeper": "other-login"
+            },
+            "status": 422
+          },
+          {
+            "do": "put",
+            "body": {
+              "default_keeper": "",
+              "default_login_keeper": "\u00e9"
+            },
+            "status": 422
+          },
+          {
+            "do": "put",
+            "body": {
+              "default_keeper": "other-keeper",
+              "default_login_keeper": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            "status": 422
+          },
+          {
+            "do": "put",
+            "body": {
+              "default_keeper": "other-keeper",
+              "login_keeper": "other-login"
+            },
+            "status": 422
+          },
+          {
+            "do": "get",
+            "body": {
+              "default_keeper": "example-keeper",
+              "default_login_keeper": "example-login"
+            }
+          },
+          {
+            "do": "put",
+            "body": {
+              "default_login_keeper": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            "status": 200,
+            "answer": {
+              "default_keeper": "example-keeper",
+              "default_login_keeper": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            }
+          }
+        ]
+      },
+      {
+        "id": "import-once",
+        "title": "Both settings are imported once, together, and a cleared value never comes back",
+        "steps": [
+          {
+            "do": "start",
+            "setting": {},
+            "ok": true,
+            "imported": false
+          },
+          {
+            "do": "start",
+            "setting": {
+              "default_keeper": " ",
+              "default_login_keeper": ""
+            },
+            "ok": true,
+            "imported": false
+          },
+          {
+            "do": "start",
+            "setting": {
+              "default_keeper": " example-keeper "
+            },
+            "ok": true,
+            "imported": true
+          },
+          {
+            "do": "get",
+            "body": {
+              "default_keeper": "example-keeper"
+            }
+          },
+          {
+            "do": "start",
+            "setting": {
+              "default_login_keeper": "example-login"
+            },
+            "ok": true,
+            "imported": false
+          },
+          {
+            "do": "get",
+            "body": {
+              "default_keeper": "example-keeper"
+            }
+          },
+          {
+            "do": "put",
+            "body": {
+              "default_keeper": ""
+            },
+            "status": 200,
+            "answer": {}
+          },
+          {
+            "do": "start",
+            "setting": {
+              "default_keeper": "example-keeper"
+            },
+            "ok": true,
+            "imported": false
+          },
+          {
+            "do": "get",
+            "body": {}
+          }
+        ]
+      },
+      {
+        "id": "write-before-import",
+        "title": "A write ends the import, an empty or refused one does not",
+        "steps": [
+          {
+            "do": "put",
+            "body": {},
+            "status": 200,
+            "answer": {}
+          },
+          {
+            "do": "put",
+            "body": {
+              "default_keeper": "two words"
+            },
+            "status": 422
+          },
+          {
+            "do": "start",
+            "setting": {
+              "default_keeper": "example-keeper",
+              "default_login_keeper": "two words"
+            },
+            "ok": false,
+            "imported": false
+          },
+          {
+            "do": "get",
+            "body": {}
+          },
+          {
+            "do": "put",
+            "body": {
+              "default_keeper": ""
+            },
+            "status": 200,
+            "answer": {}
+          },
+          {
+            "do": "start",
+            "setting": {
+              "default_keeper": "example-keeper"
+            },
+            "ok": true,
+            "imported": false
+          },
+          {
+            "do": "get",
+            "body": {}
+          }
+        ]
+      }
+    ]
+  },
+  "access": [
+    {
+      "id": "env-global-manage",
+      "route": "/v1/runtime-env",
+      "grants": [
+        {
+          "capability": "agent:manage",
+          "scope": "global"
+        }
+      ],
+      "status": 200
+    },
+    {
+      "id": "env-team-manage",
+      "route": "/v1/runtime-env",
+      "grants": [
+        {
+          "capability": "agent:manage",
+          "scope": "team"
+        }
+      ],
+      "status": 403
+    },
+    {
+      "id": "env-profile-resolve",
+      "route": "/v1/runtime-env",
+      "grants": [
+        {
+          "capability": "profile:resolve",
+          "scope": "global"
+        },
+        {
+          "capability": "agent:read",
+          "scope": "global"
+        }
+      ],
+      "status": 403
+    },
+    {
+      "id": "env-none",
+      "route": "/v1/runtime-env",
+      "grants": [],
+      "status": 403
+    },
+    {
+      "id": "keepers-policy-admin",
+      "route": "/v1/settings/keepers",
+      "grants": [
+        {
+          "capability": "policy:admin",
+          "scope": "global"
+        }
+      ],
+      "status": 200
+    },
+    {
+      "id": "keepers-agent-manage",
+      "route": "/v1/settings/keepers",
+      "grants": [
+        {
+          "capability": "agent:manage",
+          "scope": "global"
+        },
+        {
+          "capability": "policy:manage",
+          "scope": "global"
+        }
+      ],
+      "status": 403
+    },
+    {
+      "id": "keepers-none",
+      "route": "/v1/settings/keepers",
+      "grants": [],
+      "status": 403
+    }
+  ]
+}

@@ -34,6 +34,12 @@ type DeviceGrant struct {
 	CreatedAt time.Time
 }
 
+// OwnerDeviceGrants is one device of an owner with its allow-list.
+type OwnerDeviceGrants struct {
+	Device DeviceRef
+	Grants []DeviceGrant
+}
+
 var (
 	deviceKindRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 	deviceSerialRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
@@ -83,6 +89,11 @@ type DeviceGrantStore interface {
 	// ListDeviceGrants returns the allow-list of d: agent grants first, then
 	// team grants, each ordered by ID. A device without grants has none.
 	ListDeviceGrants(ctx context.Context, d DeviceRef) ([]DeviceGrant, error)
+	// ListOwnerDeviceGrants returns the devices of owner that have grants, by
+	// kind and then serial in byte order, each with its allow-list as
+	// ListDeviceGrants orders it. It is not a list of the owner's devices,
+	// which only Nexus has.
+	ListOwnerDeviceGrants(ctx context.Context, owner string) ([]OwnerDeviceGrants, error)
 	// ReplaceDeviceGrants replaces the allow-list of d with grants in one
 	// transaction and fills in their timestamps. It returns ErrNotFound when
 	// a grant names an agent or team that does not exist.
