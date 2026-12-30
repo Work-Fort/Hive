@@ -774,7 +774,7 @@ function ModelsDrawer(props: { store: ProfilesStore; account: ProviderAccount; o
         placeholder="vendor/model-name"
         onChange={setID}
       />
-      <void-field label="Context window" helper="Tokens. Optional.">
+      <void-field label="Context window">
         <void-number-input
           value={contextWindow()}
           min={1}
@@ -786,6 +786,7 @@ function ModelsDrawer(props: { store: ProfilesStore; account: ProviderAccount; o
             'void-change': (ev) => setContextWindow(ev.detail.value),
           })}
         />
+        <void-field-helper>Tokens. Optional.</void-field-helper>
       </void-field>
     </FormDrawer>
   );

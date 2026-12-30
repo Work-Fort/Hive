@@ -361,7 +361,7 @@ function BasePromptEditor(props: {
         <Text label="Runtime pattern" value={form.runtime_pattern} placeholder="claude*" onChange={(v) => setField('runtime_pattern', v)} />
       </void-split>
       <Text label="Model pattern" value={form.model_pattern} placeholder="*opus*" onChange={(v) => setField('model_pattern', v)} />
-      <void-field label="Priority" helper="Lower numbers come first.">
+      <void-field label="Priority">
         <void-number-input
           value={form.priority}
           precision={0}
@@ -371,6 +371,7 @@ function BasePromptEditor(props: {
             'void-change': (ev) => setField('priority', ev.detail.value),
           })}
         />
+        <void-field-helper>Lower numbers come first.</void-field-helper>
       </void-field>
       <void-checkbox checked={form.enabled} ref={on('void-checkbox', { 'void-change': (ev) => setField('enabled', ev.detail.checked) })}>
         Enabled

@@ -7,6 +7,7 @@ import { AgentRow, offListAccounts } from './model';
 import { plural } from '../ui';
 import { ROLLOUT_STATE_VIEW, ROLLOUT_STATUS_VIEW } from './rollout';
 import { AutoSwitchForm, AutoRolloutOfAgent, MAX_AUTO_SWITCH_ACCOUNTS, autoSwitchToForm, lastAutoRollout, moveEntry, sameAutoSwitch } from './autoswitchform';
+import { FieldHelper } from './shared';
 import { ProfilesStore, errorText } from './store';
 
 const SAME_MODEL = '';
@@ -130,7 +131,6 @@ export function AutoSwitchSection(props: {
         <void-field
           label="Switch accounts automatically"
           error={props.error ?? ''}
-          helper={editable() ? '' : 'Read only: changing this needs agent:manage on the agent\u2019s team.'}
         >
           <void-switch
             aria-label="Switch accounts automatically"
@@ -138,6 +138,7 @@ export function AutoSwitchSection(props: {
             disabled={!editable()}
             ref={on('void-switch', { 'void-change': (ev) => change((f) => ({ ...f, enabled: !!ev.detail.checked })) })}
           />
+          <FieldHelper text={editable() ? '' : 'Read only: changing this needs agent:manage on the agent\u2019s team.'} />
         </void-field>
         <Show when={editable() && inherits() && props.form.enabled && !storedOn()}>
           <p data-void-type="caption" data-auto-switch-inherits="">
@@ -300,7 +301,7 @@ export function AutoSwitchSection(props: {
         </Show>
 
         <Show when={editable() && addable().length > 0 && !full()}>
-          <void-field label="Add account" helper="Only existing accounts. The list is best first.">
+          <void-field label="Add account">
             <void-select
               value=""
               ref={on('void-select', {
@@ -325,6 +326,7 @@ export function AutoSwitchSection(props: {
                 </For>
               </select>
             </void-select>
+            <void-field-helper>Only existing accounts. The list is best first.</void-field-helper>
           </void-field>
         </Show>
 

@@ -412,20 +412,18 @@ export function ProgramSignInDrawer(props: {
                 }}
               >
                 <void-stack gap="inside">
-                  <void-field
-                    label={`Code from the ${provider} page`}
-                    helper={
-                      account.kind === 'agy-acp'
-                        ? 'Paste the code. You can also paste the whole address of the page you end on.'
-                        : 'Paste the code that the page shows you after you sign in.'
-                    }
-                  >
+                  <void-field label={`Code from the ${provider} page`}>
                     <void-input
                       value={answer()}
                       autocomplete="off"
                       disabled={sending()}
                       ref={on('void-input', { 'void-input': (ev) => setAnswer(ev.detail.value) })}
                     />
+                    <void-field-helper>
+                      {account.kind === 'agy-acp'
+                        ? 'Paste the code. You can also paste the whole address of the page you end on.'
+                        : 'Paste the code that the page shows you after you sign in.'}
+                    </void-field-helper>
                   </void-field>
                   <button type="submit" hidden />
                   <void-actions>

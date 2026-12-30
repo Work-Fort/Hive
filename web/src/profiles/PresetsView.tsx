@@ -182,7 +182,7 @@ function PresetEditor(props: { store: ProfilesStore; preset?: ModelPreset; onClo
         placeholder="*kimi*"
         onChange={(v) => setField('model_pattern', v)}
       />
-      <void-field label="Priority" helper="Lower numbers are matched first.">
+      <void-field label="Priority">
         <void-number-input
           value={form.priority}
           precision={0}
@@ -192,14 +192,16 @@ function PresetEditor(props: { store: ProfilesStore; preset?: ModelPreset; onClo
             'void-change': (ev) => setField('priority', ev.detail.value),
           })}
         />
+        <void-field-helper>Lower numbers are matched first.</void-field-helper>
       </void-field>
       <SettingsFields form={settings} set={setSettings} errors={errors()} />
-      <void-field label="Hide matching models" helper="A hidden model is not offered in the model picker, is skipped when routing, and cannot be newly chosen. Agents that already use it keep running and are flagged. A live model report does not bring it back.">
+      <void-field label="Hide matching models">
         <void-switch
           checked={form.hidden}
           aria-label="Hide matching models"
           ref={on('void-switch', { 'void-change': (ev) => setField('hidden', !!ev.detail.checked) })}
         />
+        <void-field-helper>A hidden model is not offered in the model picker, is skipped when routing, and cannot be newly chosen. Agents that already use it keep running and are flagged. A live model report does not bring it back.</void-field-helper>
       </void-field>
       <Text label="Description" value={form.description} onChange={(v) => setField('description', v)} />
     </FormDrawer>

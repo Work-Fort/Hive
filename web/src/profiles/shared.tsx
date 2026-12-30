@@ -30,6 +30,15 @@ export interface ChoiceGroup {
   options: ChoiceOption[];
 }
 
+/** The helper text of a void-field, when it has any. */
+export function FieldHelper(props: { text?: string }) {
+  return (
+    <Show when={props.text}>
+      <void-field-helper>{props.text}</void-field-helper>
+    </Show>
+  );
+}
+
 /** A labelled native select. */
 export function Choice(props: {
   label: string;
@@ -42,7 +51,7 @@ export function Choice(props: {
   disabled?: boolean;
 }) {
   return (
-    <void-field label={props.label} helper={props.helper ?? ''} error={props.error ?? ''} required={!!props.required}>
+    <void-field label={props.label} error={props.error ?? ''} required={!!props.required}>
       <void-select value={props.value} ref={on('void-select', { 'void-change': (ev) => props.onChange(ev.detail.value) })}>
         <select disabled={!!props.disabled}>
           <For each={props.groups.filter((g) => g.options.length > 0)}>
@@ -56,6 +65,7 @@ export function Choice(props: {
           </For>
         </select>
       </void-select>
+      <FieldHelper text={props.helper} />
     </void-field>
   );
 }
@@ -76,7 +86,7 @@ export function Text(props: {
   disabled?: boolean;
 }) {
   return (
-    <void-field label={props.label} helper={props.helper ?? ''} error={props.error ?? ''} required={!!props.required}>
+    <void-field label={props.label} error={props.error ?? ''} required={!!props.required}>
       <void-input
         disabled={!!props.disabled}
         value={props.value}
@@ -84,6 +94,7 @@ export function Text(props: {
         autocomplete="off"
         ref={on('void-input', { 'void-input': (ev) => props.onChange(ev.detail.value) })}
       />
+      <FieldHelper text={props.helper} />
     </void-field>
   );
 }
@@ -99,13 +110,14 @@ export function TextArea(props: {
   required?: boolean;
 }) {
   return (
-    <void-field label={props.label} helper={props.helper ?? ''} error={props.error ?? ''} required={!!props.required}>
+    <void-field label={props.label} error={props.error ?? ''} required={!!props.required}>
       <void-textarea
         value={props.value}
         rows={props.rows ?? 12}
         spellcheck="false"
         ref={on('void-textarea', { 'void-input': (ev) => props.onChange(ev.detail.value) })}
       />
+      <FieldHelper text={props.helper} />
     </void-field>
   );
 }
@@ -124,10 +136,11 @@ export const APPLY_HELP =
 
 export function ApplyImmediately(props: { checked: boolean; onChange: (checked: boolean) => void }) {
   return (
-    <void-field helper={APPLY_HELP}>
+    <void-field>
       <void-checkbox checked={props.checked} ref={on('void-checkbox', { 'void-change': (ev) => props.onChange(ev.detail.checked) })}>
         Apply immediately
       </void-checkbox>
+      <void-field-helper>{APPLY_HELP}</void-field-helper>
     </void-field>
   );
 }
@@ -365,7 +378,7 @@ export function SettingsFields(props: {
       });
     return (
       <void-stack gap="tight">
-        <void-field label={label} helper={[hint(key, fallback), note?.()].filter(Boolean).join(' ')} error={props.errors[key] ?? ''}>
+        <void-field label={label} error={props.errors[key] ?? ''}>
           <void-number-input
             value={knob().value}
             min={range.min}
@@ -375,6 +388,7 @@ export function SettingsFields(props: {
             disabled={knob().clear}
             ref={on('void-number-input', { 'void-input': setValue, 'void-change': setValue })}
           />
+          <void-field-helper>{[hint(key, fallback), note?.()].filter(Boolean).join(' ')}</void-field-helper>
         </void-field>
         <ClearInherited
           show={inherits(key) || knob().clear}
@@ -471,11 +485,6 @@ export function SettingsFields(props: {
         <void-stack gap="tight">
           <void-field
             label="Extra request body"
-            helper={
-              inherits('extra_body')
-                ? `JSON object merged over the inherited ${formatSetting(props.inherited!.extra_body)}.`
-                : 'JSON object added to every request, such as {"top_k": 40}.'
-            }
             error={props.errors.extra_body ?? ''}
           >
             <void-textarea
@@ -490,6 +499,11 @@ export function SettingsFields(props: {
                   }),
               })}
             />
+            <void-field-helper>
+              {inherits('extra_body')
+                ? `JSON object merged over the inherited ${formatSetting(props.inherited!.extra_body)}.`
+                : 'JSON object added to every request, such as {"top_k": 40}.'}
+            </void-field-helper>
           </void-field>
           <ClearInherited
             show={inherits('extra_body') || props.form.extraBodyClear}

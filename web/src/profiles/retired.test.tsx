@@ -61,7 +61,7 @@ describe('an agent on a model that is no longer offered', () => {
     el.querySelector<HTMLElement>('tr[data-value="a1"] td:nth-child(2)')!.click();
     const drawer = () => el.querySelector('void-drawer');
     await vi.waitFor(() => expect(drawer()?.querySelector('void-alert[data-model-retired]')?.textContent).toContain('claude-opus-4-6'));
-    await vi.waitFor(() => expect(drawer()!.querySelector('void-field[helper*="refreshed"]')).not.toBeNull());
+    await vi.waitFor(() => expect(drawer()!.querySelector('void-field[label="Model"] void-field-helper')?.textContent).toContain('refreshed'));
     const options = [...drawer()!.querySelectorAll('void-combobox void-option')].map((o) => o.getAttribute('value'));
     expect(options).toContain('claude-opus-5-5');
     expect(options).not.toContain('claude-opus-4-6');
