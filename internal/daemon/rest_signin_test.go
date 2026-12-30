@@ -24,12 +24,10 @@ func setSignInClock(t *testing.T, at *time.Time) {
 	t.Cleanup(func() { signInNow = prev })
 }
 
-// setDefaultKeeper restarts the test server with a default keeper.
+// setDefaultKeeper sets the default keeper of the running server.
 func (e *signInEnv) setDefaultKeeper(name string) {
-	e.srv = NewServer(ServerConfig{
-		OIDCValidator: e.tokens, Policy: e.prov, BootstrapAdmins: []string{"root-admin"}, Health: NewHealthService(),
-		Store: e.store, Provisioning: NewProvisioningService(e.store, NewHealthService(), 10), DefaultKeeper: name,
-	})
+	e.t.Helper()
+	e.expect(http.StatusOK, http.MethodPut, keeperSettingsPath, "root-tok", map[string]string{"default_keeper": name})
 }
 
 func (e *signInEnv) account(method, path string, want int, body map[string]any) providerAccountResponse {

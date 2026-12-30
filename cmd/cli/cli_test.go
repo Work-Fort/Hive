@@ -30,6 +30,8 @@ func TestCommands_RegistrationAndZeroSecretFlags(t *testing.T) {
 		"agents",
 		"tool-sets",
 		"runtime-images",
+		"runtime-env",
+		"settings",
 		"project",
 		"pool",
 		"rollout",

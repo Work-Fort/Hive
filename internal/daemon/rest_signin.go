@@ -311,7 +311,7 @@ func loadSignIn(ctx context.Context, store domain.Store, account string, now tim
 
 // --- routes ---
 
-func registerSignInRoutes(api huma.API, store domain.Store, authz *AuthzService, defaultKeeper, defaultLoginKeeper string) {
+func registerSignInRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 	tags := []string{"Catalog"}
 
 	huma.Register(api, huma.Operation{
@@ -367,9 +367,13 @@ func registerSignInRoutes(api huma.API, store domain.Store, authz *AuthzService,
 		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
 			return nil, mapDomainErr(err)
 		}
+		keepers, err := store.GetKeeperSettings(ctx)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
 		out := &SignInSettingsOutput{}
-		out.Body.DefaultKeeper = defaultKeeper
-		out.Body.DefaultLoginKeeper = defaultLoginKeeper
+		out.Body.DefaultKeeper = keepers.DefaultKeeper
+		out.Body.DefaultLoginKeeper = keepers.DefaultLoginKeeper
 		if authz.localWorkers != nil {
 			out.Body.LocalWorkerTeamID = authz.localWorkers.WorkerTeamID
 		}

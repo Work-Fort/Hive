@@ -7,11 +7,14 @@ import { issueSummary, modelIssueFromRoute } from './profiles/issues';
 import { AccountsView } from './profiles/AccountsView';
 import { AgentsView } from './profiles/AgentsView';
 import { PresetsView } from './profiles/PresetsView';
+import { KeepersView } from './profiles/KeepersView';
+import { RuntimeEnvView } from './profiles/RuntimeEnvView';
 import { RuntimeImagesView } from './profiles/RuntimeImagesView';
 import { ErrorAlert, ListProblem, listProblem } from './profiles/shared';
 import { ROLLOUT_POLL_MS } from './profiles/rollout';
 import { createProfilesStore } from './profiles/store';
 import { MyDevices } from './devices/MyDevices';
+import { createReload } from './reactive';
 import { MemoryFocus, MemoryLevel } from './memory/MemoryList';
 import { MemoryPanel } from './memory/MemoryPanel';
 import { RolesDomain, RolesView } from './roles/RolesDomain';
@@ -21,7 +24,7 @@ import { HIVE_CSS, plural } from './ui';
 /** The domains of the sidebar, and the model issues. */
 export type HiveSection = 'agents' | 'teams' | 'roles' | 'memory' | 'devices' | 'accounts' | 'model-issues';
 
-export type AccountsTab = 'accounts' | 'presets' | 'images';
+export type AccountsTab = 'accounts' | 'presets' | 'images' | 'runtime-env' | 'keepers';
 
 export interface DeepLinkDetail {
   rawRoute?: string;
@@ -53,7 +56,7 @@ export function sectionFromRoute(route?: string): HiveSection {
   if (memoryScopeFromRoute(route)) return 'memory';
   const s = segmentsOf(route);
   if (modelIssueFromRoute(route)) return 'model-issues';
-  if (s.includes('accounts') || s.includes('presets') || s.includes('images')) return 'accounts';
+  if (['accounts', 'presets', 'images', 'runtime-env', 'keepers'].some((tab) => s.includes(tab))) return 'accounts';
   if (s.includes('base-prompts') || s.includes('prompts') || s.includes('roles') || s.includes('docs')) return 'roles';
   if (s.includes('memory')) return 'memory';
   if (s.includes('teams') || s.includes('team-defaults')) return 'teams';
@@ -73,6 +76,8 @@ export function accountsTabFromRoute(route?: string): AccountsTab | undefined {
   const s = segmentsOf(route);
   if (s.includes('presets')) return 'presets';
   if (s.includes('images')) return 'images';
+  if (s.includes('runtime-env')) return 'runtime-env';
+  if (s.includes('keepers')) return 'keepers';
   if (s.includes('accounts')) return 'accounts';
   return undefined;
 }
@@ -251,7 +256,14 @@ export function App(props: HiveAppProps) {
   // The agent to open in the inspector; a new object for every deep link.
   const [agentRequest, setAgentRequest] = createSignal<{ id: string }>();
 
-  // Accounts, presets and runtime images are admin views; a deep link to them falls back to the agents.
+  // The default keepers need more than the other account views.
+  const keeperAdmin = createReload(
+    () => [client(), accountsOpened() && store.state.catalogAdmin],
+    async () => accountsOpened() && store.state.catalogAdmin && (await client().canManageKeepers()),
+    false,
+  );
+
+  // The account and model views are for admins; a deep link to them falls back to the agents.
   const shown = (): HiveSection => (section() === 'accounts' && store.state.loaded && !store.state.catalogAdmin ? 'agents' : section());
 
   // Only the newest deep link may apply its document: older answers are stale.
@@ -761,6 +773,10 @@ export function App(props: HiveAppProps) {
                   <void-segmented-control-item value="accounts">Provider accounts</void-segmented-control-item>
                   <void-segmented-control-item value="presets">Model presets</void-segmented-control-item>
                   <void-segmented-control-item value="images">Runtime images</void-segmented-control-item>
+                  <void-segmented-control-item value="runtime-env">Runtime environment</void-segmented-control-item>
+                  <Show when={keeperAdmin.value()}>
+                    <void-segmented-control-item value="keepers">Default keepers</void-segmented-control-item>
+                  </Show>
                 </void-segmented-control>
               </void-toolbar>
               <Switch>
@@ -778,6 +794,12 @@ export function App(props: HiveAppProps) {
                 </Match>
                 <Match when={accountsTab() === 'images'}>
                   <RuntimeImagesView client={client()} refresh={refreshCount()} />
+                </Match>
+                <Match when={accountsTab() === 'runtime-env'}>
+                  <RuntimeEnvView client={client()} refresh={refreshCount()} />
+                </Match>
+                <Match when={accountsTab() === 'keepers'}>
+                  <KeepersView client={client()} refresh={refreshCount()} />
                 </Match>
               </Switch>
             </Show>

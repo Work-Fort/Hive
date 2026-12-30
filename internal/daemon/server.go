@@ -60,6 +60,9 @@ type ServerConfig struct {
 	// RuntimeImages is the runtime → tool set → image map in the database.
 	// Nil: a catalog of Store.
 	RuntimeImages *replace.RuntimeImageCatalog
+	// RuntimeEnv is the environment variables of each runtime in the
+	// database. Nil: that of Replacements, else a catalog of Store.
+	RuntimeEnv *replace.RuntimeEnvCatalog
 	// Wake wakes persistent agents. Nil: Replacements, which wakes them
 	// through Nexus.
 	Wake *replace.Service
@@ -68,12 +71,6 @@ type ServerConfig struct {
 	Rollouts *rollout.Service
 	// Metrics records requests and authorization denials. Nil: not recorded.
 	Metrics *metrics.Metrics
-	// DefaultKeeper is the canonical name of the sign-in keeper of new
-	// subscription accounts that name none ("" = none).
-	DefaultKeeper string
-	// DefaultLoginKeeper is the keeper the app offers for claude-acp, agy-acp
-	// and github-copilot accounts ("" = none). Hive never fills it in.
-	DefaultLoginKeeper string
 	// PublicURL is the address at which a person opens Hive's pages (validated,
 	// no trailing slash; "" = unset): the base of the url of a model issue.
 	PublicURL string
@@ -159,8 +156,8 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	registerAPIKeyRoutes(api, cfg.Store, authz)
 	registerPolicyRoutes(api, cfg.Store, authz)
 	registerPolicyBundleRoutes(api, cfg.Store, authz, authz.bundleRules, cfg.BundlesMaxAge)
-	registerCatalogRoutes(api, cfg.Store, authz, cfg.DefaultKeeper)
-	registerSignInRoutes(api, cfg.Store, authz, cfg.DefaultKeeper, cfg.DefaultLoginKeeper)
+	registerCatalogRoutes(api, cfg.Store, authz)
+	registerSignInRoutes(api, cfg.Store, authz)
 	profiles := NewProfileService(cfg.Store)
 	if cfg.Provisioning != nil {
 		profiles = cfg.Provisioning.Profiles()
@@ -174,6 +171,15 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 		runtimeImages = replace.NewRuntimeImageCatalog(cfg.Store)
 	}
 	registerRuntimeImageRoutes(api, cfg.Replacements, runtimeImages, authz)
+	runtimeEnv := cfg.RuntimeEnv
+	if runtimeEnv == nil && cfg.Replacements != nil {
+		runtimeEnv = cfg.Replacements.EnvCatalog
+	}
+	if runtimeEnv == nil {
+		runtimeEnv = replace.NewRuntimeEnvCatalog(cfg.Store)
+	}
+	registerRuntimeEnvRoutes(api, runtimeEnv, authz)
+	registerKeeperSettingsRoutes(api, cfg.Store, authz)
 	registerToolAccountRoutes(api, cfg.Store, authz)
 	rollouts := cfg.Rollouts
 	if rollouts == nil {
@@ -202,6 +208,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 		Authz:         authz,
 		Metrics:       cfg.Metrics,
 		RuntimeImages: runtimeImages,
+		RuntimeEnv:    runtimeEnv,
 
 		MaxAttachmentBytes: cfg.MaxAttachmentBytes,
 	})

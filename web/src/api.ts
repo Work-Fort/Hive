@@ -323,6 +323,19 @@ export interface RuntimeImage {
   image: string;
 }
 
+/** The non-secret environment variables that the VMs of one runtime get. */
+export interface RuntimeEnv {
+  runtime: string;
+  /** Missing for an entry without variables. */
+  env?: Record<string, string>;
+}
+
+/** The default keepers of new accounts. ProtoJSON leaves an empty one out. */
+export interface KeeperSettings {
+  default_keeper?: string;
+  default_login_keeper?: string;
+}
+
 export interface ModelPreset {
   name: string;
   provider_pattern: string;
@@ -1136,7 +1149,7 @@ export class HiveClient {
   }
 
   /**
-   * Reports whether a read guarded by agent:manage is permitted. Other
+   * Reports whether a read guarded by a capability is permitted. Other
    * failures count as permitted: the server still authorizes every write, so
    * an unrelated error must not lock an admin out of switching accounts.
    */
@@ -1230,6 +1243,34 @@ export class HiveClient {
 
   deleteRuntimeImage(runtime: string, toolSet: string): Promise<void> {
     return this.request<void>('DELETE', runtimeImagePath(runtime, toolSet));
+  }
+
+  async listRuntimeEnv(): Promise<RuntimeEnv[]> {
+    // An empty list is omitted from the answer.
+    return (await this.get<{ runtimes?: RuntimeEnv[] }>('/v1/runtime-env')).runtimes ?? [];
+  }
+
+  /** Replaces all variables of a runtime, adding or changing the entry. */
+  putRuntimeEnv(runtime: string, env: Record<string, string>): Promise<RuntimeEnv> {
+    return this.request<RuntimeEnv>('PUT', runtimeEnvPath(runtime), { env });
+  }
+
+  deleteRuntimeEnv(runtime: string): Promise<void> {
+    return this.request<void>('DELETE', runtimeEnvPath(runtime));
+  }
+
+  /** Resolves true only for holders of policy:admin. */
+  canManageKeepers(): Promise<boolean> {
+    return this.allowed(KEEPERS_PATH);
+  }
+
+  getKeeperSettings(): Promise<KeeperSettings> {
+    return this.get<KeeperSettings>(KEEPERS_PATH);
+  }
+
+  /** Changes the given keepers; an empty one is cleared. */
+  putKeeperSettings(change: KeeperSettings): Promise<KeeperSettings> {
+    return this.request<KeeperSettings>('PUT', KEEPERS_PATH, change);
   }
 
   /**
@@ -1370,6 +1411,12 @@ function accountPath(name: string): string {
 
 function presetPath(name: string): string {
   return `/v1/catalog/presets/${encodeURIComponent(name)}`;
+}
+
+const KEEPERS_PATH = '/v1/settings/keepers';
+
+function runtimeEnvPath(runtime: string): string {
+  return `/v1/runtime-env/${encodeURIComponent(runtime)}`;
 }
 
 function runtimeImagePath(runtime: string, toolSet: string): string {

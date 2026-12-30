@@ -449,11 +449,7 @@ func TestSignInStart_Settings(t *testing.T) {
 	if read(); got.DefaultLoginKeeper != "" {
 		t.Errorf("settings = %+v", got)
 	}
-	e.srv = NewServer(ServerConfig{
-		OIDCValidator: e.tokens, Policy: e.prov, BootstrapAdmins: []string{"root-admin"}, Health: NewHealthService(),
-		Store: e.store, Provisioning: NewProvisioningService(e.store, NewHealthService(), 10),
-		DefaultKeeper: "k1", DefaultLoginKeeper: "k2",
-	})
+	e.expect(http.StatusOK, http.MethodPut, keeperSettingsPath, "root-tok", map[string]string{"default_keeper": "k1", "default_login_keeper": "k2"})
 	if read(); got.DefaultKeeper != "k1" || got.DefaultLoginKeeper != "k2" {
 		t.Errorf("settings = %+v", got)
 	}

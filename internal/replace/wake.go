@@ -346,8 +346,8 @@ func (s *Service) wakeExisting(ctx context.Context, vms VMs, agent *domain.Agent
 		return nil, err
 	}
 	set := map[string]string{}
-	want := s.wantEnv(runtime, agent.ID)
-	for k := range s.changedEnv(runtime, agent.ID, vm.Env) {
+	want := s.wantEnv(ctx, runtime, agent.ID)
+	for k := range changedEnv(want, vm.Env) {
 		set[k] = want[k]
 	}
 	_, _, resize, _ := specSize(spec, vm)
@@ -488,7 +488,7 @@ func (s *Service) recreate(ctx context.Context, node WakeVMs, agent *domain.Agen
 
 	env := map[string]string{}
 	maps.Copy(env, spec.Env)
-	maps.Copy(env, s.wantEnv(runtime, agent.ID))
+	maps.Copy(env, s.wantEnv(ctx, runtime, agent.ID))
 	env[AgentNameEnv] = agent.ID
 	req := domain.CreateVMRequest{
 		Name: spec.Name(agent.ID), Tags: spec.Tags, Image: image, NetworkID: spec.NetworkID, RootSize: spec.RootSize,

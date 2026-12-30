@@ -76,3 +76,6 @@ func (s *Store) afterPurge(ctx context.Context) {
 
 // runtimeImagesLock is empty: SQLite serializes writers itself.
 const runtimeImagesLock = ""
+
+// settingImportsLock is empty: SQLite serializes writers itself.
+const settingImportsLock = ""

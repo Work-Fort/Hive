@@ -72,3 +72,7 @@ func (s *Store) afterPurge(context.Context) {}
 
 // runtimeImagesLock keeps two Hives from importing --runtime-images at once.
 const runtimeImagesLock = "LOCK TABLE runtime_images IN EXCLUSIVE MODE"
+
+// settingImportsLock runs the writes and one-time imports of the runtime
+// environment and the default keepers one at a time, not readers.
+const settingImportsLock = "LOCK TABLE setting_imports IN SHARE ROW EXCLUSIVE MODE"

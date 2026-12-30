@@ -15,8 +15,8 @@ hive daemon --local-mode --seed-file /seed/seed.json
 | `--oidc-jwks-url` | `HIVE_OIDC_JWKS_URL` | none | Fetch signing keys from here instead of through discovery |
 | `--wake-backend` | `HIVE_WAKE_BACKEND` | `flow` with `--local-mode`, else `nexus` | Agent runtime that wakes persistent agents |
 | `--flow-runtime-url` | `HIVE_FLOW_RUNTIME_URL` | from the seed | Flow's local agent runtime; the `flow` backend needs it from here or the seed |
-| `--default-keeper` | `HIVE_DEFAULT_KEEPER` | none | Identity of the service that keeps ChatGPT sign-ins. Without it the Add account form says that ChatGPT sign-in isn't available |
-| `--default-login-keeper` | `HIVE_DEFAULT_LOGIN_KEEPER` | none | Keeper the app offers for claude-acp, agy-acp and github-copilot accounts. Hive never fills it in |
+| `--default-keeper` | `HIVE_DEFAULT_KEEPER` | none | Identity of the service that keeps ChatGPT sign-ins. Without it the Add account form says that ChatGPT sign-in isn't available. Imported into the database once; change it afterwards with `hive settings keepers set` or in the app |
+| `--default-login-keeper` | `HIVE_DEFAULT_LOGIN_KEEPER` | none | Keeper the app offers for claude-acp, agy-acp and github-copilot accounts. Hive never fills it in. Imported once, together with `--default-keeper` |
 
 In local mode Flow's local runtime runs persistent agents and plays Nexus's
 part: `POST /v1/agents/{id}/wake` asks Flow to start the agent (see *Waking
@@ -105,7 +105,7 @@ and nothing else from the seed, in plaintext in a file with mode `0600`:
 | `human`, by token `sub` | Everything, on every team. Only `policy:admin` holders can change their rights |
 | `identities` with the role `admin` | `agent:manage`: agents, the API keys of local workers, and the first key of an agent without any rights |
 | The Flow service: exactly `username` `flow`, `type` `service`, `role` `admin` | `agent:manage` as above, `team:read`: teams, their members and `GET /v1/directory/teams`, and `directory:read`: everyone in `GET /v1/directory/principals`. It has its own policy rule, so no other `admin` gets these reads |
-| `identities` with the role `auth-keeper` (the ChatGPT keeper) | `account:keep`: the sign-ins and models of the accounts whose `keeper` it is, and nothing else. Set `--default-keeper` to the same username |
+| `identities` with the role `auth-keeper` (the ChatGPT keeper) | `account:keep`: the sign-ins and models of the accounts whose `keeper` it is, and nothing else. Set `--default-keeper` to the same username before the first start |
 | `<principal_prefix>*`, and `identities` with the role `local-worker` | `role:read`, `memory:read`, `memory:write`, `task:read`, `task:write` on their own team |
 
 - **The human's `sub` is reserved.** Policy rules match subjects and usernames
