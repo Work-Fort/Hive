@@ -257,14 +257,7 @@ export function ApiKeyDrawer(props: {
               }}
             >
               <void-stack gap="inside">
-                <void-field
-                  label="API key"
-                  helper={
-                    replacing()
-                      ? 'The current key stays in use until the new one is checked and stored.'
-                      : 'The provider checks the key before it is stored.'
-                  }
-                >
+                <void-field label="API key">
                   <void-input
                     type="password"
                     value={key()}
@@ -275,6 +268,11 @@ export function ApiKeyDrawer(props: {
                     data-key-input
                     ref={on('void-input', { 'void-input': (ev) => setKey(ev.detail.value) })}
                   />
+                  <void-field-helper>
+                    {replacing()
+                      ? 'The current key stays in use until the new one is checked and stored.'
+                      : 'The provider checks the key before it is stored.'}
+                  </void-field-helper>
                 </void-field>
                 <button type="submit" hidden />
               </void-stack>

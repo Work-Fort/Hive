@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flush } from 'solid-js';
 import { mount, unmount } from '../index';
 import { rolesViewFromRoute, sectionFromRoute } from '../App';
-import { busy, button, choose, click, closeModal, domain, fakeHive, fieldAttr, menu, modals, type } from '../testing';
+import { busy, button, choose, click, closeModal, domain, fakeHive, fieldAttr, fieldHelper, menu, modals, type } from '../testing';
 import { filterPrompts, loadPrompts, matchers, preview, sortPrompts } from './BasePromptsPanel';
 import { APIError, type BasePrompt, type HiveClient, type Team } from '../api';
 
@@ -167,7 +167,7 @@ describe('base prompts panel', () => {
     routes['PATCH /v1/base-prompts/bp_shutdown_handoff'] = { $status: 422, detail: 'the shutdown handoff prompt cannot belong to a team' };
     act('Edit shutdown-handoff');
     const drawer = modals(el)[0];
-    expect(fieldAttr(drawer, 'Scope', 'helper')).toContain('stays global');
+    expect(fieldHelper(drawer, 'Scope')).toContain('stays global');
     choose(drawer, 'Scope', 't1');
     click(button('Save', drawer));
     await vi.waitFor(() => expect(drawer.textContent).toContain('cannot belong to a team'));

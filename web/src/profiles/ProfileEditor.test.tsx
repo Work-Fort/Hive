@@ -79,13 +79,14 @@ describe('model field', () => {
   };
   const combobox = () => el.querySelector<Combobox>('void-drawer void-combobox')!;
   const input = () => combobox()?.querySelector('input')!;
-  const field = () => combobox().closest('void-field') as HTMLElement & { error: string; helper: string };
+  const field = () => combobox().closest('void-field') as HTMLElement & { error: string };
+  const helper = () => field().querySelector('void-field-helper')?.textContent;
   const options = () => [...combobox().querySelectorAll('void-option')].map((o) => o.textContent);
   const headings = () => [...combobox().querySelectorAll('void-option-group-label')].map((l) => l.textContent);
   /** Text of the elements that are neither hidden nor in a hidden group. */
   const visible = (tag: string) =>
     [...combobox().querySelectorAll(tag)].filter((e) => !e.closest('[hidden]')).map((e) => e.textContent);
-  const loaded = () => vi.waitFor(() => expect(field().helper).not.toBe('Loading models...'));
+  const loaded = () => vi.waitFor(() => expect(helper()).not.toBe('Loading models...'));
   const type = (text: string) => {
     input().focus();
     input().value = text;
@@ -300,9 +301,9 @@ describe('model field', () => {
 
   it('takes a typed model when discovery fails', async () => {
     await open('Edit One', { own, hold: ['one'], broken: true });
-    expect(field().helper).toBe('Loading models...');
+    expect(helper()).toBe('Loading models...');
     release.one();
-    await vi.waitFor(() => expect(field().helper).toMatch(/^Discovered models are unavailable: /));
+    await vi.waitFor(() => expect(helper()).toMatch(/^Discovered models are unavailable: /));
     type('my/model');
     expect((await save()).model).toBe('my/model');
   });

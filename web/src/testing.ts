@@ -80,10 +80,16 @@ export function closeModal(modal: Element) {
   flush();
 }
 
-/** An attribute, such as error or helper, of the field with this label. */
+/** An attribute, such as error, of the field with this label. */
 export function fieldAttr(root: ParentNode, label: string, attr: string): string | null | undefined {
   const field = [...root.querySelectorAll('void-field')].find((f) => f.getAttribute('label') === label);
   return field?.getAttribute(attr);
+}
+
+/** The helper text of the field with this label. */
+export function fieldHelper(root: ParentNode, label: string): string | null | undefined {
+  const field = [...root.querySelectorAll('void-field')].find((f) => f.getAttribute('label') === label);
+  return field?.querySelector('void-field-helper')?.textContent;
 }
 
 /** The page of one domain: agents, teams, roles, memory or accounts. */

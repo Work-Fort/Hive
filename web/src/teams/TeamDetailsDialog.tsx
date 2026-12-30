@@ -80,10 +80,11 @@ export function TeamDetailsDialog(props: { client: HiveClient; team: Team; onSav
             onChange={setHandle}
           />
           <Show when={props.team.Slug}>
-            <void-field label="Slug" helper="The slug never changes, so references to the team in other services keep working.">
+            <void-field label="Slug">
               <span data-void-type="code" data-team-slug="">
                 {props.team.Slug}
               </span>
+              <void-field-helper>The slug never changes, so references to the team in other services keep working.</void-field-helper>
             </void-field>
           </Show>
         </void-stack>

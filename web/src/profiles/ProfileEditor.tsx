@@ -689,10 +689,11 @@ export function ProfileEditor(props: {
         <Show
           when={!bulk}
           fallback={
-            <void-field helper="Uncheck if they were tuned for the previous model. Settings the new account does not support are dropped.">
+            <void-field>
               <void-checkbox checked={keepSettings()} ref={on('void-checkbox', { 'void-change': (ev) => setKeepSettings(ev.detail.checked) })}>
                 Keep each agent's setting overrides
               </void-checkbox>
+              <void-field-helper>Uncheck if they were tuned for the previous model. Settings the new account does not support are dropped.</void-field-helper>
             </void-field>
           }
         >
@@ -751,13 +752,6 @@ export function ModelPicker(props: {
       label="Model"
       required
       error={props.error ?? ''}
-      helper={
-        props.loading
-          ? 'Loading models...'
-          : props.catalogError
-            ? `Discovered models are unavailable: ${props.catalogError}`
-            : `Pick a model, or type an ID exactly as the provider names it.${refreshed()}`
-      }
     >
       <void-stack gap="stack">
         <Show when={props.retired}>
@@ -802,6 +796,13 @@ export function ModelPicker(props: {
           </void-combobox-content>
         </void-combobox>
       </void-stack>
+      <void-field-helper>
+        {props.loading
+          ? 'Loading models...'
+          : props.catalogError
+            ? `Discovered models are unavailable: ${props.catalogError}`
+            : `Pick a model, or type an ID exactly as the provider names it.${refreshed()}`}
+      </void-field-helper>
     </void-field>
   );
 }

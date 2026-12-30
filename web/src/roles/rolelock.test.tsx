@@ -94,7 +94,7 @@ describe('role team and lock', () => {
     el.querySelector<HTMLElement>('void-table[aria-label="Roles"] tbody tr')!.click();
     await vi.waitFor(() => expect(el.querySelector('[data-role-access] select[disabled]')).toBeNull());
     expect(el.querySelector('[data-role-access] void-alert')).toBeNull();
-    expect(el.querySelector('[data-role-access] void-field[label="Lock"]')!.getAttribute('helper')).toContain('only people or agents with the permission to lock roles can edit it');
+    expect(el.querySelector('[data-role-access] void-field[label="Lock"] void-field-helper')!.textContent).toContain('only people or agents with the permission to lock roles can edit it');
   });
 
   it('goes back to the real lock and says why when Hive refuses a change', async () => {
