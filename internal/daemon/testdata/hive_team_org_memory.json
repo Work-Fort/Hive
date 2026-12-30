@@ -1,0 +1,5131 @@
+{
+  "version": 1,
+  "description": "Contract vectors for a team's organization memory setting; the rules are in proto/workfort/hive/v1/team_api.proto, \"Organization memory\". All names and values are synthetic. `values`: whether Hive takes `value` as org_memory of a create or patch. `readbacks`: `body` is the TeamRecord that GET /v1/teams/tm_testers answers after \"none\" was asked for; `provision` is whether the caller may go on and provision testers. `authority` is where the caller has team:manage: `fort` (all teams), `team` (only this team; for a create, only an existing team), `other_team`, `none`, or `no_policy`: Hive has no policy and lets the caller through, which is no authority to widen. `creates`: `org_memory` is the setting of the new team. `patches`: `before` and `after` are the stored team; a refused call changes nothing. A `caller` has a `kind` (`agent` or `person`), an `access_state`, the stored org_memory of its `primary` team (\"\": an agent without a primary team, or a person; `error`: Hive can't read the team) and of its `secondary` teams, `grants` of the policy (`team` `*` means all teams) and `key_scopes` (empty: the key isn't scoped). `reads`: whether the caller may read organization memory. `sequences`: the same after each `change` of the caller. `surfaces`: what each REST call answers to an agent of the team in both cases, without any other grant; an array has elements of `type`, and a call without `type` answers bytes. `by_id`: what a restricted caller without a grant to read organization memory gets for `call`, with the ID of an organization memory document as well as with an unknown ID: the two must not differ. `policy` false: Hive has no policy. `loaded`: the answer of GET /v1/agents/{id}/loaded-documents for a stored set; `gone`: the version no longer exists and its kind isn't known; `readable`: whether the caller may read a document of another kind. `tools`: how each MCP tool refuses. `provisioning`: `memory` is TeamRecord.memory of the primary team; `documents` are all stored ones, newest first in each level, with their size in `tokens`; `response` is the ProvisioningResponse, shortened. `moves`: PUT /v1/agents/agt_1. `teams` has the stored org_memory of each team (`error`: Hive can't read it) and `authority` the teams for which the caller has each permission (`*`: all teams), both in the transaction of the write; `agent_grants` are grants of the agent, which make no difference. `read_before` is what Hive read before the transaction, where that differs: it must not decide. `before` and `after` are the stored agent.",
+  "values": [
+    {
+      "id": "full",
+      "value": "full",
+      "valid": true
+    },
+    {
+      "id": "none",
+      "value": "none",
+      "valid": true
+    },
+    {
+      "id": "empty",
+      "value": "",
+      "valid": false
+    },
+    {
+      "id": "upper_case",
+      "value": "NONE",
+      "valid": false
+    },
+    {
+      "id": "mixed_case",
+      "value": "Full",
+      "valid": false
+    },
+    {
+      "id": "space",
+      "value": " none",
+      "valid": false
+    },
+    {
+      "id": "other_switch",
+      "value": "disabled",
+      "valid": false
+    },
+    {
+      "id": "unknown",
+      "value": "partial",
+      "valid": false
+    },
+    {
+      "id": "boolean",
+      "value": false,
+      "valid": false
+    },
+    {
+      "id": "number",
+      "value": 0,
+      "valid": false
+    }
+  ],
+  "readbacks": [
+    {
+      "id": "none",
+      "body": {
+        "id": "tm_testers",
+        "name": "testers",
+        "slug": "testers",
+        "display_name": "Testers",
+        "memory": "enabled",
+        "created_at": "2026-12-30T08:00:00Z",
+        "updated_at": "2026-12-30T08:00:00Z",
+        "org_memory": "none"
+      },
+      "provision": true
+    },
+    {
+      "id": "full",
+      "body": {
+        "id": "tm_testers",
+        "name": "testers",
+        "slug": "testers",
+        "display_name": "Testers",
+        "memory": "enabled",
+        "created_at": "2026-12-30T08:00:00Z",
+        "updated_at": "2026-12-30T08:00:00Z",
+        "org_memory": "full"
+      },
+      "provision": false
+    },
+    {
+      "id": "older_hive_omits_it",
+      "body": {
+        "id": "tm_testers",
+        "name": "testers",
+        "slug": "testers",
+        "display_name": "Testers",
+        "memory": "enabled",
+        "created_at": "2026-12-30T08:00:00Z",
+        "updated_at": "2026-12-30T08:00:00Z"
+      },
+      "provision": false
+    },
+    {
+      "id": "empty",
+      "body": {
+        "id": "tm_testers",
+        "name": "testers",
+        "slug": "testers",
+        "display_name": "Testers",
+        "memory": "enabled",
+        "created_at": "2026-12-30T08:00:00Z",
+        "updated_at": "2026-12-30T08:00:00Z",
+        "org_memory": ""
+      },
+      "provision": false
+    },
+    {
+      "id": "unknown_value",
+      "body": {
+        "id": "tm_testers",
+        "name": "testers",
+        "slug": "testers",
+        "display_name": "Testers",
+        "memory": "enabled",
+        "created_at": "2026-12-30T08:00:00Z",
+        "updated_at": "2026-12-30T08:00:00Z",
+        "org_memory": "partial"
+      },
+      "provision": false
+    },
+    {
+      "id": "upper_case",
+      "body": {
+        "id": "tm_testers",
+        "name": "testers",
+        "slug": "testers",
+        "display_name": "Testers",
+        "memory": "enabled",
+        "created_at": "2026-12-30T08:00:00Z",
+        "updated_at": "2026-12-30T08:00:00Z",
+        "org_memory": "NONE"
+      },
+      "provision": false
+    },
+    {
+      "id": "memory_disabled_is_not_none",
+      "body": {
+        "id": "tm_testers",
+        "name": "testers",
+        "slug": "testers",
+        "display_name": "Testers",
+        "memory": "disabled",
+        "created_at": "2026-12-30T08:00:00Z",
+        "updated_at": "2026-12-30T08:00:00Z",
+        "org_memory": "full"
+      },
+      "provision": false
+    },
+    {
+      "id": "another_team",
+      "body": {
+        "id": "tm_other",
+        "name": "testers",
+        "slug": "testers",
+        "display_name": "Testers",
+        "memory": "enabled",
+        "created_at": "2026-12-30T08:00:00Z",
+        "updated_at": "2026-12-30T08:00:00Z",
+        "org_memory": "none"
+      },
+      "provision": false
+    },
+    {
+      "id": "pascal_case_keys",
+      "body": {
+        "ID": "tm_testers",
+        "Name": "testers",
+        "Slug": "testers",
+        "roles_locked": false,
+        "memory": "enabled",
+        "org_memory": "none"
+      },
+      "provision": true
+    },
+    {
+      "id": "pascal_case_keys_older_hive",
+      "body": {
+        "ID": "tm_testers",
+        "Name": "testers",
+        "Slug": "testers",
+        "roles_locked": false,
+        "memory": "enabled"
+      },
+      "provision": false
+    }
+  ],
+  "creates": [
+    {
+      "id": "team_omitted",
+      "route": "/v1/teams",
+      "authority": "fort",
+      "body": {
+        "name": "testers"
+      },
+      "status": 201,
+      "org_memory": "full"
+    },
+    {
+      "id": "team_full",
+      "route": "/v1/teams",
+      "authority": "fort",
+      "body": {
+        "name": "testers",
+        "org_memory": "full"
+      },
+      "status": 201,
+      "org_memory": "full"
+    },
+    {
+      "id": "team_none",
+      "route": "/v1/teams",
+      "authority": "fort",
+      "body": {
+        "name": "testers",
+        "org_memory": "none"
+      },
+      "status": 201,
+      "org_memory": "none"
+    },
+    {
+      "id": "team_invalid",
+      "route": "/v1/teams",
+      "authority": "fort",
+      "body": {
+        "name": "testers",
+        "org_memory": "partial"
+      },
+      "status": 422
+    },
+    {
+      "id": "team_empty",
+      "route": "/v1/teams",
+      "authority": "fort",
+      "body": {
+        "name": "testers",
+        "org_memory": ""
+      },
+      "status": 422
+    },
+    {
+      "id": "team_delegated_full",
+      "route": "/v1/teams",
+      "authority": "team",
+      "body": {
+        "name": "testers",
+        "org_memory": "full"
+      },
+      "status": 403
+    },
+    {
+      "id": "team_delegated_omitted",
+      "route": "/v1/teams",
+      "authority": "team",
+      "body": {
+        "name": "testers"
+      },
+      "status": 403
+    },
+    {
+      "id": "team_no_authority",
+      "route": "/v1/teams",
+      "authority": "none",
+      "body": {
+        "name": "testers",
+        "org_memory": "none"
+      },
+      "status": 403
+    },
+    {
+      "id": "provisioned_omitted",
+      "route": "/v1/provisioning/teams",
+      "authority": "fort",
+      "body": {
+        "idempotency_key": "key-1",
+        "team": {
+          "name": "testers"
+        }
+      },
+      "status": 201,
+      "org_memory": "full"
+    },
+    {
+      "id": "provisioned_full",
+      "route": "/v1/provisioning/teams",
+      "authority": "fort",
+      "body": {
+        "idempotency_key": "key-1",
+        "team": {
+          "name": "testers",
+          "org_memory": "full"
+        }
+      },
+      "status": 201,
+      "org_memory": "full"
+    },
+    {
+      "id": "provisioned_none",
+      "route": "/v1/provisioning/teams",
+      "authority": "fort",
+      "body": {
+        "idempotency_key": "key-1",
+        "team": {
+          "name": "testers",
+          "org_memory": "none"
+        }
+      },
+      "status": 201,
+      "org_memory": "none"
+    },
+    {
+      "id": "provisioned_invalid",
+      "route": "/v1/provisioning/teams",
+      "authority": "fort",
+      "body": {
+        "idempotency_key": "key-1",
+        "team": {
+          "name": "testers",
+          "org_memory": "partial"
+        }
+      },
+      "status": 422
+    },
+    {
+      "id": "provisioned_empty",
+      "route": "/v1/provisioning/teams",
+      "authority": "fort",
+      "body": {
+        "idempotency_key": "key-1",
+        "team": {
+          "name": "testers",
+          "org_memory": ""
+        }
+      },
+      "status": 422
+    },
+    {
+      "id": "provisioned_delegated_full",
+      "route": "/v1/provisioning/teams",
+      "authority": "team",
+      "body": {
+        "idempotency_key": "key-1",
+        "team": {
+          "name": "testers",
+          "org_memory": "full"
+        }
+      },
+      "status": 403
+    },
+    {
+      "id": "provisioned_delegated_omitted",
+      "route": "/v1/provisioning/teams",
+      "authority": "team",
+      "body": {
+        "idempotency_key": "key-1",
+        "team": {
+          "name": "testers"
+        }
+      },
+      "status": 403
+    },
+    {
+      "id": "provisioned_no_authority",
+      "route": "/v1/provisioning/teams",
+      "authority": "none",
+      "body": {
+        "idempotency_key": "key-1",
+        "team": {
+          "name": "testers",
+          "org_memory": "none"
+        }
+      },
+      "status": 403
+    },
+    {
+      "id": "team_no_policy_full",
+      "route": "/v1/teams",
+      "authority": "no_policy",
+      "body": {
+        "name": "testers",
+        "org_memory": "full"
+      },
+      "status": 201,
+      "org_memory": "full"
+    }
+  ],
+  "patches": [
+    {
+      "id": "omitted_keeps_none",
+      "authority": "fort",
+      "before": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      },
+      "body": {
+        "name": "qa"
+      },
+      "status": 200,
+      "after": {
+        "name": "qa",
+        "memory": "enabled",
+        "org_memory": "none"
+      }
+    },
+    {
+      "id": "omitted_keeps_full",
+      "authority": "fort",
+      "before": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "full"
+      },
+      "body": {
+        "name": "qa"
+      },
+      "status": 200,
+      "after": {
+        "name": "qa",
+        "memory": "enabled",
+        "org_memory": "full"
+      }
+    },
+    {
+      "id": "omitted_keeps_none_delegated",
+      "authority": "team",
+      "before": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      },
+      "body": {
+        "name": "qa"
+      },
+      "status": 200,
+      "after": {
+        "name": "qa",
+        "memory": "enabled",
+        "org_memory": "none"
+      }
+    },
+    {
+      "id": "full_to_none",
+      "authority": "fort",
+      "before": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "full"
+      },
+      "body": {
+        "org_memory": "none"
+      },
+      "status": 200,
+      "after": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      }
+    },
+    {
+      "id": "none_to_full",
+      "authority": "fort",
+      "before": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      },
+      "body": {
+        "org_memory": "full"
+      },
+      "status": 200,
+      "after": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "full"
+      }
+    },
+    {
+      "id": "invalid",
+      "authority": "fort",
+      "before": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      },
+      "body": {
+        "org_memory": "partial"
+      },
+      "status": 422,
+      "after": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      }
+    },
+    {
+      "id": "invalid_changes_nothing_else",
+      "authority": "fort",
+      "before": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      },
+      "body": {
+        "name": "qa",
+        "org_memory": "FULL"
+      },
+      "status": 422,
+      "after": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      }
+    },
+    {
+      "id": "empty_is_no_reset",
+      "authority": "fort",
+      "before": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      },
+      "body": {
+        "org_memory": ""
+      },
+      "status": 422,
+      "after": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      }
+    },
+    {
+      "id": "delegated_full_to_none",
+      "authority": "team",
+      "before": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "full"
+      },
+      "body": {
+        "org_memory": "none"
+      },
+      "status": 200,
+      "after": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      }
+    },
+    {
+      "id": "delegated_none_to_full",
+      "authority": "team",
+      "before": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      },
+      "body": {
+        "org_memory": "full"
+      },
+      "status": 403,
+      "after": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      }
+    },
+    {
+      "id": "delegated_none_to_full_changes_nothing_else",
+      "authority": "team",
+      "before": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      },
+      "body": {
+        "name": "qa",
+        "org_memory": "full"
+      },
+      "status": 403,
+      "after": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      }
+    },
+    {
+      "id": "delegated_none_stays",
+      "authority": "team",
+      "before": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      },
+      "body": {
+        "org_memory": "none"
+      },
+      "status": 200,
+      "after": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      }
+    },
+    {
+      "id": "delegated_full_stays",
+      "authority": "team",
+      "before": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "full"
+      },
+      "body": {
+        "org_memory": "full"
+      },
+      "status": 200,
+      "after": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "full"
+      }
+    },
+    {
+      "id": "delegated_memory_on_keeps_none",
+      "authority": "team",
+      "before": {
+        "name": "testers",
+        "memory": "disabled",
+        "org_memory": "none"
+      },
+      "body": {
+        "memory": "enabled"
+      },
+      "status": 200,
+      "after": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      }
+    },
+    {
+      "id": "delegated_memory_on_with_full",
+      "authority": "team",
+      "before": {
+        "name": "testers",
+        "memory": "disabled",
+        "org_memory": "none"
+      },
+      "body": {
+        "memory": "enabled",
+        "org_memory": "full"
+      },
+      "status": 403,
+      "after": {
+        "name": "testers",
+        "memory": "disabled",
+        "org_memory": "none"
+      }
+    },
+    {
+      "id": "manager_of_another_team",
+      "authority": "other_team",
+      "before": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "full"
+      },
+      "body": {
+        "org_memory": "none"
+      },
+      "status": 403,
+      "after": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "full"
+      }
+    },
+    {
+      "id": "no_authority",
+      "authority": "none",
+      "before": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "full"
+      },
+      "body": {
+        "org_memory": "none"
+      },
+      "status": 403,
+      "after": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "full"
+      }
+    },
+    {
+      "id": "no_policy_none_to_full",
+      "authority": "no_policy",
+      "before": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      },
+      "body": {
+        "org_memory": "full"
+      },
+      "status": 403,
+      "after": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      }
+    },
+    {
+      "id": "no_policy_full_to_none",
+      "authority": "no_policy",
+      "before": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "full"
+      },
+      "body": {
+        "org_memory": "none"
+      },
+      "status": 200,
+      "after": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      }
+    },
+    {
+      "id": "no_policy_rename",
+      "authority": "no_policy",
+      "before": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "none"
+      },
+      "body": {
+        "name": "qa"
+      },
+      "status": 200,
+      "after": {
+        "name": "qa",
+        "memory": "enabled",
+        "org_memory": "none"
+      }
+    },
+    {
+      "id": "delegated_unknown_to_full",
+      "authority": "team",
+      "before": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "partial"
+      },
+      "body": {
+        "org_memory": "full"
+      },
+      "status": 403,
+      "after": {
+        "name": "testers",
+        "memory": "enabled",
+        "org_memory": "partial"
+      }
+    }
+  ],
+  "moves": [
+    {
+      "id": "none_to_full_manager_of_both",
+      "policy": true,
+      "teams": {
+        "tm_testers": "none",
+        "tm_dev": "full"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_testers",
+          "tm_dev"
+        ],
+        "team:manage": [
+          "tm_testers",
+          "tm_dev"
+        ]
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 403,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "none_to_full_changes_nothing_else",
+      "policy": true,
+      "teams": {
+        "tm_testers": "none",
+        "tm_dev": "full"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_testers",
+          "tm_dev"
+        ],
+        "team:manage": [
+          "tm_testers",
+          "tm_dev"
+        ]
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tessa",
+        "team_id": "tm_dev",
+        "model": "m2",
+        "runtime": "r2"
+      },
+      "status": 403,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "none_to_full_manager_of_both_agent_has_grant",
+      "policy": true,
+      "teams": {
+        "tm_testers": "none",
+        "tm_dev": "full"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_testers",
+          "tm_dev"
+        ],
+        "team:manage": [
+          "tm_testers",
+          "tm_dev"
+        ]
+      },
+      "agent_grants": [
+        {
+          "capability": "memory:read",
+          "team": "*"
+        }
+      ],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 403,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "none_to_full_fort_wide_agent_manage_only",
+      "policy": true,
+      "teams": {
+        "tm_testers": "none",
+        "tm_dev": "full"
+      },
+      "authority": {
+        "agent:manage": [
+          "*"
+        ],
+        "team:manage": [
+          "tm_testers",
+          "tm_dev"
+        ]
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 403,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "none_to_full_fort_wide",
+      "policy": true,
+      "teams": {
+        "tm_testers": "none",
+        "tm_dev": "full"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_testers",
+          "tm_dev"
+        ],
+        "team:manage": [
+          "*"
+        ]
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 200,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "none_to_full_fort_wide_changes_all",
+      "policy": true,
+      "teams": {
+        "tm_testers": "none",
+        "tm_dev": "full"
+      },
+      "authority": {
+        "agent:manage": [
+          "*"
+        ],
+        "team:manage": [
+          "*"
+        ]
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tessa",
+        "team_id": "tm_dev",
+        "model": "m2",
+        "runtime": "r2"
+      },
+      "status": 200,
+      "after": {
+        "name": "Tessa",
+        "team_id": "tm_dev",
+        "model": "m2",
+        "runtime": "r2"
+      }
+    },
+    {
+      "id": "none_to_full_fort_wide_without_agent_manage",
+      "policy": true,
+      "teams": {
+        "tm_testers": "none",
+        "tm_dev": "full"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_testers"
+        ],
+        "team:manage": [
+          "*"
+        ]
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 403,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "none_to_full_manager_of_old_team",
+      "policy": true,
+      "teams": {
+        "tm_testers": "none",
+        "tm_dev": "full"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_testers"
+        ],
+        "team:manage": [
+          "tm_testers"
+        ]
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 403,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "none_to_full_manager_of_new_team",
+      "policy": true,
+      "teams": {
+        "tm_testers": "none",
+        "tm_dev": "full"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_dev"
+        ],
+        "team:manage": [
+          "tm_dev"
+        ]
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 403,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "none_to_full_no_policy",
+      "policy": false,
+      "teams": {
+        "tm_testers": "none",
+        "tm_dev": "full"
+      },
+      "authority": {
+        "agent:manage": [],
+        "team:manage": []
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 403,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "none_to_none_manager_of_both",
+      "policy": true,
+      "teams": {
+        "tm_testers": "none",
+        "tm_dev": "none"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_testers",
+          "tm_dev"
+        ],
+        "team:manage": [
+          "tm_testers",
+          "tm_dev"
+        ]
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 200,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "none_to_none_manager_of_old_team",
+      "policy": true,
+      "teams": {
+        "tm_testers": "none",
+        "tm_dev": "none"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_testers"
+        ],
+        "team:manage": [
+          "tm_testers"
+        ]
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 403,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "none_to_none_no_policy",
+      "policy": false,
+      "teams": {
+        "tm_testers": "none",
+        "tm_dev": "none"
+      },
+      "authority": {
+        "agent:manage": [],
+        "team:manage": []
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 200,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "full_to_none_manager_of_both",
+      "policy": true,
+      "teams": {
+        "tm_testers": "full",
+        "tm_dev": "none"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_testers",
+          "tm_dev"
+        ],
+        "team:manage": [
+          "tm_testers",
+          "tm_dev"
+        ]
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 200,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "full_to_full_manager_of_both",
+      "policy": true,
+      "teams": {
+        "tm_testers": "full",
+        "tm_dev": "full"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_testers",
+          "tm_dev"
+        ],
+        "team:manage": [
+          "tm_testers",
+          "tm_dev"
+        ]
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 200,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "full_to_none_no_policy",
+      "policy": false,
+      "teams": {
+        "tm_testers": "full",
+        "tm_dev": "none"
+      },
+      "authority": {
+        "agent:manage": [],
+        "team:manage": []
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 200,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "unknown_to_full_manager_of_both",
+      "policy": true,
+      "teams": {
+        "tm_testers": "partial",
+        "tm_dev": "full"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_testers",
+          "tm_dev"
+        ],
+        "team:manage": [
+          "tm_testers",
+          "tm_dev"
+        ]
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 403,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "not_readable_to_full_manager_of_both",
+      "policy": true,
+      "teams": {
+        "tm_testers": "error",
+        "tm_dev": "full"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_testers",
+          "tm_dev"
+        ],
+        "team:manage": [
+          "tm_testers",
+          "tm_dev"
+        ]
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 403,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "none_to_unknown_manager_of_both",
+      "policy": true,
+      "teams": {
+        "tm_testers": "none",
+        "tm_dev": "partial"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_testers",
+          "tm_dev"
+        ],
+        "team:manage": [
+          "tm_testers",
+          "tm_dev"
+        ]
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 403,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "no_primary_team_to_full",
+      "policy": true,
+      "teams": {
+        "tm_dev": "full"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_testers",
+          "tm_dev"
+        ],
+        "team:manage": [
+          "tm_testers",
+          "tm_dev"
+        ]
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 403,
+      "after": {
+        "name": "Tess",
+        "team_id": "",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "rename_in_none",
+      "policy": true,
+      "teams": {
+        "tm_testers": "none",
+        "tm_dev": "full"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_testers"
+        ],
+        "team:manage": [
+          "tm_testers"
+        ]
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tessa",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 200,
+      "after": {
+        "name": "Tessa",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "model_in_none_without_team_manage",
+      "policy": true,
+      "teams": {
+        "tm_testers": "none",
+        "tm_dev": "full"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_testers"
+        ],
+        "team:manage": []
+      },
+      "agent_grants": [],
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m2",
+        "runtime": "r1"
+      },
+      "status": 200,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m2",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "new_team_opened_meanwhile",
+      "policy": true,
+      "teams": {
+        "tm_testers": "none",
+        "tm_dev": "full"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_testers",
+          "tm_dev"
+        ],
+        "team:manage": [
+          "tm_testers",
+          "tm_dev"
+        ]
+      },
+      "agent_grants": [],
+      "read_before": {
+        "team_id": "tm_testers",
+        "teams": {
+          "tm_testers": "none",
+          "tm_dev": "none"
+        }
+      },
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 403,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "old_team_restricted_meanwhile",
+      "policy": true,
+      "teams": {
+        "tm_testers": "none",
+        "tm_dev": "full"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_testers",
+          "tm_dev"
+        ],
+        "team:manage": [
+          "tm_testers",
+          "tm_dev"
+        ]
+      },
+      "agent_grants": [],
+      "read_before": {
+        "team_id": "tm_testers",
+        "teams": {
+          "tm_testers": "full",
+          "tm_dev": "full"
+        }
+      },
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "status": 403,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    },
+    {
+      "id": "agent_moved_to_none_meanwhile",
+      "policy": true,
+      "teams": {
+        "tm_testers": "none",
+        "tm_dev": "full"
+      },
+      "authority": {
+        "agent:manage": [
+          "tm_testers",
+          "tm_dev"
+        ],
+        "team:manage": [
+          "tm_testers",
+          "tm_dev"
+        ]
+      },
+      "agent_grants": [],
+      "read_before": {
+        "team_id": "tm_dev",
+        "teams": {
+          "tm_testers": "none",
+          "tm_dev": "full"
+        }
+      },
+      "before": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      },
+      "body": {
+        "name": "Tess",
+        "team_id": "tm_dev",
+        "model": "m2",
+        "runtime": "r1"
+      },
+      "status": 403,
+      "after": {
+        "name": "Tess",
+        "team_id": "tm_testers",
+        "model": "m1",
+        "runtime": "r1"
+      }
+    }
+  ],
+  "reads": [
+    {
+      "id": "full_team",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "full",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "allowed": true
+    },
+    {
+      "id": "full_team_with_key_scope",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "full",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": [
+          "memory:read"
+        ]
+      },
+      "allowed": true
+    },
+    {
+      "id": "full_team_key_scope_excludes_it",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "full",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": [
+          "task:read"
+        ]
+      },
+      "allowed": false
+    },
+    {
+      "id": "no_primary_team",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "allowed": false
+    },
+    {
+      "id": "no_primary_team_with_grant",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "memory:read",
+            "team": "*"
+          }
+        ],
+        "key_scopes": []
+      },
+      "allowed": true
+    },
+    {
+      "id": "registered_agent_only",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "allowed": false
+    },
+    {
+      "id": "unknown_stored_value",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "partial",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "allowed": false
+    },
+    {
+      "id": "team_not_readable",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "error",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "allowed": false
+    },
+    {
+      "id": "secondary_full_does_not_open",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [
+          "full"
+        ],
+        "grants": [],
+        "key_scopes": []
+      },
+      "allowed": false
+    },
+    {
+      "id": "secondary_none_does_not_close",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "full",
+        "secondary": [
+          "none"
+        ],
+        "grants": [],
+        "key_scopes": []
+      },
+      "allowed": true
+    },
+    {
+      "id": "grant_memory_read",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "memory:read",
+            "team": "*"
+          }
+        ],
+        "key_scopes": []
+      },
+      "allowed": true
+    },
+    {
+      "id": "grant_agent_read",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "agent:read",
+            "team": "*"
+          }
+        ],
+        "key_scopes": []
+      },
+      "allowed": true
+    },
+    {
+      "id": "grant_agent_manage",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "agent:manage",
+            "team": "*"
+          }
+        ],
+        "key_scopes": []
+      },
+      "allowed": true
+    },
+    {
+      "id": "grant_with_matching_key_scope",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "memory:read",
+            "team": "*"
+          }
+        ],
+        "key_scopes": [
+          "memory:read"
+        ]
+      },
+      "allowed": true
+    },
+    {
+      "id": "grant_outside_key_scope",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "memory:read",
+            "team": "*"
+          }
+        ],
+        "key_scopes": [
+          "task:read"
+        ]
+      },
+      "allowed": false
+    },
+    {
+      "id": "grant_for_own_team",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "memory:read",
+            "team": "self"
+          }
+        ],
+        "key_scopes": []
+      },
+      "allowed": false
+    },
+    {
+      "id": "grant_for_named_team",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "memory:read",
+            "team": "testers"
+          }
+        ],
+        "key_scopes": []
+      },
+      "allowed": false
+    },
+    {
+      "id": "grant_of_other_capability",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "team:manage",
+            "team": "*"
+          }
+        ],
+        "key_scopes": []
+      },
+      "allowed": false
+    },
+    {
+      "id": "key_scope_only",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": [
+          "memory:read"
+        ]
+      },
+      "allowed": false
+    },
+    {
+      "id": "key_scopes_only",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": [
+          "memory:read",
+          "agent:read",
+          "agent:manage"
+        ]
+      },
+      "allowed": false
+    },
+    {
+      "id": "access_disabled_with_grant",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_DISABLED",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "memory:read",
+            "team": "*"
+          }
+        ],
+        "key_scopes": []
+      },
+      "allowed": false
+    },
+    {
+      "id": "access_unknown_with_grant",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_UNSPECIFIED",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "memory:read",
+            "team": "*"
+          }
+        ],
+        "key_scopes": []
+      },
+      "allowed": false
+    },
+    {
+      "id": "access_disabled_full_team",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_DISABLED",
+        "primary": "full",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "allowed": false
+    },
+    {
+      "id": "person_with_grant",
+      "caller": {
+        "kind": "person",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "memory:read",
+            "team": "*"
+          }
+        ],
+        "key_scopes": []
+      },
+      "allowed": true
+    },
+    {
+      "id": "person_without_grant",
+      "caller": {
+        "kind": "person",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "allowed": false
+    }
+  ],
+  "sequences": [
+    {
+      "id": "grant_revoked",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "memory:read",
+            "team": "*"
+          }
+        ],
+        "key_scopes": []
+      },
+      "steps": [
+        {
+          "allowed": true
+        },
+        {
+          "change": {
+            "grants": []
+          },
+          "allowed": false
+        }
+      ]
+    },
+    {
+      "id": "access_revoked",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "memory:read",
+            "team": "*"
+          }
+        ],
+        "key_scopes": []
+      },
+      "steps": [
+        {
+          "allowed": true
+        },
+        {
+          "change": {
+            "access_state": "AGENT_ACCESS_STATE_DISABLED"
+          },
+          "allowed": false
+        }
+      ]
+    },
+    {
+      "id": "team_restricted_and_restored",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "full",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "steps": [
+        {
+          "allowed": true
+        },
+        {
+          "change": {
+            "primary": "none"
+          },
+          "allowed": false
+        },
+        {
+          "change": {
+            "primary": "full"
+          },
+          "allowed": true
+        }
+      ]
+    },
+    {
+      "id": "restricted_team_keeps_grant",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "full",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "agent:read",
+            "team": "*"
+          }
+        ],
+        "key_scopes": []
+      },
+      "steps": [
+        {
+          "allowed": true
+        },
+        {
+          "change": {
+            "primary": "none"
+          },
+          "allowed": true
+        },
+        {
+          "change": {
+            "grants": []
+          },
+          "allowed": false
+        }
+      ]
+    }
+  ],
+  "surfaces": [
+    {
+      "call": "GET /v1/org/memory",
+      "allowed": {
+        "status": 200,
+        "body": [
+          {
+            "id": "doc_org",
+            "kind": "org_memory",
+            "title": "Fort rule",
+            "content": "Synthetic.",
+            "load": "always",
+            "created_at": "2026-12-30T08:00:00Z",
+            "updated_at": "2026-12-30T08:00:00Z"
+          }
+        ]
+      },
+      "refused": {
+        "status": 403
+      },
+      "type": "workfort.hive.v1.DocumentRecord"
+    },
+    {
+      "call": "GET /v1/memory/doc_org",
+      "allowed": {
+        "status": 200,
+        "body": {
+          "id": "doc_org",
+          "kind": "org_memory",
+          "title": "Fort rule",
+          "content": "Synthetic.",
+          "load": "always",
+          "created_at": "2026-12-30T08:00:00Z",
+          "updated_at": "2026-12-30T08:00:00Z"
+        }
+      },
+      "refused": {
+        "status": 403
+      },
+      "type": "workfort.hive.v1.DocumentRecord"
+    },
+    {
+      "call": "GET /v1/documents/doc_org",
+      "allowed": {
+        "status": 200,
+        "body": {
+          "id": "doc_org",
+          "kind": "org_memory",
+          "title": "Fort rule",
+          "content": "Synthetic.",
+          "load": "always",
+          "created_at": "2026-12-30T08:00:00Z",
+          "updated_at": "2026-12-30T08:00:00Z"
+        }
+      },
+      "refused": {
+        "status": 403
+      },
+      "type": "workfort.hive.v1.DocumentRecord"
+    },
+    {
+      "call": "GET /v1/documents/doc_org/attachments",
+      "allowed": {
+        "status": 200,
+        "body": {
+          "attachments": [
+            {
+              "id": "att_1",
+              "document_id": "doc_org",
+              "filename": "rule.txt",
+              "content_type": "text/plain",
+              "size_bytes": "10",
+              "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+              "created_by": "alice",
+              "created_at": "2026-12-30T08:00:00Z"
+            }
+          ]
+        }
+      },
+      "refused": {
+        "status": 403
+      },
+      "type": "workfort.hive.v1.ListDocumentAttachmentsResponse"
+    },
+    {
+      "call": "GET /v1/documents/doc_org/attachments/att_1",
+      "allowed": {
+        "status": 200
+      },
+      "refused": {
+        "status": 403
+      }
+    },
+    {
+      "call": "GET /v1/documents/doc_org/revisions",
+      "allowed": {
+        "status": 200,
+        "body": {
+          "revisions": [
+            {
+              "document_id": "doc_org",
+              "number": 1,
+              "kind": "org_memory",
+              "title": "Fort rule",
+              "load": "always",
+              "action": "create",
+              "actor": "alice",
+              "created_at": "2026-12-30T08:00:00Z"
+            }
+          ]
+        }
+      },
+      "refused": {
+        "status": 404
+      },
+      "type": "workfort.hive.v1.ListDocumentRevisionsResponse"
+    },
+    {
+      "call": "GET /v1/documents/doc_org/revisions/1",
+      "allowed": {
+        "status": 200,
+        "body": {
+          "document_id": "doc_org",
+          "number": 1,
+          "kind": "org_memory",
+          "title": "Fort rule",
+          "load": "always",
+          "action": "create",
+          "actor": "alice",
+          "created_at": "2026-12-30T08:00:00Z",
+          "content": "Synthetic."
+        }
+      },
+      "refused": {
+        "status": 404
+      },
+      "type": "workfort.hive.v1.DocumentRevision"
+    },
+    {
+      "call": "GET /v1/documents?q=rule",
+      "allowed": {
+        "status": 200,
+        "body": {
+          "items": [
+            {
+              "id": "doc_org",
+              "kind": "memory_doc",
+              "title": "Fort rule",
+              "url": "/memory/doc_org",
+              "status": "org",
+              "subtitle": "Organization memory",
+              "tone": "neutral",
+              "updated_at": "2026-12-30T08:00:00Z"
+            },
+            {
+              "id": "doc_team",
+              "kind": "memory_doc",
+              "title": "Team rule",
+              "url": "/memory/doc_team",
+              "status": "team",
+              "subtitle": "Team: testers",
+              "tone": "neutral",
+              "updated_at": "2026-12-30T08:00:00Z"
+            }
+          ]
+        }
+      },
+      "refused": {
+        "status": 200,
+        "body": {
+          "items": [
+            {
+              "id": "doc_team",
+              "kind": "memory_doc",
+              "title": "Team rule",
+              "url": "/memory/doc_team",
+              "status": "team",
+              "subtitle": "Team: testers",
+              "tone": "neutral",
+              "updated_at": "2026-12-30T08:00:00Z"
+            }
+          ]
+        }
+      },
+      "type": "workfort.hive.v1.SearchDocumentsResponse"
+    },
+    {
+      "call": "GET /v1/documents/deleted",
+      "allowed": {
+        "status": 200,
+        "body": {
+          "documents": [
+            {
+              "document_id": "doc_org2",
+              "kind": "org_memory",
+              "title": "Old Fort rule",
+              "owner_exists": true,
+              "load": "always",
+              "number": 2,
+              "deleted_at": "2026-12-30T08:00:00Z",
+              "deleted_by": "alice"
+            },
+            {
+              "document_id": "doc_team2",
+              "kind": "team_memory",
+              "title": "Old team rule",
+              "owner_exists": true,
+              "load": "always",
+              "number": 2,
+              "deleted_at": "2026-12-30T08:00:00Z",
+              "deleted_by": "alice",
+              "owner_id": "tm_testers"
+            }
+          ]
+        }
+      },
+      "refused": {
+        "status": 200,
+        "body": {
+          "documents": [
+            {
+              "document_id": "doc_team2",
+              "kind": "team_memory",
+              "title": "Old team rule",
+              "owner_exists": true,
+              "load": "always",
+              "number": 2,
+              "deleted_at": "2026-12-30T08:00:00Z",
+              "deleted_by": "alice",
+              "owner_id": "tm_testers"
+            }
+          ]
+        }
+      },
+      "type": "workfort.hive.v1.ListDeletedDocumentsResponse"
+    },
+    {
+      "call": "GET /v1/memory/search?q=rule",
+      "allowed": {
+        "status": 200,
+        "body": [
+          {
+            "id": "doc_org",
+            "title": "Fort rule",
+            "level": "org",
+            "load": "always",
+            "snippet": "**rule**",
+            "updated_at": "2026-12-30T08:00:00Z"
+          },
+          {
+            "id": "doc_team",
+            "title": "Team rule",
+            "level": "team",
+            "owner_id": "tm_testers",
+            "load": "always",
+            "snippet": "**rule**",
+            "updated_at": "2026-12-30T08:00:00Z"
+          }
+        ]
+      },
+      "refused": {
+        "status": 200,
+        "body": [
+          {
+            "id": "doc_team",
+            "title": "Team rule",
+            "level": "team",
+            "owner_id": "tm_testers",
+            "load": "always",
+            "snippet": "**rule**",
+            "updated_at": "2026-12-30T08:00:00Z"
+          }
+        ]
+      },
+      "type": "workfort.hive.v1.MemorySearchResult"
+    },
+    {
+      "call": "GET /v1/memory/counts",
+      "allowed": {
+        "status": 200,
+        "body": {
+          "levels": [
+            {
+              "level": "org",
+              "access": "all",
+              "always": 1,
+              "reference": 2
+            },
+            {
+              "level": "team",
+              "access": "some",
+              "always": 1,
+              "owners": [
+                {
+                  "id": "tm_testers",
+                  "always": 1
+                }
+              ]
+            },
+            {
+              "level": "project",
+              "access": "none"
+            },
+            {
+              "level": "agent",
+              "access": "none"
+            }
+          ]
+        }
+      },
+      "refused": {
+        "status": 200,
+        "body": {
+          "levels": [
+            {
+              "level": "org",
+              "access": "none"
+            },
+            {
+              "level": "team",
+              "access": "some",
+              "always": 1,
+              "owners": [
+                {
+                  "id": "tm_testers",
+                  "always": 1
+                }
+              ]
+            },
+            {
+              "level": "project",
+              "access": "none"
+            },
+            {
+              "level": "agent",
+              "access": "none"
+            }
+          ]
+        }
+      },
+      "type": "workfort.hive.v1.MemoryCounts"
+    },
+    {
+      "call": "GET /v1/memory/review?level=org",
+      "allowed": {
+        "status": 200,
+        "body": {
+          "level": "org",
+          "documents": [
+            {
+              "id": "doc_org",
+              "title": "Fort rule",
+              "level": "org",
+              "load": "always",
+              "author_id": "alice",
+              "updated_by": "alice",
+              "updated_at": "2026-12-30T08:00:00Z"
+            }
+          ]
+        }
+      },
+      "refused": {
+        "status": 403
+      },
+      "type": "workfort.hive.v1.MemoryReview"
+    },
+    {
+      "call": "GET /v1/agents/agt_1/loaded-documents",
+      "allowed": {
+        "status": 200,
+        "body": {
+          "agent_id": "agt_1",
+          "at": "2026-12-30T08:00:00Z",
+          "recorded_at": "2026-12-30T08:00:00Z",
+          "documents": [
+            {
+              "document_id": "doc_org",
+              "number": 1,
+              "kind": "org_memory",
+              "title": "Fort rule",
+              "has_content": true
+            },
+            {
+              "document_id": "doc_team",
+              "number": 1,
+              "kind": "team_memory",
+              "title": "Team rule",
+              "has_content": true
+            }
+          ]
+        }
+      },
+      "refused": {
+        "status": 200,
+        "body": {
+          "agent_id": "agt_1",
+          "at": "2026-12-30T08:00:00Z",
+          "recorded_at": "2026-12-30T08:00:00Z",
+          "documents": [
+            {
+              "document_id": "doc_team",
+              "number": 1,
+              "kind": "team_memory",
+              "title": "Team rule",
+              "has_content": true
+            }
+          ]
+        }
+      },
+      "type": "workfort.hive.v1.AgentLoadedDocuments"
+    }
+  ],
+  "by_id": [
+    {
+      "id": "no_grants",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "policy": true,
+      "answers": {
+        "GET /v1/memory/{id}": 403,
+        "GET /v1/documents/{id}": 403,
+        "GET /v1/documents/{id}/attachments": 403,
+        "GET /v1/documents/{id}/attachments/att_1": 403,
+        "GET /v1/documents/{id}/revisions": 404,
+        "GET /v1/documents/{id}/revisions/1": 404,
+        "POST /v1/documents/{id}/revisions/1/restore": 404,
+        "PUT /v1/documents/{id}": 403,
+        "DELETE /v1/documents/{id}": 403,
+        "PATCH /v1/memory/{id}/marks": 403,
+        "POST /v1/documents/{id}/attachments": 403,
+        "DELETE /v1/documents/{id}/attachments/att_1": 403
+      }
+    },
+    {
+      "id": "role_read",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "role:read",
+            "team": "*"
+          }
+        ],
+        "key_scopes": []
+      },
+      "policy": true,
+      "answers": {
+        "GET /v1/memory/{id}": 404,
+        "GET /v1/documents/{id}": 404,
+        "GET /v1/documents/{id}/attachments": 404,
+        "GET /v1/documents/{id}/attachments/att_1": 404,
+        "GET /v1/documents/{id}/revisions": 404,
+        "GET /v1/documents/{id}/revisions/1": 404,
+        "POST /v1/documents/{id}/revisions/1/restore": 404,
+        "PUT /v1/documents/{id}": 403,
+        "DELETE /v1/documents/{id}": 403,
+        "PATCH /v1/memory/{id}/marks": 403,
+        "POST /v1/documents/{id}/attachments": 403,
+        "DELETE /v1/documents/{id}/attachments/att_1": 403
+      }
+    },
+    {
+      "id": "role_read_for_own_team",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "role:read",
+            "team": "self"
+          }
+        ],
+        "key_scopes": []
+      },
+      "policy": true,
+      "answers": {
+        "GET /v1/memory/{id}": 403,
+        "GET /v1/documents/{id}": 403,
+        "GET /v1/documents/{id}/attachments": 403,
+        "GET /v1/documents/{id}/attachments/att_1": 403,
+        "GET /v1/documents/{id}/revisions": 404,
+        "GET /v1/documents/{id}/revisions/1": 404,
+        "POST /v1/documents/{id}/revisions/1/restore": 404,
+        "PUT /v1/documents/{id}": 403,
+        "DELETE /v1/documents/{id}": 403,
+        "PATCH /v1/memory/{id}/marks": 403,
+        "POST /v1/documents/{id}/attachments": 403,
+        "DELETE /v1/documents/{id}/attachments/att_1": 403
+      }
+    },
+    {
+      "id": "role_read_in_key_scope",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "role:read",
+            "team": "*"
+          }
+        ],
+        "key_scopes": [
+          "role:read"
+        ]
+      },
+      "policy": true,
+      "answers": {
+        "GET /v1/memory/{id}": 404,
+        "GET /v1/documents/{id}": 404,
+        "GET /v1/documents/{id}/attachments": 404,
+        "GET /v1/documents/{id}/attachments/att_1": 404,
+        "GET /v1/documents/{id}/revisions": 404,
+        "GET /v1/documents/{id}/revisions/1": 404,
+        "POST /v1/documents/{id}/revisions/1/restore": 404,
+        "PUT /v1/documents/{id}": 403,
+        "DELETE /v1/documents/{id}": 403,
+        "PATCH /v1/memory/{id}/marks": 403,
+        "POST /v1/documents/{id}/attachments": 403,
+        "DELETE /v1/documents/{id}/attachments/att_1": 403
+      }
+    },
+    {
+      "id": "role_read_outside_key_scope",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "role:read",
+            "team": "*"
+          }
+        ],
+        "key_scopes": [
+          "task:read"
+        ]
+      },
+      "policy": true,
+      "answers": {
+        "GET /v1/memory/{id}": 403,
+        "GET /v1/documents/{id}": 403,
+        "GET /v1/documents/{id}/attachments": 403,
+        "GET /v1/documents/{id}/attachments/att_1": 403,
+        "GET /v1/documents/{id}/revisions": 404,
+        "GET /v1/documents/{id}/revisions/1": 404,
+        "POST /v1/documents/{id}/revisions/1/restore": 404,
+        "PUT /v1/documents/{id}": 403,
+        "DELETE /v1/documents/{id}": 403,
+        "PATCH /v1/memory/{id}/marks": 403,
+        "POST /v1/documents/{id}/attachments": 403,
+        "DELETE /v1/documents/{id}/attachments/att_1": 403
+      }
+    },
+    {
+      "id": "key_scope_only",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": [
+          "role:read",
+          "memory:read"
+        ]
+      },
+      "policy": true,
+      "answers": {
+        "GET /v1/memory/{id}": 403,
+        "GET /v1/documents/{id}": 403,
+        "GET /v1/documents/{id}/attachments": 403,
+        "GET /v1/documents/{id}/attachments/att_1": 403,
+        "GET /v1/documents/{id}/revisions": 404,
+        "GET /v1/documents/{id}/revisions/1": 404,
+        "POST /v1/documents/{id}/revisions/1/restore": 404,
+        "PUT /v1/documents/{id}": 403,
+        "DELETE /v1/documents/{id}": 403,
+        "PATCH /v1/memory/{id}/marks": 403,
+        "POST /v1/documents/{id}/attachments": 403,
+        "DELETE /v1/documents/{id}/attachments/att_1": 403
+      }
+    },
+    {
+      "id": "memory_read_outside_key_scope",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "memory:read",
+            "team": "*"
+          }
+        ],
+        "key_scopes": [
+          "role:read"
+        ]
+      },
+      "policy": true,
+      "answers": {
+        "GET /v1/memory/{id}": 403,
+        "GET /v1/documents/{id}": 403,
+        "GET /v1/documents/{id}/attachments": 403,
+        "GET /v1/documents/{id}/attachments/att_1": 403,
+        "GET /v1/documents/{id}/revisions": 404,
+        "GET /v1/documents/{id}/revisions/1": 404,
+        "POST /v1/documents/{id}/revisions/1/restore": 404,
+        "PUT /v1/documents/{id}": 403,
+        "DELETE /v1/documents/{id}": 403,
+        "PATCH /v1/memory/{id}/marks": 403,
+        "POST /v1/documents/{id}/attachments": 403,
+        "DELETE /v1/documents/{id}/attachments/att_1": 403
+      }
+    },
+    {
+      "id": "role_write",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "role:write",
+            "team": "*"
+          }
+        ],
+        "key_scopes": []
+      },
+      "policy": true,
+      "answers": {
+        "GET /v1/memory/{id}": 403,
+        "GET /v1/documents/{id}": 403,
+        "GET /v1/documents/{id}/attachments": 403,
+        "GET /v1/documents/{id}/attachments/att_1": 403,
+        "GET /v1/documents/{id}/revisions": 404,
+        "GET /v1/documents/{id}/revisions/1": 404,
+        "POST /v1/documents/{id}/revisions/1/restore": 404,
+        "PUT /v1/documents/{id}": 404,
+        "DELETE /v1/documents/{id}": 404,
+        "PATCH /v1/memory/{id}/marks": 404,
+        "POST /v1/documents/{id}/attachments": 404,
+        "DELETE /v1/documents/{id}/attachments/att_1": 404
+      }
+    },
+    {
+      "id": "memory_write",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "memory:write",
+            "team": "*"
+          }
+        ],
+        "key_scopes": []
+      },
+      "policy": true,
+      "answers": {
+        "GET /v1/memory/{id}": 403,
+        "GET /v1/documents/{id}": 403,
+        "GET /v1/documents/{id}/attachments": 403,
+        "GET /v1/documents/{id}/attachments/att_1": 403,
+        "GET /v1/documents/{id}/revisions": 404,
+        "GET /v1/documents/{id}/revisions/1": 404,
+        "POST /v1/documents/{id}/revisions/1/restore": 404,
+        "PUT /v1/documents/{id}": 404,
+        "DELETE /v1/documents/{id}": 404,
+        "PATCH /v1/memory/{id}/marks": 404,
+        "POST /v1/documents/{id}/attachments": 404,
+        "DELETE /v1/documents/{id}/attachments/att_1": 404
+      }
+    },
+    {
+      "id": "no_primary_team_role_read",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "role:read",
+            "team": "*"
+          }
+        ],
+        "key_scopes": []
+      },
+      "policy": true,
+      "answers": {
+        "GET /v1/memory/{id}": 404,
+        "GET /v1/documents/{id}": 404,
+        "GET /v1/documents/{id}/attachments": 404,
+        "GET /v1/documents/{id}/attachments/att_1": 404,
+        "GET /v1/documents/{id}/revisions": 404,
+        "GET /v1/documents/{id}/revisions/1": 404,
+        "POST /v1/documents/{id}/revisions/1/restore": 404,
+        "PUT /v1/documents/{id}": 403,
+        "DELETE /v1/documents/{id}": 403,
+        "PATCH /v1/memory/{id}/marks": 403,
+        "POST /v1/documents/{id}/attachments": 403,
+        "DELETE /v1/documents/{id}/attachments/att_1": 403
+      }
+    },
+    {
+      "id": "team_not_readable",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "error",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "policy": true,
+      "answers": {
+        "GET /v1/memory/{id}": 403,
+        "GET /v1/documents/{id}": 403,
+        "GET /v1/documents/{id}/attachments": 403,
+        "GET /v1/documents/{id}/attachments/att_1": 403,
+        "GET /v1/documents/{id}/revisions": 404,
+        "GET /v1/documents/{id}/revisions/1": 404,
+        "POST /v1/documents/{id}/revisions/1/restore": 404,
+        "PUT /v1/documents/{id}": 403,
+        "DELETE /v1/documents/{id}": 403,
+        "PATCH /v1/memory/{id}/marks": 403,
+        "POST /v1/documents/{id}/attachments": 403,
+        "DELETE /v1/documents/{id}/attachments/att_1": 403
+      }
+    },
+    {
+      "id": "no_policy",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "policy": false,
+      "answers": {
+        "GET /v1/memory/{id}": 404,
+        "GET /v1/documents/{id}": 404,
+        "GET /v1/documents/{id}/attachments": 404,
+        "GET /v1/documents/{id}/attachments/att_1": 404,
+        "GET /v1/documents/{id}/revisions": 404,
+        "GET /v1/documents/{id}/revisions/1": 404,
+        "POST /v1/documents/{id}/revisions/1/restore": 404,
+        "PUT /v1/documents/{id}": 404,
+        "DELETE /v1/documents/{id}": 404,
+        "PATCH /v1/memory/{id}/marks": 404,
+        "POST /v1/documents/{id}/attachments": 404,
+        "DELETE /v1/documents/{id}/attachments/att_1": 404
+      }
+    }
+  ],
+  "loaded": [
+    {
+      "id": "full",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "full",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "documents": [
+        {
+          "document_id": "doc_org",
+          "number": 1,
+          "kind": "org_memory",
+          "title": "Fort rule"
+        },
+        {
+          "document_id": "doc_org_purged",
+          "number": 2,
+          "kind": "org_memory",
+          "purged": true
+        },
+        {
+          "document_id": "doc_gone",
+          "number": 3,
+          "gone": true
+        },
+        {
+          "document_id": "doc_team",
+          "number": 1,
+          "kind": "team_memory",
+          "title": "Team rule",
+          "readable": true
+        },
+        {
+          "document_id": "doc_team_purged",
+          "number": 1,
+          "kind": "team_memory",
+          "purged": true,
+          "readable": true
+        },
+        {
+          "document_id": "doc_other",
+          "number": 1,
+          "kind": "project_memory",
+          "title": "Other rule",
+          "readable": false
+        }
+      ],
+      "response": {
+        "agent_id": "agt_1",
+        "at": "2026-12-30T08:00:00Z",
+        "recorded_at": "2026-12-29T08:00:00Z",
+        "documents": [
+          {
+            "document_id": "doc_org",
+            "number": 1,
+            "kind": "org_memory",
+            "title": "Fort rule",
+            "has_content": true
+          },
+          {
+            "document_id": "doc_org_purged",
+            "number": 2,
+            "kind": "org_memory"
+          },
+          {
+            "document_id": "doc_gone",
+            "number": 3
+          },
+          {
+            "document_id": "doc_team",
+            "number": 1,
+            "kind": "team_memory",
+            "title": "Team rule",
+            "has_content": true
+          },
+          {
+            "document_id": "doc_team_purged",
+            "number": 1,
+            "kind": "team_memory"
+          }
+        ],
+        "hidden": 1
+      }
+    },
+    {
+      "id": "none_with_grant",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "memory:read",
+            "team": "*"
+          }
+        ],
+        "key_scopes": []
+      },
+      "documents": [
+        {
+          "document_id": "doc_org",
+          "number": 1,
+          "kind": "org_memory",
+          "title": "Fort rule"
+        },
+        {
+          "document_id": "doc_org_purged",
+          "number": 2,
+          "kind": "org_memory",
+          "purged": true
+        },
+        {
+          "document_id": "doc_gone",
+          "number": 3,
+          "gone": true
+        },
+        {
+          "document_id": "doc_team",
+          "number": 1,
+          "kind": "team_memory",
+          "title": "Team rule",
+          "readable": true
+        },
+        {
+          "document_id": "doc_team_purged",
+          "number": 1,
+          "kind": "team_memory",
+          "purged": true,
+          "readable": true
+        },
+        {
+          "document_id": "doc_other",
+          "number": 1,
+          "kind": "project_memory",
+          "title": "Other rule",
+          "readable": false
+        }
+      ],
+      "response": {
+        "agent_id": "agt_1",
+        "at": "2026-12-30T08:00:00Z",
+        "recorded_at": "2026-12-29T08:00:00Z",
+        "documents": [
+          {
+            "document_id": "doc_org",
+            "number": 1,
+            "kind": "org_memory",
+            "title": "Fort rule",
+            "has_content": true
+          },
+          {
+            "document_id": "doc_org_purged",
+            "number": 2,
+            "kind": "org_memory"
+          },
+          {
+            "document_id": "doc_gone",
+            "number": 3
+          },
+          {
+            "document_id": "doc_team",
+            "number": 1,
+            "kind": "team_memory",
+            "title": "Team rule",
+            "has_content": true
+          },
+          {
+            "document_id": "doc_team_purged",
+            "number": 1,
+            "kind": "team_memory"
+          }
+        ],
+        "hidden": 1
+      }
+    },
+    {
+      "id": "none",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "documents": [
+        {
+          "document_id": "doc_org",
+          "number": 1,
+          "kind": "org_memory",
+          "title": "Fort rule"
+        },
+        {
+          "document_id": "doc_org_purged",
+          "number": 2,
+          "kind": "org_memory",
+          "purged": true
+        },
+        {
+          "document_id": "doc_gone",
+          "number": 3,
+          "gone": true
+        },
+        {
+          "document_id": "doc_team",
+          "number": 1,
+          "kind": "team_memory",
+          "title": "Team rule",
+          "readable": true
+        },
+        {
+          "document_id": "doc_team_purged",
+          "number": 1,
+          "kind": "team_memory",
+          "purged": true,
+          "readable": true
+        },
+        {
+          "document_id": "doc_other",
+          "number": 1,
+          "kind": "project_memory",
+          "title": "Other rule",
+          "readable": false
+        }
+      ],
+      "response": {
+        "agent_id": "agt_1",
+        "at": "2026-12-30T08:00:00Z",
+        "recorded_at": "2026-12-29T08:00:00Z",
+        "documents": [
+          {
+            "document_id": "doc_team",
+            "number": 1,
+            "kind": "team_memory",
+            "title": "Team rule",
+            "has_content": true
+          },
+          {
+            "document_id": "doc_team_purged",
+            "number": 1,
+            "kind": "team_memory"
+          }
+        ],
+        "hidden": 1
+      }
+    },
+    {
+      "id": "no_primary_team",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "documents": [
+        {
+          "document_id": "doc_org",
+          "number": 1,
+          "kind": "org_memory",
+          "title": "Fort rule"
+        },
+        {
+          "document_id": "doc_org_purged",
+          "number": 2,
+          "kind": "org_memory",
+          "purged": true
+        },
+        {
+          "document_id": "doc_gone",
+          "number": 3,
+          "gone": true
+        },
+        {
+          "document_id": "doc_team",
+          "number": 1,
+          "kind": "team_memory",
+          "title": "Team rule",
+          "readable": true
+        },
+        {
+          "document_id": "doc_team_purged",
+          "number": 1,
+          "kind": "team_memory",
+          "purged": true,
+          "readable": true
+        },
+        {
+          "document_id": "doc_other",
+          "number": 1,
+          "kind": "project_memory",
+          "title": "Other rule",
+          "readable": false
+        }
+      ],
+      "response": {
+        "agent_id": "agt_1",
+        "at": "2026-12-30T08:00:00Z",
+        "recorded_at": "2026-12-29T08:00:00Z",
+        "documents": [
+          {
+            "document_id": "doc_team",
+            "number": 1,
+            "kind": "team_memory",
+            "title": "Team rule",
+            "has_content": true
+          },
+          {
+            "document_id": "doc_team_purged",
+            "number": 1,
+            "kind": "team_memory"
+          }
+        ],
+        "hidden": 1
+      }
+    },
+    {
+      "id": "team_not_readable",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "error",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "documents": [
+        {
+          "document_id": "doc_org",
+          "number": 1,
+          "kind": "org_memory",
+          "title": "Fort rule"
+        },
+        {
+          "document_id": "doc_org_purged",
+          "number": 2,
+          "kind": "org_memory",
+          "purged": true
+        },
+        {
+          "document_id": "doc_gone",
+          "number": 3,
+          "gone": true
+        },
+        {
+          "document_id": "doc_team",
+          "number": 1,
+          "kind": "team_memory",
+          "title": "Team rule",
+          "readable": true
+        },
+        {
+          "document_id": "doc_team_purged",
+          "number": 1,
+          "kind": "team_memory",
+          "purged": true,
+          "readable": true
+        },
+        {
+          "document_id": "doc_other",
+          "number": 1,
+          "kind": "project_memory",
+          "title": "Other rule",
+          "readable": false
+        }
+      ],
+      "response": {
+        "agent_id": "agt_1",
+        "at": "2026-12-30T08:00:00Z",
+        "recorded_at": "2026-12-29T08:00:00Z",
+        "documents": [
+          {
+            "document_id": "doc_team",
+            "number": 1,
+            "kind": "team_memory",
+            "title": "Team rule",
+            "has_content": true
+          },
+          {
+            "document_id": "doc_team_purged",
+            "number": 1,
+            "kind": "team_memory"
+          }
+        ],
+        "hidden": 1
+      }
+    },
+    {
+      "id": "person_without_grant",
+      "caller": {
+        "kind": "person",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "documents": [
+        {
+          "document_id": "doc_org",
+          "number": 1,
+          "kind": "org_memory",
+          "title": "Fort rule"
+        },
+        {
+          "document_id": "doc_org_purged",
+          "number": 2,
+          "kind": "org_memory",
+          "purged": true
+        },
+        {
+          "document_id": "doc_gone",
+          "number": 3,
+          "gone": true
+        },
+        {
+          "document_id": "doc_team",
+          "number": 1,
+          "kind": "team_memory",
+          "title": "Team rule",
+          "readable": true
+        },
+        {
+          "document_id": "doc_team_purged",
+          "number": 1,
+          "kind": "team_memory",
+          "purged": true,
+          "readable": true
+        },
+        {
+          "document_id": "doc_other",
+          "number": 1,
+          "kind": "project_memory",
+          "title": "Other rule",
+          "readable": false
+        }
+      ],
+      "response": {
+        "agent_id": "agt_1",
+        "at": "2026-12-30T08:00:00Z",
+        "recorded_at": "2026-12-29T08:00:00Z",
+        "documents": [
+          {
+            "document_id": "doc_team",
+            "number": 1,
+            "kind": "team_memory",
+            "title": "Team rule",
+            "has_content": true
+          },
+          {
+            "document_id": "doc_team_purged",
+            "number": 1,
+            "kind": "team_memory"
+          }
+        ],
+        "hidden": 1
+      }
+    },
+    {
+      "id": "none_as_if_org_had_no_memory",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "documents": [
+        {
+          "document_id": "doc_team",
+          "number": 1,
+          "kind": "team_memory",
+          "title": "Team rule",
+          "readable": true
+        },
+        {
+          "document_id": "doc_team_purged",
+          "number": 1,
+          "kind": "team_memory",
+          "purged": true,
+          "readable": true
+        },
+        {
+          "document_id": "doc_other",
+          "number": 1,
+          "kind": "project_memory",
+          "title": "Other rule",
+          "readable": false
+        }
+      ],
+      "response": {
+        "agent_id": "agt_1",
+        "at": "2026-12-30T08:00:00Z",
+        "recorded_at": "2026-12-29T08:00:00Z",
+        "documents": [
+          {
+            "document_id": "doc_team",
+            "number": 1,
+            "kind": "team_memory",
+            "title": "Team rule",
+            "has_content": true
+          },
+          {
+            "document_id": "doc_team_purged",
+            "number": 1,
+            "kind": "team_memory"
+          }
+        ],
+        "hidden": 1
+      }
+    },
+    {
+      "id": "none_only_org",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "documents": [
+        {
+          "document_id": "doc_org",
+          "number": 1,
+          "kind": "org_memory",
+          "title": "Fort rule"
+        },
+        {
+          "document_id": "doc_org_purged",
+          "number": 2,
+          "kind": "org_memory",
+          "purged": true
+        }
+      ],
+      "response": {
+        "agent_id": "agt_1",
+        "at": "2026-12-30T08:00:00Z",
+        "recorded_at": "2026-12-29T08:00:00Z"
+      }
+    },
+    {
+      "id": "none_only_gone",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "documents": [
+        {
+          "document_id": "doc_gone",
+          "number": 3,
+          "gone": true
+        }
+      ],
+      "response": {
+        "agent_id": "agt_1",
+        "at": "2026-12-30T08:00:00Z",
+        "recorded_at": "2026-12-29T08:00:00Z"
+      }
+    }
+  ],
+  "tools": [
+    {
+      "tool": "list_memory",
+      "arguments": {
+        "level": "org"
+      },
+      "refused": "error"
+    },
+    {
+      "tool": "get_memory",
+      "arguments": {
+        "id": "doc_org"
+      },
+      "refused": "not_found"
+    },
+    {
+      "tool": "list_document_attachments",
+      "arguments": {
+        "document_id": "doc_org"
+      },
+      "refused": "not_found"
+    },
+    {
+      "tool": "get_document_attachment",
+      "arguments": {
+        "document_id": "doc_org",
+        "attachment_id": "att_1"
+      },
+      "refused": "not_found"
+    },
+    {
+      "tool": "search_memory",
+      "arguments": {
+        "query": "rule"
+      },
+      "refused": "left_out"
+    },
+    {
+      "tool": "review_memory",
+      "arguments": {
+        "level": "org"
+      },
+      "refused": "error"
+    },
+    {
+      "tool": "list_memory_revisions",
+      "arguments": {
+        "id": "doc_org"
+      },
+      "refused": "not_found"
+    },
+    {
+      "tool": "get_memory_revision",
+      "arguments": {
+        "id": "doc_org",
+        "number": 1
+      },
+      "refused": "not_found"
+    }
+  ],
+  "provisioning": [
+    {
+      "id": "full",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "full",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "memory": "enabled",
+      "documents": [
+        {
+          "id": "doc_o1",
+          "level": "org",
+          "load": "always",
+          "tokens": 30
+        },
+        {
+          "id": "doc_o2",
+          "level": "org",
+          "load": "reference",
+          "tokens": 10
+        },
+        {
+          "id": "doc_o3",
+          "level": "org",
+          "load": "scaffold",
+          "tokens": 40
+        },
+        {
+          "id": "doc_t1",
+          "level": "team",
+          "load": "always",
+          "tokens": 20
+        },
+        {
+          "id": "doc_t2",
+          "level": "team",
+          "load": "scaffold",
+          "tokens": 25
+        },
+        {
+          "id": "doc_t3",
+          "level": "team",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p1",
+          "level": "project",
+          "load": "scaffold",
+          "tokens": 15
+        },
+        {
+          "id": "doc_p2",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p3",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_a1",
+          "level": "agent",
+          "load": "always",
+          "tokens": 10
+        },
+        {
+          "id": "doc_a2",
+          "level": "agent",
+          "load": "reference",
+          "tokens": 5
+        }
+      ],
+      "response": {
+        "agent": {
+          "id": "agt_1",
+          "team_id": "tm_testers"
+        },
+        "tier": "standard",
+        "org_memory": [
+          {
+            "id": "doc_o1",
+            "kind": "org_memory",
+            "load": "always"
+          }
+        ],
+        "team_memory": [
+          {
+            "id": "doc_t1",
+            "kind": "team_memory",
+            "load": "always"
+          }
+        ],
+        "project_memory": [
+          {
+            "id": "doc_p1",
+            "kind": "project_memory",
+            "load": "scaffold"
+          }
+        ],
+        "memory": [
+          {
+            "id": "doc_a1",
+            "kind": "memory",
+            "load": "always"
+          }
+        ],
+        "reference_counts": {
+          "org": 2,
+          "team": 2,
+          "project": 2,
+          "memory": 1
+        },
+        "memory_tokens": "75",
+        "scaffold_dropped": [
+          "doc_o3",
+          "doc_t2"
+        ],
+        "memory_budget_tokens": "85"
+      }
+    },
+    {
+      "id": "full_without_budget",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "full",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "memory": "enabled",
+      "documents": [
+        {
+          "id": "doc_o1",
+          "level": "org",
+          "load": "always",
+          "tokens": 30
+        },
+        {
+          "id": "doc_o2",
+          "level": "org",
+          "load": "reference",
+          "tokens": 10
+        },
+        {
+          "id": "doc_o3",
+          "level": "org",
+          "load": "scaffold",
+          "tokens": 40
+        },
+        {
+          "id": "doc_t1",
+          "level": "team",
+          "load": "always",
+          "tokens": 20
+        },
+        {
+          "id": "doc_t2",
+          "level": "team",
+          "load": "scaffold",
+          "tokens": 25
+        },
+        {
+          "id": "doc_t3",
+          "level": "team",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p1",
+          "level": "project",
+          "load": "scaffold",
+          "tokens": 15
+        },
+        {
+          "id": "doc_p2",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p3",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_a1",
+          "level": "agent",
+          "load": "always",
+          "tokens": 10
+        },
+        {
+          "id": "doc_a2",
+          "level": "agent",
+          "load": "reference",
+          "tokens": 5
+        }
+      ],
+      "response": {
+        "agent": {
+          "id": "agt_1",
+          "team_id": "tm_testers"
+        },
+        "tier": "standard",
+        "org_memory": [
+          {
+            "id": "doc_o1",
+            "kind": "org_memory",
+            "load": "always"
+          },
+          {
+            "id": "doc_o3",
+            "kind": "org_memory",
+            "load": "scaffold"
+          }
+        ],
+        "team_memory": [
+          {
+            "id": "doc_t1",
+            "kind": "team_memory",
+            "load": "always"
+          },
+          {
+            "id": "doc_t2",
+            "kind": "team_memory",
+            "load": "scaffold"
+          }
+        ],
+        "project_memory": [
+          {
+            "id": "doc_p1",
+            "kind": "project_memory",
+            "load": "scaffold"
+          }
+        ],
+        "memory": [
+          {
+            "id": "doc_a1",
+            "kind": "memory",
+            "load": "always"
+          }
+        ],
+        "reference_counts": {
+          "org": 1,
+          "team": 1,
+          "project": 2,
+          "memory": 1
+        },
+        "memory_tokens": "140"
+      }
+    },
+    {
+      "id": "full_with_secondary_none",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "full",
+        "secondary": [
+          "none"
+        ],
+        "grants": [],
+        "key_scopes": []
+      },
+      "memory": "enabled",
+      "documents": [
+        {
+          "id": "doc_o1",
+          "level": "org",
+          "load": "always",
+          "tokens": 30
+        },
+        {
+          "id": "doc_o2",
+          "level": "org",
+          "load": "reference",
+          "tokens": 10
+        },
+        {
+          "id": "doc_o3",
+          "level": "org",
+          "load": "scaffold",
+          "tokens": 40
+        },
+        {
+          "id": "doc_t1",
+          "level": "team",
+          "load": "always",
+          "tokens": 20
+        },
+        {
+          "id": "doc_t2",
+          "level": "team",
+          "load": "scaffold",
+          "tokens": 25
+        },
+        {
+          "id": "doc_t3",
+          "level": "team",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p1",
+          "level": "project",
+          "load": "scaffold",
+          "tokens": 15
+        },
+        {
+          "id": "doc_p2",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p3",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_a1",
+          "level": "agent",
+          "load": "always",
+          "tokens": 10
+        },
+        {
+          "id": "doc_a2",
+          "level": "agent",
+          "load": "reference",
+          "tokens": 5
+        }
+      ],
+      "response": {
+        "agent": {
+          "id": "agt_1",
+          "team_id": "tm_testers"
+        },
+        "tier": "standard",
+        "org_memory": [
+          {
+            "id": "doc_o1",
+            "kind": "org_memory",
+            "load": "always"
+          }
+        ],
+        "team_memory": [
+          {
+            "id": "doc_t1",
+            "kind": "team_memory",
+            "load": "always"
+          }
+        ],
+        "project_memory": [
+          {
+            "id": "doc_p1",
+            "kind": "project_memory",
+            "load": "scaffold"
+          }
+        ],
+        "memory": [
+          {
+            "id": "doc_a1",
+            "kind": "memory",
+            "load": "always"
+          }
+        ],
+        "reference_counts": {
+          "org": 2,
+          "team": 2,
+          "project": 2,
+          "memory": 1
+        },
+        "memory_tokens": "75",
+        "scaffold_dropped": [
+          "doc_o3",
+          "doc_t2"
+        ],
+        "memory_budget_tokens": "85"
+      }
+    },
+    {
+      "id": "none",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "memory": "enabled",
+      "documents": [
+        {
+          "id": "doc_o1",
+          "level": "org",
+          "load": "always",
+          "tokens": 30
+        },
+        {
+          "id": "doc_o2",
+          "level": "org",
+          "load": "reference",
+          "tokens": 10
+        },
+        {
+          "id": "doc_o3",
+          "level": "org",
+          "load": "scaffold",
+          "tokens": 40
+        },
+        {
+          "id": "doc_t1",
+          "level": "team",
+          "load": "always",
+          "tokens": 20
+        },
+        {
+          "id": "doc_t2",
+          "level": "team",
+          "load": "scaffold",
+          "tokens": 25
+        },
+        {
+          "id": "doc_t3",
+          "level": "team",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p1",
+          "level": "project",
+          "load": "scaffold",
+          "tokens": 15
+        },
+        {
+          "id": "doc_p2",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p3",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_a1",
+          "level": "agent",
+          "load": "always",
+          "tokens": 10
+        },
+        {
+          "id": "doc_a2",
+          "level": "agent",
+          "load": "reference",
+          "tokens": 5
+        }
+      ],
+      "response": {
+        "agent": {
+          "id": "agt_1",
+          "team_id": "tm_testers"
+        },
+        "tier": "standard",
+        "team_memory": [
+          {
+            "id": "doc_t1",
+            "kind": "team_memory",
+            "load": "always"
+          },
+          {
+            "id": "doc_t2",
+            "kind": "team_memory",
+            "load": "scaffold"
+          }
+        ],
+        "project_memory": [
+          {
+            "id": "doc_p1",
+            "kind": "project_memory",
+            "load": "scaffold"
+          }
+        ],
+        "memory": [
+          {
+            "id": "doc_a1",
+            "kind": "memory",
+            "load": "always"
+          }
+        ],
+        "reference_counts": {
+          "team": 1,
+          "project": 2,
+          "memory": 1
+        },
+        "memory_tokens": "70",
+        "memory_budget_tokens": "85"
+      }
+    },
+    {
+      "id": "none_as_if_org_had_no_memory",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "memory": "enabled",
+      "documents": [
+        {
+          "id": "doc_t1",
+          "level": "team",
+          "load": "always",
+          "tokens": 20
+        },
+        {
+          "id": "doc_t2",
+          "level": "team",
+          "load": "scaffold",
+          "tokens": 25
+        },
+        {
+          "id": "doc_t3",
+          "level": "team",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p1",
+          "level": "project",
+          "load": "scaffold",
+          "tokens": 15
+        },
+        {
+          "id": "doc_p2",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p3",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_a1",
+          "level": "agent",
+          "load": "always",
+          "tokens": 10
+        },
+        {
+          "id": "doc_a2",
+          "level": "agent",
+          "load": "reference",
+          "tokens": 5
+        }
+      ],
+      "response": {
+        "agent": {
+          "id": "agt_1",
+          "team_id": "tm_testers"
+        },
+        "tier": "standard",
+        "team_memory": [
+          {
+            "id": "doc_t1",
+            "kind": "team_memory",
+            "load": "always"
+          },
+          {
+            "id": "doc_t2",
+            "kind": "team_memory",
+            "load": "scaffold"
+          }
+        ],
+        "project_memory": [
+          {
+            "id": "doc_p1",
+            "kind": "project_memory",
+            "load": "scaffold"
+          }
+        ],
+        "memory": [
+          {
+            "id": "doc_a1",
+            "kind": "memory",
+            "load": "always"
+          }
+        ],
+        "reference_counts": {
+          "team": 1,
+          "project": 2,
+          "memory": 1
+        },
+        "memory_tokens": "70",
+        "memory_budget_tokens": "85"
+      }
+    },
+    {
+      "id": "none_small_budget",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "memory": "enabled",
+      "documents": [
+        {
+          "id": "doc_o1",
+          "level": "org",
+          "load": "always",
+          "tokens": 30
+        },
+        {
+          "id": "doc_o2",
+          "level": "org",
+          "load": "reference",
+          "tokens": 10
+        },
+        {
+          "id": "doc_o3",
+          "level": "org",
+          "load": "scaffold",
+          "tokens": 40
+        },
+        {
+          "id": "doc_t1",
+          "level": "team",
+          "load": "always",
+          "tokens": 20
+        },
+        {
+          "id": "doc_t2",
+          "level": "team",
+          "load": "scaffold",
+          "tokens": 25
+        },
+        {
+          "id": "doc_t3",
+          "level": "team",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p1",
+          "level": "project",
+          "load": "scaffold",
+          "tokens": 15
+        },
+        {
+          "id": "doc_p2",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p3",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_a1",
+          "level": "agent",
+          "load": "always",
+          "tokens": 10
+        },
+        {
+          "id": "doc_a2",
+          "level": "agent",
+          "load": "reference",
+          "tokens": 5
+        }
+      ],
+      "response": {
+        "agent": {
+          "id": "agt_1",
+          "team_id": "tm_testers"
+        },
+        "tier": "standard",
+        "team_memory": [
+          {
+            "id": "doc_t1",
+            "kind": "team_memory",
+            "load": "always"
+          }
+        ],
+        "project_memory": [
+          {
+            "id": "doc_p1",
+            "kind": "project_memory",
+            "load": "scaffold"
+          }
+        ],
+        "memory": [
+          {
+            "id": "doc_a1",
+            "kind": "memory",
+            "load": "always"
+          }
+        ],
+        "reference_counts": {
+          "team": 2,
+          "project": 2,
+          "memory": 1
+        },
+        "memory_tokens": "45",
+        "scaffold_dropped": [
+          "doc_t2"
+        ],
+        "memory_budget_tokens": "60"
+      }
+    },
+    {
+      "id": "none_frontier",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "memory": "enabled",
+      "documents": [
+        {
+          "id": "doc_o1",
+          "level": "org",
+          "load": "always",
+          "tokens": 30
+        },
+        {
+          "id": "doc_o2",
+          "level": "org",
+          "load": "reference",
+          "tokens": 10
+        },
+        {
+          "id": "doc_o3",
+          "level": "org",
+          "load": "scaffold",
+          "tokens": 40
+        },
+        {
+          "id": "doc_t1",
+          "level": "team",
+          "load": "always",
+          "tokens": 20
+        },
+        {
+          "id": "doc_t2",
+          "level": "team",
+          "load": "scaffold",
+          "tokens": 25
+        },
+        {
+          "id": "doc_t3",
+          "level": "team",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p1",
+          "level": "project",
+          "load": "scaffold",
+          "tokens": 15
+        },
+        {
+          "id": "doc_p2",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p3",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_a1",
+          "level": "agent",
+          "load": "always",
+          "tokens": 10
+        },
+        {
+          "id": "doc_a2",
+          "level": "agent",
+          "load": "reference",
+          "tokens": 5
+        }
+      ],
+      "response": {
+        "agent": {
+          "id": "agt_1",
+          "team_id": "tm_testers"
+        },
+        "tier": "frontier",
+        "team_memory": [
+          {
+            "id": "doc_t1",
+            "kind": "team_memory",
+            "load": "always"
+          }
+        ],
+        "memory": [
+          {
+            "id": "doc_a1",
+            "kind": "memory",
+            "load": "always"
+          }
+        ],
+        "reference_counts": {
+          "team": 2,
+          "project": 3,
+          "memory": 1
+        },
+        "memory_tokens": "30",
+        "memory_budget_tokens": "85"
+      }
+    },
+    {
+      "id": "none_with_secondary_full",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [
+          "full"
+        ],
+        "grants": [],
+        "key_scopes": []
+      },
+      "memory": "enabled",
+      "documents": [
+        {
+          "id": "doc_o1",
+          "level": "org",
+          "load": "always",
+          "tokens": 30
+        },
+        {
+          "id": "doc_o2",
+          "level": "org",
+          "load": "reference",
+          "tokens": 10
+        },
+        {
+          "id": "doc_o3",
+          "level": "org",
+          "load": "scaffold",
+          "tokens": 40
+        },
+        {
+          "id": "doc_t1",
+          "level": "team",
+          "load": "always",
+          "tokens": 20
+        },
+        {
+          "id": "doc_t2",
+          "level": "team",
+          "load": "scaffold",
+          "tokens": 25
+        },
+        {
+          "id": "doc_t3",
+          "level": "team",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p1",
+          "level": "project",
+          "load": "scaffold",
+          "tokens": 15
+        },
+        {
+          "id": "doc_p2",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p3",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_a1",
+          "level": "agent",
+          "load": "always",
+          "tokens": 10
+        },
+        {
+          "id": "doc_a2",
+          "level": "agent",
+          "load": "reference",
+          "tokens": 5
+        }
+      ],
+      "response": {
+        "agent": {
+          "id": "agt_1",
+          "team_id": "tm_testers"
+        },
+        "tier": "standard",
+        "team_memory": [
+          {
+            "id": "doc_t1",
+            "kind": "team_memory",
+            "load": "always"
+          },
+          {
+            "id": "doc_t2",
+            "kind": "team_memory",
+            "load": "scaffold"
+          }
+        ],
+        "project_memory": [
+          {
+            "id": "doc_p1",
+            "kind": "project_memory",
+            "load": "scaffold"
+          }
+        ],
+        "memory": [
+          {
+            "id": "doc_a1",
+            "kind": "memory",
+            "load": "always"
+          }
+        ],
+        "reference_counts": {
+          "team": 1,
+          "project": 2,
+          "memory": 1
+        },
+        "memory_tokens": "70",
+        "memory_budget_tokens": "85"
+      }
+    },
+    {
+      "id": "none_with_grant",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "memory:read",
+            "team": "*"
+          },
+          {
+            "capability": "agent:manage",
+            "team": "*"
+          }
+        ],
+        "key_scopes": []
+      },
+      "memory": "enabled",
+      "documents": [
+        {
+          "id": "doc_o1",
+          "level": "org",
+          "load": "always",
+          "tokens": 30
+        },
+        {
+          "id": "doc_o2",
+          "level": "org",
+          "load": "reference",
+          "tokens": 10
+        },
+        {
+          "id": "doc_o3",
+          "level": "org",
+          "load": "scaffold",
+          "tokens": 40
+        },
+        {
+          "id": "doc_t1",
+          "level": "team",
+          "load": "always",
+          "tokens": 20
+        },
+        {
+          "id": "doc_t2",
+          "level": "team",
+          "load": "scaffold",
+          "tokens": 25
+        },
+        {
+          "id": "doc_t3",
+          "level": "team",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p1",
+          "level": "project",
+          "load": "scaffold",
+          "tokens": 15
+        },
+        {
+          "id": "doc_p2",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p3",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_a1",
+          "level": "agent",
+          "load": "always",
+          "tokens": 10
+        },
+        {
+          "id": "doc_a2",
+          "level": "agent",
+          "load": "reference",
+          "tokens": 5
+        }
+      ],
+      "response": {
+        "agent": {
+          "id": "agt_1",
+          "team_id": "tm_testers"
+        },
+        "tier": "standard",
+        "team_memory": [
+          {
+            "id": "doc_t1",
+            "kind": "team_memory",
+            "load": "always"
+          },
+          {
+            "id": "doc_t2",
+            "kind": "team_memory",
+            "load": "scaffold"
+          }
+        ],
+        "project_memory": [
+          {
+            "id": "doc_p1",
+            "kind": "project_memory",
+            "load": "scaffold"
+          }
+        ],
+        "memory": [
+          {
+            "id": "doc_a1",
+            "kind": "memory",
+            "load": "always"
+          }
+        ],
+        "reference_counts": {
+          "team": 1,
+          "project": 2,
+          "memory": 1
+        },
+        "memory_tokens": "70",
+        "memory_budget_tokens": "85"
+      }
+    },
+    {
+      "id": "unknown_stored_value",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "partial",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "memory": "enabled",
+      "documents": [
+        {
+          "id": "doc_o1",
+          "level": "org",
+          "load": "always",
+          "tokens": 30
+        },
+        {
+          "id": "doc_o2",
+          "level": "org",
+          "load": "reference",
+          "tokens": 10
+        },
+        {
+          "id": "doc_o3",
+          "level": "org",
+          "load": "scaffold",
+          "tokens": 40
+        },
+        {
+          "id": "doc_t1",
+          "level": "team",
+          "load": "always",
+          "tokens": 20
+        },
+        {
+          "id": "doc_t2",
+          "level": "team",
+          "load": "scaffold",
+          "tokens": 25
+        },
+        {
+          "id": "doc_t3",
+          "level": "team",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p1",
+          "level": "project",
+          "load": "scaffold",
+          "tokens": 15
+        },
+        {
+          "id": "doc_p2",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p3",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_a1",
+          "level": "agent",
+          "load": "always",
+          "tokens": 10
+        },
+        {
+          "id": "doc_a2",
+          "level": "agent",
+          "load": "reference",
+          "tokens": 5
+        }
+      ],
+      "response": {
+        "agent": {
+          "id": "agt_1",
+          "team_id": "tm_testers"
+        },
+        "tier": "standard",
+        "team_memory": [
+          {
+            "id": "doc_t1",
+            "kind": "team_memory",
+            "load": "always"
+          },
+          {
+            "id": "doc_t2",
+            "kind": "team_memory",
+            "load": "scaffold"
+          }
+        ],
+        "project_memory": [
+          {
+            "id": "doc_p1",
+            "kind": "project_memory",
+            "load": "scaffold"
+          }
+        ],
+        "memory": [
+          {
+            "id": "doc_a1",
+            "kind": "memory",
+            "load": "always"
+          }
+        ],
+        "reference_counts": {
+          "team": 1,
+          "project": 2,
+          "memory": 1
+        },
+        "memory_tokens": "70",
+        "memory_budget_tokens": "85"
+      }
+    },
+    {
+      "id": "no_primary_team",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "memory": "enabled",
+      "documents": [
+        {
+          "id": "doc_o1",
+          "level": "org",
+          "load": "always",
+          "tokens": 30
+        },
+        {
+          "id": "doc_o2",
+          "level": "org",
+          "load": "reference",
+          "tokens": 10
+        },
+        {
+          "id": "doc_o3",
+          "level": "org",
+          "load": "scaffold",
+          "tokens": 40
+        },
+        {
+          "id": "doc_t1",
+          "level": "team",
+          "load": "always",
+          "tokens": 20
+        },
+        {
+          "id": "doc_t2",
+          "level": "team",
+          "load": "scaffold",
+          "tokens": 25
+        },
+        {
+          "id": "doc_t3",
+          "level": "team",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p1",
+          "level": "project",
+          "load": "scaffold",
+          "tokens": 15
+        },
+        {
+          "id": "doc_p2",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p3",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_a1",
+          "level": "agent",
+          "load": "always",
+          "tokens": 10
+        },
+        {
+          "id": "doc_a2",
+          "level": "agent",
+          "load": "reference",
+          "tokens": 5
+        }
+      ],
+      "response": {
+        "agent": {
+          "id": "agt_1",
+          "team_id": "tm_testers"
+        },
+        "tier": "standard",
+        "team_memory": [
+          {
+            "id": "doc_t1",
+            "kind": "team_memory",
+            "load": "always"
+          },
+          {
+            "id": "doc_t2",
+            "kind": "team_memory",
+            "load": "scaffold"
+          }
+        ],
+        "project_memory": [
+          {
+            "id": "doc_p1",
+            "kind": "project_memory",
+            "load": "scaffold"
+          }
+        ],
+        "memory": [
+          {
+            "id": "doc_a1",
+            "kind": "memory",
+            "load": "always"
+          }
+        ],
+        "reference_counts": {
+          "team": 1,
+          "project": 2,
+          "memory": 1
+        },
+        "memory_tokens": "70",
+        "memory_budget_tokens": "85"
+      }
+    },
+    {
+      "id": "memory_disabled_full",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "full",
+        "secondary": [],
+        "grants": [],
+        "key_scopes": []
+      },
+      "memory": "disabled",
+      "documents": [
+        {
+          "id": "doc_o1",
+          "level": "org",
+          "load": "always",
+          "tokens": 30
+        },
+        {
+          "id": "doc_o2",
+          "level": "org",
+          "load": "reference",
+          "tokens": 10
+        },
+        {
+          "id": "doc_o3",
+          "level": "org",
+          "load": "scaffold",
+          "tokens": 40
+        },
+        {
+          "id": "doc_t1",
+          "level": "team",
+          "load": "always",
+          "tokens": 20
+        },
+        {
+          "id": "doc_t2",
+          "level": "team",
+          "load": "scaffold",
+          "tokens": 25
+        },
+        {
+          "id": "doc_t3",
+          "level": "team",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p1",
+          "level": "project",
+          "load": "scaffold",
+          "tokens": 15
+        },
+        {
+          "id": "doc_p2",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p3",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_a1",
+          "level": "agent",
+          "load": "always",
+          "tokens": 10
+        },
+        {
+          "id": "doc_a2",
+          "level": "agent",
+          "load": "reference",
+          "tokens": 5
+        }
+      ],
+      "response": {
+        "agent": {
+          "id": "agt_1",
+          "team_id": "tm_testers"
+        },
+        "tier": "standard",
+        "reference_counts": {},
+        "memory_budget_tokens": "85"
+      }
+    },
+    {
+      "id": "memory_disabled_none_with_grant",
+      "caller": {
+        "kind": "agent",
+        "access_state": "AGENT_ACCESS_STATE_ACTIVE",
+        "primary": "none",
+        "secondary": [],
+        "grants": [
+          {
+            "capability": "memory:read",
+            "team": "*"
+          }
+        ],
+        "key_scopes": []
+      },
+      "memory": "disabled",
+      "documents": [
+        {
+          "id": "doc_o1",
+          "level": "org",
+          "load": "always",
+          "tokens": 30
+        },
+        {
+          "id": "doc_o2",
+          "level": "org",
+          "load": "reference",
+          "tokens": 10
+        },
+        {
+          "id": "doc_o3",
+          "level": "org",
+          "load": "scaffold",
+          "tokens": 40
+        },
+        {
+          "id": "doc_t1",
+          "level": "team",
+          "load": "always",
+          "tokens": 20
+        },
+        {
+          "id": "doc_t2",
+          "level": "team",
+          "load": "scaffold",
+          "tokens": 25
+        },
+        {
+          "id": "doc_t3",
+          "level": "team",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p1",
+          "level": "project",
+          "load": "scaffold",
+          "tokens": 15
+        },
+        {
+          "id": "doc_p2",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_p3",
+          "level": "project",
+          "load": "reference",
+          "tokens": 5
+        },
+        {
+          "id": "doc_a1",
+          "level": "agent",
+          "load": "always",
+          "tokens": 10
+        },
+        {
+          "id": "doc_a2",
+          "level": "agent",
+          "load": "reference",
+          "tokens": 5
+        }
+      ],
+      "response": {
+        "agent": {
+          "id": "agt_1",
+          "team_id": "tm_testers"
+        },
+        "tier": "standard",
+        "reference_counts": {},
+        "memory_budget_tokens": "85"
+      }
+    }
+  ]
+}

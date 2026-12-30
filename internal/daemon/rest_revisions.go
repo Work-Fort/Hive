@@ -92,7 +92,7 @@ func documentOwnerExists(ctx context.Context, store domain.Store, doc *domain.Do
 // existed. When its owner is gone as well, that takes policy:admin. An unknown
 // document and one the caller may not read both give the same ErrNotFound.
 func authorizeRevisions(ctx context.Context, store domain.Store, authz *AuthzService, id string) error {
-	notFound := fmt.Errorf("%w: document %q", domain.ErrNotFound, id)
+	notFound := documentNotFound(id)
 	last, err := store.ListDocumentRevisions(ctx, id, 0, 1)
 	if err != nil {
 		return err
@@ -213,8 +213,11 @@ func purgeTarget(t purgeTargetBody) (domain.PurgeTarget, error) {
 	return found[0], nil
 }
 
-// authorizePurge checks history:purge against the team of the target.
-func authorizePurge(ctx context.Context, store domain.Store, authz *AuthzService, t domain.PurgeTarget) (teamID string, err error) {
+// authorizePurge checks history:purge against the team of the target. That
+// isn't the right to read organization memory: a restricted agent without it
+// can't purge it, and its documents are unknown to such an agent.
+func authorizePurge(ctx context.Context, store domain.Store, authz *AuthzService, t domain.PurgeTarget, rule domain.PurgeRule) (teamID string, err error) {
+	orgMemory := t.Kind == domain.PurgeOrg
 	switch t.Kind {
 	case domain.PurgeDocument:
 		last, err := store.ListDocumentRevisions(ctx, t.ID, 0, 1)
@@ -223,6 +226,7 @@ func authorizePurge(ctx context.Context, store domain.Store, authz *AuthzService
 		}
 		if len(last) > 0 {
 			doc := last[0].Document()
+			orgMemory = doc.Kind == domain.DocumentKindOrgMemory
 			exists, err := documentOwnerExists(ctx, store, doc)
 			if err != nil {
 				return "", err
@@ -243,7 +247,25 @@ func authorizePurge(ctx context.Context, store domain.Store, authz *AuthzService
 	if err := authz.AuthorizeREST(ctx, "history:purge", teamID); err != nil {
 		return "", err
 	}
+	if !orgMemory {
+		return teamID, nil
+	}
+	hidden, err := authz.orgMemoryHidden(ctx)
+	switch {
+	case err != nil:
+		return "", err
+	case hidden && t.Kind == domain.PurgeOrg:
+		return "", errOrgMemoryRestricted
+	case hidden && len(rule.Revisions) > 0:
+		return "", documentNotFound(t.ID) // the store's answer for this rule
+	case hidden:
+		return "", purgeTargetNotFound(t)
+	}
 	return teamID, nil
+}
+
+func purgeTargetNotFound(t domain.PurgeTarget) error {
+	return fmt.Errorf("%w: no %s with the ID %q, and no versions left to purge", domain.ErrNotFound, t.Kind, t.ID)
 }
 
 // purgeRevisions purges for an authorized caller and writes the audit entry. A
@@ -260,7 +282,7 @@ func purgeRevisions(ctx context.Context, store domain.Store, event, teamID strin
 			return res, err
 		}
 		if !known {
-			return res, fmt.Errorf("%w: no %s with the ID %q, and no versions left to purge", domain.ErrNotFound, target.Kind, target.ID)
+			return res, purgeTargetNotFound(target)
 		}
 	}
 	if !dryRun {
@@ -329,7 +351,7 @@ func registerRevisionRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		Description: "Removes the title and content of old versions for good; the rows stay, with their number, action, actor and time, and who purged them and when. " +
 			"Give one target and exactly one rule: before, keep_last or revisions. The current version of an existing document is never purged; " +
 			"naming it in revisions is refused. All versions of a deleted document may be purged. dry_run returns the counts without changing anything. An unknown target is 404. " +
-			"Needs history:purge on the team of the target; organization memory, roles and documents whose owner is gone need a team \"*\" grant.",
+			"Needs history:purge on the team of the target; organization memory, roles and documents whose owner is gone need a team \"*\" grant. An agent whose team has no organization memory, and without a grant to read it, gets 403 for org, and for one of its documents the answer for an unknown ID.",
 		Tags: []string{"Documents"},
 	}, func(ctx context.Context, input *PurgeInput) (*PurgeOutput, error) {
 		b := input.Body
@@ -347,7 +369,7 @@ func registerRevisionRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		if err := rule.Validate(); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		teamID, err := authorizePurge(ctx, store, authz, target)
+		teamID, err := authorizePurge(ctx, store, authz, target, rule)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}

@@ -225,7 +225,9 @@ Hive itself ignore the lock.
   log (`role.lock`, `role.owner`, `role.create`, `team.update`).
 - Export and import keep `owner` (team name) and `lock` of roles and
   `roles_locked` of teams. Files of older exports don't have them; an import then
-  leaves the owner and the locks of existing roles and teams as they are.
+  leaves the owner and the locks of existing roles and teams as they are. The same
+  goes for `org_memory` of teams; an import through the API stops when the server
+  doesn't confirm `none`.
 
 Reading roles is unchanged: `role:read`, checked against the caller's own
 team, so a team lead needs a `role:read` rule too (for example with `"*"`).
@@ -404,8 +406,8 @@ versions for good. The row stays (number, action, actor, time) and gets `purged_
 - Permission: capability `history:purge`, checked against the team of the target, like
   the write permission of the document: the team of the agent, the team or the
   project's team. Organization memory, roles and documents whose owner is gone need a
-  grant with `team: "*"`. A scoped API key needs it in its scopes. Nobody has it by
-  default except holders of `*`; in local mode the user has it, Flow and workers don't
+  grant with `team: "*"`. An agent restricted from organization memory can't purge it.
+  A scoped API key needs it in its scopes. Nobody has it by default except holders of `*`; in local mode the user has it, Flow and workers don't
 - MCP: `list_memory_revisions`, `get_memory_revision`, `restore_memory_revision` and
   `purge_memory_revisions` (memory documents only; purge also needs `history:purge`).
   CLI: `hive memory history|show|restore|purge` and the same under `hive docs` for role
@@ -432,7 +434,8 @@ recorded):
   that held at that time: `RecordedAt`, and per document `DocumentID`, `Number`, `Kind`,
   `Title` and `HasContent`. A purged version has `HasContent: false` and no title, never
   its old one. Documents the caller may not read (as for reading their history) are left
-  out and counted in `Hidden`. 404 when nothing was recorded by then. Permissions are
+  out and counted in `Hidden`; organization memory, and versions whose kind is no longer
+  known, are left out without a count when the caller may not read organization memory. 404 when nothing was recorded by then. Permissions are
   those of `GET /v1/agents/{id}/provisioning`
 - CLI: `hive agents loaded-documents <id> [--at <date|time>]`; Go client:
   `GetLoadedDocuments`
@@ -591,7 +594,8 @@ role documents and memory into a hierarchical response.
    family than the profile's model, the provider is inferred from the reported
    model, so provider-matched prompts follow it; the runtime candidates stay
    the profile's harness, runtime and account kind, then the agent's runtime
-5. Add the memory levels, broadest first: the organization memory (`org_memory`),
+5. Add the memory levels, broadest first: the organization memory (`org_memory`,
+   left out for [teams without it](#teams-without-organization-memory)),
    the memory of the agent's primary team (`team_memory`), the memory of the
    agent's project (`project_memory`) and the agent's own memory documents
    (`memory`). While the agent is claimed, `project_memory` also carries the
@@ -658,6 +662,49 @@ the agent back after its VM stops; `wake_blocker` (always present, empty when
 wakeable) says why not. An agent's runner sleeps only when `wakeable` is true
 (decision 0071, #workfort#3173). Both are JSON only until provisioning gets its
 Proto type; `hive get-provisioning` shows them as `- Wakeable:`.
+
+### Teams without organization memory
+
+A team has the setting `org_memory`: `full` (the default) or `none` (migration 070).
+It is for testers, whose work must not depend on, or leak, what the organization
+knows. The contract is in Proto's `workfort.hive.v1` `team_api.proto`; the cases of
+`contract-tests/hive_team_org_memory.json` run against both stores.
+
+An agent is *restricted* unless its primary team is known to have `full`: a team that
+is missing, can't be read or has an unknown value restricts too. Other memberships of
+the agent never matter, in either direction.
+
+- **Provisioning** of a restricted agent has no organization memory and says nothing
+  about it: `reference_counts.org` is 0, and the budget, `memory_tokens` and
+  `scaffold_dropped` are as if there were none. A grant never puts it back. The other
+  levels are unchanged, and a disabled memory switch still removes them all.
+- **Reading** organization memory needs an explicit rule or bundle with `memory:read`,
+  `agent:read` or `agent:manage` for all teams (`team: "*"`). Being registered, a rule
+  for the own team and the scopes of an API key are not enough. Without a policy
+  nothing is granted, so a restricted agent is refused.
+- **Refusals.** The collection and the review of organization memory answer 403. A
+  document by its ID answers exactly like an ID that doesn't exist, by REST and MCP,
+  also for attachments, versions, restores, marks and purges. Searches, lists of
+  deleted documents, counts (`access: "none"`) and `loaded-documents` leave it out.
+  `history:purge` is no right to read: a purge of one document answers 404, also as a
+  dry run, and one of all organization memory 403, without counts.
+
+**Who may change it.** `team:manage` on a team is enough to restrict it. Giving
+organization memory to restricted agents takes `team:manage` for all teams, whichever
+way it is done: setting the team to `full`, moving a restricted agent to a team that
+isn't `none` (also when that agent may read organization memory by a rule of its own),
+or creating an agent with the ID of a deleted restricted one, whose credentials may
+still work. Hive remembers those IDs in `restricted_agent_ids`. The check runs in the
+transaction of the write, a refusal (403) changes nothing at all, and without a policy
+nobody can widen. Changes are audited as `team.org_memory`.
+
+**Setting up a tester team.** Create it with `{"org_memory":"none"}` (CLI:
+`hive teams create testers --org-memory none`; for an existing team `hive teams update
+<id> --org-memory none`). Then, before adding any agent, callers must read the team
+back with `GET /v1/teams/{id}` and see `org_memory` exactly `"none"`. An older Hive
+may ignore the field and still answer with success, so neither that success nor an
+answer without `org_memory` means that the team is restricted: stop, and provision
+nobody. The CLI does this check itself; in Go it is `Team.WithoutOrgMemory`.
 
 ### Memory search
 
@@ -1102,7 +1149,7 @@ notes and proofs. These changes count:
 
 - for the agent: disabling or renaming it, moving it to another team or project, the end of its pool assignment, and losing a
   role, a team membership, a project lead, a legacy permission or its own memory document; also revoking or deleting an API key of the agent, or changing its scopes;
-- for the agents of the team or project: disabling its memory, and renaming or deleting the project;
+- for the agents of the team or project: disabling its memory, taking organization memory from the team (`org_memory: none`), and renaming or deleting the project;
 - for every agent, because it isn't certain whom it affects: changing or deleting policy rules, bundles or
   assignments, removing group members, renaming or deleting a team, moving a project to another team, renaming a role or changing its parent,
   changing organization memory, and deleting or moving any shared document.
@@ -1744,10 +1791,10 @@ Documents deleted directly or with their owner keep their history (see Document 
 ### Teams
 
 - `GET /v1/teams` — list teams
-- `POST /v1/teams` — create team
+- `POST /v1/teams` — create team; `org_memory` is `full` (default) or `none`, see [Teams without organization memory](#teams-without-organization-memory)
 - `GET /v1/teams/:id` — get team
 - `PUT /v1/teams/:id` — update team (`name` required)
-- `PATCH /v1/teams/:id` — change `name`, `display_name` or `sharkfin_handle`; the slug is immutable
+- `PATCH /v1/teams/:id` — change `name`, `display_name`, `sharkfin_handle` or the settings `roles_locked`, `memory` and `org_memory`; the slug is immutable
 - `DELETE /v1/teams/:id` — soft-delete team
 - `GET /v1/teams/:id/members` — effective members; `explicit: false` marks agents that belong only through their primary team
 - `PUT /v1/teams/:id/members` — add or replace `{kind, principal, username, can_hold_handle}`
@@ -2019,7 +2066,8 @@ A scoped API key also needs `memory:read` to read as a member. Changes need `tea
 - `POST /v1/org/memory` — add an organization memory doc
 - `PUT /v1/org/memory/:doc_id`, `DELETE /v1/org/memory/:doc_id` — change or delete one
 
-Every registered agent can read organization memory (a scoped API key needs `memory:read`), as can holders
+Every registered agent can read organization memory (a scoped API key needs `memory:read`), unless it is
+restricted by its team (see [Teams without organization memory](#teams-without-organization-memory)), as can holders
 of `memory:read`, `agent:read` or `agent:manage` across all teams. Changes need `agent:manage` across all teams.
 
 - `GET /v1/projects` (`?team_id=`), `POST /v1/projects` (`{name, team_id}`) — list readable projects, create one
@@ -2221,7 +2269,8 @@ Agent identity comes from the mTLS client certificate SAN label/CN, the `hvk_` A
 `agent`, the default) and, for `team` and `project`, `team` or `project` (ID or
 name; default or `me`: the agent's own). On top of the tool's permission, shared
 memory is subject to exactly the REST rules of its level (`authorizeDocument`):
-everyone registered reads organization memory and only `agent:manage` across
+everyone registered reads organization memory, except agents of teams without
+it, and only `agent:manage` across
 all teams changes it; team memory follows the team memory rules; a project's
 memory is read by its team and its agents and changed by its agents and
 `agent:manage` holders on its team. Agent memory is only ever the caller's own.

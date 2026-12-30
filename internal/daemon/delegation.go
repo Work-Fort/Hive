@@ -50,12 +50,19 @@ var provisioningStatus = map[commonv1.ProvisioningErrorCode]int{
 
 // provisioningError is a refused provisioning call. Huma writes it as a
 // workfort.common.v1.ProvisioningError.
-type provisioningError struct{ msg *commonv1.ProvisioningError }
+type provisioningError struct {
+	msg *commonv1.ProvisioningError
+	// status replaces the HTTP status of the code unless it is 0.
+	status int
+}
 
 func (e *provisioningError) Error() string { return e.msg.GetMessage() }
 
 // GetStatus is 409 unless provisioningStatus says otherwise.
 func (e *provisioningError) GetStatus() int {
+	if e.status != 0 {
+		return e.status
+	}
 	if s, ok := provisioningStatus[e.msg.GetCode()]; ok {
 		return s
 	}
@@ -67,11 +74,11 @@ func (e *provisioningError) ContentType(string) string { return "application/jso
 func (e *provisioningError) MarshalJSON() ([]byte, error) { return wire.Marshal(e.msg) }
 
 func refuse(code commonv1.ProvisioningErrorCode, format string, args ...any) *provisioningError {
-	return &provisioningError{&commonv1.ProvisioningError{Code: code, Message: fmt.Sprintf(format, args...)}}
+	return &provisioningError{msg: &commonv1.ProvisioningError{Code: code, Message: fmt.Sprintf(format, args...)}}
 }
 
 func refuseOperation(code commonv1.ProvisioningErrorCode, opID, message string) *provisioningError {
-	return &provisioningError{&commonv1.ProvisioningError{Code: code, Message: message, OperationId: opID}}
+	return &provisioningError{msg: &commonv1.ProvisioningError{Code: code, Message: message, OperationId: opID}}
 }
 
 func denied() *provisioningError { return refuse(codeDenied, "The call is not allowed.") }

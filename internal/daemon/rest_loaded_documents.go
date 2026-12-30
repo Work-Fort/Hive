@@ -27,7 +27,7 @@ type loadedDocumentsResponse struct {
 	At         time.Time                `json:"At" doc:"The time asked for"`
 	RecordedAt time.Time                `json:"RecordedAt" doc:"When this set was first served; it held until the next one was recorded"`
 	Documents  []LoadedDocumentResponse `json:"Documents" doc:"Document versions served, those the caller may read"`
-	Hidden     int                      `json:"Hidden" doc:"Number of served versions left out because the caller may not read their documents"`
+	Hidden     int                      `json:"Hidden" doc:"Number of served versions left out because the caller may not read their documents; never counts organization memory"`
 }
 
 type LoadedDocumentsOutput struct {
@@ -47,7 +47,7 @@ func registerLoadedDocumentsRoutes(api huma.API, store domain.Store, authz *Auth
 		Summary:     "Get the document versions an agent had loaded at a time",
 		Description: "Provisioning records which versions of which documents it served to an agent, when that set changes. " +
 			"This returns the set that held at the given time, with titles. A version that was purged has no title or content (HasContent is false). " +
-			"Documents the caller may not read are left out and counted in Hidden. Needs the permissions to read the agent's provisioning.",
+			"Documents the caller may not read are left out and counted in Hidden, except organization memory and versions of an unknown kind, which are left out without a count. Needs the permissions to read the agent's provisioning.",
 		Tags: []string{"Agents"},
 	}, func(ctx context.Context, input *LoadedDocumentsInput) (*LoadedDocumentsOutput, error) {
 		agent, err := store.GetAgent(ctx, input.ID)
@@ -79,7 +79,13 @@ func registerLoadedDocumentsRoutes(api huma.API, store domain.Store, authz *Auth
 			return nil, mapDomainErr(err)
 		}
 		out := loadedDocumentsResponse{AgentID: agent.ID, At: at.UTC(), RecordedAt: set.RecordedAt, Documents: []LoadedDocumentResponse{}}
+		// Left out without a count, as the number says something too. Once a
+		// version is gone its kind isn't known: it may have been one.
+		readsOrgMemory := authz.AuthorizeOrgMemoryRead(ctx) == nil
 		for _, d := range set.Documents {
+			if !readsOrgMemory && (d.Gone || d.Kind == "" || d.Kind == domain.DocumentKindOrgMemory) {
+				continue
+			}
 			if !d.Gone {
 				doc := (&domain.DocumentRevision{DocumentID: d.DocumentID, Kind: d.Kind, OwnerID: d.OwnerID}).Document()
 				if !mayReadLoaded(ctx, store, authz, doc) {

@@ -86,3 +86,73 @@ func TestTesterTeams(t *testing.T) {
 		t.Fatalf("second remove err = %v, want ErrNotFound", err)
 	}
 }
+
+// TestTesterTeams_WithoutOrgMemory sets up a tester team as its callers must:
+// create it, read "none" back, and only then add the agent.
+func TestTesterTeams_WithoutOrgMemory(t *testing.T) {
+	h := newHarnessWithOpts(t, harnessOptions{EnableMTLS: true})
+	c := h.Client
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	dev, err := c.CreateTeam(ctx(), "dev")
+	must(err)
+	if dev.OrgMemory != client.OrgMemoryFull {
+		t.Errorf("a new team has org_memory %q", dev.OrgMemory)
+	}
+	made, err := c.CreateTeamWithInput(ctx(), client.CreateTeamInput{Name: "testers", OrgMemory: client.OrgMemoryNone})
+	must(err)
+	testers, err := c.GetTeam(ctx(), made.ID)
+	must(err)
+	if !testers.WithoutOrgMemory() {
+		t.Fatalf("testers = %+v", testers)
+	}
+	_, err = c.CreatePolicyRule(ctx(), client.PolicyRuleInput{Team: "self", Principals: []string{"tess", "dave"}, Capabilities: []string{"role:read", "memory:read"}})
+	must(err)
+	_, err = c.CreateAgent(ctx(), "tess", "tess", testers.ID, "", "")
+	must(err)
+	_, err = c.CreateAgent(ctx(), "dave", "dave", dev.ID, "", "")
+	must(err)
+	org, err := c.CreateOrgMemory(ctx(), "Fort rule", "Synthetic.")
+	must(err)
+
+	as := func(name string) *client.Client {
+		cert, key := h.MintAgentCert(t, name)
+		a, err := client.NewWithMTLS(h.MTLSURL, cert, key, h.CACertPath)
+		must(err)
+		return a
+	}
+	tess, dave := as("tess"), as("dave")
+	if docs, err := dave.ListOrgMemory(ctx()); err != nil || len(docs) != 1 || docs[0].ID != org.ID {
+		t.Errorf("dave reads %v, %v", docs, err)
+	}
+	if p, err := dave.GetMyProvisioning(ctx()); err != nil || len(p.OrgMemory) != 1 {
+		t.Errorf("dave's provisioning = %+v, %v", p, err)
+	}
+	refused := func(when string) {
+		t.Helper()
+		if docs, err := tess.ListOrgMemory(ctx()); !errors.Is(err, client.ErrForbidden) {
+			t.Errorf("%s: tess reads %v, %v", when, docs, err)
+		}
+		if p, err := tess.GetMyProvisioning(ctx()); err != nil || len(p.OrgMemory) != 0 {
+			t.Errorf("%s: tess's provisioning = %+v, %v", when, p, err)
+		}
+	}
+	refused("tester")
+
+	// A change of something else keeps it, and only a move by who manages all
+	// teams ends it for the agent.
+	name := "qa"
+	if got, err := c.UpdateTeamWithInput(ctx(), testers.ID, client.UpdateTeamInput{Name: &name}); err != nil || !got.WithoutOrgMemory() {
+		t.Errorf("after a rename: %+v, %v", got, err)
+	}
+	refused("renamed team")
+	_, err = c.UpdateAgent(ctx(), "tess", "tess", dev.ID, "", "")
+	must(err)
+	if docs, err := tess.ListOrgMemory(ctx()); err != nil || len(docs) != 1 {
+		t.Errorf("tess in dev reads %v, %v", docs, err)
+	}
+}

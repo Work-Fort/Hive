@@ -71,6 +71,11 @@ type AgentStore interface {
 	ListAgents(ctx context.Context, teamID string) ([]*Agent, error)
 	UpdateAgent(ctx context.Context, a *Agent) error
 	DeleteAgent(ctx context.Context, id string, actor Actor) error
+	// IsRestrictedAgentID reports whether the last agent with this ID was
+	// deleted while its primary team didn't have OrgMemoryFull. Its credentials
+	// may still work, so a new agent with the ID must not get organization
+	// memory unnoticed. False again once such an agent was created.
+	IsRestrictedAgentID(ctx context.Context, id string) (bool, error)
 
 	// SetAgentAccess saves the agent's access state with who set it and why. When
 	// that disables an active agent, the same transaction invalidates its handoff

@@ -110,6 +110,9 @@ func registerProjectProvisioningRoutes(api huma.API, cfg ServerConfig, authz *Au
 			if err != nil {
 				return nil, err
 			}
+			if err := checkTeamFields(in.Body.raw); err != nil {
+				return nil, err
+			}
 			return answer[hivev1.ProvisionTeamResponse](p.team(ctx, req))
 		})
 	huma.Register(api, op("preview-provisioning", "preview", "Preview a project with its agents",
@@ -212,6 +215,11 @@ func (p *provisioner) team(ctx context.Context, req *hivev1.ProvisionTeamRequest
 	}
 	in := req.GetTeam()
 	team := &domain.Team{ID: NewID("tm"), Name: in.GetName(), Slug: in.GetSlug(), DisplayName: in.GetDisplayName(), SharkfinHandle: in.GetSharkfinHandle()}
+	if in != nil && in.OrgMemory != nil {
+		if team.OrgMemory, err = domain.ParseOrgMemoryMode(in.GetOrgMemory()); err != nil {
+			return nil, err
+		}
+	}
 	if err := team.Normalize(); err != nil {
 		return nil, err
 	}
@@ -238,7 +246,7 @@ func (p *provisioner) team(ctx context.Context, req *hivev1.ProvisionTeamRequest
 	if err != nil {
 		return nil, err
 	}
-	auditTeam(ctx, "provisioning."+call.Operation, op.ResourceID, id.Subject, "slug", team.Slug, "replayed", replayed)
+	auditTeam(ctx, "provisioning."+call.Operation, op.ResourceID, id.Subject, "slug", team.Slug, "org_memory", string(team.OrgMemory), "replayed", replayed)
 	return op.Response, nil
 }
 
@@ -409,6 +417,9 @@ func (p *provisioner) agent(ctx context.Context, req *hivev1.ProvisionAgentReque
 	delegated := p.authz.isDelegated(d.ctx)
 	err = p.authz.guardedWrite(ctx, func(tx domain.GuardedTx, guard *policy.Guard) (err error) {
 		if err := checkNewAgent(ctx, tx, guard, delegated, agent, roles); err != nil {
+			return err
+		}
+		if err := p.authz.checkRestrictedAgentID(d.ctx, tx, agent.ID, agent.TeamID); err != nil {
 			return err
 		}
 		op, replayed, err = tx.ProvisionAgent(ctx, call, agent, place, roles, encode)

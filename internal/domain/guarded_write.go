@@ -23,6 +23,7 @@ type GuardReader interface {
 	ListTeamMemberships(ctx context.Context, kind MemberKind, principal string) ([]TeamMember, error)
 	GetAgent(ctx context.Context, id string) (*Agent, error)
 	ListAgents(ctx context.Context, teamID string) ([]*Agent, error)
+	IsRestrictedAgentID(ctx context.Context, id string) (bool, error)
 	GetAgentRoles(ctx context.Context, agentID string) ([]AgentRole, error)
 	GetRole(ctx context.Context, id string) (*Role, error)
 	ListRoleHolders(ctx context.Context) (map[string][]string, error)
@@ -42,6 +43,7 @@ type GuardedWriter interface {
 	UpdatePolicyRule(ctx context.Context, r *PolicyRule) error
 	DeletePolicyRule(ctx context.Context, id string) error
 
+	UpdateTeam(ctx context.Context, id string, u TeamUpdate) error
 	DeleteTeam(ctx context.Context, id string, actor Actor) error
 	UpsertTeamMember(ctx context.Context, m *TeamMember) error
 	RemoveTeamMember(ctx context.Context, teamID string, kind MemberKind, principal string) error

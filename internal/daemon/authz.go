@@ -602,29 +602,6 @@ func (a *AuthzService) callerAgent(ctx context.Context) (*domain.Agent, error) {
 	return agent, nil
 }
 
-// AuthorizeOrgMemoryRead allows every registered agent (a scoped API key needs
-// memory:read) and holders of memory:read, agent:read or agent:manage across
-// all teams.
-func (a *AuthzService) AuthorizeOrgMemoryRead(ctx context.Context) error {
-	denied := a.AuthorizeRESTAny(ctx, "", "memory:read", "agent:read", "agent:manage")
-	if !errors.Is(denied, domain.ErrPermissionDenied) || !hasScopeOrUnscoped(callerScopes(ctx), "memory:read") {
-		return denied
-	}
-	agent, err := a.callerAgent(ctx)
-	if err != nil {
-		return err
-	}
-	if agent == nil {
-		return denied
-	}
-	return nil
-}
-
-// AuthorizeOrgMemoryWrite requires agent:manage across all teams.
-func (a *AuthzService) AuthorizeOrgMemoryWrite(ctx context.Context) error {
-	return a.AuthorizeREST(ctx, "agent:manage", "")
-}
-
 // isProjectAgent reports whether the REST caller is an agent of project p.
 func (a *AuthzService) isProjectAgent(ctx context.Context, p *domain.Project) (bool, error) {
 	agent, err := a.callerAgent(ctx)

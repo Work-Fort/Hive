@@ -22,9 +22,12 @@ type TeamFile struct {
 	DisplayName    string `yaml:"display_name,omitempty"`
 	SharkfinHandle string `yaml:"sharkfin_handle,omitempty"`
 	// RolesLocked is nil in files of older exports: the setting stays as it is.
-	RolesLocked *bool     `yaml:"roles_locked,omitempty"`
-	CreatedAt   time.Time `yaml:"created_at"`
-	UpdatedAt   time.Time `yaml:"updated_at"`
+	RolesLocked *bool `yaml:"roles_locked,omitempty"`
+	// OrgMemory is empty in files of older exports: an existing team keeps its
+	// setting, and a new one gets full.
+	OrgMemory string    `yaml:"org_memory,omitempty"`
+	CreatedAt time.Time `yaml:"created_at"`
+	UpdatedAt time.Time `yaml:"updated_at"`
 }
 
 type RoleFile struct {

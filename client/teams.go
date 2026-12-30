@@ -20,6 +20,8 @@ func (c *Client) CreateTeam(ctx context.Context, name string) (*Team, error) {
 
 // CreateTeamWithInput creates a new team. Returns ErrConflict when the name,
 // slug or handle is taken; deleted teams keep their name and slug reserved.
+// With OrgMemoryNone, read the team back with GetTeam and check
+// WithoutOrgMemory before adding agents: success alone proves nothing.
 func (c *Client) CreateTeamWithInput(ctx context.Context, in CreateTeamInput) (*Team, error) {
 	var out Team
 	return &out, c.do(ctx, http.MethodPost, "/v1/teams", in, &out)

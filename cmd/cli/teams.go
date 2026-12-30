@@ -20,7 +20,26 @@ func printTeam(cmd *cobra.Command, t *client.Team) {
 	if t.Memory == "disabled" {
 		locked += "\tmemory disabled"
 	}
+	if t.OrgMemory != "" && t.OrgMemory != client.OrgMemoryFull {
+		locked += "\torg memory " + t.OrgMemory
+	}
 	fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s%s\n", t.ID, t.Name, t.Slug, locked)
+}
+
+// checkOrgMemory reads the team back when want is none. An older Hive may
+// ignore the setting and still answer with success.
+func checkOrgMemory(cmd *cobra.Command, c *client.Client, teamID, want string) error {
+	if want != client.OrgMemoryNone {
+		return nil
+	}
+	t, err := c.GetTeam(cmd.Context(), teamID)
+	if err != nil {
+		return fmt.Errorf("check org_memory of team %s: %w", teamID, err)
+	}
+	if !t.WithoutOrgMemory() {
+		return fmt.Errorf("team %s was saved, but its org_memory is %q, not %q: its agents still get organization memory (is this Hive too old?)", teamID, t.OrgMemory, client.OrgMemoryNone)
+	}
+	return nil
 }
 
 func printMember(cmd *cobra.Command, prefix string, m client.DirectoryMember) {
@@ -44,7 +63,7 @@ func newTeamsCmd() *cobra.Command {
 	bindClientFlags(cmd, &opts, &jsonOut)
 
 	var createIn client.CreateTeamInput
-	var updateName, updateDisplay, updateHandle, updateMemory string
+	var updateName, updateDisplay, updateHandle, updateMemory, updateOrgMemory string
 	var updateLockRoles bool
 
 	listCmd := &cobra.Command{
@@ -105,6 +124,9 @@ func newTeamsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := checkOrgMemory(cmd, c, t.ID, createIn.OrgMemory); err != nil {
+				return err
+			}
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), t)
 			}
@@ -116,6 +138,8 @@ func newTeamsCmd() *cobra.Command {
 	createCmd.Flags().StringVar(&createIn.Slug, "slug", "", "Immutable cross-service identifier (default: derived from the name)")
 	createCmd.Flags().StringVar(&createIn.DisplayName, "display-name", "", "Display name (default: the name)")
 	createCmd.Flags().StringVar(&createIn.SharkfinHandle, "sharkfin-handle", "", "Sharkfin mention handle, without the @")
+
+	createCmd.Flags().StringVar(&createIn.OrgMemory, "org-memory", "", "Organization memory for the team's agents: full (default) or none")
 
 	updateCmd := &cobra.Command{
 		Use:   "update <id>",
@@ -138,8 +162,11 @@ func newTeamsCmd() *cobra.Command {
 			if cmd.Flags().Changed("memory") {
 				in.Memory = &updateMemory
 			}
+			if cmd.Flags().Changed("org-memory") {
+				in.OrgMemory = &updateOrgMemory
+			}
 			if in == (client.UpdateTeamInput{}) {
-				return fmt.Errorf("at least one of --name, --display-name, --sharkfin-handle, --lock-roles or --memory is required")
+				return fmt.Errorf("at least one of --name, --display-name, --sharkfin-handle, --lock-roles, --memory or --org-memory is required")
 			}
 			c, err := newClient(cmd, &opts)
 			if err != nil {
@@ -147,6 +174,9 @@ func newTeamsCmd() *cobra.Command {
 			}
 			t, err := c.UpdateTeamWithInput(cmd.Context(), args[0], in)
 			if err != nil {
+				return err
+			}
+			if err := checkOrgMemory(cmd, c, t.ID, updateOrgMemory); err != nil {
 				return err
 			}
 			if jsonOut {
@@ -161,6 +191,7 @@ func newTeamsCmd() *cobra.Command {
 	updateCmd.Flags().BoolVar(&updateLockRoles, "lock-roles", false, "Lock (true) or unlock (false) the roles of the team; needs role:lock for the team")
 	updateCmd.Flags().StringVar(&updateHandle, "sharkfin-handle", "", "New Sharkfin mention handle (empty to clear)")
 	updateCmd.Flags().StringVar(&updateMemory, "memory", "", "Memory switch: enabled, or disabled to give the team's agents no memory and refuse memory writes; needs team:manage")
+	updateCmd.Flags().StringVar(&updateOrgMemory, "org-memory", "", "Organization memory for the team's agents: full or none; back to full needs team:manage for all teams")
 
 	deleteCmd := &cobra.Command{
 		Use:   "delete <id>",

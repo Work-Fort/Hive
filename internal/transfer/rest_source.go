@@ -23,6 +23,7 @@ func NewRESTDataSource(c *client.Client) DataSource {
 func teamFromClient(t client.Team) *domain.Team {
 	return &domain.Team{
 		ID: t.ID, Name: t.Name, Slug: t.Slug, DisplayName: t.DisplayName, SharkfinHandle: t.SharkfinHandle, RolesLocked: t.RolesLocked,
+		OrgMemory: domain.OrgMemoryMode(t.OrgMemory),
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 	}
 }
@@ -43,12 +44,15 @@ func (r *restDataSource) CreateTeam(ctx context.Context, t *domain.Team) error {
 	// The server assigns the ID; write it back so the importer maps the
 	// team name to the real ID.
 	created, err := r.c.CreateTeamWithInput(ctx, client.CreateTeamInput{
-		Name: t.Name, Slug: t.Slug, DisplayName: t.DisplayName, SharkfinHandle: t.SharkfinHandle,
+		Name: t.Name, Slug: t.Slug, DisplayName: t.DisplayName, SharkfinHandle: t.SharkfinHandle, OrgMemory: string(t.OrgMemory),
 	})
 	if err != nil {
 		return err
 	}
 	t.ID = created.ID
+	if err := r.checkOrgMemory(ctx, t.ID, t.OrgMemory); err != nil {
+		return err
+	}
 	if t.RolesLocked {
 		_, err = r.c.UpdateTeamWithInput(ctx, created.ID, client.UpdateTeamInput{RolesLocked: &t.RolesLocked})
 		return err
@@ -59,9 +63,29 @@ func (r *restDataSource) CreateTeam(ctx context.Context, t *domain.Team) error {
 func (r *restDataSource) UpdateTeam(ctx context.Context, id string, u domain.TeamUpdate) error {
 	_, err := r.c.UpdateTeamWithInput(ctx, id, client.UpdateTeamInput{
 		Name: u.Name, DisplayName: u.DisplayName, SharkfinHandle: u.SharkfinHandle, RolesLocked: u.RolesLocked,
-		Memory: (*string)(u.Memory),
+		Memory: (*string)(u.Memory), OrgMemory: (*string)(u.OrgMemory),
 	})
-	return err
+	if err != nil || u.OrgMemory == nil {
+		return err
+	}
+	return r.checkOrgMemory(ctx, id, *u.OrgMemory)
+}
+
+// checkOrgMemory stops the import before it adds agents to a team that should
+// have no organization memory, unless the server says that it has none: an
+// older Hive may ignore the setting.
+func (r *restDataSource) checkOrgMemory(ctx context.Context, id string, want domain.OrgMemoryMode) error {
+	if want != domain.OrgMemoryNone {
+		return nil
+	}
+	t, err := r.c.GetTeam(ctx, id)
+	if err != nil {
+		return fmt.Errorf("check org_memory of team %s: %w", id, err)
+	}
+	if !t.WithoutOrgMemory() {
+		return fmt.Errorf("team %s must have org_memory %q, but the server answers %q", id, want, t.OrgMemory)
+	}
+	return nil
 }
 
 func (r *restDataSource) LookupTeamByName(ctx context.Context, name string) (*domain.Team, error) {
