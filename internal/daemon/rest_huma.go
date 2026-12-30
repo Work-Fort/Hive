@@ -408,7 +408,12 @@ func findDocument(ctx context.Context, store domain.Store, authz *AuthzService, 
 		if write {
 			caps = []string{"role:write", "memory:write"}
 		}
-		if authErr := authz.AuthorizeRESTAny(ctx, "", caps...); authErr != nil {
+		authErr := authz.AuthorizeRESTAny(ctx, "", caps...)
+		if authErr != nil && !errors.Is(authErr, domain.ErrPermissionDenied) {
+			log.Warn("document refused: could not read the caller's rights", "error", authErr)
+			authErr = fmt.Errorf("%w: the caller's rights can't be read", domain.ErrPermissionDenied)
+		}
+		if authErr != nil {
 			return nil, authErr
 		}
 	}
@@ -1065,13 +1070,13 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		// meanwhile, and then this moves it back.
 		delegated := authz.isDelegated(ctx)
 		err = authz.guardedWrite(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
+			if err := authz.checkAgentMove(ctx, tx, agent.ID, existing.TeamID, agent.TeamID); err != nil {
+				return err
+			}
 			if delegated {
 				if err := checkAgentChange(ctx, &agent)(tx, guard); err != nil {
 					return err
 				}
-			}
-			if err := authz.checkAgentMove(ctx, tx, agent.ID, existing.TeamID, agent.TeamID); err != nil {
-				return err
 			}
 			return tx.UpdateAgent(ctx, &agent)
 		})

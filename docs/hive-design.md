@@ -406,7 +406,7 @@ versions for good. The row stays (number, action, actor, time) and gets `purged_
 - Permission: capability `history:purge`, checked against the team of the target, like
   the write permission of the document: the team of the agent, the team or the
   project's team. Organization memory, roles and documents whose owner is gone need a
-  grant with `team: "*"`. An agent restricted from organization memory can't purge it.
+  grant with `team: "*"`. Whoever may not read organization memory can't purge it.
   A scoped API key needs it in its scopes. Nobody has it by default except holders of `*`; in local mode the user has it, Flow and workers don't
 - MCP: `list_memory_revisions`, `get_memory_revision`, `restore_memory_revision` and
   `purge_memory_revisions` (memory documents only; purge also needs `history:purge`).

@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -1227,6 +1228,86 @@ func TestOrgMemory_TesterIsolation(t *testing.T) {
 					e.t.Errorf("%s as dev = %s", call, out)
 				}
 			}
+		})
+	})
+}
+
+// brokenTeams can't read the team "tm_testers", in a transaction or not. A
+// deleted team, the "error" of the vectors, is only not found.
+type brokenTeams struct{ domain.Store }
+
+type brokenTeamsTx struct{ domain.GuardedTx }
+
+var errBrokenTeam = errors.New("database is down")
+
+func (s brokenTeams) GetTeam(ctx context.Context, id string) (*domain.Team, error) {
+	if id == "tm_testers" {
+		return nil, errBrokenTeam
+	}
+	return s.Store.GetTeam(ctx, id)
+}
+
+func (s brokenTeams) GuardedWrite(ctx context.Context, fn func(domain.GuardedTx) error) error {
+	return s.Store.GuardedWrite(ctx, func(tx domain.GuardedTx) error { return fn(brokenTeamsTx{tx}) })
+}
+
+func (s brokenTeamsTx) GetTeam(ctx context.Context, id string) (*domain.Team, error) {
+	if id == "tm_testers" {
+		return nil, errBrokenTeam
+	}
+	return s.GuardedTx.GetTeam(ctx, id)
+}
+
+// A team that can't be read restricts: 403, not an error of the server.
+func TestOrgMemory_UnreadableTeam(t *testing.T) {
+	forEachOrgEnv(t, func(t *testing.T, e *orgEnv) {
+		setup := func(e *orgEnv, rules ...hiveRule) {
+			e.team("tm_testers", "full")
+			e.team("tm_dev", "full")
+			e.agent(&domain.Agent{ID: "agt_1", Name: "Tess", TeamID: "tm_testers"})
+			e.document(&domain.Document{ID: "doc_org", Kind: domain.DocumentKindOrgMemory, Title: "Fort rule", Content: "Secret rule."})
+			e.rules(rules...)
+			e.store.lateChangeStore.Store = brokenTeams{e.store.lateChangeStore.Store}
+			e.t.Cleanup(func() { e.store.lateChangeStore.Store = e.store.lateChangeStore.Store.(brokenTeams).Store })
+		}
+		e.run("reads", func(e *orgEnv) {
+			setup(e)
+			for _, call := range []string{"GET /v1/org/memory", "GET /v1/documents/doc_org", "GET /v1/documents/doc_xyz", "GET /v1/memory/doc_org", "DELETE /v1/documents/doc_org", "DELETE /v1/documents/doc_xyz"} {
+				e.expect(http.StatusForbidden, agentIdentity("agt_1"), call, nil)
+			}
+		})
+		e.run("move", func(e *orgEnv) {
+			manage := []string{"agent:manage", "team:manage"}
+			setup(e, hiveRule{"testers", []string{"user:boss"}, manage}, hiveRule{"dev", []string{"user:boss"}, manage})
+			if status, out := e.request(personID("boss"), "PUT /v1/agents/agt_1", obj{"name": "Tess", "team_id": "tm_dev"}); status == http.StatusOK {
+				e.t.Errorf("moved: %s", out)
+			}
+			if a, err := e.store.GetAgent(context.Background(), "agt_1"); err != nil || a.TeamID != "tm_testers" {
+				e.t.Errorf("agent = %+v, %v", a, err)
+			}
+		})
+	})
+}
+
+// A person who may purge but not read organization memory learns nothing of it
+// either.
+func TestOrgMemory_PurgeByPerson(t *testing.T) {
+	forEachOrgEnv(t, func(t *testing.T, e *orgEnv) {
+		e.run("person", func(e *orgEnv) {
+			e.caller(vecCaller{Kind: "person", Grants: []vecGrant{{"history:purge", "*"}}}, true)
+			e.document(&domain.Document{ID: "doc_org", Kind: domain.DocumentKindOrgMemory, Title: "Fort rule", Content: "Secret rule."})
+			for _, rule := range []obj{{"keep_last": 1}, {"keep_last": 1, "dry_run": true}, {"revisions": []any{1}}} {
+				status, out := e.sameAsMissing("POST /v1/document-revisions/purge", func(id string) any {
+					b := maps.Clone(rule)
+					b["target"] = obj{"document": id}
+					return b
+				})
+				if status != http.StatusNotFound {
+					e.t.Errorf("purge %v = %d %s", rule, status, out)
+				}
+			}
+			e.expect(http.StatusForbidden, e.who, "POST /v1/document-revisions/purge", obj{"target": obj{"org": true}, "keep_last": 1, "dry_run": true})
+			e.orgDocUntouched()
 		})
 	})
 }

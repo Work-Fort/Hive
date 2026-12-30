@@ -118,16 +118,12 @@ func (a *AuthzService) AuthorizeOrgMemoryWrite(ctx context.Context) error {
 	return a.AuthorizeOrgMemoryRead(ctx)
 }
 
-// orgMemoryHidden reports whether the caller is a restricted agent that may
-// not read organization memory. For it, a document of organization memory
-// doesn't exist.
+// orgMemoryHidden reports whether the caller may not read organization memory.
+// For it, a document of organization memory doesn't exist.
 func (a *AuthzService) orgMemoryHidden(ctx context.Context) (bool, error) {
 	err := a.AuthorizeOrgMemoryRead(ctx)
-	if errors.Is(err, errOrgMemoryRestricted) {
-		return true, nil
-	}
 	if errors.Is(err, domain.ErrPermissionDenied) {
-		return false, nil
+		return true, nil
 	}
 	return false, err
 }
