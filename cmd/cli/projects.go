@@ -234,7 +234,7 @@ func newProjectsCmd() *cobra.Command {
 	}
 	suggestCmd.Flags().StringVar(&suggestTeam, "team", "", "Only this team's agents and projects (team ID, or \"me\" for your own team)")
 
-	cmd.AddCommand(createCmd, listCmd, getCmd, updateCmd, deleteCmd, suggestCmd)
+	cmd.AddCommand(createCmd, listCmd, getCmd, updateCmd, deleteCmd, suggestCmd, newProjectLeadsCmd(&opts, &jsonOut))
 	return cmd
 }
 
