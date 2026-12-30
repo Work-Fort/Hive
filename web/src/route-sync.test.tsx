@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { flush } from 'solid-js';
 import { mount, unmount } from './index';
-import { click, domain, fakeHive, menu, segment } from './testing';
+import { click, domain, fakeHive, menu, segment, tab } from './testing';
 import type { HiveAppProps } from './App';
 
 const AGENT_ID = 'agent-alpha';
@@ -118,12 +118,12 @@ describe('shallow route sync with the host router', () => {
 
   it('pushes the accounts and presets sub-views', async () => {
     await setup('/forts/kaz/hive/accounts', { fort: 'kaz' });
-    await vi.waitFor(() => expect(segmentValue('Accounts or presets')).toBe('accounts'));
-    segment(domain(el, 'accounts'), 'Accounts or presets', 'presets');
+    await vi.waitFor(() => tab(domain(el, 'accounts'), 'Accounts & Models', 'accounts'));
+    tab(domain(el, 'accounts'), 'Accounts & Models', 'presets');
     expect(push).toHaveBeenLastCalledWith(null, '', '/forts/kaz/hive/presets');
-    segment(domain(el, 'accounts'), 'Accounts or presets', 'images');
+    tab(domain(el, 'accounts'), 'Accounts & Models', 'images');
     expect(push).toHaveBeenLastCalledWith(null, '', '/forts/kaz/hive/images');
-    segment(domain(el, 'accounts'), 'Accounts or presets', 'accounts');
+    tab(domain(el, 'accounts'), 'Accounts & Models', 'accounts');
     expect(push).toHaveBeenLastCalledWith(null, '', '/forts/kaz/hive/accounts');
   });
 

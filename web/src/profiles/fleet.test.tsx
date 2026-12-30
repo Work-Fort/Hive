@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flush } from 'solid-js';
 import { mount, unmount } from '../index';
-import { button, choose as pick, click, domain, fakeHive } from '../testing';
+import { button, choose as pick, click, domain, fakeHive, menu } from '../testing';
 import type { Agent, AgentProfile } from '../api';
 
 const TEAMS = Array.from({ length: 5 }, (_, i) => ({ ID: `t${i}`, Name: `Team ${i}` }));
@@ -158,12 +158,12 @@ describe('agents at fleet scale', () => {
     expect(status()).toContain(`of ${count((_a, i) => accountOf(i).name === 'acct-c')} agents`);
     clearAll();
 
-    segment('Lifecycle', 'ondemand');
+    pick(page(), 'Lifecycle', 'ondemand');
     expect(status()).toBe('Showing 1–50 of 480 agents (filtered from 500)');
-    segment('Lifecycle', 'active');
+    pick(page(), 'Lifecycle', 'active');
     expect(status()).toBe('Showing 1–50 of 60 agents (filtered from 500)');
     expect(rows()[0].textContent).toContain('Leased');
-    segment('Lifecycle', 'lead');
+    pick(page(), 'Lifecycle', 'lead');
     expect(status()).toBe('Showing 1–10 of 10 agents (filtered from 500)');
   });
 
@@ -231,7 +231,7 @@ describe('agents at fleet scale', () => {
 
     page().querySelector('void-table[aria-label="Agent profiles"]')!.dispatchEvent(new CustomEvent('void-change', { detail: { value: [matching[0].ID] } }));
     flush();
-    click(button(`Select all ${matching.length} matching`, page()));
+    menu(page().querySelector('void-toolbar[aria-label="Selected agents"]')!, 'More actions', 'all');
     click(button('Edit selected', page()));
     const drawer = el.querySelector('void-drawer')!;
     expect(drawer.querySelector('void-drawer-description')!.textContent).toContain(`and ${matching.length - 20} more`);

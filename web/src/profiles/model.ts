@@ -452,9 +452,11 @@ export const NO_FILTERS: AgentFilters = {
 };
 
 /** The filters behind the Filters popover, counted on its button. */
-export const POPOVER_FILTERS = ['provider', 'credential', 'switchState', 'source', 'persistence'] as const;
+export const POPOVER_FILTERS = [
+  'account', 'model', 'autoSwitch', 'category', 'provider', 'credential', 'switchState', 'source', 'persistence',
+] as const;
 
-export const popoverFilterCount = (f: AgentFilters): number => POPOVER_FILTERS.filter((k) => f[k] !== '').length;
+export const popoverFilterCount = (f: AgentFilters): number => POPOVER_FILTERS.filter((k) => f[k] !== NO_FILTERS[k]).length;
 
 export const hasFilters = (f: AgentFilters): boolean =>
   f.search.trim() !== '' ||

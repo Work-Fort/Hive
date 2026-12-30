@@ -88,7 +88,7 @@ export function ProjectsCard(props: {
                     <td>{formatTime(p.CreatedAt)}</td>
                     <td>
                       <RowMenu
-                        label={`Actions for ${p.Name}`}
+                        label={`More actions for ${p.Name}`}
                         items={[{ value: 'delete', label: 'Delete project', destructive: true }]}
                         onSelect={() => setRemoving(p)}
                       />

@@ -198,7 +198,7 @@ describe('agent filters', () => {
     expect(ids({ model: 'opus', search: 'lead' })).toEqual(['hive-lead']);
     expect(ids({ model: 'gone' })).toEqual([]);
     expect(hasFilters({ ...NO_FILTERS, model: 'opus' })).toBe(true);
-    expect(popoverFilterCount({ ...NO_FILTERS, model: 'opus' })).toBe(0);
+    expect(popoverFilterCount({ ...NO_FILTERS, model: 'opus' })).toBe(1);
   });
 
   it('narrows model and account choices by each other', () => {
@@ -497,6 +497,7 @@ describe('fleet lifecycle, filters and pages', () => {
     expect(ids({ search: 'reviewer' })).toEqual(['worker-1']);
     expect(ids({ source: 'none' })).toHaveLength(rows.length);
     expect(popoverFilterCount({ ...NO_FILTERS, provider: 'x', persistence: 'ondemand', team: 't1' })).toBe(2);
+    expect(popoverFilterCount({ ...NO_FILTERS, account: 'a', autoSwitch: 'on', category: 'lead' })).toBe(3);
     expect(hasFilters({ ...NO_FILTERS, team: 't1' })).toBe(true);
   });
 

@@ -119,3 +119,13 @@ export function segment(root: ParentNode, label: string, value: string) {
   control.dispatchEvent(new CustomEvent('void-change', { detail: { value } }));
   flush();
 }
+
+/** Opens a tab of the tabs whose list has this aria-label. */
+export function tab(root: ParentNode, label: string, value: string) {
+  const list = [...root.querySelectorAll('void-tabs-list')].find((l) => l.getAttribute('aria-label') === label);
+  if (!list) throw new Error(`no tabs ${label}`);
+  const trigger = list.querySelector<HTMLElement>(`void-tabs-trigger[value="${value}"]`);
+  if (!trigger) throw new Error(`no tab ${value} in ${label}`);
+  trigger.click();
+  flush();
+}

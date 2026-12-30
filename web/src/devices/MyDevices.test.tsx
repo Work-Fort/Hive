@@ -203,7 +203,7 @@ describe('My devices', () => {
       },
     });
     await loaded();
-    menu(page(), 'Actions for android R/1', 'remove-all');
+    menu(page(), 'More actions for android R/1', 'remove-all');
     const dialog = modals(el)[0];
     expect(dialog.querySelector('void-dialog-title')?.textContent).toBe('Remove all access for android R/1?');
     expect(dialog.querySelector('void-dialog-description')?.textContent).toBe(

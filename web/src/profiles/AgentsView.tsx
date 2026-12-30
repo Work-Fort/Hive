@@ -190,7 +190,12 @@ export function AgentsView(props: {
     },
   );
   const select = (ids: string[]) => setSelected([...new Set(ids)]);
-  const selectAllMatching = () => select(visible().filter((r) => r.editable).map((r) => r.agent.ID));
+  /** Every agent the filters match that can be selected, on all pages. */
+  const matching = createMemo(() => visible().filter((r) => r.editable).map((r) => r.agent.ID));
+  const allSelected = createMemo(() => {
+    const ids = new Set(selected());
+    return matching().every((id) => ids.has(id));
+  });
 
   const inspected = () => rows().find((r) => r.agent.ID === inspecting());
   const inspect = (id: string, tab: InspectorTab = 'profile') => {
@@ -288,6 +293,9 @@ export function AgentsView(props: {
     if (f.persistence) list.push({ key: 'persistence', label: PERSISTENCE_LABEL[f.persistence], clear: () => setPersistence('') });
     return list;
   });
+  // At most four controls in the line: three chips and Clear all, or two chips, Clear all and the menu with the rest.
+  const inlineChips = () => (chips().length > 3 ? chips().slice(0, 2) : chips());
+  const hiddenChips = () => chips().slice(inlineChips().length);
 
   return (
     <>
@@ -315,42 +323,9 @@ export function AgentsView(props: {
               <For each={teamOptions()}>{(t) => <option value={t.ID}>{t.Name}</option>}</For>
             </select>
           </void-select>
-          <void-select
-            aria-label="Account"
-            value={props.accountFilter}
-            ref={on('void-select', { 'void-change': (ev) => pickAccount(ev.detail.value) })}
-          >
-            <select>
-              <option value="">All accounts</option>
-              <For each={accountOptions()}>{(a) => <option value={a}>{a}</option>}</For>
-            </select>
-          </void-select>
-          <void-select aria-label="Model" value={modelFilter()} ref={on('void-select', { 'void-change': (ev) => pickModel(ev.detail.value) })}>
-            <select>
-              <option value="">All models</option>
-              <For each={modelOptions()}>{(m) => <option value={m}>{m}</option>}</For>
-            </select>
-          </void-select>
-          <void-select
-            aria-label="Auto switch"
-            value={autoSwitch()}
-            ref={on('void-select', { 'void-change': (ev) => setAutoSwitch(ev.detail.value as AutoSwitchFilter) })}
-          >
-            <select>
-              <For each={AUTO_SWITCH_FILTERS}>{(s) => <option value={s.value}>{s.label}</option>}</For>
-            </select>
-          </void-select>
-          <void-segmented-control
-            aria-label="Lifecycle"
-            size="sm"
-            value={lifecycle()}
-            ref={on('void-segmented-control', { 'void-change': (ev) => setLifecycle(ev.detail.value as Lifecycle) })}
-          >
-            <For each={LIFECYCLES}>{(l) => <void-segmented-control-item value={l.value}>{l.label}</void-segmented-control-item>}</For>
-          </void-segmented-control>
           <void-popover align="end">
             <void-popover-trigger>
-              <void-button variant="outline" size="sm" aria-label="Filters">
+              <void-button variant="outline" aria-label="Filters">
                 Filters
                 <Show when={popoverFilterCount(filters()) > 0}>
                   {' '}
@@ -362,6 +337,22 @@ export function AgentsView(props: {
             </void-popover-trigger>
             <void-popover-content aria-label="More filters">
               <void-stack gap="inside">
+                <FilterSelect label="Account" value={props.accountFilter} any="All accounts" options={accountOptions().map((a) => ({ value: a, label: a }))} onChange={pickAccount} />
+                <FilterSelect label="Model" value={modelFilter()} any="All models" options={modelOptions().map((m) => ({ value: m, label: m }))} onChange={pickModel} />
+                <FilterSelect
+                  label="Auto switch"
+                  value={autoSwitch()}
+                  any={AUTO_SWITCH_FILTERS[0].label}
+                  options={AUTO_SWITCH_FILTERS.slice(1)}
+                  onChange={(v) => setAutoSwitch(v as AutoSwitchFilter)}
+                />
+                <FilterSelect
+                  label="Lifecycle"
+                  value={lifecycle() === 'all' ? '' : lifecycle()}
+                  any={LIFECYCLES[0].label}
+                  options={LIFECYCLES.slice(1)}
+                  onChange={(v) => setLifecycle((v || 'all') as Lifecycle)}
+                />
                 <FilterSelect label="Provider" value={filters().provider} any="All providers" options={choices().providers.map((p) => ({ value: p, label: p }))} onChange={setProvider} />
                 <Show when={showCredentials()}>
                   <FilterSelect
@@ -400,14 +391,27 @@ export function AgentsView(props: {
                     <void-segmented-control-item value="ondemand">On-demand</void-segmented-control-item>
                   </void-segmented-control>
                 </void-field>
+                <void-actions>
+                  <void-button variant="ghost" size="sm" disabled={!hasFilters(filters())} ref={on('void-button', { 'void-click': clearFilters })}>
+                    Clear all
+                  </void-button>
+                </void-actions>
               </void-stack>
             </void-popover-content>
           </void-popover>
+          <RowMenu
+            label="More actions"
+            items={[
+              { value: 'advanced', label: advanced() ? 'Hide advanced columns' : 'Show advanced columns' },
+              { value: 'reset', label: 'Reset filters', disabled: !hasFilters(filters()) },
+            ]}
+            onSelect={(v) => (v === 'advanced' ? setAdvanced((on) => !on) : clearFilters())}
+          />
         </void-toolbar>
 
         <Show when={chips().length > 0}>
           <void-toolbar aria-label="Active filters">
-            <For each={chips()}>
+            <For each={inlineChips()}>
               {(chip) => (
                 <void-tag size="sm" removable ref={on('void-tag', { 'void-remove': () => chip.clear() })}>
                   {chip.label}
@@ -417,26 +421,20 @@ export function AgentsView(props: {
             <void-button variant="ghost" size="sm" ref={on('void-button', { 'void-click': clearFilters })}>
               Clear all
             </void-button>
+            <RowMenu
+              label="More actions"
+              items={hiddenChips().map((c) => ({ value: c.key, label: `Remove ${c.label}` }))}
+              onSelect={(key) => hiddenChips().find((c) => c.key === key)?.clear()}
+            />
           </void-toolbar>
         </Show>
 
-        <void-toolbar aria-label="Results">
-          <p role="status" data-void-type="caption">
-            <Show when={shown().total > 0} fallback="No agents match">
-              Showing {shown().first}–{shown().last} of {plural(shown().total, 'agent')}
-            </Show>
-            {shown().total !== rows().length ? ` (filtered from ${rows().length.toLocaleString('en-US')})` : ''}
-          </p>
-          <void-spacer />
-          <void-button
-            variant={advanced() ? 'outline' : 'ghost'}
-            size="sm"
-            aria-pressed={advanced() ? 'true' : 'false'}
-            ref={on('void-button', { 'void-click': () => setAdvanced((v) => !v) })}
-          >
-            Advanced columns
-          </void-button>
-        </void-toolbar>
+        <p role="status" data-void-type="caption">
+          <Show when={shown().total > 0} fallback="No agents match">
+            Showing {shown().first}–{shown().last} of {plural(shown().total, 'agent')}
+          </Show>
+          {shown().total !== rows().length ? ` (filtered from ${rows().length.toLocaleString('en-US')})` : ''}
+        </p>
 
         <Show when={selected().length > 0}>
           <void-toolbar aria-label="Selected agents">
@@ -463,16 +461,16 @@ export function AgentsView(props: {
               }
               ref={on('void-button', { 'void-click': () => setRollingOut(targets()) })}
             >
-              Move / Rollout
+              Move or roll out
             </void-button>
-            <Show when={visible().filter((r) => r.editable).length > selected().length}>
-              <void-button size="sm" variant="ghost" ref={on('void-button', { 'void-click': selectAllMatching })}>
-                Select all {plural(visible().filter((r) => r.editable).length, 'matching', 'matching')}
-              </void-button>
-            </Show>
-            <void-button size="sm" variant="ghost" ref={on('void-button', { 'void-click': () => select([]) })}>
-              Clear
-            </void-button>
+            <RowMenu
+              label="More actions"
+              items={[
+                { value: 'all', label: 'Select all matching', disabled: allSelected() },
+                { value: 'clear', label: 'Clear selection' },
+              ]}
+              onSelect={(v) => select(v === 'all' ? matching() : [])}
+            />
           </void-toolbar>
         </Show>
 

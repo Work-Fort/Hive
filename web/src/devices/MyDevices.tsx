@@ -123,7 +123,7 @@ export function MyDevices(props: { client: HiveClient; refresh: number }) {
                                 Edit
                               </void-button>
                               <RowMenu
-                                label={`Actions for ${d.kind} ${d.serial}`}
+                                label={`More actions for ${d.kind} ${d.serial}`}
                                 items={[{ value: 'remove-all', label: 'Remove all', destructive: true }]}
                                 onSelect={() => setRemoving(d)}
                               />

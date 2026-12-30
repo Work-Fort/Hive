@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flush } from 'solid-js';
 import type { Rollout, RolloutAgent, RolloutPreview, RolloutRequest } from '../api';
 import { mount, unmount } from '../index';
+import { menu } from '../testing';
 
 const acct = (name: string) => ({ name, kind: 'k', runtime: 'r', harness: 'h', provider: 'p' });
 const AGENTS = [
@@ -125,7 +126,7 @@ describe('account rollout', () => {
       new CustomEvent('void-change', { detail: { value: ['a1', 'a2', 'a3'] } }),
     );
     flush();
-    click('Move / Rollout');
+    click('Move or roll out');
     await vi.waitFor(() => expect(dialog()).toBeTruthy());
     dialog().querySelector('void-select')!.dispatchEvent(new CustomEvent('void-change', { detail: { value: 'new' } }));
     flush();
@@ -249,10 +250,10 @@ describe('account rollout', () => {
       new CustomEvent('void-change', { detail: { value: ['a1'] } }),
     );
     flush();
-    click('Select all 2 matching');
     const bar = el.querySelector('void-toolbar[aria-label="Selected agents"]')!;
+    menu(bar, 'More actions', 'all');
     await vi.waitFor(() => expect(bar.querySelector('strong')?.textContent).toBe('2'));
-    click('Move / Rollout');
+    click('Move or roll out');
     await vi.waitFor(() => expect(dialog()?.textContent).toContain('Switch 2 agents to another account'));
   });
 });

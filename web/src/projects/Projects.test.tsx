@@ -78,13 +78,13 @@ describe('projects and agent projects', () => {
   it('deletes a project after confirmation and shows a conflict', async () => {
     routes['DELETE /v1/projects/pr1'] = { $status: 409, detail: '1 agent(s) belong to project' };
     await open('/hive/teams', () => expect(projectNames()).toHaveLength(2));
-    menu(el, 'Actions for flow', 'delete');
+    menu(el, 'More actions for flow', 'delete');
     expect(busy(el)).toBe('true');
     click(button('Delete project', modals(el)[0]));
     await vi.waitFor(() => expect(modals(el)[0].textContent).toContain('belong to project'));
     closeModal(modals(el)[0]);
     expect(busy(el)).toBeNull();
-    menu(el, 'Actions for sharkfin', 'delete');
+    menu(el, 'More actions for sharkfin', 'delete');
     click(button('Delete project', modals(el)[0]));
     await vi.waitFor(() => expect(modals(el)).toHaveLength(0));
     expect(hive.writes().map((w) => `${w.method} ${w.url}`)).toEqual(['DELETE /v1/projects/pr1', 'DELETE /v1/projects/pr2']);

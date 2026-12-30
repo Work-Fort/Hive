@@ -1,4 +1,4 @@
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onSettled, untrack } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, onSettled, untrack } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { on } from './events';
 import { APIError, Agent, Document, HealthReport, HiveClient, ModelIssue, Role, Team } from './api';
@@ -25,6 +25,14 @@ import { HIVE_CSS, plural } from './ui';
 export type HiveSection = 'agents' | 'teams' | 'roles' | 'memory' | 'devices' | 'accounts' | 'model-issues';
 
 export type AccountsTab = 'accounts' | 'presets' | 'images' | 'runtime-env' | 'keepers';
+
+const ACCOUNTS_TABS: { value: AccountsTab; label: string }[] = [
+  { value: 'accounts', label: 'Provider accounts' },
+  { value: 'presets', label: 'Model presets' },
+  { value: 'images', label: 'Runtime images' },
+  { value: 'runtime-env', label: 'Runtime environment' },
+  { value: 'keepers', label: 'Default keepers' },
+];
 
 export interface DeepLinkDetail {
   rawRoute?: string;
@@ -262,6 +270,12 @@ export function App(props: HiveAppProps) {
     async () => accountsOpened() && store.state.catalogAdmin && (await client().canManageKeepers()),
     false,
   );
+
+  const offeredTabs = createMemo(() => ACCOUNTS_TABS.filter((t) => t.value !== 'keepers' || keeperAdmin.value()));
+  const pickAccountsTab = (tab: AccountsTab) => {
+    setAccountsTab(tab);
+    if (shown() === 'accounts') syncHistory(routeForState('accounts', rolesView(), tab), 'push');
+  };
 
   // The account and model views are for admins; a deep link to them falls back to the agents.
   const shown = (): HiveSection => (section() === 'accounts' && store.state.loaded && !store.state.catalogAdmin ? 'agents' : section());
@@ -550,6 +564,19 @@ export function App(props: HiveAppProps) {
     );
   };
 
+  // On a narrow screen the links scroll sideways: keep the current one in sight, also when it arrives late.
+  let navLinks: HTMLElement | undefined;
+  createEffect(
+    () => [shown(), store.state.catalogAdmin],
+    () => {
+      const link = navLinks?.querySelector('a[aria-current="page"]');
+      if (!navLinks || !link) return;
+      const row = navLinks.getBoundingClientRect();
+      const box = link.getBoundingClientRect();
+      if (box.left < row.left || box.right > row.right) navLinks.scrollLeft += box.left + box.width / 2 - (row.left + row.width / 2);
+    },
+  );
+
   const alerts = (): JSX.Element => (
     <>
       <Show when={modelIssues().length > 0 && shown() !== 'model-issues'}>
@@ -616,20 +643,26 @@ export function App(props: HiveAppProps) {
           <void-brand>
             <span>Hive</span>
           </void-brand>
-          <span data-void-type="label">Fleet</span>
-          <void-nav-links aria-label="Fleet">
+          {/* One list, so that a narrow screen keeps every link on one line that scrolls sideways. */}
+          <void-nav-links aria-label="Hive" ref={(e: HTMLElement) => (navLinks = e)}>
+            <span data-void-type="label" data-void-hide="narrow">
+              Fleet
+            </span>
             <For each={NAV.filter((n) => n.group === 'fleet')}>{navLink}</For>
-          </void-nav-links>
-          <Show when={store.state.catalogAdmin}>
-            <span data-void-type="label">Providers</span>
-            <void-nav-links aria-label="Providers">
+            <Show when={store.state.catalogAdmin}>
+              <span data-void-type="label" data-void-hide="narrow">
+                Providers
+              </span>
               <For each={NAV.filter((n) => n.group === 'providers')}>{navLink}</For>
-            </void-nav-links>
-          </Show>
+            </Show>
+          </void-nav-links>
           <void-spacer />
           <void-stack gap="tight" aria-label="Hive status">
-            <void-state color={healthColor(health()?.status)}>Hive {health()?.status ?? 'unknown'}</void-state>
-            <span data-void-type="caption">
+            {/* A narrow screen shows the status only when something is wrong. */}
+            <void-state color={healthColor(health()?.status)} data-void-hide={!ready() || health()?.status === 'healthy' ? 'narrow' : undefined}>
+              Hive {health()?.status ?? 'unknown'}
+            </void-state>
+            <span data-void-type="caption" data-void-hide="narrow">
               {props.fort ? `${props.fort} · ` : ''}
               {agentsProblem() ? 'agents not loaded' : plural(agents().length, 'agent')} ·{' '}
               {teamsProblem() ? 'teams not loaded' : plural(teams().length, 'team')}
@@ -637,6 +670,7 @@ export function App(props: HiveAppProps) {
             <void-button
               variant="ghost"
               size="sm"
+              data-void-hide="narrow"
               disabled={loading()}
               ref={on('void-button', { 'void-click': () => setRefreshCount((n) => n + 1) })}
             >
@@ -758,50 +792,60 @@ export function App(props: HiveAppProps) {
                 <h1>Accounts & Models</h1>
                 <p>Provider accounts agents run on, the presets that tune their models, and the images of their runtimes.</p>
               </void-page-head>
-              <void-toolbar>
-                <void-segmented-control
-                  aria-label="Accounts or presets"
-                  value={accountsTab()}
-                  ref={on('void-segmented-control', {
-                    'void-change': (ev) => {
-                      const tab = ev.detail.value as AccountsTab;
-                      setAccountsTab(tab);
-                      if (shown() === 'accounts') syncHistory(routeForState('accounts', rolesView(), tab), 'push');
-                    },
-                  })}
-                >
-                  <void-segmented-control-item value="accounts">Provider accounts</void-segmented-control-item>
-                  <void-segmented-control-item value="presets">Model presets</void-segmented-control-item>
-                  <void-segmented-control-item value="images">Runtime images</void-segmented-control-item>
-                  <void-segmented-control-item value="runtime-env">Runtime environment</void-segmented-control-item>
-                  <Show when={keeperAdmin.value()}>
-                    <void-segmented-control-item value="keepers">Default keepers</void-segmented-control-item>
+              <void-tabs
+                variant="underline"
+                value={accountsTab()}
+                ref={on('void-tabs', {
+                  'void-change': (ev) => {
+                    if (ev.target === ev.currentTarget) pickAccountsTab(ev.detail.value as AccountsTab);
+                  },
+                })}
+              >
+                <void-tabs-list aria-label="Accounts & Models">
+                  <For each={offeredTabs()}>{(t) => <void-tabs-trigger value={t.value}>{t.label}</void-tabs-trigger>}</For>
+                </void-tabs-list>
+                <void-tabs-content value="accounts">
+                  <Show when={accountsTab() === 'accounts'}>
+                    <void-stack gap="group">
+                      <AccountsView
+                        store={store}
+                        onShowAgents={(account) => {
+                          setAccountFilter(account);
+                          showAgents();
+                        }}
+                      />
+                    </void-stack>
                   </Show>
-                </void-segmented-control>
-              </void-toolbar>
-              <Switch>
-                <Match when={accountsTab() === 'accounts'}>
-                  <AccountsView
-                    store={store}
-                    onShowAgents={(account) => {
-                      setAccountFilter(account);
-                      showAgents();
-                    }}
-                  />
-                </Match>
-                <Match when={accountsTab() === 'presets'}>
-                  <PresetsView store={store} />
-                </Match>
-                <Match when={accountsTab() === 'images'}>
-                  <RuntimeImagesView client={client()} refresh={refreshCount()} />
-                </Match>
-                <Match when={accountsTab() === 'runtime-env'}>
-                  <RuntimeEnvView client={client()} refresh={refreshCount()} />
-                </Match>
-                <Match when={accountsTab() === 'keepers'}>
-                  <KeepersView client={client()} refresh={refreshCount()} />
-                </Match>
-              </Switch>
+                </void-tabs-content>
+                <void-tabs-content value="presets">
+                  <Show when={accountsTab() === 'presets'}>
+                    <void-stack gap="group">
+                      <PresetsView store={store} />
+                    </void-stack>
+                  </Show>
+                </void-tabs-content>
+                <void-tabs-content value="images">
+                  <Show when={accountsTab() === 'images'}>
+                    <void-stack gap="group">
+                      <RuntimeImagesView client={client()} refresh={refreshCount()} />
+                    </void-stack>
+                  </Show>
+                </void-tabs-content>
+                <void-tabs-content value="runtime-env">
+                  <Show when={accountsTab() === 'runtime-env'}>
+                    <void-stack gap="group">
+                      <RuntimeEnvView client={client()} refresh={refreshCount()} />
+                    </void-stack>
+                  </Show>
+                </void-tabs-content>
+                <void-tabs-content value="keepers">
+                  <Show when={accountsTab() === 'keepers'}>
+                    <void-stack gap="group">
+                      <KeepersView client={client()} refresh={refreshCount()} />
+                    </void-stack>
+                  </Show>
+                </void-tabs-content>
+              </void-tabs>
             </Show>
           </Page>
         </main>
