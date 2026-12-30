@@ -173,6 +173,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	registerPermissionEntityRoutes(api, cfg.Store, authz)
 	registerAPIKeyRoutes(api, cfg.Store, authz)
 	registerPolicyRoutes(api, cfg.Store, authz)
+	registerSetupGrantRoutes(api, cfg.Store, authz)
 	registerPolicyBundleRoutes(api, cfg.Store, authz, authz.bundleRules, cfg.BundlesMaxAge)
 	registerCatalogRoutes(api, cfg.Store, authz)
 	registerSignInRoutes(api, cfg.Store, authz)

@@ -559,6 +559,7 @@ type Store interface {
 	ProvisioningStore
 	EnrollmentStore
 	WorkerEnrollmentStore
+	SetupGrantStore
 	GuardedWriteStore
 	// Ping verifies that the underlying storage is reachable.
 	Ping(ctx context.Context) error

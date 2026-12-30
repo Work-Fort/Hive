@@ -2596,7 +2596,9 @@ Refused calls answer a `workfort.common.v1.ProvisioningError`.
 
 Every delegated call is checked again, also a replay:
 
-1. The authenticated caller holds `provisioning:delegate` for the team.
+1. The authenticated caller holds `provisioning:delegate` for the team, or has a
+   [setup grant](#setup-grants-for-new-teams-migration-072) for the operation of the
+   route on the team.
 2. `actor_issuer` is exactly `--oidc-issuer`, and Hive has seen `actor_subject`
    sign in. Groups are those of the last sign-in.
 3. The team exists, and a project or agent that the call names belongs to it.
@@ -2620,6 +2622,57 @@ back. An agent's cleanup checks all of this and sets `agents.cleanup_fence` in o
 transaction. The fence refuses wakes, leases, memory and new reports. Then the
 credentials are retired (`AgentEnrollments`), unused drives are removed, and the
 agent goes. The same key resumes a cleanup that was interrupted.
+
+### Setup grants for new teams (migration 072)
+
+`provisioning:delegate` has to be granted by hand for each team. A policy
+administrator can instead opt in once per calling service and operation; Hive then
+issues that permission by itself for teams created afterwards. Off by default. The
+contract is Proto's `workfort.common.v1` `delegation_opt_in.proto`, which
+`/ui/health` lists as `workfort.common.v1.delegation_opt_in`.
+
+| Operation | Route under `/v1/provisioning` |
+|---|---|
+| `provisioning:delegate_preview` | `POST /preview` |
+| `provisioning:delegate_project_create` | `POST /projects` |
+| `provisioning:delegate_role_create` | `POST /roles` |
+| `provisioning:delegate_agent_create` | `POST /agents` |
+| `provisioning:delegate_agent_runtime` | `POST /agents/{id}/runtime` |
+| `provisioning:delegate_agent_cleanup` | `POST /agents/{id}/conditional-delete` |
+| `provisioning:delegate_project_cleanup` | `POST /projects/{id}/conditional-delete` |
+
+The operation of a call comes from its route (`setupOperations`), never from the
+body. None implies another, and none is a policy capability: they can't be put in a
+rule or bundle. Creating teams, enrollment and policy administration are never
+covered.
+
+- **Rules** (`setup_grant_rules`) hold the cutoff: epoch, number and digest of the
+  end of the [team creation history](#team-creation-history-migration-071), read in
+  the transaction that enables the operation. Enabling one that is on keeps its
+  cutoff; adding or enabling again takes a new one for that operation only.
+- **Grants** (`setup_grants`) are one row per (service, operation, team ID), issued
+  by the first call that needs it, after the person's rights were checked. Only a
+  team with a higher number than the cutoff gets one, and only while the history at
+  the cutoff is still the same. Otherwise Hive suspends the rule
+  (`ProveSetupGrant`) and never moves the cutoff by itself. A team that doesn't exist
+  is refused without suspending anything.
+- **Stopping.** Disabling and suspending stop new grants only; issued ones work until
+  they are revoked. A revoked row stays for good, so no retry or new rule brings the
+  grant back. Rows of `policy_rules` are never touched.
+- Issuing, disabling and revoking exclude each other through the row lock of
+  `setup_grants_meta`. Issuing and enabling lock `directory_meta` first.
+
+All refusals are `403 DELEGATION_DENIED`. A history that can't be read is `503`.
+
+Routes under `/v1/policy/setup-grants`, only for `policy:admin` (`policy:manage` is
+not enough). They also work with `--policy-file`, since the rules are not part of the
+policy document:
+
+- `GET /rules`, `POST /rules/enable` (needs `base_revision`, `409` when stale),
+  `POST /rules/disable` (`base_revision` optional).
+- `GET /grants` (filters, `include_revoked`, pages), `POST /grants/revoke`,
+  `POST /grants/bulk-revoke` (needs `operations`, and either `team_ids` or
+  `all_teams`; an enabled rule stays on). Revoking takes no revision.
 
 ### Agent enrollment (migration 063)
 

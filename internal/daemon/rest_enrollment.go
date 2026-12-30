@@ -384,5 +384,5 @@ func (d *delegator) executionContext(ctx context.Context, c *commonv1.DelegatedE
 	if err := checkExecutionContext(c); err != nil {
 		return nil, err
 	}
-	return d.accept(ctx, c.GetActorIssuer(), c.GetActorSubject(), c.GetTeamId())
+	return d.accept(ctx, c.GetActorIssuer(), c.GetActorSubject(), c.GetTeamId(), "")
 }

@@ -490,6 +490,18 @@ func (s *Store) GetTeamCreationCheckpoint(ctx context.Context, seq int64) (*doma
 	}
 	defer end.Rollback() //nolint:errcheck
 
+	c, err := readTeamCheckpoint(ctx, tx, seq)
+	if err != nil {
+		return nil, err
+	}
+	if err := end.Commit(); err != nil {
+		return nil, fmt.Errorf("commit team history snapshot: %w", err)
+	}
+	return c, nil
+}
+
+// readTeamCheckpoint: see domain.TeamStore.GetTeamCreationCheckpoint.
+func readTeamCheckpoint(ctx context.Context, tx *sql.Tx, seq int64) (*domain.TeamCreationCheckpoint, error) {
 	c, err := readTeamHistoryTip(ctx, tx, "")
 	if err != nil {
 		return nil, err
@@ -507,9 +519,6 @@ func (s *Store) GetTeamCreationCheckpoint(ctx context.Context, seq int64) (*doma
 		if err != nil {
 			return nil, fmt.Errorf("get team history digest: %w", err)
 		}
-	}
-	if err := end.Commit(); err != nil {
-		return nil, fmt.Errorf("commit team history snapshot: %w", err)
 	}
 	return c, nil
 }

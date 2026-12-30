@@ -170,6 +170,9 @@ type delegation struct {
 	issuer string
 	person domain.OIDCPrincipal
 	teamID string
+	// setupGrant is set when the caller has no provisioning:delegate for the team.
+	// The call is then only allowed once useSetupGrant succeeds.
+	setupGrant *domain.SetupGrantKey
 	// ctx authenticates as the person, so that the ordinary checks answer for
 	// their rights now and never for the caller's.
 	ctx context.Context
@@ -185,13 +188,16 @@ func provisioningCaller(id hiveauth.Identity) string {
 }
 
 // accept makes the checks that all delegated calls share. It doesn't say
-// which one failed.
-func (d *delegator) accept(ctx context.Context, issuer, subject, teamID string) (*delegation, error) {
+// which one failed. setupOperation is the setup operation of the route, or ""
+// when setup grants never allow it; with one, the caller must call useSetupGrant
+// after checking the person's rights.
+func (d *delegator) accept(ctx context.Context, issuer, subject, teamID, setupOperation string) (*delegation, error) {
 	id, ok := hiveauth.IdentityFromContext(ctx)
 	if !ok {
 		return nil, denied()
 	}
-	if err := d.authz.AuthorizeExplicit(ctx, CapProvisioningDelegate, teamID); err != nil {
+	setupGrant, err := d.authorizeCaller(ctx, id, teamID, setupOperation)
+	if err != nil {
 		return nil, provisioningErr(err)
 	}
 	if d.issuer == "" || issuer != d.issuer {
@@ -212,7 +218,7 @@ func (d *delegator) accept(ctx context.Context, issuer, subject, teamID string) 
 		if p.Subject != subject {
 			continue
 		}
-		out := &delegation{caller: provisioningCaller(id), issuer: issuer, person: p, teamID: teamID}
+		out := &delegation{caller: provisioningCaller(id), issuer: issuer, person: p, teamID: teamID, setupGrant: setupGrant}
 		out.ctx = hiveauth.ContextWithIdentity(ctx, hiveauth.Identity{
 			Subject: p.Subject, Username: p.Username, Name: p.DisplayName, Groups: p.Groups, AuthMethod: "oidc",
 		})
@@ -280,7 +286,7 @@ func (d *delegator) execution(ctx context.Context, c *commonv1.DelegatedExecutio
 	if err := checkIdempotencyKey(key); err != nil {
 		return nil, call, err
 	}
-	p, err := d.accept(ctx, c.GetActorIssuer(), c.GetActorSubject(), c.GetTeamId())
+	p, err := d.accept(ctx, c.GetActorIssuer(), c.GetActorSubject(), c.GetTeamId(), setupOperations[operation])
 	if err != nil {
 		return nil, call, err
 	}

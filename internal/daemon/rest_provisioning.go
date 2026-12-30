@@ -95,7 +95,7 @@ func registerProjectProvisioningRoutes(api huma.API, cfg ServerConfig, authz *Au
 		drives: cfg.Drives, limits: cfg.ProvisioningLimits.withDefaults(), enrollments: cfg.Enrollments, enrollment: cfg.Enrollment, local: cfg.LocalWorkers != nil,
 	}
 	const refusals = " Refused calls answer a workfort.common.v1.ProvisioningError."
-	const delegated = " For a service that acts for a person: the caller needs provisioning:delegate for the team from a policy rule that names it, and the person's own rights decide." + refusals
+	const delegated = " For a service that acts for a person: the caller needs provisioning:delegate for the team from a policy rule that names it, or a setup grant for this operation and team (/v1/policy/setup-grants), and the person's own rights decide." + refusals
 	op := func(id, path, summary, description string, status int) huma.Operation {
 		return huma.Operation{
 			OperationID: id, Method: http.MethodPost, Path: "/v1/provisioning/" + path, Summary: summary, Description: description,
@@ -273,6 +273,9 @@ func (p *provisioner) project(ctx context.Context, req *hivev1.ProvisionProjectR
 	if err := p.may(d, "agent:manage"); err != nil {
 		return nil, err
 	}
+	if err := p.useSetupGrant(ctx, d); err != nil {
+		return nil, err
+	}
 	project := &domain.Project{
 		ID: NewID("prj"), Name: req.GetProject().GetName(), TeamID: d.teamID,
 		SharkfinHandle: req.GetSharkfinHandle(), HandleHolders: req.GetEligibleHolderAgentIds(),
@@ -308,6 +311,9 @@ func (p *provisioner) role(ctx context.Context, req *hivev1.ProvisionRoleRequest
 		return nil, refuse(codeInvalid, "The role needs a name and a valid lock.")
 	}
 	if err := authorizeRoleEntry(d.ctx, p.store, p.authz, role); err != nil {
+		return nil, err
+	}
+	if err := p.useSetupGrant(ctx, d); err != nil {
 		return nil, err
 	}
 	team, err := p.store.GetTeam(ctx, d.teamID)
@@ -365,11 +371,23 @@ func (p *provisioner) agent(ctx context.Context, req *hivev1.ProvisionAgentReque
 			return nil, err
 		}
 	}
-	if raw, done, err := p.replay(ctx, call); done || err != nil {
-		if err == nil {
+	raw, done, replayErr := p.replay(ctx, call)
+	if !done && replayErr == nil && d.setupGrant != nil {
+		// Somebody who may not create this agent gets no setup grant issued. The
+		// check is made again with the write.
+		agent, roles := requestedAgent(req, d.teamID)
+		if err := p.authz.guardedWrite(ctx, p.checkRequestedAgent(d, agent, roles)); err != nil {
+			return nil, err
+		}
+	}
+	if err := p.useSetupGrant(ctx, d); err != nil {
+		return nil, err
+	}
+	if done || replayErr != nil {
+		if replayErr == nil {
 			auditDelegated(d, call, in.GetId(), true)
 		}
-		return raw, err
+		return raw, replayErr
 	}
 	switch {
 	case in.GetNexusVmId() != "" || in.GetProject() != "":
@@ -388,18 +406,13 @@ func (p *provisioner) agent(ctx context.Context, req *hivev1.ProvisionAgentReque
 	if _, err := p.store.GetTeam(ctx, d.teamID); err != nil {
 		return nil, err
 	}
-	agent := &domain.Agent{
-		ID: in.GetId(), Name: in.GetName(), TeamID: d.teamID, Model: in.GetModel(), Runtime: in.GetRuntime(),
-		LeadID: in.GetLeadId(), ToolSet: in.GetToolSet(),
-	}
-	roles := make([]domain.AgentRole, 0, len(req.GetRoles()))
+	agent, roles := requestedAgent(req, d.teamID)
 	seen := map[string]bool{}
 	for _, r := range req.GetRoles() {
 		if r.GetAgentId() != "" || r.GetRoleId() == "" || seen[r.GetRoleId()] {
 			return nil, refuse(codeInvalid, "Each of roles needs its own role_id and an empty agent_id.")
 		}
 		seen[r.GetRoleId()] = true
-		roles = append(roles, domain.AgentRole{AgentID: agent.ID, RoleID: r.GetRoleId(), Priority: int(r.GetPriority())})
 	}
 	place := domain.ProjectPlacement{ProjectID: req.GetProjectId(), HoldsHandle: req.GetCanHoldProjectHandle(), IsLead: req.GetIsProjectLead()}
 	encode := func() ([]byte, error) {
@@ -414,12 +427,9 @@ func (p *provisioner) agent(ctx context.Context, req *hivev1.ProvisionAgentReque
 	}
 	var op *domain.ProvisioningOperation
 	var replayed bool
-	delegated := p.authz.isDelegated(d.ctx)
+	check := p.checkRequestedAgent(d, agent, roles)
 	err = p.authz.guardedWrite(ctx, func(tx domain.GuardedTx, guard *policy.Guard) (err error) {
-		if err := checkNewAgent(ctx, tx, guard, delegated, agent, roles); err != nil {
-			return err
-		}
-		if err := p.authz.checkRestrictedAgentID(d.ctx, tx, agent.ID, agent.TeamID); err != nil {
+		if err := check(tx, guard); err != nil {
 			return err
 		}
 		op, replayed, err = tx.ProvisionAgent(ctx, call, agent, place, roles, encode)
@@ -431,6 +441,31 @@ func (p *provisioner) agent(ctx context.Context, req *hivev1.ProvisionAgentReque
 	auditDelegated(d, call, op.ResourceID, replayed, "project_id", req.GetProjectId(), "tool_set", agent.ToolSet, "lead_id", agent.LeadID,
 		"project_lead", place.IsLead)
 	return op.Response, nil
+}
+
+// requestedAgent is the agent that req describes, with its roles.
+func requestedAgent(req *hivev1.ProvisionAgentRequest, teamID string) (*domain.Agent, []domain.AgentRole) {
+	in := req.GetAgent()
+	roles := make([]domain.AgentRole, 0, len(req.GetRoles()))
+	for _, r := range req.GetRoles() {
+		roles = append(roles, domain.AgentRole{AgentID: in.GetId(), RoleID: r.GetRoleId(), Priority: int(r.GetPriority())})
+	}
+	return &domain.Agent{
+		ID: in.GetId(), Name: in.GetName(), TeamID: teamID, Model: in.GetModel(), Runtime: in.GetRuntime(),
+		LeadID: in.GetLeadId(), ToolSet: in.GetToolSet(),
+	}, roles
+}
+
+// checkRequestedAgent checks in a guarded write that the person may create the
+// agent with these roles.
+func (p *provisioner) checkRequestedAgent(d *delegation, agent *domain.Agent, roles []domain.AgentRole) func(domain.GuardedTx, *policy.Guard) error {
+	delegated := p.authz.isDelegated(d.ctx)
+	return func(tx domain.GuardedTx, guard *policy.Guard) error {
+		if err := checkNewAgent(d.ctx, tx, guard, delegated, agent, roles); err != nil {
+			return err
+		}
+		return p.authz.checkRestrictedAgentID(d.ctx, tx, agent.ID, agent.TeamID)
+	}
 }
 
 func (p *provisioner) cleanupProject(ctx context.Context, req *hivev1.ConditionalDeleteProjectRequest) ([]byte, error) {
@@ -450,6 +485,9 @@ func (p *provisioner) cleanupProject(ctx context.Context, req *hivev1.Conditiona
 		return nil, denied()
 	}
 	if err := p.may(d, "agent:manage"); err != nil {
+		return nil, err
+	}
+	if err := p.useSetupGrant(ctx, d); err != nil {
 		return nil, err
 	}
 	out := &hivev1.ConditionalDeleteProjectResponse{ProjectId: target.ResourceID}
@@ -493,6 +531,16 @@ func (p *provisioner) cleanupAgent(ctx context.Context, req *hivev1.ConditionalD
 		return nil, denied()
 	}
 	if err := p.may(d, "agent:manage", "team:manage"); err != nil {
+		return nil, err
+	}
+	if agent != nil && d.setupGrant != nil {
+		// Somebody who may not remove this agent gets no setup grant issued. The
+		// check is made again with the write.
+		if err := p.authz.delegatedWrite(d.ctx, checkAgentDelete(agent.ID), func(domain.GuardedWriter) error { return nil }); err != nil {
+			return nil, err
+		}
+	}
+	if err := p.useSetupGrant(ctx, d); err != nil {
 		return nil, err
 	}
 	// A caller that goes away must not leave the agent half removed.

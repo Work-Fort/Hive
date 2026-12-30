@@ -175,7 +175,7 @@ func assertUIHealthWire(t *testing.T, raw []byte, wantVersion, wantHash string) 
 	if wantHash != "" {
 		want["ui_hash"] = wantHash
 	}
-	if got := body["capabilities"]; fmt.Sprint(got) != "[workfort.common.v1.delegation workfort.hive.v1.project_leads]" {
+	if got := body["capabilities"]; fmt.Sprint(got) != "[workfort.common.v1.delegation workfort.common.v1.delegation_opt_in workfort.hive.v1.project_leads]" {
 		t.Errorf("manifest capabilities = %v", got)
 	}
 	delete(body, "capabilities")
@@ -240,7 +240,7 @@ func TestUIHealthManifest_OptionalFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := string(raw), `{"name":"hive","label":"Hive","route":"/hive","display":"nav","commands_path":"/v1/commands","capabilities":["workfort.common.v1.delegation","workfort.hive.v1.project_leads"],"entity_prefixes":["doc_","mi_"],"icon":"hexagon"}`; got != want {
+	if got, want := string(raw), `{"name":"hive","label":"Hive","route":"/hive","display":"nav","commands_path":"/v1/commands","capabilities":["workfort.common.v1.delegation","workfort.common.v1.delegation_opt_in","workfort.hive.v1.project_leads"],"entity_prefixes":["doc_","mi_"],"icon":"hexagon"}`; got != want {
 		t.Fatalf("manifest = %s, want %s", got, want)
 	}
 }
