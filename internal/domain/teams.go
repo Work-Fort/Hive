@@ -29,8 +29,14 @@ type Team struct {
 	// means OrgMemoryFull for a new team only: compare a stored team with
 	// OrgMemoryFull or OrgMemoryNone, and treat everything else as restricted.
 	OrgMemory OrgMemoryMode
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	// CreatedSeq is the team's number in the creation history, from 1, and
+	// CreationHistoryDigest the history digest there (see
+	// NextTeamHistoryDigest). The store sets them when it creates the team; they
+	// never change, and a deleted team keeps them.
+	CreatedSeq            int64
+	CreationHistoryDigest string
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
 }
 
 // TeamUpdate holds the mutable team fields; nil leaves a field unchanged. The
@@ -83,7 +89,11 @@ type DirectoryTeam struct {
 type TeamDirectory struct {
 	Epoch    string
 	Revision int64
-	Teams    []DirectoryTeam
+	// CreationWatermark is the number of the last team ever created, deleted ones
+	// included, and CreationDigest the history digest there.
+	CreationWatermark int64
+	CreationDigest    string
+	Teams             []DirectoryTeam
 	// UserRoleIDs holds the sorted role IDs of each person by principal:
 	// granted directly or to a live team they are in (see RoleGrantStore).
 	UserRoleIDs map[string][]string

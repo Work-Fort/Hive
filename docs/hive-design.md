@@ -69,10 +69,11 @@ Team, role, document, and task IDs are randomly generated text IDs (`tm_`, `rl_`
 
 ```sql
 teams (id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, slug TEXT UNIQUE, display_name,
-       sharkfin_handle NULLABLE, deleted_at NULLABLE, created_at, updated_at)
+       sharkfin_handle NULLABLE, created_seq UNIQUE, creation_history_digest,
+       deleted_at NULLABLE, created_at, updated_at)
 team_members (team_id REFERENCES teams, kind 'agent'|'user', principal, username, can_hold_handle, created_at,
               PRIMARY KEY (team_id, kind, principal))
-directory_meta (id = 1, epoch, revision)
+directory_meta (id = 1, epoch, revision, team_creation_seq, team_creation_digest)
 ```
 
 Organizational unit. Every agent has exactly one primary team (`agents.team_id`)
@@ -95,6 +96,9 @@ and may be an explicit member (`team_members`) of others.
 - `directory_meta.revision` is bumped in the same transaction as every team,
   membership or `agents.team_id` change, including agent create and delete. An
   agent rename does not bump it.
+- `teams.created_seq` and `creation_history_digest` are the team's place in the
+  [team creation history](#team-creation-history-migration-071). They never
+  change, and a deleted team keeps them.
 
 #### Tester teams
 
@@ -1800,20 +1804,22 @@ Documents deleted directly or with their owner keep their history (see Document 
 - `PUT /v1/teams/:id/members` — add or replace `{kind, principal, username, can_hold_handle}`
 - `DELETE /v1/teams/:id/members/:kind/:principal` — remove an explicit member (percent-encode the principal)
 - `GET /v1/directory/teams` — all live teams with effective members and owned projects, ordered by slug
+- `GET /v1/directory/teams/history-checkpoint?seq=<k>` — the [team creation history](#team-creation-history-migration-071) at one number (`team:read`)
 
 The directory returns an `ETag` and answers `304` when `If-None-Match` equals it.
 Treat the value (`<epoch>-<revision>-<content hash>`) as opaque and compare it for
 equality only: after a database restore the revision can go backwards. The hash
 separates directories that share an epoch and revision after a restore.
 
-The answer is `{etag, team_count, teams}`. `team_count` is the number of entries
+The answer is `{etag, team_count, teams}` plus the fields of the
+[team creation history](#team-creation-history-migration-071). `team_count` is the number of entries
 in `teams` and is always sent, also when it is 0, so readers can tell an empty
 directory from a broken or missing `teams` field. `teams` and every `members`
 are `[]` when empty, never `null` or left out; `sharkfin_handle` is `null` when
 the team has none. Each team's `projects` lists the projects it owns as
 `{id, name}` (Proto `workfort.hive.v1.DirectoryProject`), ordered by name, `[]`
 when it owns none; match projects by `id` only. The ETag is computed from the
-teams only, so `team_count` does not change it. Adding, renaming, moving or
+teams and `team_creation_digest`, so `team_count` does not change it. Adding, renaming, moving or
 deleting a project bumps the directory revision, so the ETag changes. `role_ids` of
 a `user` member are the roles the person holds, see
 [Roles of people](#roles-of-people-migration-065).
@@ -1821,6 +1827,34 @@ a `user` member are the roles the person holds, see
 Every team and membership change, including agent create, reassign, rename and
 delete, writes an `audit` log entry with `actor`, `action`, `team_id`, `principal`
 (the agent ID for agents) and `timestamp`.
+
+#### Team creation history (migration 071)
+
+Hive numbers teams in the order they are created and chains the numbers with
+hashes (Proto `workfort.hive.v1`, `team_directory.proto`). A service that
+remembers a number and its digest can tell whether a team is newer, and whether
+the history up to there is still the same.
+
+```
+H_0 = sha256("workfort-hive-team-history-v1:" + directory_epoch + ":0")
+H_n = sha256(H_(n-1) + ":" + n + ":" + team ID)
+```
+
+- `GET /v1/directory/teams` sends `directory_epoch` (`directory_meta.epoch`),
+  `team_creation_watermark` (the last number given out, `"0"` when no team was
+  ever created) and `team_creation_digest` (H of the watermark). Each team has
+  `created_seq` and `creation_history_digest`. Numbers are JSON strings, as in
+  ProtoJSON.
+- `GET /v1/directory/teams/history-checkpoint?seq=<k>` answers a
+  `TeamCreationCheckpoint`: H of `k` as `history_digest`, also when that team was
+  deleted, with the current watermark and its digest from the same snapshot. 400
+  when `seq` is missing or not a whole number from 0, 404 when it is higher than
+  the watermark.
+- Creating a team holds the row lock on `directory_meta`, so there are no gaps or
+  forks. Deleting a team changes neither the watermark nor any digest.
+- Migration 071 numbers existing teams, deleted ones included, by `created_at`
+  and then ID. On PostgreSQL an older Hive that still runs during a rolling update
+  can't create teams any more: the insert fails instead of leaving the history.
 
 ### Device grants and authorization checks
 

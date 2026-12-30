@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -122,12 +123,29 @@ type directoryTeam struct {
 	Members        []directoryMember `json:"members" doc:"Effective members"`
 	// Projects uses the generated Proto type (workfort.hive.v1.DirectoryTeam.projects).
 	Projects []*hivev1.DirectoryProject `json:"projects" doc:"Projects the team owns, ordered by name; [] when it owns none"`
+	// Strings, as every uint64 in ProtoJSON.
+	CreatedSeq            string `json:"created_seq" doc:"Number of this team in the creation history, from 1 to team_creation_watermark; never changes"`
+	CreationHistoryDigest string `json:"creation_history_digest" doc:"History digest at created_seq; never changes"`
 }
 
 type teamDirectoryResponse struct {
 	ETag      string          `json:"etag" doc:"Opaque version; compare for equality only"`
 	TeamCount int             `json:"team_count" doc:"Number of entries in teams; always sent, also when 0, so an empty list can be told from a missing one. Not part of the ETag"`
 	Teams     []directoryTeam `json:"teams" doc:"Live teams ordered by slug; [] when there are none"`
+
+	DirectoryEpoch        string `json:"directory_epoch" doc:"Opaque ID of the database that the creation history belongs to; compare for equality only"`
+	TeamCreationWatermark string `json:"team_creation_watermark" doc:"Number of the last team ever created, deleted ones included; always sent, 0 when there was none"`
+	TeamCreationDigest    string `json:"team_creation_digest" doc:"History digest at team_creation_watermark"`
+}
+
+// TeamHistoryCheckpointInput takes seq as text, so that Hive answers a bad one
+// with 400 (Proto team_directory.proto) and not with huma's 422.
+type TeamHistoryCheckpointInput struct {
+	Seq string `query:"seq" doc:"Number in the creation history, required: 0 (before the first team) to team_creation_watermark"`
+}
+
+type TeamHistoryCheckpointOutput struct {
+	Body protoReply[hivev1.TeamCreationCheckpoint, *hivev1.TeamCreationCheckpoint]
 }
 
 type TeamDirectoryInput struct {
@@ -163,13 +181,18 @@ func toMemberResponse(m domain.TeamMember) teamMemberResponse {
 
 // directoryToResponse renders dir. The ETag is "<epoch>-<revision>-<content
 // hash>": a database restored from a backup keeps its epoch and can reach an
-// already used revision again with other content, which the hash tells apart.
+// already used revision again with other content, which the hash tells apart. The
+// creation digest covers deleted teams too.
 func directoryToResponse(dir *domain.TeamDirectory) (*teamDirectoryResponse, error) {
-	resp := &teamDirectoryResponse{TeamCount: len(dir.Teams), Teams: make([]directoryTeam, len(dir.Teams))}
+	resp := &teamDirectoryResponse{
+		TeamCount: len(dir.Teams), Teams: make([]directoryTeam, len(dir.Teams)),
+		DirectoryEpoch: dir.Epoch, TeamCreationWatermark: strconv.FormatInt(dir.CreationWatermark, 10), TeamCreationDigest: dir.CreationDigest,
+	}
 	for i, t := range dir.Teams {
 		dt := directoryTeam{
 			ID: t.ID, Slug: t.Slug, DisplayName: t.DisplayName, Members: make([]directoryMember, len(t.Members)),
-			Projects: make([]*hivev1.DirectoryProject, len(t.Projects)),
+			Projects:   make([]*hivev1.DirectoryProject, len(t.Projects)),
+			CreatedSeq: strconv.FormatInt(t.CreatedSeq, 10), CreationHistoryDigest: t.CreationHistoryDigest,
 		}
 		for j, p := range t.Projects {
 			dt.Projects[j] = &hivev1.DirectoryProject{
@@ -189,12 +212,13 @@ func directoryToResponse(dir *domain.TeamDirectory) (*teamDirectoryResponse, err
 		}
 		resp.Teams[i] = dt
 	}
-	// Only the teams feed the hash, so team_count leaves the ETag unchanged.
+	// Only the teams and the creation digest feed the hash, so team_count leaves
+	// the ETag unchanged.
 	content, err := json.Marshal(resp.Teams)
 	if err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256(content)
+	sum := sha256.Sum256(append(content, dir.CreationDigest...))
 	resp.ETag = fmt.Sprintf("%s-%d-%x", dir.Epoch, dir.Revision, sum[:8])
 	return resp, nil
 }
@@ -249,6 +273,35 @@ func registerTeamRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 		out := &TeamDirectoryOutput{Status: http.StatusOK, ETag: `"` + resp.ETag + `"`, Body: resp}
 		if etagMatches(input.IfNoneMatch, resp.ETag) {
 			out.Status, out.Body = http.StatusNotModified, nil
+		}
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "get-team-history-checkpoint",
+		Method:      http.MethodGet,
+		Path:        "/v1/directory/teams/history-checkpoint",
+		Summary:     "Get the team creation history at one number",
+		Description: "The history digest at seq, also when that team was deleted, with the current end of the history from the same database snapshot. " +
+			"404 when seq is higher than team_creation_watermark.",
+		Tags: tags,
+	}, func(ctx context.Context, input *TeamHistoryCheckpointInput) (*TeamHistoryCheckpointOutput, error) {
+		if err := authz.AuthorizeRESTAny(ctx, "", "team:read", "team:manage"); err != nil {
+			return nil, mapDomainErr(err)
+		}
+		// 63 bits, as the database stores it.
+		seq, err := strconv.ParseUint(input.Seq, 10, 63)
+		if err != nil {
+			return nil, huma.Error400BadRequest("seq must be a whole number, 0 or higher")
+		}
+		c, err := store.GetTeamCreationCheckpoint(ctx, int64(seq))
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		out := &TeamHistoryCheckpointOutput{}
+		out.Body.Msg = &hivev1.TeamCreationCheckpoint{
+			DirectoryEpoch: c.Epoch, TeamCreationWatermark: uint64(c.Watermark), TeamCreationDigest: c.WatermarkDigest,
+			Seq: uint64(c.Seq), HistoryDigest: c.Digest,
 		}
 		return out, nil
 	})

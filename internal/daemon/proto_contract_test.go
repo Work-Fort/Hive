@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -576,6 +577,11 @@ func compareWireValue(t *testing.T, path string, fd protoreflect.FieldDescriptor
 		if i, err := n.Int64(); err != nil || i != pv.Int() {
 			t.Errorf("%s: decoded %d, Hive sends %v", path, pv.Int(), v)
 		}
+	case protoreflect.Uint64Kind:
+		// ProtoJSON, and Hive, send these as text.
+		if s, ok := v.(string); !ok || s != strconv.FormatUint(pv.Uint(), 10) {
+			t.Errorf("%s: decoded %d, Hive sends %#v", path, pv.Uint(), v)
+		}
 	default:
 		t.Errorf("%s: comparison for %s not implemented", path, fd.Kind())
 	}
@@ -635,10 +641,10 @@ func TestProtoContract_TeamDirectory(t *testing.T) {
 	}
 	raw := rr.Body.Bytes()
 	top := jsonObject(t, raw)
-	requireKeys(t, "directory", top, "etag", "team_count", "teams")
+	requireKeys(t, "directory", top, "etag", "team_count", "teams", "directory_epoch", "team_creation_watermark", "team_creation_digest")
 	teams := top["teams"].([]any)
 	a, b := teams[0].(map[string]any), teams[1].(map[string]any)
-	requireKeys(t, "team-a", a, "id", "slug", "display_name", "sharkfin_handle", "members", "projects")
+	requireKeys(t, "team-a", a, "id", "slug", "display_name", "sharkfin_handle", "members", "projects", "created_seq", "creation_history_digest")
 	requireKeys(t, "team-a member", a["members"].([]any)[0].(map[string]any), "kind", "principal", "username")
 	requireKeys(t, "team-a project", a["projects"].([]any)[0].(map[string]any), "id", "name")
 	if b["sharkfin_handle"] != nil {
@@ -675,7 +681,11 @@ func TestProtoContract_TeamDirectory(t *testing.T) {
 	// An empty directory: team_count 0 is sent and still present after
 	// decoding. Built from the handler's own response type, which huma
 	// encodes with encoding/json.
-	emptyRaw, err := json.Marshal(teamDirectoryResponse{ETag: "1-0-x", Teams: []directoryTeam{}})
+	empty, err := directoryToResponse(&domain.TeamDirectory{Epoch: "e", CreationDigest: domain.TeamHistoryGenesis("e")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyRaw, err := json.Marshal(empty)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -684,6 +694,20 @@ func TestProtoContract_TeamDirectory(t *testing.T) {
 	if none.TeamCount == nil || none.GetTeamCount() != 0 || len(none.GetTeams()) != 0 {
 		t.Errorf("empty directory = %v (%s)", &none, emptyRaw)
 	}
+	if none.TeamCreationWatermark == nil || none.GetTeamCreationWatermark() != 0 {
+		t.Errorf("empty directory: want an explicit watermark 0: %s", emptyRaw)
+	}
+}
+
+func TestProtoContract_TeamCreationCheckpoint(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	raw := e.expect(http.StatusOK, http.MethodGet, historyPath+"?seq=1", "root-tok", nil)
+	obj := jsonObject(t, raw)
+	requireKeys(t, "checkpoint", obj, "directory_epoch", "team_creation_watermark", "team_creation_digest", "seq", "history_digest")
+	if obj["seq"] != "1" || obj["team_creation_watermark"] != "1" {
+		t.Errorf("uint64 fields are not ProtoJSON strings: %s", raw)
+	}
+	assertWireDecodes(t, raw, &hivev1.TeamCreationCheckpoint{})
 }
 
 // modelIssueFixture makes one retired model (m-old) used by team A's default
