@@ -24,7 +24,11 @@ type Team struct {
 	// need role:lock as well as role:write.
 	RolesLocked bool
 	// Memory is the team's memory switch; empty reads as MemoryEnabled.
-	Memory    MemoryMode
+	Memory MemoryMode
+	// OrgMemory says whether the team's agents get organization memory. Empty
+	// means OrgMemoryFull for a new team only: compare a stored team with
+	// OrgMemoryFull or OrgMemoryNone, and treat everything else as restricted.
+	OrgMemory OrgMemoryMode
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -40,6 +44,8 @@ type TeamUpdate struct {
 	RolesLocked *bool
 	// Memory changes the team's memory switch.
 	Memory *MemoryMode
+	// OrgMemory changes whether the team's agents get organization memory.
+	OrgMemory *OrgMemoryMode
 }
 
 // MemberKind says what a TeamMember principal refers to.
@@ -112,7 +118,7 @@ func Slugify(s string) string {
 }
 
 // Normalize fills in the defaults of a new team (slug from the name, then the
-// ID; display name from the name) and validates it.
+// ID; display name from the name; full organization memory) and validates it.
 func (t *Team) Normalize() error {
 	if t.Slug == "" {
 		t.Slug = Slugify(t.Name)
@@ -126,7 +132,10 @@ func (t *Team) Normalize() error {
 	if t.DisplayName == "" {
 		t.DisplayName = t.Name
 	}
-	return TeamUpdate{Name: &t.Name, DisplayName: &t.DisplayName, SharkfinHandle: &t.SharkfinHandle}.Validate()
+	if t.OrgMemory == "" {
+		t.OrgMemory = OrgMemoryFull
+	}
+	return TeamUpdate{Name: &t.Name, DisplayName: &t.DisplayName, SharkfinHandle: &t.SharkfinHandle, OrgMemory: &t.OrgMemory}.Validate()
 }
 
 // Validate checks the fields that are set.
@@ -142,6 +151,11 @@ func (u TeamUpdate) Validate() error {
 	}
 	if u.Memory != nil {
 		if _, err := ParseMemoryMode(string(*u.Memory)); err != nil {
+			return err
+		}
+	}
+	if u.OrgMemory != nil {
+		if _, err := ParseOrgMemoryMode(string(*u.OrgMemory)); err != nil {
 			return err
 		}
 	}

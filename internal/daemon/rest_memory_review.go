@@ -266,13 +266,8 @@ type SetMemoryMarksInput struct {
 
 // setMemoryMarks changes the marks of an authorized memory document.
 func setMemoryMarks(ctx context.Context, store domain.Store, authz *AuthzService, id string, body memoryMarksBody) (*domain.Document, error) {
-	doc, err := store.GetDocument(ctx, id)
+	doc, err := findDocument(ctx, store, authz, id, true)
 	if err != nil {
-		if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
-			if authErr := authz.AuthorizeRESTAny(ctx, "", "memory:write"); authErr != nil {
-				return nil, authErr
-			}
-		}
 		return nil, err
 	}
 	if !doc.Kind.IsMemory() {

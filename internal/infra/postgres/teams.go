@@ -15,12 +15,12 @@ import (
 // This file is shared verbatim (modulo package clause) between the sqlite and
 // postgres stores; only the dialect hooks differ.
 
-const teamCols = "id, name, slug, display_name, sharkfin_handle, roles_locked, memory, created_at, updated_at"
+const teamCols = "id, name, slug, display_name, sharkfin_handle, roles_locked, memory, org_memory, created_at, updated_at"
 
 func scanTeam(row interface{ Scan(dest ...any) error }) (*domain.Team, error) {
 	var t domain.Team
 	var handle sql.NullString
-	if err := row.Scan(&t.ID, &t.Name, &t.Slug, &t.DisplayName, &handle, &t.RolesLocked, &t.Memory,
+	if err := row.Scan(&t.ID, &t.Name, &t.Slug, &t.DisplayName, &handle, &t.RolesLocked, &t.Memory, &t.OrgMemory,
 		tsScan{&t.CreatedAt}, tsScan{&t.UpdatedAt}); err != nil {
 		return nil, err
 	}
@@ -133,8 +133,8 @@ func insertTeam(ctx context.Context, tx *sql.Tx, t *domain.Team) error {
 		t.UpdatedAt = now
 	}
 	if _, err := tx.ExecContext(ctx,
-		policySQL("INSERT INTO teams ("+teamCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
-		t.ID, t.Name, t.Slug, t.DisplayName, nullableString(t.SharkfinHandle), t.RolesLocked, string(t.Memory.Effective()),
+		policySQL("INSERT INTO teams ("+teamCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+		t.ID, t.Name, t.Slug, t.DisplayName, nullableString(t.SharkfinHandle), t.RolesLocked, string(t.Memory.Effective()), string(t.OrgMemory),
 		t.CreatedAt.UTC(), t.UpdatedAt.UTC()); err != nil {
 		return teamConflict(err, "insert")
 	}
@@ -206,6 +206,9 @@ func (s *Store) UpdateTeam(ctx context.Context, id string, u domain.TeamUpdate) 
 	}
 	if u.Memory != nil {
 		set, args = append(set, "memory = ?"), append(args, string(u.Memory.Effective()))
+	}
+	if u.OrgMemory != nil {
+		set, args = append(set, "org_memory = ?"), append(args, string(*u.OrgMemory))
 	}
 	return s.withDirectoryTx(ctx, func(tx *sql.Tx) error {
 		if u.SharkfinHandle != nil {

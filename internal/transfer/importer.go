@@ -594,6 +594,9 @@ func importTeam(ctx context.Context, ds DataSource, tf TeamFile, opts ImportOpti
 			if tf.RolesLocked != nil && *tf.RolesLocked != existing.RolesLocked {
 				u.RolesLocked = tf.RolesLocked
 			}
+			if mode := domain.OrgMemoryMode(tf.OrgMemory); mode != "" && mode != existing.OrgMemory {
+				u.OrgMemory = &mode
+			}
 			if err := ds.UpdateTeam(ctx, existing.ID, u); err != nil {
 				return "", false, err
 			}
@@ -607,6 +610,7 @@ func importTeam(ctx context.Context, ds DataSource, tf TeamFile, opts ImportOpti
 	if !opts.DryRun {
 		t := &domain.Team{
 			ID: id, Name: tf.Name, Slug: tf.Slug, DisplayName: tf.DisplayName, SharkfinHandle: tf.SharkfinHandle, RolesLocked: tf.RolesLocked != nil && *tf.RolesLocked,
+			OrgMemory: domain.OrgMemoryMode(tf.OrgMemory),
 			CreatedAt: tf.CreatedAt, UpdatedAt: tf.UpdatedAt,
 		}
 		if err := ds.CreateTeam(ctx, t); err != nil {

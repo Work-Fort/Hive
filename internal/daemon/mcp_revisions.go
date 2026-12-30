@@ -219,7 +219,7 @@ func makePurgeMemoryRevisions(deps MCPDeps) server.ToolHandlerFunc {
 		if err := rule.Validate(); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		teamID, err := authorizePurge(ctx, deps.Store, deps.Authz, target)
+		teamID, err := authorizePurge(ctx, deps.Store, deps.Authz, target, rule)
 		if err != nil {
 			return errResult("purge failed", err), nil
 		}

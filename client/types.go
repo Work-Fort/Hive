@@ -14,10 +14,26 @@ type Team struct {
 	// RolesLocked is true when the team's roles are locked.
 	RolesLocked bool `json:"roles_locked"`
 	// Memory is the team's memory switch: "enabled" or "disabled".
-	Memory    string    `json:"memory,omitempty"`
+	Memory string `json:"memory,omitempty"`
+	// OrgMemory says whether agents whose primary team it is get organization
+	// memory: OrgMemoryFull or OrgMemoryNone. Empty from an older Hive. Rely
+	// on the restriction only when WithoutOrgMemory is true.
+	OrgMemory string    `json:"org_memory,omitempty"`
 	CreatedAt time.Time `json:"CreatedAt"`
 	UpdatedAt time.Time `json:"UpdatedAt"`
 }
+
+// Values of Team.OrgMemory.
+const (
+	OrgMemoryFull = "full"
+	OrgMemoryNone = "none"
+)
+
+// WithoutOrgMemory reports whether the team is known to keep organization
+// memory from its agents. Check it on the answer of GetTeam before adding
+// agents that must not get it: an older Hive may ignore OrgMemory in a request
+// and still answer with success.
+func (t Team) WithoutOrgMemory() bool { return t.OrgMemory == OrgMemoryNone }
 
 // CreateTeamInput holds the fields of a new team. An empty Slug or DisplayName
 // is derived from Name.
@@ -26,6 +42,9 @@ type CreateTeamInput struct {
 	Slug           string `json:"slug,omitempty"`
 	DisplayName    string `json:"display_name,omitempty"`
 	SharkfinHandle string `json:"sharkfin_handle,omitempty"`
+	// OrgMemory is OrgMemoryFull or OrgMemoryNone; empty means OrgMemoryFull.
+	// See Team.WithoutOrgMemory.
+	OrgMemory string `json:"org_memory,omitempty"`
 }
 
 // UpdateTeamInput changes the fields that are set; nil leaves a field
@@ -37,6 +56,9 @@ type UpdateTeamInput struct {
 	RolesLocked    *bool   `json:"roles_locked,omitempty"`
 	// Memory sets the team's memory switch: "enabled" or "disabled".
 	Memory *string `json:"memory,omitempty"`
+	// OrgMemory is OrgMemoryFull or OrgMemoryNone. Going back to OrgMemoryFull
+	// needs team:manage for all teams.
+	OrgMemory *string `json:"org_memory,omitempty"`
 }
 
 // DirectoryMember is an effective team member. Kind is "agent" (Principal is

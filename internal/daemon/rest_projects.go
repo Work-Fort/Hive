@@ -432,7 +432,7 @@ func registerProjectRoutes(api huma.API, store domain.Store, authz *AuthzService
 		Method:      http.MethodGet,
 		Path:        "/v1/org/memory",
 		Summary:     "List the organization memory documents",
-		Description: "Memory shared by every agent, most recently updated first. Open to every registered agent and to memory:read, agent:read or agent:manage holders across all teams.",
+		Description: "Memory shared by every agent, most recently updated first. Open to every registered agent, unless its primary team has org_memory none, and to memory:read, agent:read or agent:manage holders across all teams.",
 		Tags:        docTags,
 	}, func(ctx context.Context, _ *struct{}) (*DocumentListOutput, error) {
 		if err := authz.AuthorizeOrgMemoryRead(ctx); err != nil {

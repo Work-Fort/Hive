@@ -44,6 +44,7 @@ func Export(ctx context.Context, ds DataSource, dir string) (*ExportResult, erro
 	for _, t := range teams {
 		tf := TeamFile{
 			Name: t.Name, Slug: t.Slug, DisplayName: t.DisplayName, SharkfinHandle: t.SharkfinHandle, RolesLocked: &t.RolesLocked,
+			OrgMemory: string(t.OrgMemory),
 			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 		}
 		if err := writeYAML(filepath.Join(dir, "teams", SanitizeName(t.Name)+".yaml"), tf); err != nil {

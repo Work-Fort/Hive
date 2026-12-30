@@ -245,12 +245,18 @@ func (ps *ProvisioningService) resolve(ctx context.Context, agentID string, opt 
 	teamDocs, refs.Team = splitReference(teamDocs)
 	teamMemory := derefDocs(teamDocs)
 
-	orgDocs, err := ps.store.ListOrgMemory(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("list org memory: %w", err)
+	// Decided before anything is listed, so that the budget, the dropped IDs
+	// and the counts say nothing about it either. The agent's grants to read
+	// organization memory don't matter here.
+	var orgMemory []domain.Document
+	if !restrictedFromOrgMemory(ctx, ps.store, agent.TeamID) {
+		orgDocs, err := ps.store.ListOrgMemory(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("list org memory: %w", err)
+		}
+		orgDocs, refs.Org = splitReference(orgDocs)
+		orgMemory = derefDocs(orgDocs)
 	}
-	orgDocs, refs.Org = splitReference(orgDocs)
-	orgMemory := derefDocs(orgDocs)
 
 	projectMemory, projectRefs, err := ps.projectMemory(ctx, agent)
 	if err != nil {

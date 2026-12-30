@@ -117,7 +117,7 @@ func insertAgent(ctx context.Context, tx *sql.Tx, a *domain.Agent) error {
 		}
 		return fmt.Errorf("insert agent: %w", err)
 	}
-	return nil
+	return forgetRestrictedAgent(ctx, tx, a.ID)
 }
 
 func (s *Store) GetAgent(ctx context.Context, id string) (*domain.Agent, error) {
@@ -368,6 +368,9 @@ func deleteAgentTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Acto
 		return err
 	}
 	if _, err := deleteDocuments(ctx, tx, actor, "d.agent_id = ?", id); err != nil {
+		return err
+	}
+	if err := recordRestrictedAgent(ctx, tx, id); err != nil {
 		return err
 	}
 	// agent_roles and agent_permissions cascade on delete

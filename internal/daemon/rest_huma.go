@@ -380,23 +380,44 @@ func refuseBuiltinDocument(ctx context.Context, store domain.Store, doc *domain.
 // authorizedDocument returns document id if the caller may read or, with
 // write, change it.
 func authorizedDocument(ctx context.Context, store domain.Store, authz *AuthzService, id string, write bool) (*domain.Document, error) {
-	doc, err := store.GetDocument(ctx, id)
+	doc, err := findDocument(ctx, store, authz, id, write)
 	if err != nil {
-		if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
-			caps := []string{"role:read", "memory:read"}
-			if write {
-				caps = []string{"role:write", "memory:write"}
-			}
-			if authErr := authz.AuthorizeRESTAny(ctx, "", caps...); authErr != nil {
-				return nil, authErr
-			}
-		}
 		return nil, err
 	}
 	if err := authorizeDocument(ctx, store, authz, doc, write); err != nil {
 		return nil, err
 	}
 	return doc, nil
+}
+
+// findDocument returns document id, not yet authorized. An unknown ID is
+// refused or not found, depending on the caller. So is organization memory for
+// a caller who may not read it: the answers must not differ.
+func findDocument(ctx context.Context, store domain.Store, authz *AuthzService, id string, write bool) (*domain.Document, error) {
+	doc, err := store.GetDocument(ctx, id)
+	if err == nil && doc.Kind == domain.DocumentKindOrgMemory {
+		if err = authz.AuthorizeOrgMemoryRead(ctx); errors.Is(err, domain.ErrPermissionDenied) {
+			err = documentNotFound(id)
+		}
+	}
+	if err == nil {
+		return doc, nil
+	}
+	if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
+		caps := []string{"role:read", "memory:read"}
+		if write {
+			caps = []string{"role:write", "memory:write"}
+		}
+		if authErr := authz.AuthorizeRESTAny(ctx, "", caps...); authErr != nil {
+			return nil, authErr
+		}
+	}
+	return nil, err
+}
+
+// documentNotFound is the store's error for an unknown document.
+func documentNotFound(id string) error {
+	return fmt.Errorf("%w: document %q", domain.ErrNotFound, id)
 }
 
 func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzService) {
@@ -902,6 +923,9 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 			if err := checkNewAgent(ctx, tx, guard, delegated, agent, nil); err != nil {
 				return err
 			}
+			if err := authz.checkRestrictedAgentID(ctx, tx, agent.ID, agent.TeamID); err != nil {
+				return err
+			}
 			return tx.CreateAgent(ctx, agent)
 		})
 		if err != nil {
@@ -1037,8 +1061,21 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if agent.NexusVMID != existing.NexusVMID && !existing.Switch.Step.Settled() {
 			return nil, huma.Error409Conflict("the agent is being switched on or off; change its nexus_vm_id afterwards")
 		}
-		write := func(w domain.GuardedWriter) error { return w.UpdateAgent(ctx, &agent) }
-		if err := authz.delegatedWrite(ctx, checkAgentChange(ctx, &agent), write); err != nil {
+		// Also when the team seems to stay: the agent may have been moved
+		// meanwhile, and then this moves it back.
+		delegated := authz.isDelegated(ctx)
+		err = authz.guardedWrite(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
+			if delegated {
+				if err := checkAgentChange(ctx, &agent)(tx, guard); err != nil {
+					return err
+				}
+			}
+			if err := authz.checkAgentMove(ctx, tx, agent.ID, existing.TeamID, agent.TeamID); err != nil {
+				return err
+			}
+			return tx.UpdateAgent(ctx, &agent)
+		})
+		if err != nil {
 			return nil, mapDomainErr(err)
 		}
 		if moved {
@@ -1600,12 +1637,19 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			}
 			return w.CreateAPIKey(ctx, key)
 		}
-		if isAdmin {
+		if isAdmin && !localWorker {
 			err = write(store)
 		} else {
 			err = authz.guardedWrite(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
-				if err := checkAPIKeyIssue(ctx, tx, authz, guard, principal, scopes); err != nil {
-					return err
+				if !isAdmin {
+					if err := checkAPIKeyIssue(ctx, tx, authz, guard, principal, scopes); err != nil {
+						return err
+					}
+				}
+				if localWorker { // may create the agent
+					if err := authz.checkRestrictedAgentID(ctx, tx, principal, authz.localWorkers.WorkerTeamID); err != nil {
+						return err
+					}
 				}
 				return write(tx)
 			})
