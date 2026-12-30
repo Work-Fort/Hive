@@ -91,7 +91,7 @@ func (s *Store) CreateAgentReplacement(ctx context.Context, r *domain.AgentRepla
 	}
 	// The pending row can start between the insert and the read, so try again.
 	for range 3 {
-		res, err := s.db.ExecContext(ctx, profileQ(
+		res, err := s.referringTo(r.AgentID).ExecContext(ctx, profileQ(
 			`INSERT INTO agent_replacements (id, agent_id, nexus_vm_id, target_revision, target_image, state, actor, source,
 			   prev_profile, prev_profile_saved, created_at, updated_at)
 			 VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)

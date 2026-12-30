@@ -525,7 +525,7 @@ func (s *Store) getProfile(ctx context.Context, table, keyCol, id string) (strin
 	return owner, spec, nil
 }
 
-func (s *Store) putProfile(ctx context.Context, table, keyCol, id string, spec *domain.ProfileSpec) error {
+func putProfile(ctx context.Context, q provisioningExecer, table, keyCol, id string, spec *domain.ProfileSpec) error {
 	settings, err := domain.EncodeSettings(spec.Settings)
 	if err != nil {
 		return fmt.Errorf("encode profile settings: %w", err)
@@ -535,7 +535,7 @@ func (s *Store) putProfile(ctx context.Context, table, keyCol, id string, spec *
 		return fmt.Errorf("encode profile routing: %w", err)
 	}
 	spec.UpdatedAt = time.Now().UTC()
-	_, err = s.db.ExecContext(ctx, profileQ(
+	_, err = q.ExecContext(ctx, profileQ(
 		"INSERT INTO "+table+" ("+keyCol+`, account, preset, model, settings, routing, updated_by, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (`+keyCol+`) DO UPDATE SET account = excluded.account, preset = excluded.preset,
@@ -572,7 +572,7 @@ func (s *Store) GetAgentProfile(ctx context.Context, agentID string) (*domain.Ag
 }
 
 func (s *Store) PutAgentProfile(ctx context.Context, p *domain.AgentProfile) error {
-	return s.putProfile(ctx, "agent_profiles", "agent_id", p.AgentID, &p.ProfileSpec)
+	return putProfile(ctx, s.referringTo(p.AgentID), "agent_profiles", "agent_id", p.AgentID, &p.ProfileSpec)
 }
 
 func (s *Store) DeleteAgentProfile(ctx context.Context, agentID string) error {
@@ -588,7 +588,7 @@ func (s *Store) GetTeamProfile(ctx context.Context, teamID string) (*domain.Team
 }
 
 func (s *Store) PutTeamProfile(ctx context.Context, p *domain.TeamProfile) error {
-	return s.putProfile(ctx, "team_profiles", "team_id", p.TeamID, &p.ProfileSpec)
+	return putProfile(ctx, s.db, "team_profiles", "team_id", p.TeamID, &p.ProfileSpec)
 }
 
 func (s *Store) DeleteTeamProfile(ctx context.Context, teamID string) error {
@@ -689,7 +689,7 @@ func (s *Store) RecordAppliedProfile(ctx context.Context, a *domain.AppliedProfi
 	if a.AppliedAt.IsZero() {
 		a.AppliedAt = time.Now().UTC()
 	}
-	_, err := s.db.ExecContext(ctx, profileQ(
+	_, err := s.referringTo(a.AgentID).ExecContext(ctx, profileQ(
 		`INSERT INTO agent_profile_revisions
 		   (agent_id, applied_profile_revision, applied_runtime, applied_harness, applied_model, applied_at, applied_runtimes)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)

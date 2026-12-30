@@ -585,11 +585,14 @@ func (s *Store) FenceAgentCleanup(ctx context.Context, call domain.ProvisioningC
 			drives, err = listProvisionedDrives(ctx, tx, "agent_id", target.ResourceID)
 			return err
 		}
-		created, err := creationOp(ctx, tx, call, domain.OpProvisionAgent, target)
+		// Lock the agent before any check, so that nothing changes it between
+		// the checks and the fence. FOR UPDATE also waits for rows being added
+		// that refer to it, such as a replacement lock.
+		agent, err := lockProvisioningAgent(ctx, tx, target.ResourceID, profileForUpdate)
 		if err != nil {
 			return err
 		}
-		agent, err := lockProvisioningAgent(ctx, tx, target.ResourceID, profileForUpdate)
+		created, err := creationOp(ctx, tx, call, domain.OpProvisionAgent, target)
 		if err != nil {
 			return err
 		}

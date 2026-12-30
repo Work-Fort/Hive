@@ -45,7 +45,8 @@ var importRules = []importRule{
 	{
 		name:    "only internal/infra uses the wire types of peer services",
 		applies: outside("internal/infra"),
-		forbids: anyOf(protoGen+"/nexus", protoGen+"/flow", protoGen+"/adjutant"),
+		// Any package but these is a peer's, so that new peers are covered.
+		forbids: allBut(protoGen, protoGen+"/hive", protoGen+"/common", protoGen+"/policy"),
 	},
 	{
 		name:    "only the store adapters use the database libraries",
@@ -75,6 +76,11 @@ func anyOf(roots ...string) func(string) bool {
 	return func(p string) bool {
 		return slices.ContainsFunc(roots, func(root string) bool { return within(p, root) })
 	}
+}
+
+// allBut covers root and all below it, except the allowed roots.
+func allBut(root string, allowed ...string) func(string) bool {
+	return func(p string) bool { return within(p, root) && !anyOf(allowed...)(p) }
 }
 
 // isStdlib reports whether pkg is in the standard library: the first element
@@ -179,10 +185,20 @@ func TestImportRules(t *testing.T) {
 		{"cmd/daemon", hiveModule + "/internal/infra/nexus", 0},
 		{"internal/infra", hiveModule + "/internal/infra/sqlite", 0},
 		{"internal/daemon", protoGen + "/hive/v1", 0},
+		{"internal/daemon", protoGen + "/common/v1", 0},
+		{"internal/daemon", protoGen + "/policy/v1", 0},
+		{"cmd/daemon", protoGen + "/hive/v1", 0},
 		{"internal/daemon", protoGen + "/nexus/v1", 1},
+		{"internal/daemon", protoGen + "/uplink/v1", 1},
+		{"internal/daemon", protoGen + "/combine/v1", 1},
+		{"cmd/daemon", protoGen + "/sharkfin/v1", 1},
+		{"internal/daemon", protoGen + "/notyetknown/v1", 1},
+		{"internal/daemon", protoGen + "/hivemind/v1", 1},
+		{"internal/daemon", protoGen, 1},
 		{"internal/rollout", protoGen + "/flow/v1", 1},
 		{"cmd/daemon", protoGen + "/adjutant/v1", 1},
 		{"internal/infra/nexus", protoGen + "/adjutant/v1", 0},
+		{"internal/infra/nexus", protoGen + "/uplink/v1", 0},
 		{"internal/policy", "database/sql", 1},
 		{"internal/auth", "database/sql/driver", 1},
 		{"internal/daemon", "modernc.org/sqlite", 1},
