@@ -84,7 +84,7 @@ func (s *Store) withPolicyTx(ctx context.Context, fn func(tx *sql.Tx) error) (in
 		policyTS(time.Now().UTC())).Scan(&rev); err != nil {
 		return 0, fmt.Errorf("bump policy revision: %w", err)
 	}
-	if err := end.Commit(); err != nil {
+	if err := s.commitInvalidating(ctx, tx, end, policyInvalidation()); err != nil {
 		return 0, fmt.Errorf("commit policy tx: %w", err)
 	}
 	return rev, nil

@@ -123,7 +123,12 @@ func (s *Store) UpdateRole(ctx context.Context, id, name, parentID string) error
 		pid = &parentID
 	}
 
-	res, err := s.db.ExecContext(ctx,
+	tx, end, err := s.begin(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer end.Rollback() //nolint:errcheck
+	res, err := tx.ExecContext(ctx,
 		"UPDATE roles SET name = $1, parent_id = $2, updated_at = NOW() WHERE id = $3",
 		name, pid, id)
 	if err != nil {
@@ -136,7 +141,12 @@ func (s *Store) UpdateRole(ctx context.Context, id, name, parentID string) error
 	if n == 0 {
 		return fmt.Errorf("%w: role %q", domain.ErrNotFound, id)
 	}
-	return nil
+	var events []domain.AuthzInvalidation
+	if name != cur.Name {
+		// Bundle assignments go by role name.
+		events = append(events, policyInvalidation())
+	}
+	return s.commitInvalidating(ctx, tx, end, events...)
 }
 
 func (s *Store) DeleteRole(ctx context.Context, id string, actor domain.Actor) error {
@@ -183,7 +193,7 @@ func (s *Store) DeleteRole(ctx context.Context, id string, actor domain.Actor) e
 	if n == 0 {
 		return fmt.Errorf("%w: role %q", domain.ErrNotFound, id)
 	}
-	return end.Commit()
+	return s.commitInvalidating(ctx, tx, end, policyInvalidation())
 }
 
 // GetRoleChain returns the inheritance chain from the given role to the root,

@@ -18,7 +18,10 @@ var (
 
 type contextKey int
 
-const identityContextKey contextKey = iota
+const (
+	identityContextKey contextKey = iota
+	reauthenticateContextKey
+)
 
 // Identity represents an authenticated human, agent, or service caller.
 type Identity struct {

@@ -99,6 +99,18 @@ func (d *DBProvider) Refresh(ctx context.Context) error {
 	return nil
 }
 
+// Sync refreshes if the policy in the database has another revision.
+func (d *DBProvider) Sync(ctx context.Context) error {
+	rev, err := d.src.GetPolicyRevision(ctx)
+	if err != nil {
+		return fmt.Errorf("read policy revision: %w", err)
+	}
+	if rev == d.Revision() {
+		return nil
+	}
+	return d.Refresh(ctx)
+}
+
 func (d *DBProvider) watchLoop(ctx context.Context) {
 	defer close(d.doneCh)
 	t := time.NewTicker(d.interval)

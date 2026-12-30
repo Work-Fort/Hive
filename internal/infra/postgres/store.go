@@ -9,6 +9,8 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
+
+	"github.com/Work-Fort/Hive/internal/infra/wake"
 )
 
 //go:embed migrations/*.sql
@@ -20,6 +22,8 @@ type Store struct {
 	pool *sql.DB
 	// guarded is set on the Store that a guarded write hands out.
 	guarded *guardedTx
+	// invalidated is notified when the authorization invalidation log grew.
+	invalidated *wake.Notifier
 }
 
 // Open creates a new PostgreSQL store, running migrations.
@@ -40,7 +44,7 @@ func Open(dsn string) (*Store, error) {
 		return nil, fmt.Errorf("run migrations: %w", err)
 	}
 
-	return &Store{db: db, pool: db}, nil
+	return &Store{db: db, pool: db, invalidated: &wake.Notifier{}}, nil
 }
 
 // migrationLockID is an arbitrary advisory lock key.

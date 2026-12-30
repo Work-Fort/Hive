@@ -89,7 +89,7 @@ func (s *Store) withBundlesTxRev(ctx context.Context, rec bundlesRecord, fn func
 	if err != nil {
 		return out, err
 	}
-	if err := end.Commit(); err != nil {
+	if err := s.commitInvalidating(ctx, tx, end, policyInvalidation()); err != nil {
 		return out, fmt.Errorf("commit bundles tx: %w", err)
 	}
 	return out, nil

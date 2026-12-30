@@ -376,6 +376,23 @@ hive devices grants add android R58M123 --agent dev-claude --team mobile
 hive devices grants list   # every device of yours that has grants
 ```
 
+Two more things need `authz:check` on `--team '*'`, and only a service gets them (an identity that is neither a
+person nor a registered agent; those get 403 even with `*`):
+
+- `"owner_lend": true` in `POST /v1/authz/check`: may the owner lend the device to this principal for one lease? The
+  borrower needs `device:use` but no standing grant, and none is made.
+- `GET /v1/authz/invalidations/stream`: server-sent events when a grant, an agent's access, a team or the policy
+  changes, so that Nexus can end device leases at once. A proxy in front of Hive must not buffer it or cut it off
+  while keepalives arrive (every 10 seconds).
+
+Upgrade every instance before you rely on the stream: older ones announce nothing. After you restore a database from
+a backup, give the log a new epoch before you start Hive, or a service could take new events for ones it already has:
+
+```sql
+UPDATE authz_invalidation_state SET stream_epoch = lower(hex(randomblob(16)));               -- SQLite
+UPDATE authz_invalidation_state SET stream_epoch = replace(gen_random_uuid()::text, '-', ''); -- PostgreSQL
+```
+
 #### Replacing agents through Nexus
 
 With `--nexus-url` set on the daemon, `--apply-now` also replaces the agent: it finishes its turn, then its VM is

@@ -106,6 +106,29 @@ func (c *bundleCache) invalidate() {
 	c.mu.Unlock()
 }
 
+// expire makes the next get compare the revision, whatever the ttl.
+func (c *bundleCache) expire() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.checkedAt = time.Time{}
+	c.mu.Unlock()
+}
+
+// syncPolicy makes the checks that follow use every rule and bundle that is
+// committed now, also by another instance. Each one read by a service after an
+// invalidation then has the change that the invalidation is about.
+func (a *AuthzService) syncPolicy(ctx context.Context) error {
+	if p, ok := a.policy.(*policy.DBProvider); ok {
+		if err := p.Sync(ctx); err != nil {
+			return err
+		}
+	}
+	a.bundles.expire()
+	return nil
+}
+
 // InvalidateBundles makes the next authorization check reload the shared
 // bundles and central assignments.
 func (a *AuthzService) InvalidateBundles() {

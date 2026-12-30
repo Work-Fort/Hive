@@ -37,6 +37,8 @@ type guardedTx struct {
 	// failed is set when a method that joined the transaction gave up, so
 	// that its partial writes are never committed.
 	failed bool
+	// invalidations are added to the log at the end (see commitInvalidating).
+	invalidations []domain.AuthzInvalidation
 }
 
 // txEnd ends a transaction that Store.begin returned. As with sql.Tx,
@@ -85,13 +87,13 @@ func (s *Store) GuardedWrite(ctx context.Context, fn func(tx domain.GuardedTx) e
 	}
 	defer tx.Rollback() //nolint:errcheck
 	outer := &guardedTx{tx: tx}
-	if err := fn(&Store{db: guardedConn{tx}, pool: s.pool, guarded: outer}); err != nil {
+	if err := fn(&Store{db: guardedConn{tx}, pool: s.pool, guarded: outer, invalidated: s.invalidated}); err != nil {
 		return err
 	}
 	if outer.failed {
 		return errors.New("guarded write: a write failed, nothing was changed")
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitInvalidating(ctx, tx, tx, outer.invalidations...); err != nil {
 		return fmt.Errorf("commit guarded write: %w", err)
 	}
 	return nil

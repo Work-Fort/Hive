@@ -28,3 +28,7 @@ func lockAgentsTable(context.Context, *sql.Tx) error { return nil }
 
 // allowHandoffDelete does nothing: only this version of Hive has the file open.
 func allowHandoffDelete(context.Context, *sql.Tx, string) error { return nil }
+
+// invalidationPoll is 0: one daemon has the file open and announces its own
+// changes.
+const invalidationPoll = 0

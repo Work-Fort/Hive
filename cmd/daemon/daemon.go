@@ -242,6 +242,11 @@ func run(version string) error {
 			return fmt.Errorf("load policy file: %w", err)
 		}
 		defer policyReloader.Close()
+		policyReloader.OnChange(func() {
+			if err := store.RecordPolicyChange(rootCtx); err != nil {
+				log.Error("announce the changed policy file to watching services", "err", err)
+			}
+		})
 		policyProvider = policyReloader
 	} else {
 		dbPolicy, err = policy.NewDBProvider(rootCtx, store, policyPoll)

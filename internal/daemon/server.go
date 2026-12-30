@@ -2,6 +2,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/log"
@@ -90,6 +92,22 @@ type ServerConfig struct {
 	Enrollments AgentEnrollments
 	// Enrollment gives agents their credentials. Nil: only by hand.
 	Enrollment *EnrollmentService
+
+	// streamsEnd is closed when a server shuts down, which otherwise waits for
+	// open event streams. Nil: never.
+	streamsEnd <-chan struct{}
+	// streamCheck is how often an idle event stream sends a comment and checks
+	// its caller again; zero means defaultStreamCheck.
+	streamCheck time.Duration
+}
+
+// endStreamsWith returns a function that makes servers end the event streams of
+// cfg when they shut down.
+func endStreamsWith(cfg *ServerConfig) func(*http.Server) {
+	end := make(chan struct{})
+	cfg.streamsEnd = end
+	stop := sync.OnceFunc(func() { close(end) })
+	return func(srv *http.Server) { srv.RegisterOnShutdown(stop) }
 }
 
 // buildMux constructs the shared HTTP handler mux (REST, health, and MCP) and
@@ -196,6 +214,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	registerDirectoryRoutes(api, cfg.Store, authz, cfg.LocalHumanSub)
 	registerPreferenceRoutes(api, cfg.Store)
 	registerDeviceRoutes(api, cfg.Store, authz)
+	registerAuthzInvalidationRoutes(api, cfg.Store, authz, cmp.Or(cfg.streamCheck, defaultStreamCheck), cfg.streamsEnd)
 
 	// Health & Micro-UI discovery/assets
 	mux.HandleFunc("GET /v1/health", HandleHealth(cfg.Health))
@@ -220,6 +239,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 // NewServer creates and configures the primary HTTP server (OIDC Bearer JWT auth
 // when OIDCValidator is configured, unauthenticated only if OIDCValidator is nil).
 func NewServer(cfg ServerConfig) *http.Server {
+	endStreams := endStreamsWith(&cfg)
 	mux := buildMux(cfg)
 	var handler http.Handler = mux
 	if cfg.OIDCValidator != nil || cfg.APIKeyValidator != nil {
@@ -235,18 +255,21 @@ func NewServer(cfg ServerConfig) *http.Server {
 	}
 
 	addr := fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port)
-	return &http.Server{
+	srv := &http.Server{
 		Addr:         addr,
 		Handler:      instrument(cfg.Metrics, mux, handler),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
+	endStreams(srv)
+	return srv
 }
 
 // NewServers constructs the primary HTTP server and, when cfg.MTLSConfig is set
 // with a non-empty Addr, a dedicated TLS 1.3 mTLS server for agents and services.
 func NewServers(cfg ServerConfig) (*http.Server, *http.Server, error) {
+	endStreams := endStreamsWith(&cfg)
 	mux := buildMux(cfg)
 
 	var mainHandler http.Handler = mux
@@ -270,6 +293,7 @@ func NewServers(cfg ServerConfig) (*http.Server, *http.Server, error) {
 		IdleTimeout:  60 * time.Second,
 	}
 
+	endStreams(mainSrv)
 	if cfg.MTLSConfig == nil || cfg.MTLSConfig.Addr == "" {
 		return mainSrv, nil, nil
 	}
@@ -301,6 +325,7 @@ func NewServers(cfg ServerConfig) (*http.Server, *http.Server, error) {
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
+	endStreams(mtlsSrv)
 	return mainSrv, mtlsSrv, nil
 }
 

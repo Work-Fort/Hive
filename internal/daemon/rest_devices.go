@@ -79,6 +79,8 @@ func (authzCheckBody) Schema(huma.Registry) *huma.Schema {
 	s := requireProps(protoSchema(&hivev1.CheckAuthzRequest{}), "capability")
 	s.Properties["capability"].Description = "Capability to check, e.g. device:use"
 	s.Properties["principal"].Description = "Who to check: an agent ID or OIDC subject (optionally prefixed agent: or user:). Omit to check the caller; set it only with authz:check"
+	s.Properties["owner_lend"].Description = "Whether the owner may lend the device to principal for one lease, without a standing grant. " +
+		"Only for services with a global authz:check. It says nothing about the owner's consent"
 	r := s.Properties["resource"]
 	r.Description = "What the capability is used on; omit for a global check"
 	r.Properties["type"].Enum = []any{"device", "team"}
@@ -94,7 +96,7 @@ func (authzCheckBody) Schema(huma.Registry) *huma.Schema {
 type AuthzCheckOutput struct {
 	Body struct {
 		Allowed bool   `json:"allowed"`
-		Reason  string `json:"reason" enum:"owner,granted_agent,granted_team,not_granted,policy_allows,missing_capability,unknown_principal" doc:"Why"`
+		Reason  string `json:"reason" enum:"owner,granted_agent,granted_team,owner_lend,not_granted,policy_allows,missing_capability,unknown_principal" doc:"Why"`
 	}
 }
 
@@ -267,11 +269,12 @@ func registerDeviceRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		Description: "Without principal, checks the caller; with principal, the caller needs authz:check (403 otherwise). " +
 			"Device resources (capability device:use) allow the owner, and principals that hold device:use and are on the owner's " +
 			"allow-list by agent ID or team. Other capabilities use the policy, globally or on a team resource. " +
-			"A denial is 200 with allowed false.",
+			"owner_lend asks whether the owner may lend the device to principal for one lease: it skips the allow-list alone, and only a service " +
+			"with a global authz:check may set it (403 for people and agents). A denial is 200 with allowed false.",
 		Tags: []string{"Authorization"},
 	}, func(ctx context.Context, input *AuthzCheckInput) (*AuthzCheckOutput, error) {
 		b := input.Body.Message()
-		req := AuthzCheckRequest{Capability: b.GetCapability(), Principal: b.GetPrincipal()}
+		req := AuthzCheckRequest{Capability: b.GetCapability(), Principal: b.GetPrincipal(), OwnerLend: b.GetOwnerLend()}
 		if r := b.GetResource(); r != nil {
 			req.Resource = &AuthzCheckResource{Type: r.GetType(), Kind: r.GetKind(), Serial: r.GetSerial(), Owner: r.GetOwner(), Team: r.GetTeam()}
 		}

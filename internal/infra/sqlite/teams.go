@@ -47,8 +47,9 @@ func bumpDirectory(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// withDirectoryTx runs fn in a transaction that bumps the directory revision.
-func (s *Store) withDirectoryTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
+// withDirectoryTx runs fn in a transaction that bumps the directory revision and
+// adds events to the authorization invalidation log.
+func (s *Store) withDirectoryTx(ctx context.Context, fn func(tx *sql.Tx) error, events ...domain.AuthzInvalidation) error {
 	tx, end, err := s.begin(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -60,7 +61,7 @@ func (s *Store) withDirectoryTx(ctx context.Context, fn func(tx *sql.Tx) error) 
 	if err := fn(tx); err != nil {
 		return err
 	}
-	if err := end.Commit(); err != nil {
+	if err := s.commitInvalidating(ctx, tx, end, events...); err != nil {
 		return fmt.Errorf("commit team directory change: %w", err)
 	}
 	return nil
@@ -188,7 +189,10 @@ func (s *Store) UpdateTeam(ctx context.Context, id string, u domain.TeamUpdate) 
 	}
 	set := []string{"updated_at = ?"}
 	args := []any{time.Now().UTC()}
+	var events []domain.AuthzInvalidation
 	if u.Name != nil {
+		// Policy rules go by team name.
+		events = append(events, policyInvalidation())
 		set, args = append(set, "name = ?"), append(args, *u.Name)
 	}
 	if u.DisplayName != nil {
@@ -219,7 +223,7 @@ func (s *Store) UpdateTeam(ctx context.Context, id string, u domain.TeamUpdate) 
 			return fmt.Errorf("%w: team %q", domain.ErrNotFound, id)
 		}
 		return nil
-	})
+	}, events...)
 }
 
 func (s *Store) DeleteTeam(ctx context.Context, id string, actor domain.Actor) error {
@@ -288,7 +292,7 @@ func (s *Store) DeleteTeam(ctx context.Context, id string, actor domain.Actor) e
 			return fmt.Errorf("delete team: %w", err)
 		}
 		return nil
-	})
+	}, memberInvalidation(id, ""))
 }
 
 // effectiveMembersSQL unions explicit members with agents whose primary team
@@ -363,7 +367,7 @@ func (s *Store) UpsertTeamMember(ctx context.Context, m *domain.TeamMember) erro
 		}
 		m.Explicit = true
 		return nil
-	})
+	}, teamMemberInvalidation(m.TeamID, m.Kind, m.Principal))
 }
 
 func (s *Store) RemoveTeamMember(ctx context.Context, teamID string, kind domain.MemberKind, principal string) error {
@@ -381,7 +385,7 @@ func (s *Store) RemoveTeamMember(ctx context.Context, teamID string, kind domain
 			return endIneligibleLeads(ctx, tx, principal)
 		}
 		return nil
-	})
+	}, teamMemberInvalidation(teamID, kind, principal))
 }
 
 func (s *Store) GetTeamDirectory(ctx context.Context) (*domain.TeamDirectory, error) {

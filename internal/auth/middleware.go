@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/log"
 )
@@ -118,92 +119,102 @@ func (o MiddlewareOptions) impersonatesReserved(id Identity) bool {
 func NewMiddleware(opts MiddlewareOptions) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if opts.MTLSOnly {
-				id, err := ExtractMTLSIdentity(r.TLS, opts.MTLSSANSuffix)
-				if err != nil {
-					writeAuthError(w, http.StatusUnauthorized, err.Error())
-					return
-				}
-				if opts.CheckCertificate != nil {
-					if err := opts.CheckCertificate(r.Context(), r.TLS); err != nil {
-						writeAuthError(w, http.StatusUnauthorized, err.Error())
-						return
-					}
-				}
-				if opts.impersonatesReserved(id) {
-					writeAuthError(w, http.StatusUnauthorized, "identity name is reserved")
-					return
-				}
-				if status, err := opts.checkAgentAccess(r.Context(), id); err != nil {
-					writeAuthError(w, status, err.Error())
-					return
-				}
-				next.ServeHTTP(w, r.WithContext(ContextWithIdentity(r.Context(), id)))
-				return
-			}
-
-			authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
-			if authHeader == "" {
-				writeAuthError(w, http.StatusUnauthorized, "missing credentials")
-				return
-			}
-			scheme, token, ok := parseAuthScheme(authHeader)
-			tok := strings.TrimSpace(token)
-			if !ok || !strings.EqualFold(scheme, "Bearer") || tok == "" {
-				writeAuthError(w, http.StatusUnauthorized, "bearer token required")
-				return
-			}
-
-			if IsAPIKey(tok) {
-				if opts.APIKeyValidator == nil {
-					writeAuthError(w, http.StatusUnauthorized, "api key auth disabled")
-					return
-				}
-				id, err := opts.APIKeyValidator.Validate(r.Context(), tok)
-				if err != nil {
-					writeAuthError(w, http.StatusUnauthorized, "invalid api key")
-					return
-				}
-				if opts.impersonatesReserved(id) {
-					writeAuthError(w, http.StatusUnauthorized, "identity name is reserved")
-					return
-				}
-				if status, err := opts.checkAgentAccess(r.Context(), id); err != nil {
-					writeAuthError(w, status, err.Error())
-					return
-				}
-				next.ServeHTTP(w, r.WithContext(ContextWithIdentity(r.Context(), id)))
-				return
-			}
-
-			if opts.JWTValidator == nil {
-				writeAuthError(w, http.StatusUnauthorized, "bearer JWT auth disabled")
-				return
-			}
-			id, err := opts.JWTValidator.Validate(r.Context(), tok)
-			if err != nil {
-				writeAuthError(w, http.StatusUnauthorized, "invalid token")
-				return
-			}
-			if opts.impersonatesReserved(id) {
-				writeAuthError(w, http.StatusUnauthorized, "identity name is reserved")
-				return
-			}
-			id, status, err := opts.keepHumanOffAgentNames(r.Context(), id)
+			id, status, err := opts.authenticate(r)
 			if err != nil {
 				writeAuthError(w, status, err.Error())
 				return
 			}
-			if status, err := opts.checkAgentAccess(r.Context(), id); err != nil {
-				writeAuthError(w, status, err.Error())
-				return
-			}
-			if opts.OnOIDCAuthenticated != nil {
+			if opts.OnOIDCAuthenticated != nil && !opts.MTLSOnly && !IsAPIKey(bearerToken(r)) {
 				opts.OnOIDCAuthenticated(r.Context(), id)
 			}
-			next.ServeHTTP(w, r.WithContext(ContextWithIdentity(r.Context(), id)))
+			ctx := ContextWithIdentity(r.Context(), id)
+			ctx = context.WithValue(ctx, reauthenticateContextKey, func() error { return opts.reauthenticate(r, id) })
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// Reauthenticate checks the credentials of the request that ctx belongs to
+// again, for a request that stays open for long. It returns an error once they
+// are expired or revoked, or the caller may no longer use Hive, and does nothing
+// without authentication middleware.
+func Reauthenticate(ctx context.Context) error {
+	if check, ok := ctx.Value(reauthenticateContextKey).(func() error); ok {
+		return check()
+	}
+	return nil
+}
+
+func (o MiddlewareOptions) reauthenticate(r *http.Request, was Identity) error {
+	// TLS checked the validity of the certificate only at the handshake.
+	if o.MTLSOnly && r.TLS != nil && len(r.TLS.PeerCertificates) > 0 && time.Now().After(r.TLS.PeerCertificates[0].NotAfter) {
+		return errors.New("the client certificate has expired")
+	}
+	id, _, err := o.authenticate(r)
+	if err != nil {
+		return err
+	}
+	if id.Subject != was.Subject || id.AuthMethod != was.AuthMethod {
+		return errors.New("the credentials are now someone else's")
+	}
+	return nil
+}
+
+func bearerToken(r *http.Request) string {
+	scheme, token, ok := parseAuthScheme(strings.TrimSpace(r.Header.Get("Authorization")))
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return ""
+	}
+	return strings.TrimSpace(token)
+}
+
+// authenticate returns the caller of r, or an error status and message.
+func (o MiddlewareOptions) authenticate(r *http.Request) (Identity, int, error) {
+	id, err := o.identify(r)
+	if err != nil {
+		return id, http.StatusUnauthorized, err
+	}
+	if o.impersonatesReserved(id) {
+		return id, http.StatusUnauthorized, errors.New("identity name is reserved")
+	}
+	if !o.MTLSOnly && !IsAPIKey(bearerToken(r)) {
+		var status int
+		if id, status, err = o.keepHumanOffAgentNames(r.Context(), id); err != nil {
+			return id, status, err
+		}
+	}
+	status, err := o.checkAgentAccess(r.Context(), id)
+	return id, status, err
+}
+
+// identify validates the credentials of r.
+func (o MiddlewareOptions) identify(r *http.Request) (Identity, error) {
+	if o.MTLSOnly {
+		id, err := ExtractMTLSIdentity(r.TLS, o.MTLSSANSuffix)
+		if err == nil && o.CheckCertificate != nil {
+			err = o.CheckCertificate(r.Context(), r.TLS)
+		}
+		return id, err
+	}
+	if strings.TrimSpace(r.Header.Get("Authorization")) == "" {
+		return Identity{}, errors.New("missing credentials")
+	}
+	tok := bearerToken(r)
+	validator, disabled, invalid := o.JWTValidator, "bearer JWT auth disabled", "invalid token"
+	switch {
+	case tok == "":
+		return Identity{}, errors.New("bearer token required")
+	case IsAPIKey(tok):
+		validator, disabled, invalid = o.APIKeyValidator, "api key auth disabled", "invalid api key"
+	}
+	if validator == nil {
+		return Identity{}, errors.New(disabled)
+	}
+	id, err := validator.Validate(r.Context(), tok)
+	if err != nil {
+		return Identity{}, errors.New(invalid)
+	}
+	return id, nil
 }
 
 func parseAuthScheme(h string) (scheme, token string, ok bool) {

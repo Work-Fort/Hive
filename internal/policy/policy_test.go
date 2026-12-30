@@ -121,6 +121,8 @@ func TestReloader_AtomicRenameAndInvalidRetention(t *testing.T) {
 		t.Fatalf("NewReloader: %v", err)
 	}
 	defer rel.Close()
+	changes := make(chan bool, 10)
+	rel.OnChange(func() { changes <- rel.Current().Can("bob", "bob", nil, "task:read", "t", "") })
 
 	if !rel.Current().Can("alice", "alice", nil, "role:read", "", "") {
 		t.Fatal("initial policy should allow alice")
@@ -155,6 +157,15 @@ func TestReloader_AtomicRenameAndInvalidRetention(t *testing.T) {
 	}
 	if !rel.Current().Can("bob", "bob", nil, "task:read", "t", "") {
 		t.Fatal("previous valid policy must remain active after failed reload")
+	}
+	// Told once, after the swap, and not of the invalid file.
+	select {
+	case active := <-changes:
+		if !active || len(changes) != 0 {
+			t.Errorf("told with the new policy active: %v, %d more times", active, len(changes))
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("not told of the change")
 	}
 }
 
