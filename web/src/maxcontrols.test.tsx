@@ -270,3 +270,58 @@ describe('TestMaxFourControlsPerLine', () => {
     });
   });
 });
+
+describe('TestAgentsRosterNoStackedRoutineBadges', () => {
+  let el: HTMLElement;
+
+  type Profile = { agent_id: string; effective: object };
+  const patched = (id: string, patch: (p: Profile) => object) =>
+    (FULL_HIVE['/v1/agent-profiles'] as Profile[]).map((p) => (p.agent_id === id ? { ...p, ...patch(p) } : p));
+  const open = async (profiles: unknown = FULL_HIVE['/v1/agent-profiles']) => {
+    window.history.replaceState(null, '', '/hive/agents');
+    fakeHive({ ...FULL_HIVE, '/v1/agent-profiles': profiles });
+    mount(el, { apiBase: '', route: '/hive/agents' });
+    await vi.waitFor(() => expect(row('agent-0').querySelector('[data-auto-switch-state]')).not.toBeNull());
+  };
+  const row = (id: string) => el.querySelector(`void-table[aria-label="Agent profiles"] tr[data-value="${id}"]`)!;
+  const badges = (id: string) => [...row(id).querySelectorAll('void-badge')].map((b) => [b.textContent?.trim(), b.getAttribute('color')]);
+  const autoSwitch = (id: string) => row(id).querySelector('[data-auto-switch-state]')!;
+  const subline = (id: string) => autoSwitch(id).closest('div[data-void-type="caption"]')!.textContent;
+
+  beforeEach(() => {
+    el = document.createElement('div');
+    document.body.append(el);
+  });
+  afterEach(() => {
+    unmount(el);
+    el.remove();
+  });
+
+  it('shows override and auto-switch as caption text, without a badge', async () => {
+    await open();
+    expect(el.querySelectorAll('void-table[aria-label="Agent profiles"] tbody void-badge')).toHaveLength(0);
+
+    expect(subline('agent-0')).toBe('claude-main · Override · Auto-switch');
+    expect(autoSwitch('agent-0').getAttribute('data-auto-switch-state')).toBe('on');
+    expect(autoSwitch('agent-0').getAttribute('title')).toBe('Automatic account switching is on.');
+
+    expect(subline('agent-1')).toBe('gemini · Auto-switch off');
+    expect(autoSwitch('agent-1').getAttribute('data-auto-switch-state')).toBe('off');
+    expect(autoSwitch('agent-1').getAttribute('title')).toBe('Automatic account switching is off.');
+  });
+
+  it('still marks an account outside the auto-switch list', async () => {
+    await open(patched('agent-0', () => ({ auto_switch_off_list: true })));
+    expect(badges('agent-0')).toEqual([['Auto-switch off list', 'warning']]);
+    expect(autoSwitch('agent-0').getAttribute('data-auto-switch-state')).toBe('on');
+    expect(autoSwitch('agent-0').getAttribute('title')).toBe('Automatic account switching is on, but this account is not in the agent’s list.');
+    expect(subline('agent-0')).toContain('Override');
+  });
+
+  it('still marks a model that is no longer offered', async () => {
+    await open(patched('agent-0', (p) => ({ effective: { ...p.effective, model_unavailable: true } })));
+    expect(badges('agent-0')).toEqual([['model no longer offered', 'warning']]);
+    expect(row('agent-0').querySelector('void-badge')!.hasAttribute('data-model-retired')).toBe(true);
+    expect(subline('agent-0')).toBe('claude-main · Override · Auto-switch');
+  });
+});

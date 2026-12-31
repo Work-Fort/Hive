@@ -743,12 +743,6 @@ function AgentTableRow(props: {
             model no longer offered
           </void-badge>
         </Show>
-        <Show when={overriding()}>
-          {' '}
-          <void-badge size="sm" variant="outline" color="notice">
-            override
-          </void-badge>
-        </Show>
         <Show when={profileDrift(props.row)}>
           {(d) => (
             <>
@@ -761,26 +755,35 @@ function AgentTableRow(props: {
         </Show>
         <div data-void-type="caption">
           {eff()?.account ?? (props.row.error ? 'Profile unreadable' : 'No account')}
+          {/* Routine settings are plain caption text; a badge marks a problem only. */}
+          <Show when={overriding()}>
+            {' · '}
+            <span data-override="">Override</span>
+          </Show>
           <Show when={autoSwitchState(props.row)}>
             {(s) => (
-              <>
+              <Show
+                when={s() === 'on' && props.row.profile?.auto_switch_off_list}
+                fallback={
+                  <>
+                    {' · '}
+                    <span data-auto-switch-state={s()} title={s() === 'on' ? 'Automatic account switching is on.' : 'Automatic account switching is off.'}>
+                      {s() === 'on' ? 'Auto-switch' : 'Auto-switch off'}
+                    </span>
+                  </>
+                }
+              >
                 {' '}
                 <void-badge
                   size="sm"
                   variant="outline"
-                  color={s() === 'off' ? undefined : props.row.profile?.auto_switch_off_list ? 'warning' : 'success'}
-                  data-auto-switch-state={s()}
-                  title={
-                    s() === 'off'
-                      ? 'Automatic account switching is off.'
-                      : props.row.profile?.auto_switch_off_list
-                        ? 'Automatic account switching is on, but this account is not in the agent\u2019s list.'
-                        : 'Automatic account switching is on.'
-                  }
+                  color="warning"
+                  data-auto-switch-state="on"
+                  title="Automatic account switching is on, but this account is not in the agent’s list."
                 >
-                  auto switch {s()}
+                  Auto-switch off list
                 </void-badge>
-              </>
+              </Show>
             )}
           </Show>
         </div>
