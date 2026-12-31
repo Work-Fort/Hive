@@ -2,6 +2,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -89,14 +90,17 @@ func TestDelegated_GuardSeesLateChanges(t *testing.T) {
 	}
 	carries := func(target string) func(e env) error {
 		return func(e env) error {
-			_, err := e.store.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: "late", Bundle: "locks", Target: target}, domain.BundleGuard{AllowPrivileged: true})
+			_, err := e.store.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: "late", Bundle: "admin", Target: target}, domain.BundleGuard{AllowPrivileged: true})
 			return err
 		}
 	}
 	member := map[string]any{"kind": "user", "principal": "sub-new", "username": "new"}
-	kit := map[string]any{"label": "x", "grants": []map[string]any{{"permission": "*:*:read"}}}
-	assign := func(target string) map[string]any {
-		return map[string]any{"bundle": "kit", "principals": []string{target}}
+	// raised makes the rule r-fresh one that grants policy:admin.
+	raised := func(e env) error {
+		return e.store.UpdatePolicyRule(ctx, &domain.PolicyRule{ID: "r-fresh", Team: "*", Principals: []string{"fresh"}, Capabilities: []string{"policy:admin"}})
+	}
+	imported := func(doc string) func(env) any {
+		return func(env) any { return map[string]any{"document": doc} }
 	}
 	static := func(path string) func(env) string { return func(env) string { return path } }
 	body := func(b any) func(env) any { return func(env) any { return b } }
@@ -108,32 +112,30 @@ func TestDelegated_GuardSeesLateChanges(t *testing.T) {
 		path         func(e env) string
 		body         func(e env) any
 		change       func(e env) error
-		want         int // without the change
+		want         int    // without the change
+		token        string // default ops
 	}{
-		{"create rule", http.MethodPost, static("/v1/policy/rules"), body(ruleBody("*", "plain", "task:read")), admin("plain"), 201},
-		{"update rule", http.MethodPut, static("/v1/policy/rules/r-fresh"), body(ruleBody("*", "other", "task:read")), admin("fresh"), 200},
-		{"update rule to", http.MethodPut, static("/v1/policy/rules/r-fresh"), body(ruleBody("*", "plain", "task:read")), admin("plain"), 200},
-		{"delete rule", http.MethodDelete, static("/v1/policy/rules/r-fresh"), nil, admin("fresh"), 204},
-		{"create group", http.MethodPost, static("/v1/policy/groups"), body(map[string]any{"name": "new", "members": []string{"plain"}}), admin("plain"), 201},
-		{"create referenced group", http.MethodPost, static("/v1/policy/groups"), body(map[string]any{"name": "new"}), admin("group:new"), 201},
-		{"update group", http.MethodPut, static("/v1/policy/groups/crew"), body(map[string]any{"description": "x"}), admin("group:crew"), 200},
-		{"delete group", http.MethodDelete, static("/v1/policy/groups/crew"), nil, admin("group:crew"), 204},
-		{"add group member", http.MethodPost, static("/v1/policy/groups/crew/members"), body(map[string]any{"principal": "plain"}), admin("plain"), 200},
-		{"add member of group", http.MethodPost, static("/v1/policy/groups/crew/members"), body(map[string]any{"principal": "plain"}), admin("group:crew"), 200},
-		{"remove group member", http.MethodDelete, static("/v1/policy/groups/crew/members/fresh"), nil, admin("fresh"), 204},
+		{"update rule", http.MethodPut, static("/v1/policy/rules/r-fresh"), body(ruleBody("*", "other", "task:read")), raised, 200, ""},
+		{"delete rule", http.MethodDelete, static("/v1/policy/rules/r-fresh"), nil, raised, 204, ""},
+		{"create referenced group", http.MethodPost, static("/v1/policy/groups"), body(map[string]any{"name": "new"}), admin("group:new"), 201, ""},
+		{"update group", http.MethodPut, static("/v1/policy/groups/crew"), body(map[string]any{"description": "x"}), admin("group:crew"), 200, ""},
+		{"delete group", http.MethodDelete, static("/v1/policy/groups/crew"), nil, admin("group:crew"), 204, ""},
+		{"add group member", http.MethodPost, static("/v1/policy/groups/crew/members"), body(map[string]any{"principal": "plain"}), admin("group:crew"), 200, ""},
+		{"remove group member", http.MethodDelete, static("/v1/policy/groups/crew/members/fresh"), nil, admin("group:crew"), 204, ""},
+		{"import into group", http.MethodPost, static("/v1/policy/import"), imported(`{"groups": {"crew": ["plain"]}}`), admin("group:crew"), 200, ""},
 
-		{"create agent", http.MethodPost, static("/v1/agents"), func(e env) any { return e.newAgentBody("new") }, carries("team:team-a"), 201},
-		{"create agent with name", http.MethodPost, static("/v1/agents"), func(e env) any { return e.newAgentBody("new") }, carries("new"), 201},
-		{"create agent with rights", http.MethodPost, static("/v1/agents"), func(e env) any { return e.newAgentBody("new") }, admin("new"), 201},
+		{"create agent", http.MethodPost, static("/v1/agents"), func(e env) any { return e.newAgentBody("new") }, carries("team:team-a"), 201, ""},
+		{"create agent with name", http.MethodPost, static("/v1/agents"), func(e env) any { return e.newAgentBody("new") }, carries("new"), 201, ""},
+		{"create agent with rights", http.MethodPost, static("/v1/agents"), func(e env) any { return e.newAgentBody("new") }, admin("new"), 201, ""},
 		{"create agent like a human", http.MethodPost, static("/v1/agents"), func(e env) any { return e.newAgentBody("new") }, func(e env) error {
 			return e.store.UpsertOIDCPrincipal(ctx, &domain.OIDCPrincipal{Subject: "sub-n", Username: "new", LastSeenAt: time.Now()})
-		}, 201},
+		}, 201, ""},
 		{"move agent", http.MethodPut, static("/v1/agents/fresh"), func(e env) any {
 			return map[string]any{"name": "fresh-name", "team_id": e.teams["readers"].ID}
-		}, carries("team:readers"), 200},
+		}, carries("team:readers"), 200, ""},
 		{"move admin", http.MethodPut, static("/v1/agents/fresh"), func(e env) any {
 			return map[string]any{"name": "fresh-name", "team_id": e.teams["readers"].ID}
-		}, admin("fresh"), 200},
+		}, admin("fresh"), 200, ""},
 		{"undo a late move", http.MethodPut, static("/v1/agents/fresh"), func(e env) any {
 			return map[string]any{"name": "fresh-name", "team_id": e.teamA.ID}
 		}, func(e env) error {
@@ -143,39 +145,33 @@ func TestDelegated_GuardSeesLateChanges(t *testing.T) {
 			}
 			a.TeamID = e.teams["secure"].ID
 			return e.store.UpdateAgent(ctx, a)
-		}, 200},
+		}, 200, ""},
 		{"rename agent", http.MethodPut, static("/v1/agents/fresh"), func(e env) any {
 			return map[string]any{"name": "other-name", "team_id": e.teamA.ID}
-		}, carries("other-name"), 200},
-		{"delete agent", http.MethodDelete, static("/v1/agents/fresh"), nil, admin("fresh"), 204},
-		{"set roles", http.MethodPut, static("/v1/agents/fresh/roles"), body(map[string]any{"roles": []map[string]any{{"role_id": "rl-writer", "priority": 1}}}), carries("role:writer"), 200},
-		{"set roles of admin", http.MethodPut, static("/v1/agents/fresh/roles"), body(map[string]any{"roles": []map[string]any{{"role_id": "rl-writer", "priority": 1}}}), admin("fresh"), 200},
-		{"rename role", http.MethodPut, static("/v1/roles/rl-writer"), body(map[string]any{"name": "author", "parent_id": ""}), carries("role:author"), 200},
-		{"rename role with rights", http.MethodPut, static("/v1/roles/rl-writer"), body(map[string]any{"name": "author", "parent_id": ""}), carries("role:writer"), 200},
-		{"delete role", http.MethodDelete, static("/v1/roles/rl-writer"), nil, carries("role:writer"), 204},
+		}, carries("other-name"), 200, ""},
+		{"delete agent", http.MethodDelete, static("/v1/agents/fresh"), nil, admin("fresh"), 204, ""},
+		{"set roles", http.MethodPut, static("/v1/agents/fresh/roles"), body(map[string]any{"roles": []map[string]any{{"role_id": "rl-writer", "priority": 1}}}), carries("role:writer"), 200, ""},
+		{"set roles of admin", http.MethodPut, static("/v1/agents/fresh/roles"), body(map[string]any{"roles": []map[string]any{{"role_id": "rl-writer", "priority": 1}}}), admin("fresh"), 200, ""},
+		{"rename role", http.MethodPut, static("/v1/roles/rl-writer"), body(map[string]any{"name": "author", "parent_id": ""}), carries("role:author"), 200, ""},
+		{"rename role with rights", http.MethodPut, static("/v1/roles/rl-writer"), body(map[string]any{"name": "author", "parent_id": ""}), carries("role:writer"), 200, ""},
+		{"delete role", http.MethodDelete, static("/v1/roles/rl-writer"), nil, carries("role:writer"), 204, ""},
 
-		{"add team member", http.MethodPut, readers("/members"), body(member), carries("team:readers"), 200},
-		{"add admin to team", http.MethodPut, readers("/members"), body(member), admin("user:sub-new"), 200},
-		{"remove team member", http.MethodDelete, readers("/members/user/sub-old"), nil, carries("team:readers"), 204},
-		{"remove admin from team", http.MethodDelete, readers("/members/user/sub-old"), nil, admin("user:sub-old"), 204},
-		{"delete team", http.MethodDelete, readers(""), nil, carries("team:readers"), 204},
-		{"delete team of admin", http.MethodDelete, readers(""), nil, admin("user:sub-old"), 204},
+		{"add team member", http.MethodPut, readers("/members"), body(member), carries("team:readers"), 200, ""},
+		{"add admin to team", http.MethodPut, readers("/members"), body(member), admin("user:sub-new"), 200, ""},
+		{"remove team member", http.MethodDelete, readers("/members/user/sub-old"), nil, carries("team:readers"), 204, ""},
+		{"remove admin from team", http.MethodDelete, readers("/members/user/sub-old"), nil, admin("user:sub-old"), 204, ""},
+		{"delete team", http.MethodDelete, readers(""), nil, carries("team:readers"), 204, ""},
+		{"delete team of admin", http.MethodDelete, readers(""), nil, admin("user:sub-old"), 204, ""},
 
-		{"issue key", http.MethodPost, static("/v1/api-keys"), body(keyFor("unused", "task:read")), admin("unused"), 201},
+		{"issue key", http.MethodPost, static("/v1/api-keys"), body(keyFor("unused", "task:read")), admin("unused"), 201, ""},
 		{"issue key to agent with rights", http.MethodPost, static("/v1/api-keys"), body(keyFor("unused", "task:read")), func(e env) error {
 			return e.store.CreatePolicyRule(ctx, &domain.PolicyRule{ID: "late", Team: "*", Principals: []string{"unused"}, Capabilities: []string{"task:read"}})
-		}, 201},
+		}, 201, "agents-tok"},
 		{"issue second key", http.MethodPost, static("/v1/api-keys"), body(keyFor("unused", "task:read")), func(e env) error {
 			return e.store.CreateAPIKey(ctx, &domain.APIKey{ID: "ak-late", Name: "late", Principal: "unused", KeyPrefix: "p", KeyHash: "h-late"})
-		}, 201},
-		{"update bundle", http.MethodPut, static("/v1/policy/bundles/kit"), body(kit), admin("fresh"), 200},
-		{"assign bundle", http.MethodPost, static("/v1/policy/assignments"), body(assign("unused-name")), admin("unused"), 201},
-		{"assign bundle to team", http.MethodPost, static("/v1/policy/assignments"), body(assign("team:readers")), admin("user:sub-old"), 201},
-		{"move assignment from", http.MethodPut, static("/v1/policy/assignments/a-kit"), body(assign("unused-name")), admin("fresh"), 200},
-		{"move assignment to", http.MethodPut, static("/v1/policy/assignments/a-kit"), body(assign("unused-name")), admin("unused"), 200},
-		{"delete assignment", http.MethodDelete, static("/v1/policy/assignments/a-kit"), nil, admin("fresh"), 204},
+		}, 201, "agents-tok"},
 
-		{"revoke key", http.MethodDelete, static("/v1/api-keys/ak-fresh"), nil, admin("fresh"), 204},
+		{"revoke key", http.MethodDelete, static("/v1/api-keys/ak-fresh"), nil, admin("fresh"), 204, ""},
 	} {
 		t.Run(strings.ReplaceAll(c.name, " ", "-"), func(t *testing.T) {
 			setup := func(t *testing.T, base domain.Store) (env, *lateChangeStore) {
@@ -189,10 +185,6 @@ func TestDelegated_GuardSeesLateChanges(t *testing.T) {
 				must(t, store.CreatePolicyRule(ctx, &domain.PolicyRule{ID: "r-fresh", Team: "*", Principals: []string{"fresh"}, Capabilities: []string{"task:read"}}))
 				must(t, store.UpsertTeamMember(ctx, &domain.TeamMember{TeamID: teams["readers"].ID, Kind: domain.MemberKindUser, Principal: "sub-old", Username: "old"}))
 				must(t, store.CreateAPIKey(ctx, &domain.APIKey{ID: "ak-fresh", Name: "fresh", Principal: "fresh", KeyPrefix: "p", KeyHash: "h-fresh", Scopes: []string{"task:read"}}))
-				_, err := store.CreatePolicyBundle(ctx, &domain.PolicyBundle{Name: "kit", Grants: []domain.BundleGrant{{Permission: "*:*:read"}}}, domain.BundleGuard{})
-				must(t, err)
-				_, err = store.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: "a-kit", Bundle: "kit", Target: "fresh-name"}, domain.BundleGuard{})
-				must(t, err)
 				return e, store
 			}
 			run := func(t *testing.T, e env, want int) {
@@ -200,7 +192,7 @@ func TestDelegated_GuardSeesLateChanges(t *testing.T) {
 				if c.body != nil {
 					b = c.body(e)
 				}
-				e.expect(want, c.method, c.path(e), ops, b)
+				e.expect(want, c.method, c.path(e), cmp.Or(c.token, ops), b)
 			}
 			forEachTestStore(t, func(t *testing.T, base domain.Store) {
 				e, store := setup(t, base)
@@ -232,7 +224,9 @@ func TestDelegated_FirstKeyIsIssuedOnce(t *testing.T) {
 		codes := make([]int, 8)
 		var wg sync.WaitGroup
 		for i := range codes {
-			wg.Go(func() { codes[i], _ = e.do(http.MethodPost, "/v1/api-keys", "ops-tok", keyFor("fresh", "task:read")) })
+			wg.Go(func() {
+				codes[i], _ = e.do(http.MethodPost, "/v1/api-keys", "agents-tok", keyFor("fresh", "task:read"))
+			})
 		}
 		wg.Wait()
 		count := map[int]int{}
@@ -249,7 +243,7 @@ func TestDelegated_FirstKeyIsIssuedOnce(t *testing.T) {
 func TestProvisioning_GuardSeesLateChanges(t *testing.T) {
 	ctx := context.Background()
 	carries := func(store domain.Store, target string) {
-		_, err := store.CreatePolicyBundle(ctx, &domain.PolicyBundle{Name: "locks", Grants: []domain.BundleGrant{{Permission: "hive:role:lock"}}}, domain.BundleGuard{})
+		_, err := store.CreatePolicyBundle(ctx, &domain.PolicyBundle{Name: "locks", Grants: []domain.BundleGrant{{Permission: "hive:policy:admin"}}}, domain.BundleGuard{})
 		if err == nil {
 			_, err = store.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: fmt.Sprint("late-", target), Bundle: "locks", Target: target}, domain.BundleGuard{})
 		}

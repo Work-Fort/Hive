@@ -275,7 +275,7 @@ func TestFleetPauseEscalationAndProvisioning(t *testing.T) {
 		e.pause(http.StatusForbidden, tok, map[string]any{"mode": immediately, "all": true})
 		e.resume(http.StatusForbidden, tok, map[string]any{"all": true})
 	}
-	e.grant("nobody", "*", "policy:admin")
+	e.grant("nobody", "*", "policy:manage")
 	check("after refusals", e.bootPause("agent-tok"), running, 0, 0)
 
 	check("graceful", e.pause(http.StatusOK, "nobody-tok", map[string]any{"mode": afterTurn, "all": true}).GetFort(), graceful, 1, 0)

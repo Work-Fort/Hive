@@ -11,7 +11,7 @@ import (
 )
 
 // Setup grants let a service set up teams that are created from now on. Every
-// call needs policy:admin; policy:manage is not enough. The bodies are
+// call needs policy:manage or policy:admin. The bodies are
 // workfort.common.v1 delegation_opt_in.proto in ProtoJSON.
 
 const setupGrantsPath = "/v1/policy/setup-grants/"

@@ -148,8 +148,9 @@ follows within seconds (`--policy-poll-interval`).
 Flow asks for a key for each worker with `POST /v1/api-keys`. In local mode, if
 the principal starts with the seeded prefix and is not an agent yet, Hive
 registers it in the `local-workers` team in the same transaction. Existing
-agents keep their team. The caller still needs `agent:manage`, and without
-`policy:admin` also explicit, unprivileged scopes and an unprivileged principal.
+agents keep their team. The caller still needs `agent:manage` or `policy:manage`.
+Without `policy:admin`, the principal can't be a super-admin and the scopes can't
+include `policy:admin`; with only `agent:manage`, the scopes must be explicit.
 
 Flow can send `runtime` with the request, for example `acp` or `openai`, to say
 which Adjutant it starts. Hive saves it on the worker's agent together with the
@@ -180,8 +181,8 @@ hive policy rule create --team self --principal 'local-worker-*' --cap task:read
 ```
 
 It covers every subject or username that starts with the text before `*`. A `*`
-anywhere else is rejected, as are group members that contain one. A rule whose
-prefix covers an admin (`policy:admin` or `policy:manage`) needs `policy:admin`.
+anywhere else is rejected, as are group members that contain one. Only
+a rule that grants `policy:admin` or `*` needs `policy:admin`, whoever it covers.
 
 Before this, a principal such as `agent-*` was accepted but matched only that
 literal name. Such a rule takes effect as a prefix after the upgrade, so check

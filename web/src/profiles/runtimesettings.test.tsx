@@ -160,11 +160,11 @@ describe('default keepers', () => {
     await vi.waitFor(() => expect(el.textContent).toContain('default_keeper must be printable'));
   });
 
-  it('is offered to holders of policy:admin only', async () => {
+  it('is offered to holders of policy:manage only', async () => {
     open('/hive/accounts', routes());
     await vi.waitFor(() => expect(tabs()).toContain('keepers'));
     unmount(el);
-    open('/hive/accounts', { '/v1/settings/keepers': { $status: 403, detail: 'policy:admin required' } });
+    open('/hive/accounts', { '/v1/settings/keepers': { $status: 403, detail: 'policy:manage required' } });
     await vi.waitFor(() => expect(hive.calls.some((c) => c.url === '/v1/settings/keepers')).toBe(true));
     await new Promise((r) => setTimeout(r));
     expect(tabs()).toEqual(['accounts', 'presets', 'images', 'tool-sets', 'runtime-env']);

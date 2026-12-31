@@ -226,9 +226,9 @@ func checkNewAgentIDFormat(id string) error {
 //   - IDs with '*' or a principal prefix (group:, user:, agent:, oidc:) are
 //     rejected (400);
 //   - bootstrap admins and known humans are rejected for every caller (403);
-//   - without policy:admin, privileged principals and principals named
-//     directly by a policy rule, a group or a central bundle assignment are
-//     rejected (403).
+//   - without policy:admin, super-admins are rejected (403);
+//   - without policy:manage too, principals named directly by a policy rule, a
+//     group or a central bundle assignment are rejected (403).
 //
 // It decides nothing for a write: that takes validateNewAgentID and, in the
 // write's transaction, checkNewAgentID.
@@ -240,7 +240,7 @@ func authorizeNewAgentID(ctx context.Context, authz *AuthzService, id string) er
 	if err != nil {
 		return mapDomainErr(err)
 	}
-	return checkNewAgentID(guard, authz.isDelegated(ctx), id)
+	return checkNewAgentID(guard, authz.newAgentCaller(ctx), id)
 }
 
 // validateNewAgentID is the part of authorizeNewAgentID that depends only on
@@ -258,20 +258,33 @@ func validateNewAgentID(authz *AuthzService, id string) error {
 	return nil
 }
 
+// newAgentCaller is what decides which agent IDs a caller may create.
+type newAgentCaller struct {
+	// delegated: the guard limits the caller (isDelegated).
+	delegated bool
+	// manager: the caller holds policy:manage.
+	manager bool
+}
+
+// newAgentCaller may read the store, so call it before a guarded write.
+func (a *AuthzService) newAgentCaller(ctx context.Context) newAgentCaller {
+	return newAgentCaller{delegated: a.isDelegated(ctx), manager: a.HasCapability(ctx, "policy:manage")}
+}
+
 // checkNewAgentID is the part of authorizeNewAgentID that depends on the
 // policy and the people Hive knows.
-func checkNewAgentID(guard *policy.Guard, delegated bool, id string) error {
+func checkNewAgentID(guard *policy.Guard, caller newAgentCaller, id string) error {
 	if guard.IsKnownHuman(id) {
 		return huma.Error403Forbidden(fmt.Sprintf("agent id %q names a human", id))
 	}
-	if !delegated {
+	if !caller.delegated {
 		return nil
 	}
 	if guard.IsPrivilegedPrincipal(id) {
 		return forbiddenAdmin(fmt.Sprintf("agent id %q is a privileged principal", id))
 	}
-	if guard.IsReferencedPrincipal(id) {
-		return forbiddenAdmin(fmt.Sprintf("agent id %q is named by the policy", id))
+	if !caller.manager && guard.IsReferencedPrincipal(id) {
+		return huma.Error403Forbidden(fmt.Sprintf("requires policy:manage: agent id %q is named by the policy", id))
 	}
 	return nil
 }

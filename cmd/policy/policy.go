@@ -204,8 +204,9 @@ func newImportCmd(opts *cliclient.Options, dbFlag *string) *cobra.Command {
 		Use:   "import <permissions.hujson>",
 		Short: "Import a HuJSON permissions file into the DB policy with a decision-parity check",
 		Long: `Import groups and "hive" rules from a HuJSON permissions file into the DB
-policy. Groups named "admin" and groups referenced by rules granting *,
-policy:admin, or policy:manage are marked protected. Before committing, every
+policy. Needs policy:manage; also policy:admin when the import changes a rule
+granting * or policy:admin, or a protected group. Groups named "admin" and
+groups referenced by rules granting * or policy:admin are marked protected. Before committing, every
 decision over --tests plus a synthesized matrix of all principals, groups,
 teams, and capabilities is compared between the file and the resulting DB
 policy; any divergence aborts the import. Merges by default; --replace

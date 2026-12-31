@@ -42,13 +42,13 @@ func TestImport_ReplaceParityAndAutoProtect(t *testing.T) {
 	for _, g := range rep.Snapshot.Groups {
 		prot[g.Name] = g.Protected
 	}
-	for _, name := range []string{"admin", "oidc-root", "agent-operations"} {
+	for _, name := range []string{"admin", "oidc-root"} {
 		if !prot[name] {
 			t.Errorf("group %s not auto-protected", name)
 		}
 	}
-	if prot["workers"] {
-		t.Error("workers should not be protected")
+	if prot["workers"] || prot["agent-operations"] {
+		t.Error("only groups of super-admins should be protected")
 	}
 	if len(rep.Snapshot.Rules) != 5 {
 		t.Errorf("rules = %d", len(rep.Snapshot.Rules))
@@ -118,16 +118,20 @@ func TestGuard_TwoTierBoundary(t *testing.T) {
 	snap.Groups = append(snap.Groups, domain.PolicyGroup{Name: "helpers", Members: []string{"agent-beta-claude"}})
 	g := NewGuard(snap, map[string]struct{}{"boot": {}})
 
-	for _, name := range []string{"admin", "oidc-root", "agent-operations", "admin"} {
+	for _, name := range []string{"admin", "oidc-root"} {
 		if !g.IsProtectedGroup(name) {
 			t.Errorf("%s should be protected", name)
 		}
 	}
-	if !g.IsProtectedGroup("workers") {
-		t.Error("workers lists root-admin, so it should be protected")
+	// workers lists root-admin, which gives its other members nothing.
+	for _, name := range []string{"workers", "helpers", "agent-operations"} {
+		if g.IsProtectedGroup(name) {
+			t.Errorf("%s should not be protected", name)
+		}
 	}
-	if g.IsProtectedGroup("helpers") {
-		t.Error("helpers should not be protected")
+	flagged := &domain.PolicySnapshot{Groups: []domain.PolicyGroup{{Name: "flagged", Protected: true}}}
+	if !NewGuard(flagged, nil).IsProtectedGroup("flagged") {
+		t.Error("a flagged group should be protected")
 	}
 	// Protection by reference alone (no DB row / flag).
 	snap2 := &domain.PolicySnapshot{Rules: []domain.PolicyRule{{Team: "*", Principals: []string{"group:ghost"}, Capabilities: []string{"*"}}}}
@@ -135,41 +139,102 @@ func TestGuard_TwoTierBoundary(t *testing.T) {
 		t.Error("OIDC-only privileged group must be protected")
 	}
 
-	if !g.IsProtectedPrincipal("root-admin") || !g.IsProtectedPrincipal("boot") {
-		t.Error("root-admin (admin group) and boot (bootstrap) must be protected")
-	}
-	if g.IsProtectedPrincipal("agent-infrastructure-antigravity") {
-		t.Error("policy:manage holder is not a protected (super-admin) principal")
-	}
-	if !g.IsPrivilegedPrincipal("agent-infrastructure-antigravity") {
-		t.Error("policy:manage holder must be privileged")
-	}
-	if g.IsPrivilegedPrincipal("agent-alpha-claude") {
-		t.Error("worker must not be privileged")
-	}
-
-	cases := []struct {
-		principals, caps []string
-		admin            bool
-	}{
-		{[]string{"group:helpers"}, []string{"task:read"}, false},
-		{[]string{"agent-beta-claude"}, []string{"task:read"}, false},
-		{[]string{"group:workers"}, []string{"task:read"}, true}, // lists root-admin
-		{[]string{"agent-infrastructure-antigravity"}, []string{"task:read"}, true},
-		{[]string{"agent-infra*"}, []string{"task:read"}, true},
-		{[]string{"*"}, []string{"task:read"}, true},
-		{[]string{"agent:*"}, []string{"task:read"}, true},
-		{[]string{"user:*"}, []string{"task:read"}, true},
-		{[]string{"group:workers"}, []string{"*"}, true},
-		{[]string{"group:workers"}, []string{"policy:manage"}, true},
-		{[]string{"root-admin"}, []string{"task:read"}, true},
-		{[]string{"group:admin"}, []string{"task:read"}, true},
-		{[]string{"group:agent-operations"}, []string{"task:read"}, true},
-	}
-	for _, c := range cases {
-		if got, _ := g.RuleRequiresAdmin("*", c.principals, c.caps); got != c.admin {
-			t.Errorf("RuleRequiresAdmin(%v, %v) = %v, want %v", c.principals, c.caps, got, c.admin)
+	for _, p := range []string{"root-admin", "boot"} {
+		if !g.IsPrivilegedPrincipal(p) {
+			t.Errorf("%s must be privileged", p)
 		}
+	}
+	for _, p := range []string{"agent-infrastructure-antigravity", "agent-alpha-claude"} {
+		if g.IsPrivilegedPrincipal(p) {
+			t.Errorf("%s must not be privileged", p)
+		}
+	}
+}
+
+func TestRuleRequiresAdmin(t *testing.T) {
+	for c := range KnownCapabilities {
+		want := c == "policy:admin"
+		for _, name := range []string{c, "hive:" + c} {
+			if got, why := RuleRequiresAdmin([]string{"task:read", name}); got != want || (why != "") != want {
+				t.Errorf("RuleRequiresAdmin(%s) = %v (%q), want %v", name, got, why, want)
+			}
+		}
+	}
+	if got, _ := RuleRequiresAdmin([]string{"*"}); !got {
+		t.Error("* must require policy:admin")
+	}
+}
+
+func TestImportRequiresAdmin(t *testing.T) {
+	const base = `{
+		"groups": {"admin": ["root"], "ops": ["ann"], "workers": ["bot"]},
+		"hive": [
+			{"team": "*", "principals": ["group:admin", "group:oidc-root"], "capabilities": ["*"]},
+			{"team": "*", "principals": ["group:ops"], "capabilities": ["policy:manage"]},
+			{"team": "*", "principals": ["bot"], "capabilities": ["task:read"]},
+		],
+	}`
+	const adminRule = `{"team": "*", "principals": ["group:admin", "group:oidc-root"], "capabilities": ["*"]}`
+	// current as rows that nobody has marked: importing marks them.
+	current := snapOf(t, base)
+	flagged := snapOf(t, base)
+	for i := range flagged.Groups {
+		if flagged.Groups[i].Name == "ops" {
+			flagged.Groups[i].Protected = true
+		}
+	}
+	noAdmins := snapOf(t, `{"groups": {"ops": ["ann"]}}`)
+	for _, c := range []struct {
+		name    string
+		current *domain.PolicySnapshot
+		doc     string
+		replace bool
+		want    bool
+	}{
+		{"merge nothing", current, `{}`, false, false},
+		{"merge the same", current, base, false, false},
+		{"replace with the same", current, base, true, false},
+		{"merge ordinary", current, `{"groups": {"ops": ["ben"], "new": ["x"]}, "hive": [{"team": "*", "principals": ["*", "root"], "capabilities": ["agent:manage", "policy:manage"]}]}`, false, false},
+		{"replace ordinary", current, `{"groups": {"admin": ["root"]}, "hive": [` + adminRule + `, {"team": "*", "principals": ["agent:*"], "capabilities": ["role:write"]}]}`, true, false},
+		{"add a policy:admin rule", current, `{"hive": [{"team": "*", "principals": ["eve"], "capabilities": ["hive:policy:admin"]}]}`, false, true},
+		{"add a * rule", current, `{"hive": [{"team": "x", "principals": ["eve"], "capabilities": ["*"]}]}`, false, true},
+		{"add a super-admin", current, `{"groups": {"admin": ["eve"]}}`, false, true},
+		{"add to a token group", current, `{"groups": {"oidc-root": ["eve"]}}`, false, true},
+		{"add to a flagged group", flagged, `{"groups": {"ops": ["eve"]}}`, false, true},
+		{"create the admin group", noAdmins, `{"groups": {"admin": ["eve"]}}`, false, true},
+		{"create an empty admin group", noAdmins, `{"groups": {"admin": []}}`, false, true},
+		{"drop everything", current, `{}`, true, true},
+		{"drop the admin rule", current, `{"groups": {"admin": ["root"]}}`, true, true},
+		{"drop the super-admin", current, `{"groups": {"admin": []}, "hive": [` + adminRule + `]}`, true, true},
+		{"narrow the admin rule", current, `{"groups": {"admin": ["root"]}, "hive": [{"team": "*", "principals": ["group:admin"], "capabilities": ["*"]}]}`, true, true},
+		{"drop a flag", flagged, base, true, true},
+	} {
+		doc, err := Parse([]byte(c.doc))
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		next := BuildImportSnapshot(doc, c.current, ImportOptions{Replace: c.replace})
+		if got, why := ImportRequiresAdmin(c.current, next); got != c.want || (why != "") != c.want {
+			t.Errorf("%s: ImportRequiresAdmin = %v (%q), want %v", c.name, got, why, c.want)
+		}
+	}
+}
+
+// What a replace import leaves as it is keeps its ID and descriptions.
+func TestImport_ReplaceKeepsUnchangedRows(t *testing.T) {
+	doc := mustParse(t, `{"groups": {"admin": ["root"]}, "hive": [
+		{"team": "*", "principals": ["group:admin"], "capabilities": ["*"]},
+		{"team": "*", "principals": ["new"], "capabilities": ["task:read"]}]}`)
+	current := &domain.PolicySnapshot{
+		Groups: []domain.PolicyGroup{{Name: "admin", Description: "owners", Members: []string{"root"}}},
+		Rules:  []domain.PolicyRule{{ID: "pr_1", Description: "all", Team: "*", Principals: []string{"group:admin"}, Capabilities: []string{"*"}}},
+	}
+	next := BuildImportSnapshot(doc, current, ImportOptions{Replace: true})
+	if len(next.Groups) != 1 || next.Groups[0].Description != "owners" {
+		t.Errorf("groups = %+v", next.Groups)
+	}
+	if len(next.Rules) != 2 || next.Rules[0].ID != "pr_1" || next.Rules[0].Description != "all" || next.Rules[1].ID == "pr_1" {
+		t.Errorf("rules = %+v", next.Rules)
 	}
 }
 

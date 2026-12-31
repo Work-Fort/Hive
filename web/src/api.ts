@@ -1707,14 +1707,15 @@ export class HiveClient {
     return this.request<void>('DELETE', runtimeEnvPath(runtime));
   }
 
-  /** Resolves true only for holders of policy:admin. */
+  /** Resolves true only for holders of policy:manage or policy:admin. */
   canManageKeepers(): Promise<boolean> {
     return this.allowed(KEEPERS_PATH);
   }
 
-  /** Resolves true only for holders of policy:admin, on a Hive that has setup grants and a policy. */
+  /** Resolves true only for holders of policy:manage or policy:admin, on a Hive that has setup grants and a policy. */
   async canManageSetupGrants(): Promise<boolean> {
-    return (await this.can('policy:admin').catch(() => false)) && this.allowed(`${SETUP_GRANTS_PATH}/rules`);
+    const held = await Promise.all([this.can('policy:manage').catch(() => false), this.can('policy:admin').catch(() => false)]);
+    return held.includes(true) && this.allowed(`${SETUP_GRANTS_PATH}/rules`);
   }
 
   async listSetupGrantRules(): Promise<SetupGrantRules> {

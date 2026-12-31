@@ -127,7 +127,7 @@ func registerWorkerEnrollmentRoutes(api huma.API, p *provisioner) {
 			return answer[hivev1.WorkerPoolEligibility](wire.Marshal(&hivev1.WorkerPoolEligibility{AgentId: agent.ID, WorkerPoolEligible: eligible}))
 		})
 	huma.Register(api, op("set-worker-pool-eligibility", http.MethodPut, eligibility, "Put an agent in the worker pool, or take it out",
-		"Requires policy:admin. An agent with a wake spec or privileged rights can't be in the pool. Taking an agent out stops new certificates; existing ones stay until they are retired or expire."+refusals),
+		"Requires policy:manage or policy:admin. An agent with a wake spec or super-admin rights can't be in the pool. Taking an agent out stops new certificates; existing ones stay until they are retired or expire."+refusals),
 		func(ctx context.Context, in *provisioningIDInput[hivev1.SetWorkerPoolEligibilityRequest, *hivev1.SetWorkerPoolEligibilityRequest]) (*provisioningOutput[hivev1.WorkerPoolEligibility, *hivev1.WorkerPoolEligibility], error) {
 			req, err := in.Body.read()
 			if err != nil {
@@ -144,13 +144,13 @@ func registerWorkerEnrollmentRoutes(api huma.API, p *provisioner) {
 }
 
 func (p *provisioner) setWorkerPoolEligible(ctx context.Context, agentID string, eligible bool) error {
-	if err := p.authz.AuthorizeREST(ctx, "policy:admin", ""); err != nil {
+	if err := p.authz.AuthorizeRESTAny(ctx, "", "policy:manage", "policy:admin"); err != nil {
 		return err
 	}
 	err := p.authz.guardedWrite(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
 		if eligible {
 			if guard.IsPrivilegedPrincipal(agentID) {
-				return refuse(codeDenied, "An agent with privileged rights can't be in the worker pool.")
+				return refuse(codeDenied, "An agent with super-admin rights can't be in the worker pool.")
 			}
 		}
 		err := tx.SetWorkerPoolEligible(ctx, agentID, eligible)

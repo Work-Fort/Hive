@@ -129,7 +129,7 @@ func TestMatchBundlesWildcardsAndPrivileged(t *testing.T) {
 	wild := BundleCaller{Names: []string{"wild"}}
 	for _, c := range []string{"policy:admin", "policy:manage", "agent:manage"} {
 		if src := MatchBundles(snap, wild, c, nil); src != nil {
-			t.Fatalf("resource wildcard must never grant privileged %s (got %+v)", c, src)
+			t.Fatalf("resource wildcard must never grant %s (got %+v)", c, src)
 		}
 	}
 	if MatchBundles(snap, wild, "team:manage", teamA) == nil {

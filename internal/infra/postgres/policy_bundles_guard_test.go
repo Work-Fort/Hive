@@ -239,60 +239,100 @@ func TestBundleGuard_StarScopeCountsAsUnscoped(t *testing.T) {
 	}
 }
 
-// Without AllowPrivileged, an assignment of an ordinary bundle can't be
-// created for, moved to or from, or deleted from a protected target.
-func TestBundleGuard_ProtectedTarget(t *testing.T) {
+// Without AllowPrivileged, a rollback may change ordinary bundles and their
+// assignments, but no privileged bundle nor an assignment of one.
+func TestBundleGuard_Rollback(t *testing.T) {
 	s := openPolicyTestStore(t)
 	ctx := context.Background()
 	admin, manager := guardTestRules(true), guardTestRules(false)
-	for _, g := range []*domain.BundleGuard{&admin, &manager} {
-		g.ProtectedTarget = func(target string) bool { return target == "team:board" }
-	}
-	if _, err := s.CreatePolicyBundle(ctx, &domain.PolicyBundle{Name: "reader", Grants: ordinaryGrants()}, manager); err != nil {
-		t.Fatal(err)
-	}
-	board := func(id string) *domain.BundleAssignment {
-		return &domain.BundleAssignment{ID: id, Bundle: "reader", Target: "team:board"}
-	}
-	core := func(id string) *domain.BundleAssignment {
-		return &domain.BundleAssignment{ID: id, Bundle: "reader", Target: "team:core"}
-	}
-	if _, err := s.CreateBundleAssignment(ctx, board("ba_board"), admin); err != nil {
-		t.Fatalf("admin: %v", err)
-	}
-	if _, err := s.CreateBundleAssignment(ctx, core("ba_core"), manager); err != nil {
-		t.Fatalf("ordinary target: %v", err)
-	}
-	_, create := s.CreateBundleAssignment(ctx, board("ba_new"), manager)
-	_, moveTo := s.UpdateBundleAssignment(ctx, board("ba_core"), manager)
-	_, moveFrom := s.UpdateBundleAssignment(ctx, core("ba_board"), manager)
-	_, del := s.DeleteBundleAssignment(ctx, "ba_board", manager)
-	for name, err := range map[string]error{"create": create, "move to": moveTo, "move from": moveFrom, "delete": del} {
-		if !errors.Is(err, domain.ErrPrivilegedBundle) {
-			t.Errorf("%s err = %v, want ErrPrivilegedBundle", name, err)
+	must := func(rev int64, err error) int64 {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
 		}
+		return rev
 	}
-	if _, err := s.DeleteBundleAssignment(ctx, "ba_core", manager); err != nil {
-		t.Errorf("delete an ordinary assignment: %v", err)
+	rollback := func(rev int64, g domain.BundleGuard) error {
+		_, err := s.RollbackBundles(ctx, rev, 0, "", nil, g)
+		return err
 	}
-	// Nor can the bundle itself change while a protected target has it.
-	reader := func() *domain.PolicyBundle {
-		return &domain.PolicyBundle{Name: "reader", Label: "x", Grants: ordinaryGrants()}
+	bundle := func(name, label string, grants []domain.BundleGrant) *domain.PolicyBundle {
+		return &domain.PolicyBundle{Name: name, Label: label, Grants: grants}
 	}
-	if _, err := s.UpdatePolicyBundle(ctx, reader(), manager); !errors.Is(err, domain.ErrPrivilegedBundle) {
-		t.Errorf("update a bundle of a protected target err = %v, want ErrPrivilegedBundle", err)
+	must(s.CreatePolicyBundle(ctx, bundle("boss", "", privilegedGrants()), admin))
+	held := must(s.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: "ba_boss", Bundle: "boss", Target: "team:board"}, admin))
+
+	// Ordinary changes, on the same team, while the privileged ones stay.
+	must(s.CreatePolicyBundle(ctx, bundle("reader", "new", ordinaryGrants()), manager))
+	added := must(s.CreateBundleAssignment(ctx, &domain.BundleAssignment{ID: "ba_reader", Bundle: "reader", Target: "team:board"}, manager))
+	if err := rollback(held, manager); err != nil {
+		t.Errorf("rollback that removes ordinary rows: %v", err)
 	}
-	if got, _ := s.GetPolicyBundle(ctx, "reader"); got.Label != "" {
-		t.Errorf("refused update changed the bundle: %+v", got)
+	if err := rollback(added, manager); err != nil {
+		t.Errorf("rollback that adds ordinary rows: %v", err)
 	}
-	if _, err := s.UpdatePolicyBundle(ctx, reader(), admin); err != nil {
-		t.Errorf("admin update: %v", err)
+	if got, err := s.GetBundleAssignment(ctx, "ba_reader"); err != nil || got.Target != "team:board" {
+		t.Errorf("assignment after the rollback = %+v, %v", got, err)
 	}
-	if _, err := s.DeleteBundleAssignment(ctx, "ba_board", admin); err != nil {
+
+	// Any change of a privileged one is refused, in both directions.
+	unassigned := must(s.DeleteBundleAssignment(ctx, "ba_boss", admin))
+	if err := rollback(added, manager); !errors.Is(err, domain.ErrPrivilegedBundle) {
+		t.Errorf("rollback that assigns a privileged bundle: %v", err)
+	}
+	gone := must(s.DeletePolicyBundle(ctx, "boss", admin))
+	if err := rollback(unassigned, manager); !errors.Is(err, domain.ErrPrivilegedBundle) {
+		t.Errorf("rollback that adds a privileged bundle: %v", err)
+	}
+	if err := rollback(unassigned, admin); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.UpdatePolicyBundle(ctx, reader(), manager); err != nil {
-		t.Errorf("update after the protected assignment is gone: %v", err)
+	if err := rollback(gone, manager); !errors.Is(err, domain.ErrPrivilegedBundle) {
+		t.Errorf("rollback that removes a privileged bundle: %v", err)
+	}
+	must(s.UpdatePolicyBundle(ctx, bundle("boss", "renamed", privilegedGrants()), admin))
+	if err := rollback(unassigned, manager); !errors.Is(err, domain.ErrPrivilegedBundle) {
+		t.Errorf("rollback that changes a privileged bundle: %v", err)
+	}
+	must(s.UpdatePolicyBundle(ctx, bundle("boss", "", ordinaryGrants()), admin))
+	if err := rollback(unassigned, manager); !errors.Is(err, domain.ErrPrivilegedBundle) {
+		t.Errorf("rollback that makes a bundle privileged: %v", err)
+	}
+	if err := rollback(added, admin); err != nil {
+		t.Fatal(err)
+	}
+	if err := rollback(gone, manager); !errors.Is(err, domain.ErrPrivilegedBundle) {
+		t.Errorf("rollback that unassigns a privileged bundle: %v", err)
+	}
+}
+
+// ReplacePolicy joins a guarded write: it is undone with it.
+func TestReplacePolicy_InGuardedWrite(t *testing.T) {
+	s := openPolicyTestStore(t)
+	ctx := context.Background()
+	next := func(name string) *domain.PolicySnapshot {
+		return &domain.PolicySnapshot{Groups: []domain.PolicyGroup{{Name: name, Members: []string{"bot"}}}}
+	}
+	refused := errors.New("refused")
+	if err := s.GuardedWrite(ctx, func(tx domain.GuardedTx) error {
+		if _, err := tx.ReplacePolicy(ctx, next("undone")); err != nil {
+			return err
+		}
+		return refused
+	}); !errors.Is(err, refused) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := s.GetPolicyGroup(ctx, "undone"); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("a refused replace was kept: %v", err)
+	}
+	if err := s.GuardedWrite(ctx, func(tx domain.GuardedTx) error {
+		_, err := tx.ReplacePolicy(ctx, next("kept"))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetPolicyGroup(ctx, "kept"); err != nil {
+		t.Errorf("replace: %v", err)
 	}
 }
 

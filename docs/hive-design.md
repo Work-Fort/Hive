@@ -41,7 +41,7 @@ Config hierarchy: CLI flags > env vars (`HIVE_*`) > workspace walk-up (`.hive/co
 /v1/agents/{id}/provisioning  Composed provisioning bundle for target agent
 /v1/agents/me/applied-profile PUT: the calling agent reports the profile revision it runs (agents only)
 /v1/agents/me/handoff         Single-slot handoff the caller leaves for its next session (also /v1/agents/{id}/handoff)
-/v1/settings/handoff-proof-required  Whether every handoff needs a context_ref (GET, PUT, DELETE; policy:admin)
+/v1/settings/handoff-proof-required  Whether every handoff needs a context_ref (GET, PUT, DELETE; policy:manage)
 /v1/memory/search             Full-text search of the memory documents the caller may read (?q=&level=&owner=&limit=)
 /v1/memory/counts             Memory document counts per level and owner the caller may read
 /v1/memory/review             Memory of a level with the levels below it, for memory reviews (?level=&owner=&content=)
@@ -381,7 +381,7 @@ roles stay read-only.
 **Deleted documents** (`GET /v1/documents/deleted`) are those whose last version is
 their deletion. The list has their title, owner, who deleted them and when, but no
 content, and shows only what the caller could read while the document existed;
-documents whose owner is gone need `policy:admin`, and `OwnerExists` is false. A page
+documents whose owner is gone need `policy:manage`, and `OwnerExists` is false. A page
 can hold fewer documents than `limit` and still have a `NextCursor`.
 
 **Purge** (`POST /v1/document-revisions/purge`) removes the **title and content** of old
@@ -551,13 +551,13 @@ Seeded permissions:
 | `usage:read` | The opt-in telemetry sender: `GET /v1/usage/snapshot`, the range of the number of configured agents, never IDs, names or exact counts. Read-only and global only: a grant on a team other than `*` allows nothing. Does not include `agent:read`, nor the other way round |
 | `profile:resolve` | Dispatchers (Flow's service identity): `POST /v1/profiles/resolve-candidates`, the routing candidates of an agent including `credential_ref` and `base_url`; read-only, grants no agent management |
 | `team:read` | Read teams, team members and the team directory |
-| `directory:read` | Services that need everyone (Flow, Nexus, Pylon, Uplink): the whole [principal directory](#principal-directory) instead of the caller's own part. Global only: a grant on a team other than `*` allows nothing. Protected: only `policy:admin` may grant it. No other capability implies it, and wildcard bundle grants (`*:*:read`) don't give it |
+| `directory:read` | Services that need everyone (Flow, Nexus, Pylon, Uplink): the whole [principal directory](#principal-directory) instead of the caller's own part. Global only: a grant on a team other than `*` allows nothing. No other capability implies it, and wildcard bundle grants (`*:*:read`) don't give it |
 | `team:memory:write` | Create, change and delete the shared memory of target teams (implied by `team:manage`). Members need no permission to read it |
 | `team:manage` | Everything in `team:read`, plus manage target teams, their members, memory and base prompts. Also needed, on top of `agent:manage`, to create an agent, change its `team_id` (on both teams) or rename it, since these change team membership |
 | `device:use` | Borrow a device of another owner for one lease (`owner_lend`, Scope Device Bridge). Not needed by the owner, nor by agents and teams on the owner's allow-list, which is sufficient by itself. An API key with scopes needs it among them to use a listed device. Team-scoped: evaluated on the principal's own team, so `team: "self"` and team globs apply. No default grant |
 | `provisioning:delegate` | Provision projects, roles and agents of a team for a person (`/v1/provisioning`, below). Explicit-only: a rule must name it and the caller or its group; `*`, wildcard principals, bundles and bootstrap admins never give it. The person's own rights still decide |
 | `agent:worker-enroll` | Flow's service identity: request, read and retire the certificates of ephemeral worker attempts (`/v1/worker-enrollments`, below) for agents of the team that are in the worker pool. Explicit-only like `provisioning:delegate`, and neither gives the other. No default grant |
-| `project:lead:manage` | Choose the Leads of the projects of target teams (`PUT /v1/projects/{id}/leads`, and `is_project_lead` when provisioning an agent, below). Protected: only `policy:admin` may grant it. Neither `agent:manage` nor `team:manage` implies it, and an agent can never add itself |
+| `project:lead:manage` | Choose the Leads of the projects of target teams (`PUT /v1/projects/{id}/leads`, and `is_project_lead` when provisioning an agent, below). Neither `agent:manage` nor `team:manage` implies it, and an agent can never add itself |
 | `history:purge` | Purge the old versions of documents (title and content removed for good), checked against the team of the target; organization memory, roles and documents whose owner is gone need `team: "*"`. No default grant |
 | `authz:check` | Services (Nexus's service identity): `POST /v1/authz/check` with a `principal`, i.e. on behalf of someone else. Services alone, and only with a global grant: `owner_lend` and `GET /v1/authz/invalidations/stream`. Checking oneself needs no capability |
 
@@ -679,7 +679,7 @@ paused while any scope that covers it is; `immediate` (an emergency stop, which 
   resume, so a runner that missed a quick stop and resume still cancels the turns it started before the stop. What an
   agent sees is the highest of its three scopes.
 - `POST /v1/fleet/pause` and `/v1/fleet/resume` take either `all`, or `team_ids` and `agent_ids`. `all` needs a global
-  `agent:manage` or `policy:admin` and is refused for agents; targets need `agent:manage` on each one's team. The checks
+  `agent:manage`, `policy:manage` or `policy:admin` and is refused for agents; targets need `agent:manage` on each one's team. The checks
   and the change are one guarded write, so a refusal (400, 403, 404, or 409 for a stale `expected_revision`) changes
   nothing. A resume clears only the scopes it names. Audit: `fleet.pause`, `fleet.resume`.
 - `GET /v1/fleet/pause` and `/v1/fleet/pause/watch` show the Fort's pause to every authenticated caller, and those of
@@ -1376,7 +1376,7 @@ keeper keep it.
 
 `GET /v1/settings/keepers` returns a `workfort.hive.v1.KeeperSettings`. `PUT` takes a `PutKeeperSettingsRequest`: a
 field that is left out stays and an empty one is cleared; when one is not a principal name (1 to 256 printable
-characters without spaces) nothing changes (422). Both need `policy:admin`. The first start with `--default-keeper` or
+characters without spaces) nothing changes (422). Both need `policy:manage`. The first start with `--default-keeper` or
 `--default-login-keeper` imports both, unless they were changed before; from then on the flags are ignored, so a
 cleared keeper never comes back. CLI: `hive settings keepers get` and
 `hive settings keepers set [--default-keeper <name>] [--default-login-keeper <name>]`. MCP: `get_keeper_settings`,
@@ -1478,7 +1478,7 @@ Quarantines an agent. `agents.access_state` is `active` (the default) or `disabl
 - **Changing it**: `PUT /v1/agents/{id}/access` with `{"access_state": "AGENT_ACCESS_STATE_DISABLED", "reason": "..."}`
   (`workfort.hive.v1.SetAgentAccessRequest`), or `AGENT_ACCESS_STATE_ACTIVE`. The short names `disabled` and `active`
   are accepted too; anything else is 400. It needs `agent:manage` on the agent's team, and `policy:admin` when the agent
-  is an admin, both checked in the transaction of the change. An agent can't change its own access. CLI:
+  is a super-admin, both checked in the transaction of the change. An agent can't change its own access. CLI:
   `hive agents access set <id> --state disabled --reason "..."`.
 - **Reading it**: `access_state` of every agent response and `agent_access_state` of the agents in
   `GET /v1/directory/principals`, both as the Proto enum name. Readers must allow only `AGENT_ACCESS_STATE_ACTIVE`.
@@ -2121,7 +2121,7 @@ such as Scope create the onboarding agent through the agent API with the
 - `DELETE /v1/teams/:id/memory/:doc_id` — delete team memory doc
 
 Reading versions needs the permission to read the document. After its deletion the same rule applies, from the
-stored kind and owner; when the owner is deleted too, it takes `policy:admin`. An unknown document and one the
+stored kind and owner; when the owner is deleted too, it takes `policy:manage`. An unknown document and one the
 caller may not read both answer the same 404.
 
 Effective members of the team, and holders of `team:read` or `team:manage` on it, can read team memory.
@@ -2167,7 +2167,7 @@ change that team's prompts; moving a prompt needs access to both its old and new
 - `PUT /v1/agents/:id/handoff` — save `{"content", "context_ref"}`, replacing any existing handoff (trimmed, not empty, max 32768 bytes). 409: `context_ref` is stale; 412: it is missing and needed. Both are final
 - `GET /v1/agents/:id/handoff` — get the handoff with its `note_version`, without clearing it (404 when there is none, or the agent has lost access since)
 - `DELETE /v1/agents/:id/handoff` — clear the handoff whose version is in `If-Match: "<note_version>"` (204, also when there is none; 412 when it is another one or the header is missing)
-- `GET`, `PUT`, `DELETE /v1/settings/handoff-proof-required` — see (204 or 404), turn on and turn off that every handoff needs a `context_ref` (`policy:admin`)
+- `GET`, `PUT`, `DELETE /v1/settings/handoff-proof-required` — see (204 or 404), turn on and turn off that every handoff needs a `context_ref` (`policy:manage`)
 
 ### Agents
 
@@ -2373,11 +2373,11 @@ Agents and service callers connect to `--mtls-addr` presenting client certificat
 
 When `--policy-file` is configured, Hive parses `"groups"` and `"hive"` rules from a shared or dedicated HuJSON policy file (ignoring unknown top-level keys owned by sibling services), merges OIDC token groups with policy `"groups"`, hot-reloads on parent-directory `fsnotify` events and `SIGHUP`, and enforces default-deny authorization across both REST and MCP. `hive policy check <policy-file> [tests-file]` validates policies offline.
 
-**Shared bundles and privileged scope (`workfort.policy.v1`).** Central bundle assignments and bundle grants may carry a scope; Hive's only scope key is `team`, with the values `*` (every team, global checks included), `self` (the caller's own team) and `team:<pattern>` (a team whose ID or slug matches). Global-only permissions (`policy:manage`, `policy:admin`, `directory:read` and the privileged permissions of other services) come only from unscoped assignments and grants; Hive's other protected capabilities (`agent:manage`, `agent:wake`, `role:lock`, `profile:resolve`, `history:purge`, `device:use`) make a bundle privileged too, but may be limited to a team. `role:write` is privileged unless the grant is limited to a named team (`self` or `team:<slug>` without globs). A wildcard resource (`hive:*:manage`) never gives a protected capability. Following policy v1 (Proto v0.30.1), a scope whose every value is `*` (`{"team": "*"}`) matches every resource and counts as unscoped, so it keeps global-only permissions; any other value, including `self` and the pattern `team:*`, is scoped. The same rule (`domain.IsUnscoped`) decides evaluation, bundle grant validation, the store's privileged-bundle assignment checks and revision rollback validation.
+**Shared bundles and privileged scope (`workfort.policy.v1`).** Central bundle assignments and bundle grants may carry a scope; Hive's only scope key is `team`, with the values `*` (every team, global checks included), `self` (the caller's own team) and `team:<pattern>` (a team whose ID or slug matches). Global-only permissions (`policy:manage`, `policy:admin`, `directory:read`, `combine:policy:*`, `combine:repo:forge_admin`, `combine:agent-key:manage`, and `policy:admin` and `policy:manage` of every service) come only from unscoped assignments and grants; Hive's other capabilities may be limited to a team. A bundle is privileged, so that only `policy:admin` may change or assign it, when it makes its holder a super-admin of a service: `hive:policy:admin`, and the names of `--privileged-permissions` (by default `nexus:policy:admin`, `sharkfin:policy:admin`, `flow:policy:super_admin`, `allot:policy:admin` and `*:policy:super_admin`; `combine:policy:admin` is Combine's admin tier, so it is not one of them). `*:policy:admin` is privileged as well, since it includes Hive's. Separately from that, a wildcard resource (`hive:*:manage`) never gives `policy:admin`, `policy:manage`, `agent:manage`, `agent:wake`, `role:lock`, `profile:resolve`, `history:purge`, `device:use`, `directory:read`, `project:lead:manage`, or `role:write` unless the grant or assignment is limited to a named team (`self` or `team:<slug>` without globs): a bundle must name them, and `policy:manage` may do so for all but `policy:admin`. Following policy v1 (Proto v0.30.1), a scope whose every value is `*` (`{"team": "*"}`) matches every resource and counts as unscoped, so it keeps global-only permissions; any other value, including `self` and the pattern `team:*`, is scoped. The same rule (`domain.IsUnscoped`) decides evaluation, bundle grant validation, the store's privileged-bundle assignment checks and revision rollback validation.
 
 **Version check on bundle saves.** The bundles revision (one counter for all bundles and central assignments, the same one revision history uses) is the version. `GET /v1/policy/bundles` and `/v1/policy/assignments` return it as `revision` in the body and as `ETag: "<rev>"`; the single-item gets and the create and replace answers return it as `revision` too, and every get and write in `ETag` and `X-Bundles-Revision`. Bundle and assignment writes (`POST`/`PUT`/`DELETE` under `/v1/policy/bundles` and `/v1/policy/assignments`) and `POST /v1/policy/bundles/rollback` accept `If-Match: "<rev>"`. Create and replace bodies are `workfort.policy.v1` `CreateBundleRequest`, `UpdateBundleRequest`, `CreateBundleAssignmentRequest` and `UpdateBundleAssignmentRequest` (Proto v0.43.0), whose optional `base_revision` (a JSON string or number) means the same as `If-Match`; when both are set and differ the write is refused with `400` (rollback, older, with `422`). A `base_revision` below 1 is never current and gets `409` like a stale one (it never means no check). A `revision` read with GET and sent back is ignored, so a read item saves back unchanged. The store compares it with the current revision inside the write's transaction, which holds the revision row, so racing saves serialize and exactly one of them wins; the others get `409` with the current revision in `ETag`, `X-Bundles-Revision` and the error detail's `value`, and nothing is saved. Without `If-Match` (or with `*`) writes save unconditionally as before. The CLI passes it with `--base-revision`; the Go client with `client.IfBundlesRevision`.
 
-**Can this caller save a bundle?** Bundle listings and reads (`GET /v1/policy/bundles`, `GET /v1/policy/bundles/{name}`, `GET /v1/policy/shared/bundles`) and the write responses carry the caller's `can_replace` on each bundle; the listings also carry `can_create`. The names and meaning follow `workfort.policy.v1`, and a false value is left out, as in ProtoJSON. Hive works them out once per request with the check the writes run: `policy:manage` or `policy:admin` held globally (API key scopes included) gives `can_create` and `can_replace` on ordinary bundles, and privileged bundles and bundles assigned to an admin (directly or through a team or role) also need `policy:admin`. Rollback always needs `policy:admin`, and so do assignments whose target includes an admin (`policy:admin` or `policy:manage`). Hive's bundles belong to no team, so a team-scoped `policy:manage` (`self` or `team:<pattern>`) gives neither, just as the writes refuse it; a `{"team": "*"}` scope counts as unscoped. The shared response's `version` doesn't cover these fields, so it stays the same for every caller.
+**Can this caller save a bundle?** Bundle listings and reads (`GET /v1/policy/bundles`, `GET /v1/policy/bundles/{name}`, `GET /v1/policy/shared/bundles`) and the write responses carry the caller's `can_replace` on each bundle; the listings also carry `can_create`. The names and meaning follow `workfort.policy.v1`, and a false value is left out, as in ProtoJSON. Hive works them out once per request with the check the writes run: `policy:manage` or `policy:admin` held globally (API key scopes included) gives `can_create` and `can_replace` on ordinary bundles, whoever they are assigned to, and privileged bundles also need `policy:admin`. Assignments of a privileged bundle need `policy:admin` too, and so does a rollback that changes a privileged bundle or an assignment of one. Hive's bundles belong to no team, so a team-scoped `policy:manage` (`self` or `team:<pattern>`) gives neither, just as the writes refuse it; a `{"team": "*"}` scope counts as unscoped. The shared response's `version` doesn't cover these fields, so it stays the same for every caller.
 
 ### MCP Session Lifecycle
 
@@ -2721,8 +2721,7 @@ covered.
 
 All refusals are `403 DELEGATION_DENIED`. A history that can't be read is `503`.
 
-Routes under `/v1/policy/setup-grants`, only for `policy:admin` (`policy:manage` is
-not enough). They also work with `--policy-file`, since the rules are not part of the
+Routes under `/v1/policy/setup-grants`, for `policy:manage` and `policy:admin`. They also work with `--policy-file`, since the rules are not part of the
 policy document:
 
 - `GET /rules`, `POST /rules/enable` (needs `base_revision`, `409` when stale),
@@ -2731,8 +2730,8 @@ policy document:
   `POST /grants/bulk-revoke` (needs `operations`, and either `team_ids` or
   `all_teams`; an enabled rule stays on). Revoking takes no revision.
 
-`hive policy setup-grants` and the web UI's Policy page (hidden from callers without
-`policy:admin`) call all six. Both read the revision themselves.
+`hive policy setup-grants` and the web UI's Policy page (hidden from callers with
+neither) call all six. Both read the revision themselves.
 
 ### Agent enrollment (migration 063)
 
@@ -2806,10 +2805,10 @@ the agent's persistent enrollment above, whose rules stay as they are.
 | `POST /v1/worker-enrollments` | `agent:worker-enroll` on the agent's team | Admit an attempt and have its node make a key |
 | `POST /v1/worker-enrollments/{id}/status` | The caller that began it | State, and the certificate's fingerprint, serial and end |
 | `POST /v1/worker-enrollments/{id}/retire` | The caller that began it | Close it and retire its one certificate |
-| `GET`, `PUT /v1/agents/{id}/worker-pool-eligibility` | `agent:read`; `policy:admin` to change | Whether the agent is in the worker pool |
+| `GET`, `PUT /v1/agents/{id}/worker-pool-eligibility` | `agent:read`; `policy:manage` to change | Whether the agent is in the worker pool |
 
 **Worker pool.** Only agents with `agents.worker_pool_eligible` get such certificates.
-It is off by default. An agent with a wake spec or with privileged rights can't join.
+It is off by default. An agent with a wake spec or a super-admin can't join.
 Hive checks the caller's right, the pool, the switch, the wake specs and the agent's
 rights in the transaction that admits the attempt, and again in the one that starts
 the signing.

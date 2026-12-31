@@ -56,7 +56,7 @@ func registerDeletedDocumentRoutes(api huma.API, store domain.Store, authz *Auth
 		Path:        "/v1/documents/deleted",
 		Summary:     "List deleted documents",
 		Description: "Documents whose last version is their deletion, newest first, without content. Lists only what the caller could read while the document existed " +
-			"(the rules of GET /v1/documents/{id}/revisions): documents whose owner is gone need policy:admin. Restore one with POST /v1/documents/{id}/revisions/{number}/restore. " +
+			"(the rules of GET /v1/documents/{id}/revisions): documents whose owner is gone need policy:manage or policy:admin. Restore one with POST /v1/documents/{id}/revisions/{number}/restore. " +
 			"A page may hold fewer documents than limit and still have a NextCursor.",
 		Tags: []string{"Documents"},
 	}, func(ctx context.Context, input *ListDeletedInput) (*ListDeletedOutput, error) {
@@ -83,7 +83,7 @@ func registerDeletedDocumentRoutes(api huma.API, store domain.Store, authz *Auth
 					if exists {
 						err = authorizeDocument(ctx, store, authz, doc, false)
 					} else {
-						err = authz.AuthorizeREST(ctx, "policy:admin", "")
+						err = authz.AuthorizeRESTAny(ctx, "", "policy:manage", "policy:admin")
 					}
 					if err != nil && !errors.Is(err, domain.ErrPermissionDenied) && !errors.Is(err, domain.ErrNotFound) {
 						return nil, mapDomainErr(err)

@@ -19,22 +19,14 @@ func defaultRules(t *testing.T) *BundleRules {
 func team(v string) map[string]string { return map[string]string{"team": v} }
 
 func TestPrivilegedCapabilities(t *testing.T) {
-	for _, c := range []string{"*", "policy:admin", "policy:manage", "agent:manage", "role:lock", "agent:wake", "profile:resolve", "history:purge", "device:use", "directory:read", "hive:directory:read", "provisioning:delegate", "agent:worker-enroll", "project:lead:manage", "hive:project:lead:manage", "hive:agent:manage"} {
-		for _, on := range []string{"*", "self", "core"} {
-			if !IsPrivilegedCapabilityOn(c, on) {
-				t.Errorf("%s on %s should be privileged", c, on)
-			}
+	for c := range KnownCapabilities {
+		want := c == "policy:admin"
+		if IsPrivilegedCapability(c) != want || IsPrivilegedCapability("hive:"+c) != want {
+			t.Errorf("%s privileged = %v, want %v", c, !want, want)
 		}
 	}
-	for _, c := range []string{"role:read", "memory:read", "memory:write", "task:read", "task:write", "agent:read", "agent:configure", "agent:auto-switch", "catalog:report", "usage:read", "account:keep", "team:read", "team:manage", "team:memory:write", "authz:check", "policy:read"} {
-		if IsPrivilegedCapabilityOn(c, "*") {
-			t.Errorf("%s should be routine", c)
-		}
-	}
-	for on, want := range map[string]bool{"*": true, "**": true, "?*": true, "[a-z]*": true, "": true, "self": false, "core": false} {
-		if got := IsPrivilegedCapabilityOn("hive:role:write", on); got != want {
-			t.Errorf("role:write on %q privileged = %v, want %v", on, got, want)
-		}
+	if !IsPrivilegedCapability("*") {
+		t.Error("* should be privileged")
 	}
 }
 
@@ -44,44 +36,69 @@ func TestBundleRules_Privileged(t *testing.T) {
 		grant                    domain.BundleGrant
 		privileged, unscopedOnly bool
 	}{
-		{grant("hive:agent:manage", nil), true, false},
-		{grant("hive:agent:manage", team("self")), true, false},
-		{grant("*:history:purge", team("team:core")), true, false},
-		{grant("hive:project:lead:manage", team("team:core")), true, false},
-		{grant("hive:directory:read", nil), true, true},
-		{grant("*:directory:read", team("self")), true, true},
-		{grant("*:*:read", nil), false, false},
-		{grant("hive:team:memory:write", nil), false, false},
-		{grant("hive:role:lock", nil), true, false},
-		{grant("hive:role:write", nil), true, false},
-		{grant("hive:role:write", team("*")), true, false},
-		{grant("hive:role:write", team("team:*")), true, false},
-		{grant("hive:role:write", team("team:?*")), true, false},
-		{grant("hive:role:write", map[string]string{"repo": "x"}), true, false},
-		{grant("*:role:write", nil), true, false},
-		{grant("hive:role:write", team("self")), false, false},
-		{grant("hive:role:write", team("team:core")), false, false},
-		{grant("hive:policy:manage", nil), true, true},
-		{grant("flow:policy:manage", nil), true, true},
-		{grant("combine:policy:read", nil), true, true},
+		{grant("hive:policy:admin", nil), true, true},
+		{grant("hive:policy:admin", team("self")), true, true},
+		{grant("*:policy:admin", nil), true, true},
+		{grant("nexus:policy:admin", nil), true, true},
+		{grant("sharkfin:policy:admin", nil), true, true},
+		{grant("allot:policy:admin", nil), true, true},
+		{grant("flow:policy:super_admin", nil), true, true},
+		{grant("*:policy:super_admin", nil), true, true},
+		{grant("other:policy:super_admin", nil), true, true},
+		{grant("combine:policy:admin", nil), false, true}, // Combine's admin tier
+		{grant("flow:policy:admin", nil), false, true},
+		{grant("hive:policy:manage", nil), false, true},
+		{grant("flow:policy:manage", nil), false, true},
+		{grant("*:policy:manage", nil), false, true},
+		{grant("combine:policy:manage", nil), false, true},
+		{grant("combine:policy:read", nil), false, true},
+		{grant("combine:repo:forge_admin", nil), false, true},
+		{grant("combine:agent-key:manage", nil), false, true},
+		{grant("hive:directory:read", nil), false, true},
+		{grant("*:directory:read", team("self")), false, true},
+		{grant("hive:agent:manage", nil), false, false},
+		{grant("*:history:purge", team("team:core")), false, false},
+		{grant("hive:project:lead:manage", team("team:core")), false, false},
+		{grant("hive:role:lock", nil), false, false},
+		{grant("hive:role:write", nil), false, false},
+		{grant("*:role:write", team("team:*")), false, false},
+		{grant("*:*:admin", nil), false, false},
 		{grant("hive:*:manage", nil), false, false},
-		{grant("*:*:write", nil), false, false},
-		{grant("hive:team:manage", nil), false, false},
+		{grant("*:*:read", nil), false, false},
 		{grant("hive:team:memory:write", nil), false, false},
 	} {
 		if got := r.IsPrivileged(c.grant); got != c.privileged {
 			t.Errorf("IsPrivileged(%v) = %v", c.grant, got)
 		}
-		if got := r.AnyUnscopedOnly([]domain.BundleGrant{c.grant}); got && !c.privileged || c.unscopedOnly != r.IsUnscopedOnly(c.grant.Permission) {
-			t.Errorf("IsUnscopedOnly(%v) = %v", c.grant, got)
+		if got := r.AnyUnscopedOnly([]domain.BundleGrant{c.grant}); got != c.unscopedOnly {
+			t.Errorf("AnyUnscopedOnly(%v) = %v", c.grant, got)
 		}
 	}
 }
 
-func TestMatchBundles_ProtectedCapabilities(t *testing.T) {
+// Configured permissions of other services replace the default ones.
+func TestBundleRules_Configured(t *testing.T) {
+	r, err := NewBundleRules([]string{"depot:policy:*", " depot:key:manage ", ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for perm, want := range map[string][2]bool{
+		"depot:policy:admin": {true, true}, "depot:policy:edit": {true, true}, "depot:key:manage": {true, true},
+		"hive:policy:admin": {true, true}, "other:policy:admin": {false, true}, "nexus:policy:super_admin": {false, false}, "depot:key:read": {false, false},
+	} {
+		if got := [2]bool{r.IsPrivileged(grant(perm, nil)), r.IsUnscopedOnly(perm)}; got != want {
+			t.Errorf("%s: privileged, unscoped only = %v, want %v", perm, got, want)
+		}
+	}
+	if _, err := NewBundleRules([]string{"policy:admin"}); err == nil {
+		t.Error("a two-part name was accepted")
+	}
+}
+
+func TestMatchBundles_WildcardResource(t *testing.T) {
 	snap := snapWith(
 		[]domain.PolicyBundle{
-			bundle("wild", grant("hive:*:manage", nil), grant("*:*:write", nil), grant("*:*:lock", nil), grant("*:*:purge", nil), grant("*:*:wake", nil), grant("*:*:resolve", nil), grant("*:*:use", nil)),
+			bundle("wild", grant("hive:*:manage", nil), grant("*:*:write", nil), grant("*:*:lock", nil), grant("*:*:purge", nil), grant("*:*:admin", nil), grant("hive:*:admin", nil)),
 			bundle("ops", grant("hive:agent:manage", nil), grant("hive:role:lock", team("self"))),
 			bundle("purge", grant("hive:history:purge", team("team:alpha"))),
 		},
@@ -91,22 +108,35 @@ func TestMatchBundles_ProtectedCapabilities(t *testing.T) {
 		domain.BundleAssignment{ID: "4", Bundle: "purge", Target: "lead"},
 	)
 	wild := BundleCaller{Names: []string{"wild"}, Team: teamA}
-	for _, c := range []string{"agent:manage", "role:lock", "role:write", "history:purge", "agent:wake", "profile:resolve", "device:use"} {
-		if src := MatchBundles(snap, wild, c, teamA); src != nil {
-			t.Errorf("a wildcard resource gave %s: %+v", c, src)
+	for _, target := range []*TeamRef{nil, teamA} {
+		// policy:manage may grant all but policy:admin, but only by name.
+		for c := range wildcardExcluded {
+			if src := MatchBundles(snap, wild, c, target); src != nil {
+				t.Errorf("a wildcard resource gave %s: %+v", c, src)
+			}
 		}
 	}
-	for _, c := range []string{"team:manage", "memory:write", "task:write"} {
+	if MatchBundles(snap, BundleCaller{Names: []string{"wild-alpha"}}, "role:write", teamA) == nil {
+		t.Error("a wildcard resource limited to a named team should give role:write")
+	}
+	for _, c := range []string{"team:manage", "memory:write"} {
 		if MatchBundles(snap, wild, c, teamA) == nil {
 			t.Errorf("a wildcard resource should give %s", c)
 		}
 	}
-	// Limited to a named team, role:write is routine.
+	// Explicit-only capabilities come from no bundle.
+	for c := range ExplicitOnlyCapabilities {
+		if MatchBundles(snap, wild, c, teamA) != nil {
+			t.Errorf("a wildcard resource gave %s", c)
+		}
+	}
 	alpha := BundleCaller{Names: []string{"wild-alpha"}}
 	if MatchBundles(snap, alpha, "role:write", teamA) == nil || MatchBundles(snap, alpha, "role:write", teamB) != nil {
 		t.Error("a wildcard assigned on team alpha should give role:write there only")
 	}
-	// Protected operational capabilities work limited to a team.
+	if MatchBundles(snap, alpha, "policy:manage", teamA) != nil {
+		t.Error("a scoped wildcard gave the global-only policy:manage")
+	}
 	lead := BundleCaller{Names: []string{"lead"}, Team: teamA}
 	for _, c := range []string{"agent:manage", "role:lock", "history:purge"} {
 		if MatchBundles(snap, lead, c, teamA) == nil {
@@ -126,6 +156,7 @@ func bundleGuard(t *testing.T) *Guard {
 			{"team": "*", "principals": ["rule-mgr"], "capabilities": ["policy:manage"]},
 			{"team": "*", "principals": ["user:sub-dana"], "capabilities": ["policy:manage"]},
 			{"team": "self", "principals": ["lead-*"], "capabilities": ["role:lock"]},
+			{"team": "self", "principals": ["self-boss"], "capabilities": ["policy:admin"]},
 			{"team": "self", "principals": ["agent:*"], "capabilities": ["device:use"]},
 		],
 	}`)
@@ -162,30 +193,11 @@ func TestGuard_BundleAdmins(t *testing.T) {
 	g := bundleGuard(t)
 	for p, want := range map[string]bool{
 		"ghost-admin": true, "agent:ghost-admin": true, "user:ghost-admin": false,
-		"role-boss": true, "boss": true, "board-bot": true, "erin": true, "user:sub-erin": true, "agent:erin": false,
-		"rule-mgr": true, "scoped": false, "ops": false, "helper": false,
+		"board-bot": true, "erin": true, "user:sub-erin": true, "agent:erin": false,
+		"role-boss": false, "boss": false, "rule-mgr": false, "user:sub-dana": false, "scoped": false, "ops": false, "helper": false,
 	} {
 		if got := g.IsPrivilegedPrincipal(p); got != want {
 			t.Errorf("IsPrivilegedPrincipal(%s) = %v", p, got)
-		}
-	}
-	if !g.IsProtectedPrincipal("board-bot") || g.IsProtectedPrincipal("role-boss") {
-		t.Error("only policy:admin makes a principal protected")
-	}
-	if !g.IsProtectedGroup("mixed") || g.IsProtectedGroup("helpers") {
-		t.Error("a group is protected when a bundle admin is in it")
-	}
-	for p, want := range map[string]bool{
-		"role-b*": true, "ghost-*": true, "er*": true, "agent:er*": false, "help*": false,
-		"board-bot": true, "group:mixed": true, "group:helpers": false, "*": true, "agent:*": true,
-	} {
-		if got, why := g.RuleRequiresAdmin("self", []string{p}, []string{"task:read"}); got != want {
-			t.Errorf("RuleRequiresAdmin(%s) = %v (%s)", p, got, why)
-		}
-	}
-	for on, want := range map[string]bool{"*": true, "?*": true, "self": false, "core": false} {
-		if got, _ := g.RuleRequiresAdmin(on, []string{"helper"}, []string{"role:write"}); got != want {
-			t.Errorf("RuleRequiresAdmin(role:write on %s) = %v", on, got)
 		}
 	}
 	if !g.IsReferencedPrincipal("ghost-admin") {
@@ -196,23 +208,14 @@ func TestGuard_BundleAdmins(t *testing.T) {
 func TestGuard_Targets(t *testing.T) {
 	g := bundleGuard(t)
 	for target, want := range map[string]bool{
-		"rule-mgr": true, "mgr": true, "team:core": true, "role:writer": true, // through the rule-mgr agent
-		"team:board": true, "role:policy": true, "ghost-admin": true, "team:humans": true,
-		"helper": false, "team:plain": false, "role:plain": false, "role:ops": false, "team:none": false,
-	} {
-		if got := g.TargetCoversAdmin(target); got != want {
-			t.Errorf("TargetCoversAdmin(%s) = %v", target, got)
-		}
-	}
-	for target, want := range map[string]bool{
-		"team:board": true, "role:policy": true, "role:ops": true, "ghost-admin": true,
-		"team:core": false, "role:plain": false,
+		"team:board": true, "ghost-admin": true,
+		"role:policy": false, "role:ops": false, "team:core": false, "role:plain": false,
 	} {
 		if got := g.TargetIsPrivileged(target); got != want {
 			t.Errorf("TargetIsPrivileged(%s) = %v", target, got)
 		}
 	}
-	for id, want := range map[string]bool{"lead-1": true, "ops": true, "helper": false, "reader": false} {
+	for id, want := range map[string]bool{"self-boss": true, "lead-1": false, "ops": false, "helper": false, "reader": false} {
 		if got := g.HasPrivilegedSelfScope(id); got != want {
 			t.Errorf("HasPrivilegedSelfScope(%s) = %v", id, got)
 		}

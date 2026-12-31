@@ -42,6 +42,7 @@ type GuardedWriter interface {
 	CreatePolicyRule(ctx context.Context, r *PolicyRule) error
 	UpdatePolicyRule(ctx context.Context, r *PolicyRule) error
 	DeletePolicyRule(ctx context.Context, id string) error
+	ReplacePolicy(ctx context.Context, snap *PolicySnapshot) (int64, error)
 
 	UpdateTeam(ctx context.Context, id string, u TeamUpdate) error
 	DeleteTeam(ctx context.Context, id string, actor Actor) error

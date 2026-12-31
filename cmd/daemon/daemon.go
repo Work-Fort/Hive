@@ -62,7 +62,7 @@ func NewCmd(version string) *cobra.Command {
 	// Policy flags
 	flags.String("policy-file", "", "DEPRECATED: path to HuJSON policy file (transitional; the DB-backed policy is used when unset)")
 	flags.String("bootstrap-admin", "", "Comma-separated immutable super-admin principals (env HIVE_BOOTSTRAP_ADMIN)")
-	flags.String("privileged-permissions", strings.Join(policy.DefaultPrivilegedPermissions, ","), "Comma-separated privileged permissions of other services (<service>:<resource>:<action>, \"*\" matches any part) that make a shared bundle privileged")
+	flags.String("privileged-permissions", strings.Join(policy.DefaultPrivilegedPermissions, ","), "Comma-separated super-admin permissions of other services (<service>:<resource>:<action>, \"*\" matches any part). A shared bundle with one is privileged: only policy:admin may change or assign it")
 	flags.Duration("bundles-max-age", hiveDaemon.DefaultBundlesMaxAge, "How long services may use their cached copy of the shared bundles (max_age of GET /v1/policy/shared/bundles)")
 	flags.Duration("policy-poll-interval", policy.DefaultDBPollInterval, "How often to check the DB policy revision for out-of-band changes")
 

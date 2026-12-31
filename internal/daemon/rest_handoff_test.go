@@ -486,15 +486,20 @@ func TestHandoff_Revoked(t *testing.T) {
 
 func TestHandoff_ProofRequiredSetting(t *testing.T) {
 	e := newHandoffEnv(t)
+	e.grant("rita", "*", "agent:manage")
 	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
 		e.expect(http.StatusForbidden, method, proofRequired, "writer", nil)
+		e.expect(http.StatusForbidden, method, proofRequired, "reader-tok", nil)
 		e.expect(http.StatusUnauthorized, method, proofRequired, "", nil)
 	}
-	e.expect(http.StatusNotFound, http.MethodGet, proofRequired, "root-tok", nil)
-	for range 2 {
-		e.expect(http.StatusNoContent, http.MethodPut, proofRequired, "root-tok", nil)
+	e.grant("rita", "*", "policy:manage")
+	for _, tok := range []string{"root-tok", "reader-tok"} {
+		e.expect(http.StatusNotFound, http.MethodGet, proofRequired, tok, nil)
+		for range 2 {
+			e.expect(http.StatusNoContent, http.MethodPut, proofRequired, tok, nil)
+		}
+		e.expect(http.StatusNoContent, http.MethodGet, proofRequired, tok, nil)
+		e.expect(http.StatusNoContent, http.MethodDelete, proofRequired, tok, nil)
+		e.expect(http.StatusNotFound, http.MethodGet, proofRequired, tok, nil)
 	}
-	e.expect(http.StatusNoContent, http.MethodGet, proofRequired, "root-tok", nil)
-	e.expect(http.StatusNoContent, http.MethodDelete, proofRequired, "root-tok", nil)
-	e.expect(http.StatusNotFound, http.MethodGet, proofRequired, "root-tok", nil)
 }

@@ -89,13 +89,17 @@ func TestREST_ListDeletedDocuments(t *testing.T) {
 		if !slices.Equal(paged, want) {
 			t.Errorf("paged = %v, want %v", paged, want)
 		}
-		// carol reads the memory of team A and its agents; the document whose owner is gone needs policy:admin.
+		// carol reads the memory of team A and its agents; the document whose owner is gone needs policy:manage.
 		if got := ids(list("carol-tok", "")); len(got) != 2 || !slices.Contains(got, teamDoc) || !slices.Contains(got, agentDoc) {
 			t.Errorf("carol sees %v", got)
 		}
 		// A reader without any grant sees none, and is not refused.
 		if got := list("reader-tok", ""); len(got.Documents) != 0 {
 			t.Errorf("reader sees %v", ids(got))
+		}
+		e.grant("rita", "*", "policy:manage")
+		if got := ids(list("reader-tok", "")); len(got) != 1 || slices.Contains(got, teamDoc) || slices.Contains(got, agentDoc) {
+			t.Errorf("a policy:manage caller sees %v, want only the document whose owner is gone", got)
 		}
 		// Restoring brings it out of the list.
 		e.expect(http.StatusOK, http.MethodPost, "/v1/documents/"+teamDoc+"/revisions/1/restore", "root-tok", nil)

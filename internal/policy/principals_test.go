@@ -114,41 +114,21 @@ func TestGuard_OIDCGroupOnlyAdmin(t *testing.T) {
 	pat := domain.OIDCPrincipal{Subject: "sub-pat", Username: "pat", Groups: []string{"policy-ops"}}
 
 	plain := NewGuard(snap, nil)
-	if plain.IsProtectedPrincipal("carol") {
+	if plain.IsPrivilegedPrincipal("carol") {
 		t.Fatal("guard without OIDC context already protects carol; test is vacuous")
 	}
 
 	g := NewGuardWithContext(snap, nil, []domain.OIDCPrincipal{carol, pat}, []string{"local-human"})
 	for _, name := range []string{"carol", "sub-carol", "user:carol"} {
-		if !g.IsProtectedPrincipal(name) || !g.IsPrivilegedPrincipal(name) {
-			t.Errorf("%s not protected/privileged", name)
+		if !g.IsPrivilegedPrincipal(name) {
+			t.Errorf("%s not privileged", name)
 		}
 	}
-	if g.IsProtectedPrincipal("agent:carol") {
+	if g.IsPrivilegedPrincipal("agent:carol") {
 		t.Error("agent:carol inherits carol's OIDC groups")
 	}
-	if g.IsProtectedPrincipal("pat") || !g.IsPrivilegedPrincipal("pat") {
-		t.Error("pat: want privileged, not protected")
-	}
-	if needs, _ := g.RuleRequiresAdmin("*", []string{"carol"}, []string{"task:read"}); !needs {
-		t.Error("rule naming carol does not require admin")
-	}
-	if needs, _ := g.RuleRequiresAdmin("*", []string{"sub-carol"}, []string{"task:read"}); !needs {
-		t.Error("rule naming carol's sub does not require admin")
-	}
-	if needs, _ := g.RuleRequiresAdmin("*", []string{"user:carol"}, []string{"task:read"}); !needs {
-		t.Error("rule naming user:carol does not require admin")
-	}
-	for _, prefix := range []string{"ca*", "c*", "sub-c*", "user:ca*"} {
-		if needs, _ := g.RuleRequiresAdmin("*", []string{prefix}, []string{"task:read"}); !needs {
-			t.Errorf("prefix rule %q does not require admin", prefix)
-		}
-	}
-	if needs, why := g.RuleRequiresAdmin("*", []string{"agent:ca*"}, []string{"task:read"}); needs {
-		t.Errorf("agent:ca* requires admin: %s", why)
-	}
-	if needs, why := g.RuleRequiresAdmin("*", []string{"worker-*"}, []string{"task:read"}); needs {
-		t.Errorf("unrelated prefix requires admin: %s", why)
+	if g.IsPrivilegedPrincipal("pat") {
+		t.Error("pat holds only policy:manage but is privileged")
 	}
 
 	for _, h := range []string{"carol", "sub-carol", "pat", "local-human", "user:carol"} {
@@ -187,17 +167,11 @@ func TestGuard_TypedPolicyAdminRules(t *testing.T) {
 		{"team": "*", "principals": ["user:root"], "capabilities": ["policy:admin"]},
 		{"team": "*", "principals": ["agent:ops-*"], "capabilities": ["policy:admin"]},
 	]}`), nil)
-	if !g.IsProtectedPrincipal("root") || !g.IsProtectedPrincipal("user:root") || g.IsProtectedPrincipal("agent:root") {
+	if !g.IsPrivilegedPrincipal("root") || !g.IsPrivilegedPrincipal("user:root") || g.IsPrivilegedPrincipal("agent:root") {
 		t.Error("user:root protection wrong")
 	}
-	if !g.IsProtectedPrincipal("ops-1") || !g.IsProtectedPrincipal("agent:ops-1") || g.IsProtectedPrincipal("user:ops-1") {
+	if !g.IsPrivilegedPrincipal("ops-1") || !g.IsPrivilegedPrincipal("agent:ops-1") || g.IsPrivilegedPrincipal("user:ops-1") {
 		t.Error("agent:ops-* protection wrong")
-	}
-	if needs, _ := g.RuleRequiresAdmin("*", []string{"o*"}, []string{"task:read"}); !needs {
-		t.Error("o* overlaps agent:ops-* but does not require admin")
-	}
-	if needs, _ := g.RuleRequiresAdmin("*", []string{"user:o*"}, []string{"task:read"}); needs {
-		t.Error("user:o* cannot match agent:ops-* but requires admin")
 	}
 }
 

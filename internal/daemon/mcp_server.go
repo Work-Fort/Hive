@@ -58,8 +58,8 @@ var permissionMap = map[string][]string{
 	"list_runtime_env":           {"agent:manage"},
 	"set_runtime_env":            {"agent:manage"},
 	"delete_runtime_env":         {"agent:manage"},
-	"get_keeper_settings":        {"policy:admin"},
-	"set_keeper_settings":        {"policy:admin"},
+	"get_keeper_settings":        {"policy:manage"},
+	"set_keeper_settings":        {"policy:manage"},
 }
 
 // NewMCPHandler creates the mcp-go StreamableHTTPServer and returns it as
@@ -117,9 +117,14 @@ func toolFilter(store domain.Store, authz *AuthzService) server.ToolFilterFunc {
 }
 
 // hasAllPermissions checks that the agent has ALL listed permissions.
+// policy:admin counts as policy:manage.
 func hasAllPermissions(ctx context.Context, authz *AuthzService, agentID, teamID string, perms []string) bool {
 	for _, perm := range perms {
-		if err := authz.CheckPermission(ctx, agentID, perm, teamID); err != nil {
+		anyOf := []string{perm}
+		if perm == "policy:manage" {
+			anyOf = append(anyOf, "policy:admin")
+		}
+		if err := authz.checkAnyPermission(ctx, agentID, teamID, anyOf...); err != nil {
 			log.Warn("permission check failed", "agent", agentID, "perm", perm, "err", err)
 			return false
 		}

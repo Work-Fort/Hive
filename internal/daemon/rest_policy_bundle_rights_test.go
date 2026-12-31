@@ -82,6 +82,7 @@ func newBundleRightsServer(t *testing.T) *bundleTestServer {
 	s := &bundleTestServer{t: t, srv: srv}
 
 	s.expect(http.StatusCreated, http.MethodPost, "/v1/policy/bundles", "alice", grantsBody("reader", "*:*:read"))
+	s.expect(http.StatusCreated, http.MethodPost, "/v1/policy/bundles", "alice", grantsBody("admins", "policy:admin"))
 	s.expect(http.StatusCreated, http.MethodPost, "/v1/policy/bundles", "alice", grantsBody("managers", "policy:manage"))
 	s.expect(http.StatusCreated, http.MethodPost, "/v1/policy/assignments", "alice", map[string]any{
 		"id": "sam-manages", "bundle": "managers", "principals": []string{"sam"}, "scope": map[string]string{"team": "*"},
@@ -131,7 +132,7 @@ func TestBundleRights_ListGetAndShared(t *testing.T) {
 	s := newBundleRightsServer(t)
 	type want struct {
 		create            bool
-		reader, managers  bool // can_replace of each bundle
+		reader, admins    bool // can_replace of each bundle
 		writeOK, adminOK  bool // what the writes actually do
 		listsManagement   bool
 		readsSharedBundle bool
@@ -151,7 +152,7 @@ func TestBundleRights_ListGetAndShared(t *testing.T) {
 		"sam":  {create: true, reader: true, writeOK: true, listsManagement: true, readsSharedBundle: true},
 		"otto": {create: true, reader: true, writeOK: true, listsManagement: true, readsSharedBundle: true},
 		// policy:admin: everything.
-		"alice": {create: true, reader: true, managers: true, writeOK: true, adminOK: true, listsManagement: true, readsSharedBundle: true},
+		"alice": {create: true, reader: true, admins: true, writeOK: true, adminOK: true, listsManagement: true, readsSharedBundle: true},
 	}
 	var version string
 	for user, w := range cases {
@@ -165,10 +166,10 @@ func TestBundleRights_ListGetAndShared(t *testing.T) {
 					t.Errorf("a false can_create must be left out: %v", list)
 				}
 				got := bundleCanReplace(t, list)
-				if got["reader"] != w.reader || got["managers"] != w.managers {
-					t.Errorf("list can_replace = %v, want reader=%v managers=%v", got, w.reader, w.managers)
+				if got["reader"] != w.reader || got["admins"] != w.admins {
+					t.Errorf("list can_replace = %v, want reader=%v admins=%v", got, w.reader, w.admins)
 				}
-				for name, wantReplace := range map[string]bool{"reader": w.reader, "managers": w.managers} {
+				for name, wantReplace := range map[string]bool{"reader": w.reader, "admins": w.admins} {
 					one := s.expect(http.StatusOK, http.MethodGet, "/v1/policy/bundles/"+name, user, nil)
 					if (one["can_replace"] == true) != wantReplace {
 						t.Errorf("get %s can_replace = %v, want %v", name, one["can_replace"], wantReplace)
@@ -189,11 +190,11 @@ func TestBundleRights_ListGetAndShared(t *testing.T) {
 					t.Errorf("a false can_create must be left out: %v", raw["can_create"])
 				}
 				got := bundleCanReplace(t, raw)
-				if got["reader"] != w.reader || got["managers"] != w.managers {
-					t.Errorf("shared can_replace = %v, want reader=%v managers=%v", got, w.reader, w.managers)
+				if got["reader"] != w.reader || got["admins"] != w.admins {
+					t.Errorf("shared can_replace = %v, want reader=%v admins=%v", got, w.reader, w.admins)
 				}
-				if len(resp.Bundles) != 2 {
-					t.Errorf("shared bundles = %d, want 2", len(resp.Bundles))
+				if len(resp.Bundles) != 3 {
+					t.Errorf("shared bundles = %d, want 3", len(resp.Bundles))
 				}
 			}
 
@@ -205,7 +206,7 @@ func TestBundleRights_ListGetAndShared(t *testing.T) {
 				return http.StatusForbidden
 			}
 			s.expect(wantCode(w.writeOK, http.StatusOK), http.MethodPut, "/v1/policy/bundles/reader", user, grantsBody("reader", "*:*:read"))
-			s.expect(wantCode(w.adminOK, http.StatusOK), http.MethodPut, "/v1/policy/bundles/managers", user, grantsBody("managers", "policy:manage"))
+			s.expect(wantCode(w.adminOK, http.StatusOK), http.MethodPut, "/v1/policy/bundles/admins", user, grantsBody("admins", "policy:admin"))
 		})
 	}
 }
@@ -220,7 +221,7 @@ func TestBundleRights_WriteResponses(t *testing.T) {
 	if out["can_replace"] != true {
 		t.Errorf("update as policy:manage: can_replace = %v", out["can_replace"])
 	}
-	out = s.expect(http.StatusOK, http.MethodPut, "/v1/policy/bundles/managers", "alice", grantsBody("managers", "policy:manage"))
+	out = s.expect(http.StatusOK, http.MethodPut, "/v1/policy/bundles/admins", "alice", grantsBody("admins", "policy:admin"))
 	if out["can_replace"] != true {
 		t.Errorf("update privileged as policy:admin: can_replace = %v", out["can_replace"])
 	}
@@ -230,7 +231,7 @@ func TestBundleRights_APIKeyScopeNarrows(t *testing.T) {
 	s := newBundleRightsServer(t)
 	// alice through keys narrowed to policy:read and to policy:manage: the
 	// fields follow what the key lets the writes do.
-	cases := map[string]struct{ create, reader, managers bool }{
+	cases := map[string]struct{ create, reader, admins bool }{
 		"alice-read":   {},
 		"alice-manage": {create: true, reader: true},
 	}
@@ -240,15 +241,15 @@ func TestBundleRights_APIKeyScopeNarrows(t *testing.T) {
 			t.Errorf("%s: can_create = %v, want %v", user, list["can_create"], w.create)
 		}
 		got := bundleCanReplace(t, list)
-		if got["reader"] != w.reader || got["managers"] != w.managers {
-			t.Errorf("%s: can_replace = %v, want reader=%v managers=%v", user, got, w.reader, w.managers)
+		if got["reader"] != w.reader || got["admins"] != w.admins {
+			t.Errorf("%s: can_replace = %v, want reader=%v admins=%v", user, got, w.reader, w.admins)
 		}
 		wantCode := http.StatusForbidden
 		if w.reader {
 			wantCode = http.StatusOK
 		}
 		s.expect(wantCode, http.MethodPut, "/v1/policy/bundles/reader", user, grantsBody("reader", "*:*:read"))
-		s.expect(http.StatusForbidden, http.MethodPut, "/v1/policy/bundles/managers", user, grantsBody("managers", "policy:manage"))
+		s.expect(http.StatusForbidden, http.MethodPut, "/v1/policy/bundles/admins", user, grantsBody("admins", "policy:admin"))
 	}
 }
 
@@ -257,7 +258,7 @@ func TestBundleRights_APIKeyScopeNarrows(t *testing.T) {
 // which ignore can_replace, privileged, revision and other unknown fields.
 func TestBundleRights_ReadEditSaveRoundTrip(t *testing.T) {
 	s := newBundleRightsServer(t)
-	for user, name := range map[string]string{"mia": "reader", "alice": "managers"} {
+	for user, name := range map[string]string{"mia": "reader", "alice": "admins"} {
 		got := s.expect(http.StatusOK, http.MethodGet, "/v1/policy/bundles/"+name, user, nil)
 		if got["can_replace"] != true {
 			t.Fatalf("%s GET %s: can_replace = %v, want true", user, name, got["can_replace"])

@@ -45,9 +45,8 @@ type bundleHolder struct {
 	kind principalKind
 }
 
-// adminCapabilities make their holder an admin. The other global-only
-// capabilities (directory:read) don't.
-var adminCapabilities = []string{"policy:admin", "policy:manage"}
+// adminCapabilities make their holder a super-admin. policy:manage doesn't.
+var adminCapabilities = []string{"policy:admin"}
 
 // WithBundles makes g aware of Hive's central bundle assignments: snap holds
 // them, rules says which bundles are privileged, and subjects lists the
@@ -119,24 +118,12 @@ func (g *Guard) holdsByBundle(c candidate, caps []string) bool {
 	return false
 }
 
-// TargetCoversAdmin reports whether an assignment target ("team:<slug>",
-// "role:<name>" or an agent name) applies to an admin of either tier.
-func (g *Guard) TargetCoversAdmin(target string) bool {
-	if isNameTarget(target) && g.IsPrivilegedPrincipal(target) {
-		return true
-	}
-	return slices.ContainsFunc(g.subjects, func(s GuardSubject) bool {
-		return s.matches(target) &&
-			(g.isPrivileged(s.ID, s.kind()) || (s.Human && g.isPrivileged(s.Name, kindUser)))
-	})
-}
-
 // TargetIsPrivileged reports whether whoever an assignment target reaches
 // gets a protected permission from it: a privileged bundle is assigned to the
 // target, or a rule that names it grants a protected capability.
 func (g *Guard) TargetIsPrivileged(target string) bool {
 	for _, r := range g.pol.Hive {
-		if slices.Contains(r.Principals, target) && RuleIsPrivilegedGrant(r.Team, r.Capabilities) {
+		if slices.Contains(r.Principals, target) && RuleIsPrivilegedGrant(r.Capabilities) {
 			return true
 		}
 	}
@@ -193,7 +180,7 @@ func (g *Guard) HasPrivilegedSelfScope(id string) bool {
 		groups[name] = struct{}{}
 	}
 	for _, r := range g.pol.Hive {
-		if r.Team != "self" || !RuleIsPrivilegedGrant(r.Team, r.Capabilities) {
+		if r.Team != "self" || !RuleIsPrivilegedGrant(r.Capabilities) {
 			continue
 		}
 		named := slices.DeleteFunc(slices.Clone(r.Principals), func(p string) bool {

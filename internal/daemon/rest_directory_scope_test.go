@@ -140,13 +140,13 @@ func withName(id hiveauth.Identity, name string) hiveauth.Identity {
 }
 
 // Only policy:admin may grant directory:read, whatever the team.
-func TestPrincipalDirectory_OnlyPolicyAdminGrants(t *testing.T) {
+func TestPrincipalDirectory_PolicyManageGrants(t *testing.T) {
 	e := newDirectoryScopeEnv(t, mustOpenTestStore(t))
 	e.service("operator", "mtls")
 	e.grant("operator", "*", "policy:manage", "policy:read")
 	for _, team := range []string{"*", "self", "team-a"} {
 		for _, c := range []string{"directory:read", "hive:directory:read"} {
-			e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/rules", "operator",
+			e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/rules", "operator",
 				map[string]any{"team": team, "principals": []string{"svc-x"}, "capabilities": []string{c}})
 		}
 	}

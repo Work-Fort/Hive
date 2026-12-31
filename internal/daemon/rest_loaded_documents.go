@@ -103,7 +103,7 @@ func registerLoadedDocumentsRoutes(api huma.API, store domain.Store, authz *Auth
 }
 
 // mayReadLoaded reports whether the caller may read doc, or once its owner is
-// gone, holds policy:admin, as for reading its revisions.
+// gone, holds policy:manage or policy:admin, as for reading its revisions.
 func mayReadLoaded(ctx context.Context, store domain.Store, authz *AuthzService, doc *domain.Document) bool {
 	exists, err := documentOwnerExists(ctx, store, doc)
 	if err != nil {
@@ -112,7 +112,7 @@ func mayReadLoaded(ctx context.Context, store domain.Store, authz *AuthzService,
 	if exists {
 		err = authorizeDocument(ctx, store, authz, doc, false)
 	} else {
-		err = authz.AuthorizeREST(ctx, "policy:admin", "")
+		err = authz.AuthorizeRESTAny(ctx, "", "policy:manage", "policy:admin")
 	}
 	return err == nil
 }

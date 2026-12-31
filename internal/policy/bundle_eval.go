@@ -16,6 +16,41 @@ import (
 // "team:<id>" (a team ID or slug, "*" globs allowed).
 const TeamScopeKey = "team"
 
+const roleWriteCapability = "role:write"
+
+// wildcardExcluded are the capabilities that a wildcard resource in a bundle
+// ("*:*:manage") never gives: a bundle must name them, so that a broad bundle
+// doesn't hand them out unnoticed. This says nothing about who may grant them;
+// see PrivilegedCapabilities.
+var wildcardExcluded = map[string]struct{}{
+	"policy:admin":          {},
+	"policy:manage":         {},
+	"agent:manage":          {},
+	"agent:wake":            {},
+	"role:lock":             {},
+	roleWriteCapability:     {}, // unless limited to a named team
+	"profile:resolve":       {},
+	"history:purge":         {},
+	"device:use":            {},
+	"directory:read":        {},
+	"project:lead:manage":   {},
+	"provisioning:delegate": {},
+	"agent:worker-enroll":   {},
+}
+
+// isNamedTeamScope reports whether a grant or assignment scope limits Hive to
+// one named team: "self" or "team:<id or slug>" without globs. Every glob
+// counts as unnamed, since whether it matches all teams ("?*", "[a-z]*") can't
+// be told from its form.
+func isNamedTeamScope(scope map[string]string) bool {
+	v := scope[TeamScopeKey]
+	if v == "self" {
+		return true
+	}
+	name, ok := strings.CutPrefix(v, "team:")
+	return ok && name != "" && !strings.ContainsAny(name, `*?[\`)
+}
+
 // BundleSnapshot is a consistent copy of the shared bundles and Hive's
 // central assignments.
 type BundleSnapshot struct {
@@ -85,14 +120,14 @@ type BundleSource struct {
 // capability on target (nil = global), or nil when none does.
 //
 //   - A grant applies to Hive when its service part is "hive" or "*".
-//   - A wildcard resource ("*:*:read", "hive:*:read") never matches a
-//     protected capability (role:write counts as protected unless the grant
-//     or the assignment is limited to a named team); a wildcard service with
-//     exact resource and action ("*:policy:admin") may.
+//   - A wildcard resource ("*:*:read", "hive:*:manage") never matches a
+//     capability of wildcardExcluded (nor role:write, unless the grant or the
+//     assignment is limited to a named team); a wildcard service with exact
+//     resource and action ("*:policy:admin") does.
 //   - The assignment scope and the grant scope both apply. Hive's only scope
 //     key is "team"; a grant with any other key doesn't apply to Hive.
 //   - Global-only capabilities (GlobalOnlyCapabilities) come only from
-//     unscoped assignments and grants; other protected ones may be scoped;
+//     unscoped assignments and grants; all others may be scoped;
 //     a scope whose every value is "*" counts as unscoped (domain.IsUnscoped).
 func MatchBundles(snap *BundleSnapshot, caller BundleCaller, capability string, target *TeamRef) *BundleSource {
 	if snap == nil {
@@ -124,9 +159,8 @@ func MatchBundles(snap *BundleSnapshot, caller BundleCaller, capability string, 
 			if globalOnly && !domain.IsUnscoped(g.Scope) {
 				continue
 			}
-			protected := IsPrivilegedCapability(capability) ||
-				(capability == roleWriteCapability && !isNamedTeamScope(a.Scope) && !isNamedTeamScope(g.Scope))
-			if !hiveGrantMatches(g.Permission, capability, protected) {
+			named := capability == roleWriteCapability && (isNamedTeamScope(a.Scope) || isNamedTeamScope(g.Scope))
+			if !hiveGrantMatches(g.Permission, capability, named) {
 				continue
 			}
 			if !scopeAllows(g.Scope, caller.Team, target) {
@@ -165,8 +199,8 @@ func containsString(list []string, s string) bool {
 
 // hiveGrantMatches reports whether the canonical bundle permission perm
 // grants Hive capability (in Hive's own form). A wildcard resource doesn't
-// match a protected one.
-func hiveGrantMatches(perm, capability string, protected bool) bool {
+// match one of wildcardExcluded, except role:write limited to a named team.
+func hiveGrantMatches(perm, capability string, namedTeam bool) bool {
 	if SameCapability(perm, capability) {
 		return true
 	}
@@ -178,7 +212,10 @@ func hiveGrantMatches(perm, capability string, protected bool) bool {
 		return true
 	}
 	res, act, ok := strings.Cut(rest, ":")
-	if !ok || res != "*" || protected {
+	if !ok || res != "*" {
+		return false
+	}
+	if _, excluded := wildcardExcluded[capability]; excluded && !(capability == roleWriteCapability && namedTeam) {
 		return false
 	}
 	return act == capability[strings.LastIndex(capability, ":")+1:]

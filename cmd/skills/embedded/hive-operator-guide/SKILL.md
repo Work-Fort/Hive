@@ -114,7 +114,7 @@ shares a team with, and only the shared teams. A service that needs everyone (Fl
 `directory:read` on every team; `team:read`, `agent:read` and team-limited grants don't give it:
 
 ```bash
-hive policy rule create --team '*' --principal agent:<service> --cap directory:read   # needs policy:admin
+hive policy rule create --team '*' --principal agent:<service> --cap directory:read   # needs policy:manage
 ```
 
 Without it such a service gets a short or empty list, not an error. So grant it before upgrading to the first version
@@ -233,7 +233,7 @@ hive agents loaded-documents <agent-id> --at 2026-12-01T10:00:00Z   # default no
 
 Lists return 50 versions (`?limit=`, at most 200); pass `NextBefore` from the answer
 as `?before=` for the next page. Whoever may read a document may read its history,
-also after its deletion; once its owner is deleted too, that takes `policy:admin`.
+also after its deletion; once its owner is deleted too, that takes `policy:manage`.
 A 404 means that the document is unknown or that you may not read it.
 
 - The upgrade that added the history made each document's content its version 1
@@ -417,7 +417,7 @@ hive agents replacements hive-dev                   # progress, failure reasons 
   an existing VM until that is created again. They are never for secrets: Hive refuses secret-like names (such as
   `API_KEY`, `GITHUB_TOKEN` or `DB_PASSWORD`) and `ADJUTANT_AGENT_NAME`. Without an entry a runtime uses that of its
   alias (see `adjutant-native` below).
-- The default keepers live there too: `hive settings keepers get` and `hive settings keepers set` (policy:admin), or
+- The default keepers live there too: `hive settings keepers get` and `hive settings keepers set` (policy:manage), or
   Accounts & Models → Default keepers. A flag that is left out stays, an empty value clears that keeper.
 - `--runtime-env`, and `--default-keeper` with `--default-login-keeper`, are imported once, on the first start that has
   them, unless the setting was changed before. Then they are ignored with a warning, and deleted or cleared values never
@@ -590,7 +590,7 @@ hive fleet resume --all                                                    # the
 ```
 
 `--team` and `--agent` can be repeated and combined, and need `agent:manage` on every target; `--all` needs it for all
-teams, or `policy:admin`, and is refused for agents. A pause stays until somebody resumes that scope. While an agent is
+teams, or `policy:manage` or `policy:admin`, and is refused for agents. A pause stays until somebody resumes that scope. While an agent is
 paused, wakes answer 409 `held` with `hold_check: paused`, and replacements end as deferred: request them again after
 the resume.
 
@@ -603,7 +603,7 @@ hive agents access set hive-dev --state active
 ```
 
 Hive then refuses every request of the agent, whatever it authenticates with, and drops its handoff. Needs
-`agent:manage` on the agent's team; `policy:admin` for an agent that is an admin. This isn't the switch below:
+`agent:manage` on the agent's team; `policy:admin` for an agent that is a super-admin. This isn't the switch below:
 `disable` leaves the agent's access as it is, and `enable` never ends a quarantine.
 
 #### Taking agents offline
@@ -697,7 +697,7 @@ Flow requests a short-lived certificate for each attempt of an ephemeral worker.
 
 1. In the policy, name Flow's identity in a rule with `agent:worker-enroll` for the agent's team. `*`, wildcard
    principals and bundles don't give this capability.
-2. As a `policy:admin`, put the agent into the worker pool. An agent with a wake spec or privileged rights is refused:
+2. With `policy:manage`, put the agent into the worker pool. An agent with a wake spec or a super-admin is refused:
 
 ```bash
 curl -X PUT "$HIVE_URL/v1/agents/<agent-id>/worker-pool-eligibility" -H "Authorization: Bearer $TOKEN" \
@@ -782,7 +782,7 @@ Hive removes an agent's handoff itself when the agent loses access: it is
 disabled or moved, loses a role or membership, or a policy or shared memory
 changes. When that could affect anyone, it removes the handoffs of all agents.
 Handoffs from runtimes that don't send `context_ref` yet are never returned.
-Once every runtime sends it, refuse the others (`policy:admin`; `DELETE` undoes
+Once every runtime sends it, refuse the others (`policy:manage`; `DELETE` undoes
 it, and `GET` answers 204 when it is on and 404 when it is off):
 
 ```bash
@@ -821,21 +821,21 @@ hive policy eval --user alice --auth-method oidc --cap team:read
 hive policy rule list|update|delete ...
 ```
 
-`*` is only allowed alone or at the end of a rule principal. Group members must be exact names. A rule whose prefix covers a protected principal needs `policy:admin`.
+`*` is only allowed alone or at the end of a rule principal. Group members must be exact names.
 
 Shared bundles (`hive policy bundles`) and Hive's central assignments (`hive policy assignments`) also grant Hive capabilities, in addition to the rules (the two only add):
 
 - A bundle grant applies to Hive when its service part is `hive` or `*`. `hive:<capability>` and the two-part name are the same capability (`hive:team:memory:write` = `team:memory:write`); rules and API key scopes accept both.
 - An assignment targets `team:<slug>` (the team's effective members), `role:<name>` (agents holding that role) or an agent name.
-- Hive's scope key is `team` (`*`, `self` or `team:<id or slug>`, `*` globs allowed). The assignment scope and the grant scope both apply; a grant with another scope key gives nothing in Hive. Privileged capabilities come only from unscoped assignments.
-- A wildcard resource (`*:*:read`, `hive:*:manage`) never covers a privileged capability; `*:policy:admin` does. API key scopes still narrow bundle grants.
+- Hive's scope key is `team` (`*`, `self` or `team:<id or slug>`, `*` globs allowed). The assignment scope and the grant scope both apply; a grant with another scope key gives nothing in Hive. `policy:manage`, `policy:admin` and `directory:read` come only from unscoped assignments.
+- A wildcard resource (`*:*:read`, `hive:*:manage`) never covers `policy:admin`, `policy:manage`, `agent:manage`, `agent:wake`, `role:lock`, `profile:resolve`, `history:purge`, `device:use`, `directory:read`, `project:lead:manage`, or `role:write` on unnamed teams: name them. `*:policy:admin` covers `policy:admin`. API key scopes still narrow bundle grants.
 - `hive policy eval` names an allowing assignment as `hive:<assignment id>` with its bundle.
 
 Principals are bare (`alice`, `local-worker-*`), typed, or `group:<name>`. A bare principal matches every auth method, as before. `user:<name>` matches only OIDC callers (humans) and `agent:<name>` only mTLS and API key callers (agents), by subject or username; both allow a trailing `*` in rules (`user:*`, `agent:ops-*`) and can be group members without `*` (`user:alice`). `POST /v1/policy/evaluate` and `hive policy eval` take an optional `auth_method` / `--auth-method` (`oidc`, `mtls`, `api_key`); without it typed principals do not match.
 
 ### Setup grants for new teams
 
-A setup grant lets a service run one setup operation on one team created after the service was opted in. Only `policy:admin` may manage them, with these commands or in the web UI under Policy:
+A setup grant lets a service run one setup operation on one team created after the service was opted in. `policy:manage` and `policy:admin` may manage them, with these commands or in the web UI under Policy:
 
 ```bash
 hive policy setup-grants rules [--json]              # rules, and the operations that can be enabled
@@ -855,18 +855,18 @@ hive policy setup-grants bulk-revoke --service service-flow --operation provisio
 | Capability | Who | May |
 |---|---|---|
 | `policy:read` | auditors | `GET /v1/policy*`, `POST /v1/policy/evaluate` |
-| `policy:manage` | delegated operators (`group:agent-operations`) | Manage non-protected groups and members, rules without protected capabilities that apply to no admin, ordinary bundles that are assigned to no admin, and central assignments that apply to no admin. No bundle rollback. |
-| `policy:admin` (or `*`) | super-admins (`group:admin`, `--bootstrap-admin`) | Everything above plus protected groups, protected capabilities in rules and bundles, everything that applies to an admin, `POST /v1/policy/import`, `POST /v1/policy/bundles/rollback`, keys for any principal, and agents named by the policy |
+| `policy:manage` | delegated operators (`group:agent-operations`) | Everything except granting, changing or revoking super-admin rights: all other rules, groups, bundles, assignments, imports, bundle rollbacks, API keys, setup grants and settings |
+| `policy:admin` (or `*`) | super-admins (`group:admin`, `--bootstrap-admin`) | Everything above plus super-admin rights: rules, bundles and keys with `policy:admin` or `*`, protected groups, and the keys, teams, roles and agent records of super-admins |
 
-- Protected capabilities, which only `policy:admin` may grant, change or revoke: `*`, `policy:admin`, `policy:manage`, `agent:manage`, `agent:wake`, `role:lock`, `profile:resolve`, `history:purge`, `device:use`, `directory:read`, `provisioning:delegate`, `agent:worker-enroll`, `project:lead:manage`, and `role:write` unless it is limited to a named team (`self` or a team name; every glob counts as unnamed). Existing holders keep them. In bundles, `hive:*:manage` and other wildcard resources never give a protected capability; name it. All but `policy:*` and `directory:read` may be limited to a team. `provisioning:delegate` and `agent:worker-enroll` are also explicit-only: only a rule that names the capability and the caller (or a group of the caller) gives it, never `*`, a wildcard principal, a bundle or a bootstrap admin.
-- An admin is a bootstrap admin or anyone holding `policy:admin` or `policy:manage`, through a rule, a group, a token group or a central bundle assignment.
-- A protected group is `admin`, any group with `protected: true`, any group referenced by a rule that grants a protected capability (this covers OIDC-only groups that have no DB row), or any group with an admin in it.
-- Callers without `policy:admin` get `403` when they try to change a protected group, add an admin to any group, or create, edit, or delete a rule or central assignment that grants a protected capability or applies to an admin: by name, through a group, team or role, or through `*`, `agent:*`, `user:*` or a prefix.
-- Joining a team or role counts as getting what central assignments give it. Without `policy:admin`, nobody may join, leave, rename or delete a team or role that carries a privileged bundle (roles, team members, an agent's primary team), change the teams and roles of an admin, or delete an admin's agent record.
-- `POST /v1/api-keys` needs `policy:admin`, with two exceptions for `agent:manage` callers: local workers in local mode, and the first key ever (revoked keys count) of a registered agent without any rule, group or bundle assignment. Both need explicit, unprivileged scopes (`403 requires policy:admin: unscoped key` otherwise). Reading, listing and revoking keys of agents that aren't admins needs only `agent:manage`, unless the key has a protected scope (`role:write` included): those need `policy:admin`, and listings leave them out.
-- Hive records every human that authenticates with an OIDC token (sub, username, token groups; the `oidc_principals` table, refreshed at most once a minute unless they change). Protection counts those observed token groups, so a human who is a super-admin only through an OIDC group claim (for example `groups: [admin]`) is protected once they have signed in, by sub and by username, including through prefix rules such as `al*`. Someone who never signed in is only known by the DB policy; set `--bootstrap-admin` for super-admins who must be protected from the start.
+- A super-admin is a bootstrap admin or anyone holding `policy:admin`, through a rule, a group, a token group or a central bundle assignment.
+- `policy:manage` may grant every other capability, also to super-admins, itself and wildcard principals, and also `policy:manage`. `provisioning:delegate` and `agent:worker-enroll` are explicit-only: only a rule that names the capability and the caller (or a group of the caller) gives it, never `*`, a wildcard principal, a bundle or a bootstrap admin.
+- A protected group is `admin`, any group with `protected: true`, or any group referenced by a rule that grants `policy:admin` or `*` (this covers OIDC-only groups that have no DB row). Groups marked by an older Hive because of another capability keep the flag until a super-admin clears it.
+- Callers without `policy:admin` get `403` when they try to change a protected group or its members, or create, edit, or delete a rule, a bundle or an assignment that grants `policy:admin` or `*`. An import or a bundle rollback is refused as a whole when it would do so.
+- Joining a team or role counts as getting what central assignments give it. Without `policy:admin`, nobody may join, leave, rename or delete a team or role that carries a privileged bundle (roles, team members, an agent's primary team), change the teams and roles of a super-admin, or delete a super-admin's agent record.
+- `/v1/api-keys` takes `policy:manage` or `agent:manage`. `policy:manage` creates, lists, reads and revokes any key, scoped or not, except keys of super-admins and known humans, and keys with the scope `policy:admin` or `*`: those need `policy:admin`, and listings leave them out. With only `agent:manage` a key can be issued to local workers in local mode, and as the first key ever (revoked keys count) of a registered agent without any rule, group or bundle assignment; both need explicit scopes (`403 requires policy:manage: unscoped key` otherwise).
+- Hive records every human that authenticates with an OIDC token (sub, username, token groups; the `oidc_principals` table, refreshed at most once a minute unless they change). Protection counts those observed token groups, so a human who is a super-admin only through an OIDC group claim (for example `groups: [admin]`) is protected once they have signed in, by sub and by username. Someone who never signed in is only known by the DB policy; set `--bootstrap-admin` for super-admins who must be protected from the start.
 - Agents and humans have separate names:
-  - `POST /v1/agents` refuses IDs containing `*` or starting with `group:`, `user:`, `agent:` or `oidc:` (`400`), and IDs of a bootstrap admin or a known human (observed OIDC sub or username, the local-mode human, a `user` team member) for every caller (`403`). Without `policy:admin`, it also refuses privileged principals and names that a policy rule, group or central assignment names exactly (`403 requires policy:admin`), so nobody can take over a human's direct grants by registering an agent with their name.
+  - `POST /v1/agents` refuses IDs containing `*` or starting with `group:`, `user:`, `agent:` or `oidc:` (`400`), and IDs of a bootstrap admin or a known human (observed OIDC sub or username, the local-mode human, a `user` team member) for every caller (`403`). Without `policy:admin`, it also refuses super-admins, and with only `agent:manage` names that a policy rule, group or central assignment names exactly, so nobody can take over a human's direct grants by registering an agent with their name.
   - Callers without `policy:admin` cannot mint, list, or revoke keys for a known human.
   - An OIDC caller is never resolved as the agent with the same name: it gets no team (`self` rules), team membership, or agent-only access from such a row. User team memberships still apply.
 - The guard check and the policy or key write are not one transaction. A super-admin promoting a principal at the same moment as a delegated write can race it. The window is small and accepted for now.
@@ -894,7 +894,7 @@ hive policy diff permissions.hujson --db "$HIVE_DB" --tests hive-policy-tests.hu
 
 Import works as follows:
 - It ignores non-Hive sections such as `channels`.
-- It auto-protects `admin` and every group that a privileged rule references.
+- It auto-protects `admin` and every group that a rule granting `policy:admin` or `*` references.
 - It aborts with nothing written if any decision diverges between the file and the resulting DB policy. The check covers `--tests` plus a synthesized matrix of every principal, group, team, and capability in the policy.
 
 The running daemon picks up offline `--db` writes within about 5s (`--policy-poll-interval`), or immediately on `SIGHUP`.

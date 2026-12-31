@@ -9,7 +9,7 @@ import (
 
 func TestDirectoryRead_Rules(t *testing.T) {
 	const c = "directory:read"
-	if !IsKnownCapability(c) || !IsPrivilegedCapability(c) || !IsGlobalOnlyCapability(c) || IsExplicitOnlyCapability(c) {
+	if !IsKnownCapability(c) || IsPrivilegedCapability(c) || !IsGlobalOnlyCapability(c) || IsExplicitOnlyCapability(c) {
 		t.Errorf("known %v, privileged %v, global-only %v, explicit-only %v",
 			IsKnownCapability(c), IsPrivilegedCapability(c), IsGlobalOnlyCapability(c), IsExplicitOnlyCapability(c))
 	}
@@ -53,7 +53,8 @@ func TestDirectoryRead_Bundles(t *testing.T) {
 		{"grant on a team", grant("hive:directory:read", team("team:alpha")), nil, false, false},
 		{"assigned on self", grant("hive:directory:read", nil), team("self"), false, false},
 		{"assigned on a team", grant("hive:directory:read", nil), team("team:alpha"), false, false},
-		{"policy admin", grant("hive:policy:manage", nil), nil, false, true},
+		{"policy manage", grant("hive:policy:manage", nil), nil, false, false},
+		{"policy admin", grant("hive:policy:admin", nil), nil, false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			snap := NewBundleSnapshot(1, []domain.PolicyBundle{{Name: "b", Grants: []domain.BundleGrant{c.grant}}},
@@ -70,15 +71,6 @@ func TestDirectoryRead_Bundles(t *testing.T) {
 			if got := g.IsPrivilegedPrincipal("svc-one"); got != c.wantAdm {
 				t.Errorf("admin = %v, want %v", got, c.wantAdm)
 			}
-			if got, why := g.RuleRequiresAdmin("*", []string{"svc-*"}, []string{"task:read"}); got != c.wantAdm {
-				t.Errorf("a prefix rule needs policy:admin = %v (%s), want %v", got, why, c.wantAdm)
-			}
 		})
-	}
-	g := NewGuard(&domain.PolicySnapshot{}, nil)
-	for _, on := range []string{"*", "self", "alpha"} {
-		if got, _ := g.RuleRequiresAdmin(on, []string{"svc-one"}, []string{"directory:read"}); !got {
-			t.Errorf("policy:manage may grant directory:read on %s", on)
-		}
 	}
 }

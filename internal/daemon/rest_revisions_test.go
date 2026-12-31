@@ -129,7 +129,7 @@ func TestREST_DocumentRevisions(t *testing.T) {
 		org := create(levels[4])
 		visible(org, "agent-tok")
 
-		// Once the owner is gone as well, only policy:admin reads the history.
+		// Once the owner is gone as well, only admins read the history.
 		gone := map[string]string{"/v1/roles/r1": create(levels[0]), "/v1/agents/temp": create(levels[1]), "/v1/projects/sharkfin": create(levels[3]),
 			"/v1/teams/t2": create(level{path: "/v1/teams/t2/memory"})}
 		e.grant("carol", "team-b", "team:read")
@@ -143,7 +143,7 @@ func TestREST_DocumentRevisions(t *testing.T) {
 				t.Errorf("%s: revisions = %v", path, got)
 			}
 		}
-		e.grant("rita", "*", "policy:admin")
+		e.grant("rita", "*", "policy:manage")
 		for _, id := range gone {
 			visible(id, "reader-tok")
 		}

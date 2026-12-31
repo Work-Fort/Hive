@@ -75,7 +75,7 @@ func TestLocalWorkers_KeyRegistersAgent(t *testing.T) {
 		{"prefix alone", "flow-tok", keyFor("local-worker-", "task:read")},
 		{"odd characters", "flow-tok", keyFor("local-worker-*", "task:read")},
 		{"the human", "flow-tok", keyFor("human-sub", "task:read")},
-		{"no agent:manage", "delegate-tok", keyFor("local-worker-a", "task:read")},
+		{"no agent:manage", "agent-tok", keyFor("local-worker-a", "task:read")},
 	} {
 		if code, out := e.do(http.MethodPost, "/v1/api-keys", c.token, c.body); code != http.StatusForbidden {
 			t.Errorf("%s: %d %s", c.name, code, out)
@@ -129,7 +129,7 @@ func TestLocalWorkers_KeySetsRuntime(t *testing.T) {
 	}{
 		{"unscoped", "flow-tok", withRuntime(keyFor(worker), "acp"), http.StatusForbidden},
 		{"privileged scope", "flow-tok", withRuntime(keyFor(worker, "policy:admin"), "acp"), http.StatusForbidden},
-		{"no agent:manage", "delegate-tok", withRuntime(keyFor(worker, "task:read"), "acp"), http.StatusForbidden},
+		{"no agent:manage", "agent-tok", withRuntime(keyFor(worker, "task:read"), "acp"), http.StatusForbidden},
 		{"expired", "flow-tok", expired, http.StatusBadRequest},
 	} {
 		if code, out := e.do(http.MethodPost, "/v1/api-keys", c.token, c.body); code != c.want {
@@ -186,8 +186,7 @@ func TestPolicyAPI_PrefixPrincipals(t *testing.T) {
 		return map[string]any{"team": "*", "principals": []string{p}, "capabilities": []string{"task:read"}}
 	}
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/rules", "delegate-tok", rule("agent-*"))
-	e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/rules", "delegate-tok", rule("human-*"))
-	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/rules", "human-tok", rule("human-*"))
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/rules", "delegate-tok", rule("human-*")) // the admin
 	e.expect(http.StatusBadRequest, http.MethodPost, "/v1/policy/rules", "human-tok", rule("a*b"))
 	e.expect(http.StatusBadRequest, http.MethodPost, "/v1/policy/groups", "human-tok", map[string]any{"name": "g", "members": []string{"a*"}})
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/groups", "human-tok", map[string]any{"name": "g"})

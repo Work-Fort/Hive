@@ -19,7 +19,8 @@ func (c *Client) EvaluatePolicy(ctx context.Context, input PolicyEvaluateInput) 
 	return &out, c.do(ctx, http.MethodPost, "/v1/policy/evaluate", input, &out)
 }
 
-// ImportPolicy imports a HuJSON permissions document (policy:admin only).
+// ImportPolicy imports a HuJSON permissions document. It needs
+// policy:manage, and policy:admin to change super-admin rules or protected groups.
 func (c *Client) ImportPolicy(ctx context.Context, input PolicyImportInput) (*PolicyImportResult, error) {
 	var out PolicyImportResult
 	return &out, c.do(ctx, http.MethodPost, "/v1/policy/import", input, &out)

@@ -10,8 +10,8 @@ import (
 
 func TestExplicitOnlyCapabilities(t *testing.T) {
 	for c := range ExplicitOnlyCapabilities {
-		if _, ok := KnownCapabilities[c]; !ok || !IsPrivilegedCapability(c) {
-			t.Errorf("%s must be known and privileged", c)
+		if _, ok := KnownCapabilities[c]; !ok || IsPrivilegedCapability(c) {
+			t.Errorf("%s must be known and grantable with policy:manage", c)
 		}
 	}
 	for _, c := range []string{"provisioning:delegate", "agent:worker-enroll"} {
