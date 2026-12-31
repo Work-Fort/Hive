@@ -294,7 +294,7 @@ export function DocumentList(props: {
                     <td>
                       <void-actions>
                         <void-button
-                          variant="ghost"
+                          variant="outline"
                           size="sm"
                           aria-label={`View ${doc.Title}`}
                           ref={on('void-button', { 'void-click': () => setViewing((v) => (v === doc.ID ? '' : doc.ID)) })}
@@ -339,7 +339,7 @@ export function DocumentList(props: {
                 <void-drawer-body>{detail(doc)}</void-drawer-body>
                 <Show when={!props.readOnly}>
                   <void-drawer-actions>
-                    <void-button variant="ghost" ref={on('void-button', { 'void-click': () => setRemoving(doc) })}>
+                    <void-button variant="outline" ref={on('void-button', { 'void-click': () => setRemoving(doc) })}>
                       Delete
                     </void-button>
                     <void-button variant="filled" ref={on('void-button', { 'void-click': () => setEditing({ doc }) })}>

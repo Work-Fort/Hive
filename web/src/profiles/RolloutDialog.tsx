@@ -152,7 +152,7 @@ export function RolloutDialog(props: { store: ProfilesStore; rows: AgentRow[]; o
                   <>
                     {nameOf(id)}{' '}
                     <void-button
-                      variant="ghost"
+                      variant="outline"
                       size="sm"
                       aria-label={`Include ${nameOf(id)} again`}
                       disabled={busy()}

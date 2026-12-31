@@ -325,3 +325,41 @@ describe('TestAgentsRosterNoStackedRoutineBadges', () => {
     expect(subline('agent-0')).toBe('claude-main · Override · Auto-switch');
   });
 });
+
+describe('TestRowActionButtonsAreVisibleButtons', () => {
+  let el: HTMLElement;
+
+  beforeEach(() => {
+    el = document.createElement('div');
+    document.body.append(el);
+  });
+  afterEach(() => {
+    unmount(el);
+    el.remove();
+  });
+
+  it.each([
+    ['/hive/agents', 'agents', 'Edit lead-0'],
+    ['/hive/teams', 'teams', 'Edit Platform default'],
+    ['/hive/roles', 'roles', 'Open lead'],
+    ['/hive/base-prompts', 'roles', 'View bounded'],
+    ['/hive/memory/org', 'memory', 'View Conventions'],
+    ['/hive/accounts', 'accounts', 'Edit claude-main'],
+    ['/hive/presets', 'accounts', 'Edit careful'],
+    ['/hive/images', 'accounts', 'Edit adjutant-acp default'],
+    ['/hive/runtime-env', 'accounts', 'Edit adjutant-acp'],
+    ['/hive/runtime-env', 'accounts', 'Remove adjutant-acp'],
+  ])('%s (%s) draws "%s" with a border', async (route, section, name) => {
+    window.history.replaceState(null, '', route);
+    fakeHive(FULL_HIVE);
+    mount(el, { apiBase: '', route });
+    const action = await vi.waitFor(() => button(name, domain(el, section)), { timeout: 3000 });
+    expect(action.closest('tr')).not.toBeNull();
+    expect(action.getAttribute('variant')).toBe('outline');
+
+    // Nor does any other button of the page, or Refresh in the sidebar, look like plain text.
+    const ghosts = [...el.querySelectorAll('void-button[variant="ghost"]')];
+    expect(ghosts.map(nameOf)).toEqual([]);
+    expect(button('Refresh', el).getAttribute('variant')).toBe('outline');
+  });
+});

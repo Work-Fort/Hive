@@ -160,14 +160,14 @@ function Attachments(props: AttachmentsProps) {
                       <td>{formatTime(a().created_at)}</td>
                       <td>
                         <void-actions>
-                          <void-button variant="ghost" size="sm">
+                          <void-button variant="outline" size="sm">
                             <a href={props.client.documentAttachmentUrl(props.docID, a().id)} download={a().filename} aria-label={`Download ${a().filename}`}>
                               Download
                             </a>
                           </void-button>
                           <Show when={!props.readOnly}>
                             <void-button
-                              variant="ghost"
+                              variant="outline"
                               size="sm"
                               aria-label={`Remove ${a().filename}`}
                               ref={on('void-button', { 'void-click': () => setRemoving(a()) })}

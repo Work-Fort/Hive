@@ -264,7 +264,7 @@ export function AutoSwitchSection(props: {
                         </void-select>
                         <void-button
                           size="sm"
-                          variant="ghost"
+                          variant="outline"
                           aria-label={`Move ${entry.account} up`}
                           disabled={i() === 0}
                           ref={on('void-button', { 'void-click': () => change((f) => ({ ...f, accounts: moveEntry(f.accounts, i(), -1) })) })}
@@ -273,7 +273,7 @@ export function AutoSwitchSection(props: {
                         </void-button>
                         <void-button
                           size="sm"
-                          variant="ghost"
+                          variant="outline"
                           aria-label={`Move ${entry.account} down`}
                           disabled={i() === props.form.accounts.length - 1}
                           ref={on('void-button', { 'void-click': () => change((f) => ({ ...f, accounts: moveEntry(f.accounts, i(), 1) })) })}
@@ -282,7 +282,7 @@ export function AutoSwitchSection(props: {
                         </void-button>
                         <void-button
                           size="sm"
-                          variant="ghost"
+                          variant="outline"
                           color="error"
                           aria-label={`Remove ${entry.account}`}
                           ref={on('void-button', {

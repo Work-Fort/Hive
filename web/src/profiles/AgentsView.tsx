@@ -392,7 +392,7 @@ export function AgentsView(props: {
                   </void-segmented-control>
                 </void-field>
                 <void-actions>
-                  <void-button variant="ghost" size="sm" disabled={!hasFilters(filters())} ref={on('void-button', { 'void-click': clearFilters })}>
+                  <void-button variant="outline" size="sm" disabled={!hasFilters(filters())} ref={on('void-button', { 'void-click': clearFilters })}>
                     Clear all
                   </void-button>
                 </void-actions>
@@ -418,7 +418,7 @@ export function AgentsView(props: {
                 </void-tag>
               )}
             </For>
-            <void-button variant="ghost" size="sm" ref={on('void-button', { 'void-click': clearFilters })}>
+            <void-button variant="outline" size="sm" ref={on('void-button', { 'void-click': clearFilters })}>
               Clear all
             </void-button>
             <RowMenu
@@ -814,7 +814,7 @@ function AgentTableRow(props: {
       <td>
         <void-actions>
           <void-button
-            variant="ghost"
+            variant="outline"
             size="sm"
             aria-label={`${props.row.editable && props.row.profile ? 'Edit' : 'Inspect'} ${agent().Name}`}
             ref={on('void-button', { 'void-click': () => props.onInspect('profile') })}

@@ -102,7 +102,7 @@ export function RowMenu(props: { label: string; items: MenuItem[]; onSelect: (va
     <Show when={props.items.length > 0}>
       <void-dropdown-menu align="end" ref={on('void-dropdown-menu', { 'void-select': (ev) => props.onSelect(ev.detail.value) })}>
         <void-dropdown-menu-trigger>
-          <void-button variant="ghost" size="sm" aria-label={props.label}>
+          <void-button variant="outline" size="sm" aria-label={props.label}>
             <DotsIcon />
           </void-button>
         </void-dropdown-menu-trigger>

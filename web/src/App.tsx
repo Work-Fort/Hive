@@ -668,7 +668,7 @@ export function App(props: HiveAppProps) {
               {teamsProblem() ? 'teams not loaded' : plural(teams().length, 'team')}
             </span>
             <void-button
-              variant="ghost"
+              variant="outline"
               size="sm"
               data-void-hide="narrow"
               disabled={loading()}

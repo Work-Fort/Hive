@@ -192,7 +192,7 @@ export function HistoryDrawer(props: {
                         <td>
                           <void-actions>
                             <void-button
-                              variant="ghost"
+                              variant="outline"
                               size="sm"
                               aria-label={`View version ${r.Number}`}
                               disabled={!!r.Purged}
@@ -207,7 +207,7 @@ export function HistoryDrawer(props: {
                             </void-button>
                             <Show when={!props.target.readOnly && !props.target.ownerGone}>
                               <void-button
-                                variant="ghost"
+                                variant="outline"
                                 size="sm"
                                 aria-label={`Restore version ${r.Number}`}
                                 disabled={!!r.Purged}
@@ -256,7 +256,7 @@ export function HistoryDrawer(props: {
       <void-drawer-actions>
         <Show when={mayPurge.value() && !props.target.readOnly}>
           <void-button
-            variant="ghost"
+            variant="outline"
             ref={on("void-button", { "void-click": () => setPurging(true) })}
           >
             Purge versions...

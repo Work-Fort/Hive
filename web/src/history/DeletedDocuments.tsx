@@ -141,7 +141,7 @@ export function DeletedDocuments(props: {
                       <td>
                         <void-actions>
                           <void-button
-                            variant="ghost"
+                            variant="outline"
                             size="sm"
                             aria-label={`History of deleted ${d.Title || d.DocumentID}`}
                             ref={on("void-button", {
@@ -151,7 +151,7 @@ export function DeletedDocuments(props: {
                             History
                           </void-button>
                           <void-button
-                            variant="ghost"
+                            variant="outline"
                             size="sm"
                             aria-label={`Restore ${d.Title || d.DocumentID}`}
                             disabled={

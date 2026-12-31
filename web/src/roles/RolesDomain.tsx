@@ -201,7 +201,7 @@ export function RolesDomain(props: {
                         <td>
                           <void-actions>
                             <void-button
-                              variant="ghost"
+                              variant="outline"
                               size="sm"
                               aria-label={`Open ${role.Name}`}
                               ref={on('void-button', { 'void-click': () => props.onOpenRole(role.ID) })}
