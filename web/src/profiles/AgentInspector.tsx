@@ -482,7 +482,7 @@ export function AgentInspector(props: {
       </void-drawer-body>
       <void-drawer-actions>
         <Show when={props.row.editable && props.row.profile?.profile}>
-          <void-button variant="ghost" disabled={saving()} ref={on('void-button', { 'void-click': () => props.onReset() })}>
+          <void-button variant="outline" disabled={saving()} ref={on('void-button', { 'void-click': () => props.onReset() })}>
             Reset to default
           </void-button>
         </Show>

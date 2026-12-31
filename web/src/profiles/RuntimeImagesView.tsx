@@ -76,7 +76,7 @@ export function RuntimeImagesView(props: { client: HiveClient; refresh: number }
                     <td>
                       <void-actions>
                         <void-button
-                          variant="ghost"
+                          variant="outline"
                           size="sm"
                           aria-label={`Edit ${i.runtime} ${i.tool_set}`}
                           ref={on('void-button', { 'void-click': () => setEditing({ image: i }) })}

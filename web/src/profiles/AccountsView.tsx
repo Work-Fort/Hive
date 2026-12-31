@@ -137,7 +137,7 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
                     <td>{a.credential_ref || '-'}</td>
                     <td data-align="end">
                       <void-button
-                        variant="ghost"
+                        variant="outline"
                         size="sm"
                         disabled={users(a.name) === 0}
                         aria-label={`Show agents on ${a.name}`}
@@ -163,7 +163,7 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
                             Choose a model
                           </void-button>
                         </Show>
-                        <void-button variant="ghost" size="sm" aria-label={`Edit ${a.name}`} ref={on('void-button', { 'void-click': () => setEditing({ account: a }) })}>
+                        <void-button variant="outline" size="sm" aria-label={`Edit ${a.name}`} ref={on('void-button', { 'void-click': () => setEditing({ account: a }) })}>
                           Edit
                         </void-button>
                         <RowMenu

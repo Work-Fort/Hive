@@ -185,7 +185,7 @@ export function BasePromptsPanel(props: { client: HiveClient; teams: Team[]; ref
                     <td>
                       <void-actions>
                         <void-button
-                          variant="ghost"
+                          variant="outline"
                           size="sm"
                           aria-label={`View ${p.name}`}
                           ref={on('void-button', { 'void-click': () => setViewing((v) => (v === p.id ? '' : p.id)) })}
@@ -221,7 +221,7 @@ export function BasePromptsPanel(props: { client: HiveClient; teams: Team[]; ref
               <DocumentBody source={p.content} label={p.name} />
             </void-drawer-body>
             <void-drawer-actions>
-              <void-button variant="ghost" ref={on('void-button', { 'void-click': () => setRemoving(p) })}>
+              <void-button variant="outline" ref={on('void-button', { 'void-click': () => setRemoving(p) })}>
                 Delete
               </void-button>
               <void-button variant="filled" ref={on('void-button', { 'void-click': () => setEditing({ prompt: p }) })}>

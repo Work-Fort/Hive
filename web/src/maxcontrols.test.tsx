@@ -270,3 +270,96 @@ describe('TestMaxFourControlsPerLine', () => {
     });
   });
 });
+
+describe('TestAgentsRosterNoStackedRoutineBadges', () => {
+  let el: HTMLElement;
+
+  type Profile = { agent_id: string; effective: object };
+  const patched = (id: string, patch: (p: Profile) => object) =>
+    (FULL_HIVE['/v1/agent-profiles'] as Profile[]).map((p) => (p.agent_id === id ? { ...p, ...patch(p) } : p));
+  const open = async (profiles: unknown = FULL_HIVE['/v1/agent-profiles']) => {
+    window.history.replaceState(null, '', '/hive/agents');
+    fakeHive({ ...FULL_HIVE, '/v1/agent-profiles': profiles });
+    mount(el, { apiBase: '', route: '/hive/agents' });
+    await vi.waitFor(() => expect(row('agent-0').querySelector('[data-auto-switch-state]')).not.toBeNull());
+  };
+  const row = (id: string) => el.querySelector(`void-table[aria-label="Agent profiles"] tr[data-value="${id}"]`)!;
+  const badges = (id: string) => [...row(id).querySelectorAll('void-badge')].map((b) => [b.textContent?.trim(), b.getAttribute('color')]);
+  const autoSwitch = (id: string) => row(id).querySelector('[data-auto-switch-state]')!;
+  const subline = (id: string) => autoSwitch(id).closest('div[data-void-type="caption"]')!.textContent;
+
+  beforeEach(() => {
+    el = document.createElement('div');
+    document.body.append(el);
+  });
+  afterEach(() => {
+    unmount(el);
+    el.remove();
+  });
+
+  it('shows override and auto-switch as caption text, without a badge', async () => {
+    await open();
+    expect(el.querySelectorAll('void-table[aria-label="Agent profiles"] tbody void-badge')).toHaveLength(0);
+
+    expect(subline('agent-0')).toBe('claude-main · Override · Auto-switch');
+    expect(autoSwitch('agent-0').getAttribute('data-auto-switch-state')).toBe('on');
+    expect(autoSwitch('agent-0').getAttribute('title')).toBe('Automatic account switching is on.');
+
+    expect(subline('agent-1')).toBe('gemini · Auto-switch off');
+    expect(autoSwitch('agent-1').getAttribute('data-auto-switch-state')).toBe('off');
+    expect(autoSwitch('agent-1').getAttribute('title')).toBe('Automatic account switching is off.');
+  });
+
+  it('still marks an account outside the auto-switch list', async () => {
+    await open(patched('agent-0', () => ({ auto_switch_off_list: true })));
+    expect(badges('agent-0')).toEqual([['Auto-switch off list', 'warning']]);
+    expect(autoSwitch('agent-0').getAttribute('data-auto-switch-state')).toBe('on');
+    expect(autoSwitch('agent-0').getAttribute('title')).toBe('Automatic account switching is on, but this account is not in the agent’s list.');
+    expect(subline('agent-0')).toContain('Override');
+  });
+
+  it('still marks a model that is no longer offered', async () => {
+    await open(patched('agent-0', (p) => ({ effective: { ...p.effective, model_unavailable: true } })));
+    expect(badges('agent-0')).toEqual([['model no longer offered', 'warning']]);
+    expect(row('agent-0').querySelector('void-badge')!.hasAttribute('data-model-retired')).toBe(true);
+    expect(subline('agent-0')).toBe('claude-main · Override · Auto-switch');
+  });
+});
+
+describe('TestRowActionButtonsAreVisibleButtons', () => {
+  let el: HTMLElement;
+
+  beforeEach(() => {
+    el = document.createElement('div');
+    document.body.append(el);
+  });
+  afterEach(() => {
+    unmount(el);
+    el.remove();
+  });
+
+  it.each([
+    ['/hive/agents', 'agents', 'Edit lead-0'],
+    ['/hive/teams', 'teams', 'Edit Platform default'],
+    ['/hive/roles', 'roles', 'Open lead'],
+    ['/hive/base-prompts', 'roles', 'View bounded'],
+    ['/hive/memory/org', 'memory', 'View Conventions'],
+    ['/hive/accounts', 'accounts', 'Edit claude-main'],
+    ['/hive/presets', 'accounts', 'Edit careful'],
+    ['/hive/images', 'accounts', 'Edit adjutant-acp default'],
+    ['/hive/runtime-env', 'accounts', 'Edit adjutant-acp'],
+    ['/hive/runtime-env', 'accounts', 'Remove adjutant-acp'],
+  ])('%s (%s) draws "%s" with a border', async (route, section, name) => {
+    window.history.replaceState(null, '', route);
+    fakeHive(FULL_HIVE);
+    mount(el, { apiBase: '', route });
+    const action = await vi.waitFor(() => button(name, domain(el, section)), { timeout: 3000 });
+    expect(action.closest('tr')).not.toBeNull();
+    expect(action.getAttribute('variant')).toBe('outline');
+
+    // Nor does any other button of the page, or Refresh in the sidebar, look like plain text.
+    const ghosts = [...el.querySelectorAll('void-button[variant="ghost"]')];
+    expect(ghosts.map(nameOf)).toEqual([]);
+    expect(button('Refresh', el).getAttribute('variant')).toBe('outline');
+  });
+});

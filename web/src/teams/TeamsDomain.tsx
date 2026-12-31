@@ -180,7 +180,7 @@ export function TeamsDomain(props: {
                         <td>
                           <void-actions>
                             <void-button
-                              variant="ghost"
+                              variant="outline"
                               size="sm"
                               aria-label={`Edit ${row.team.Name} default`}
                               disabled={!row.editable || !row.profile}
@@ -405,7 +405,7 @@ function RoleLocks(props: {
                             {(k) => (
                               <void-button
                                 size="sm"
-                                variant="ghost"
+                                variant="outline"
                                 aria-label={`Set all ${t.Name} roles to ${LOCK_LABELS[k]}`}
                                 disabled={!mayLockRoles() || toChange(t, k).length === 0}
                                 ref={on('void-button', { 'void-click': () => setConfirming({ team: t, lock: k }) })}

@@ -129,7 +129,7 @@ export function MemoryOverview(props: {
                         <td data-align="end">{String(total(o))}</td>
                         <td>
                           <void-button
-                            variant="ghost"
+                            variant="outline"
                             size="sm"
                             aria-label={`Open memory of ${o.name}`}
                             ref={on('void-button', { 'void-click': () => props.onOpen(o.level, o.id) })}

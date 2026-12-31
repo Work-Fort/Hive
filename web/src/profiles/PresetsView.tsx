@@ -76,7 +76,7 @@ export function PresetsView(props: { store: ProfilesStore }) {
                     </td>
                     <td>
                       <void-actions>
-                        <void-button variant="ghost" size="sm" aria-label={`Edit ${p.name}`} ref={on('void-button', { 'void-click': () => setEditing({ preset: p }) })}>
+                        <void-button variant="outline" size="sm" aria-label={`Edit ${p.name}`} ref={on('void-button', { 'void-click': () => setEditing({ preset: p }) })}>
                           Edit
                         </void-button>
                         <RowMenu

@@ -44,7 +44,7 @@ function DiffFoldRow(props: { fold: DiffFold }) {
       fallback={
         <div data-diff="fold">
           <void-button
-            variant="ghost"
+            variant="outline"
             size="sm"
             aria-label={`Show ${plural(props.fold.lines.length, "unchanged line")}`}
             ref={on("void-button", { "void-click": () => setOpen(true) })}

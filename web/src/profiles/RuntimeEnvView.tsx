@@ -82,7 +82,7 @@ export function RuntimeEnvView(props: { client: HiveClient; refresh: number }) {
                     <td>
                       <void-actions>
                         <void-button
-                          variant="ghost"
+                          variant="outline"
                           size="sm"
                           aria-label={`Edit ${e.runtime}`}
                           ref={on('void-button', { 'void-click': () => setEditing({ entry: e }) })}
@@ -90,7 +90,7 @@ export function RuntimeEnvView(props: { client: HiveClient; refresh: number }) {
                           Edit
                         </void-button>
                         <void-button
-                          variant="ghost"
+                          variant="outline"
                           size="sm"
                           color="error"
                           aria-label={`Remove ${e.runtime}`}
@@ -192,7 +192,7 @@ function EnvEditor(props: {
             <void-actions>
               <void-button
                 size="sm"
-                variant="ghost"
+                variant="outline"
                 ref={on('void-button', { 'void-click': () => setVars((all) => all.filter((o) => o !== v)) })}
               >
                 Remove
