@@ -307,11 +307,9 @@ func (s *Store) DeleteAgent(ctx context.Context, id string, actor domain.Actor) 
 	return s.commitInvalidating(ctx, tx, end, agentInvalidation(id))
 }
 
-func deleteAgentTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Actor) error {
-	if err := bumpDirectory(ctx, tx); err != nil {
-		return err
-	}
-
+// checkAgentDeletable returns ErrHasDependencies while the agent has tasks or is
+// being replaced or switched.
+func checkAgentDeletable(ctx context.Context, tx *sql.Tx, id string) error {
 	var count int
 	if err := tx.QueryRowContext(ctx,
 		"SELECT COUNT(*) FROM tasks WHERE agent_id = $1", id,
@@ -339,6 +337,17 @@ func deleteAgentTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Acto
 	}
 	if count > 0 {
 		return fmt.Errorf("%w: agent is being switched on or off", domain.ErrHasDependencies)
+	}
+	return nil
+}
+
+func deleteAgentTx(ctx context.Context, tx *sql.Tx, id string, actor domain.Actor) error {
+	if err := bumpDirectory(ctx, tx); err != nil {
+		return err
+	}
+
+	if err := checkAgentDeletable(ctx, tx, id); err != nil {
+		return err
 	}
 
 	// Lock the agent and its direct reports before the deletes below lock its

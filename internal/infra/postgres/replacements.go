@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/domain"
@@ -235,6 +236,9 @@ func (s *Store) AcquireReplacementLock(ctx context.Context, agentID, holder, rea
 		}
 		if isForeignKeyViolation(err) {
 			return nil, fmt.Errorf("%w: agent %q", domain.ErrNotFound, agentID)
+		}
+		if strings.Contains(err.Error(), domain.AgentFencedMessage) {
+			return nil, fmt.Errorf("%w: %s", domain.ErrReplacementLocked, domain.AgentFencedMessage)
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("acquire replacement lock: %w", err)

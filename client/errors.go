@@ -38,6 +38,10 @@ var (
 
 	// ErrUnprocessable is returned when the server responds with 422.
 	ErrUnprocessable = errors.New("unprocessable entity")
+
+	// ErrNexusUnreachable is returned when DeleteAgent couldn't reach Nexus.
+	// ForceDelete deletes the agent anyway.
+	ErrNexusUnreachable = errors.New("nexus unreachable")
 )
 
 // APIError is returned for any non-2xx HTTP response. It carries the HTTP
@@ -70,6 +74,7 @@ func decodeAPIError(resp *http.Response) *APIError {
 	var body struct {
 		Error  string `json:"error"`  // legacy format
 		Detail string `json:"detail"` // Huma / RFC 9457 format
+		Code   string `json:"code"`
 	}
 	// Best-effort decode; ignore errors (body may be empty or non-JSON).
 	json.NewDecoder(resp.Body).Decode(&body) //nolint:errcheck
@@ -99,6 +104,9 @@ func decodeAPIError(resp *http.Response) *APIError {
 		ae.sentinel = ErrTooLarge
 	case http.StatusUnprocessableEntity:
 		ae.sentinel = ErrUnprocessable
+	}
+	if body.Code == "nexus_unreachable" {
+		ae.sentinel = ErrNexusUnreachable
 	}
 	return ae
 }

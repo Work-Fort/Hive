@@ -144,6 +144,36 @@ describe('TestAgentsToolSetsMemoryReviewMFEParity', () => {
       expect(hive.writes().at(-1)).toMatchObject({ method: 'DELETE', url: '/v1/agents/a1' });
     });
 
+    it('offers to force the deletion only when Nexus is unreachable', async () => {
+      await open('/hive/agents', ADMIN, 'More actions for One', {
+        'DELETE /v1/agents/a1': () => ({ $status: 502, code: 'nexus_unreachable', detail: 'no route to host' }),
+        'DELETE /v1/agents/a1?force=true': () => undefined,
+      });
+      menu(el, 'More actions for One', 'delete');
+      expect(has('Force delete')).toBe(false);
+      click(button('Delete agent', top()));
+      await vi.waitFor(() => expect(has('Force delete', top())).toBe(true));
+      await left(1);
+      expect(top().textContent).toContain(
+        "Nexus is unreachable. The VM may still exist on that host. Force-deleting revokes this agent's Hive credentials and removes its Hive record anyway.",
+      );
+      expect(hive.writes().map((w) => w.url)).toEqual(['/v1/agents/a1']);
+      checkBars();
+      click(button('Force delete', top()));
+      await left();
+      expect(hive.writes().map((w) => w.url)).toEqual(['/v1/agents/a1', '/v1/agents/a1?force=true']);
+    });
+
+    it('does not offer to force to who manages only the team', async () => {
+      await open('/hive/agents', ['agent:manage@t1'], 'More actions for One', {
+        'DELETE /v1/agents/a1': { $status: 502, code: 'nexus_unreachable', detail: 'no route to host' },
+      });
+      menu(el, 'More actions for One', 'delete');
+      click(button('Delete agent', top()));
+      await vi.waitFor(() => expect(top().textContent).toContain('no route to host'));
+      expect(has('Force delete')).toBe(false);
+    });
+
     it('assigns, orders and removes roles', async () => {
       await open('/hive/agents', ADMIN, 'More actions for One', { 'PUT /v1/agents/a1/roles': (c: { body: { roles: { role_id: string; priority: number }[] } }) => c.body.roles.map((r) => ({ RoleID: r.role_id, Priority: r.priority })) });
       await inspect();

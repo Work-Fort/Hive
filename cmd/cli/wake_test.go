@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -151,5 +152,28 @@ func TestAgentsWakeSpecAllowRoot(t *testing.T) {
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("requests =\n%s", strings.Join(got, "\n"))
+	}
+}
+
+func TestAgentsDeleteForce(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Method+" "+r.URL.String())
+		if r.URL.Query().Get("force") != "true" {
+			w.WriteHeader(http.StatusBadGateway)
+			io.WriteString(w, `{"status":502,"detail":"no answer","code":"nexus_unreachable"}`) //nolint:errcheck
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	if _, err := runAgents(t, srv.URL, "delete", "dev"); !errors.Is(err, client.ErrNexusUnreachable) {
+		t.Errorf("err = %v", err)
+	}
+	if out, err := runAgents(t, srv.URL, "delete", "dev", "--force"); err != nil || out != "Deleted agent dev\n" {
+		t.Errorf("force = %q, %v", out, err)
+	}
+	if want := []string{"DELETE /v1/agents/dev", "DELETE /v1/agents/dev?force=true"}; !slices.Equal(got, want) {
+		t.Errorf("requests = %v", got)
 	}
 }

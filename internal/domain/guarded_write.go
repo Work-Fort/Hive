@@ -49,6 +49,7 @@ type GuardedWriter interface {
 	RemoveTeamMember(ctx context.Context, teamID string, kind MemberKind, principal string) error
 	CreateAgent(ctx context.Context, a *Agent) error
 	UpdateAgent(ctx context.Context, a *Agent) error
+	BeginAgentDelete(ctx context.Context, agentID, requestedBy string) (*AgentDeleteFence, error)
 	DeleteAgent(ctx context.Context, id string, actor Actor) error
 	SetAgentAccess(ctx context.Context, agentID string, access AgentAccess) error
 	SetAgentRoles(ctx context.Context, agentID string, roles []AgentRole) error

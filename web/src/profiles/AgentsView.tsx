@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, untrack } from 'solid-js';
 import { toast } from '@voidable/ui';
 import { on } from '../events';
-import type { Agent, Role, Team } from '../api';
+import { APIError, type Agent, type Role, type Team } from '../api';
 import { createRights } from '../rights';
 import { AgentProjectDialog } from '../projects/ProjectsCard';
 import { MenuItem, RowMenu, plural } from '../ui';
@@ -112,6 +112,8 @@ export function AgentsView(props: {
   const [rollingOut, setRollingOut] = createSignal<AgentRow[]>();
   const [creating, setCreating] = createSignal(false);
   const [deleting, setDeleting] = createSignal<AgentRow>();
+  /** The agent that Nexus kept from being deleted. */
+  const [forcing, setForcing] = createSignal<AgentRow>();
   const [recovering, setRecovering] = createSignal<AgentRow>();
   const can = createRights(
     () => ({ client: store.client(), teams: props.teams.map((t) => t.ID), refresh: props.refresh }),
@@ -284,9 +286,16 @@ export function AgentsView(props: {
     props.onAgentsChanged?.();
   };
 
-  const remove = async (row: AgentRow) => {
+  const remove = async (row: AgentRow, force = false) => {
     const { ID, Name } = row.agent;
-    await store.client().deleteAgent(ID);
+    try {
+      await store.client().deleteAgent(ID, force);
+    } catch (err) {
+      // Forcing needs the right on all teams.
+      if (force || !(err instanceof APIError) || err.code !== 'nexus_unreachable' || !can('agent:manage')) throw err;
+      setForcing(row);
+      return;
+    }
     toast({ color: 'success', description: `Deleted ${Name}.` });
     if (inspecting() === ID) {
       setInspecting('');
@@ -733,6 +742,23 @@ export function AgentsView(props: {
             onConfirm={() => remove(row)}
             onClose={() => setDeleting(undefined)}
           />
+        )}
+      </Show>
+      <Show when={forcing()} keyed>
+        {(row) => (
+          <ConfirmDialog
+            title="Delete agent"
+            description={`${row.agent.Name} (${row.agent.ID})`}
+            action="Force delete"
+            onConfirm={() => remove(row, true)}
+            onClose={() => setForcing(undefined)}
+          >
+            <void-alert color="warning">
+              <void-alert-description>
+                Nexus is unreachable. The VM may still exist on that host. Force-deleting revokes this agent's Hive credentials and removes its Hive record anyway.
+              </void-alert-description>
+            </void-alert>
+          </ConfirmDialog>
         )}
       </Show>
       <Show when={replacing()} keyed>

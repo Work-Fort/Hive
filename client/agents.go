@@ -185,10 +185,29 @@ func (c *Client) UpdateAgentWithInput(ctx context.Context, id string, in UpdateA
 	return &out, c.do(ctx, http.MethodPut, "/v1/agents/"+url.PathEscape(id), in, &out)
 }
 
-// DeleteAgent deletes the agent with the given ID. Returns ErrConflict if the
-// agent has tasks assigned.
-func (c *Client) DeleteAgent(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodDelete, "/v1/agents/"+id, nil, nil)
+// DeleteAgentOption changes how DeleteAgent works.
+type DeleteAgentOption func(url.Values)
+
+// ForceDelete removes the agent's Hive record also when Nexus can't be reached.
+// Its VM may still exist then. It needs agent:manage on all teams.
+func ForceDelete() DeleteAgentOption {
+	return func(q url.Values) { q.Set("force", "true") }
+}
+
+// DeleteAgent deletes the agent with the given ID and its Nexus VM, and revokes
+// its credentials. Its drives stay. Returns ErrConflict if the agent has tasks
+// assigned or is being woken, replaced or switched, and ErrNexusUnreachable if
+// Nexus can't be reached. Call it again to go on with a deletion that failed.
+func (c *Client) DeleteAgent(ctx context.Context, id string, opts ...DeleteAgentOption) error {
+	q := url.Values{}
+	for _, o := range opts {
+		o(q)
+	}
+	path := "/v1/agents/" + url.PathEscape(id)
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	return c.do(ctx, http.MethodDelete, path, nil, nil)
 }
 
 // SetAgentAccess sets whether the agent may act: AgentAccessActive or

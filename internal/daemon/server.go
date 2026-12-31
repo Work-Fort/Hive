@@ -166,7 +166,9 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	registerProjectLeadRoutes(api, cfg.Store, authz)
 	registerProjectProvisioningRoutes(api, cfg, authz)
 	registerHandoffRoutes(api, cfg.Store, authz)
-	registerAgentRoutes(api, cfg.Store, cfg.Provisioning, authz)
+	registerAgentRoutes(api, cfg.Store, cfg.Provisioning, authz, &agentDeleter{
+		store: cfg.Store, authz: authz, enrollment: cfg.Enrollment, vms: cmp.Or(cfg.Replacements, cfg.Wake),
+	})
 	registerLoadedDocumentsRoutes(api, cfg.Store, authz)
 	registerTaskRoutes(api, cfg.Store, authz)
 	registerPermissionRoutes(api, cfg.Store, authz)

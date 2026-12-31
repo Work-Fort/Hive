@@ -41,6 +41,7 @@ type fakeNode struct {
 	tokens    []string
 	requests  []domain.DriveEnrollment
 	retired   int
+	retires   []domain.DriveRetirement
 }
 
 func (n *fakeNode) set(change func(*fakeNode)) {
@@ -98,13 +99,14 @@ func (n *fakeNode) DriveCredentialStatus(context.Context, string, string) (domai
 	return n.status, nil
 }
 
-func (n *fakeNode) RetireDriveCredential(context.Context, domain.DriveRetirement) error {
+func (n *fakeNode) RetireDriveCredential(_ context.Context, r domain.DriveRetirement) error {
 	unlock, err := n.lock()
 	defer unlock()
 	if err != nil {
 		return err
 	}
 	n.retired++
+	n.retires = append(n.retires, r)
 	return n.retireErr
 }
 

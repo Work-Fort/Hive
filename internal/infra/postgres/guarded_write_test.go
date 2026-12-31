@@ -225,6 +225,11 @@ var guardedWrites = []struct {
 		_, err := w.RevokeEnrollment(ctx, guardedCall(domain.OpRevokeEnrollment, "revoke"), "enr-old")
 		return err
 	}},
+	// Last: nothing else may use the agent afterwards.
+	{"BeginAgentDelete", func(ctx context.Context, w domain.GuardedWriter) error {
+		_, err := w.BeginAgentDelete(ctx, "update", "test")
+		return err
+	}},
 }
 
 // guardedState is all that the writes in guardedWrites change.
