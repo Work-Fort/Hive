@@ -20,6 +20,8 @@ import { MemoryFocus, MemoryLevel } from './memory/MemoryList';
 import { MemoryPanel } from './memory/MemoryPanel';
 import { RolesDomain, RolesView } from './roles/RolesDomain';
 import { TeamsDomain } from './teams/TeamsDomain';
+import { NavIcon } from './icons';
+import type { NavIconName } from './icons';
 import { HIVE_CSS, plural } from './ui';
 
 /** The domains of the sidebar, and the model issues. */
@@ -198,7 +200,7 @@ function linkErrorFor(id: string, err: unknown): { title: string; message: strin
   return { title: 'Document could not be opened', message: `${id}: ${detail}` };
 }
 
-const NAV: { section: HiveSection; label: string; path: string; group: 'fleet' | 'providers' }[] = [
+const NAV: { section: NavIconName; label: string; path: string; group: 'fleet' | 'providers' }[] = [
   { section: 'agents', label: 'Agents', path: 'agents', group: 'fleet' },
   { section: 'teams', label: 'Teams', path: 'teams', group: 'fleet' },
   { section: 'roles', label: 'Roles & Prompts', path: 'roles', group: 'fleet' },
@@ -562,6 +564,7 @@ export function App(props: HiveAppProps) {
           syncHistory(path(), 'push');
         }}
       >
+        <NavIcon name={item.section} />
         {item.label}
       </a>
     );
