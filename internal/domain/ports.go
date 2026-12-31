@@ -559,6 +559,7 @@ type Store interface {
 	ProvisioningStore
 	EnrollmentStore
 	WorkerEnrollmentStore
+	AgentDeleteStore
 	SetupGrantStore
 	GuardedWriteStore
 	// Ping verifies that the underlying storage is reachable.

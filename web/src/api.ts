@@ -986,6 +986,8 @@ export class APIError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    /** Tells apart failures that share a status, where Hive names one. */
+    public readonly code?: string,
   ) {
     super(message);
   }
@@ -1022,13 +1024,16 @@ export class HiveClient {
     });
     if (!resp.ok) {
       let detail = `HTTP ${resp.status}`;
+      let code: string | undefined;
       try {
         const problem = (await resp.json()) as {
+          code?: string;
           detail?: string;
           error?: string;
           title?: string;
           errors?: { message?: string; location?: string }[];
         };
+        code = problem.code;
         detail = problem.detail ?? problem.error ?? problem.title ?? detail;
         const causes = (problem.errors ?? [])
           .map((e) => [e.location, e.message].filter(Boolean).join(': '))
@@ -1037,7 +1042,7 @@ export class HiveClient {
       } catch {
         // leave default HTTP status message
       }
-      throw new APIError(resp.status, detail);
+      throw new APIError(resp.status, detail, code);
     }
     if (resp.status === 204) return undefined as T;
     return (await resp.json()) as T;
@@ -1193,8 +1198,12 @@ export class HiveClient {
     return this.request<Agent>('POST', '/v1/agents', input);
   }
 
-  deleteAgent(agentID: string): Promise<void> {
-    return this.request<void>('DELETE', agentPath(agentID));
+  /**
+   * Deletes the agent with its VM. Fails with the code nexus_unreachable when Nexus doesn't answer;
+   * force then removes the agent anyway.
+   */
+  deleteAgent(agentID: string, force = false): Promise<void> {
+    return this.request<void>('DELETE', `${agentPath(agentID)}${force ? '?force=true' : ''}`);
   }
 
   /** Replaces every role assignment of the agent. */

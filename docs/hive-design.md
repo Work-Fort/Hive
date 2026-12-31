@@ -2147,7 +2147,10 @@ change that team's prompts; moving a prompt needs access to both its old and new
   hold targets), otherwise 422; existing agents are not checked
 - `GET /v1/agents/:id` — get agent with role assignments
 - `PUT /v1/agents/:id` — update agent
-- `DELETE /v1/agents/:id` — delete agent
+- `DELETE /v1/agents/:id` — delete the agent with its Nexus VM and credentials (see
+  [Deleting an agent](#deleting-an-agent-migration-073)). 409 while it has tasks or is being woken, replaced or switched,
+  or while Nexus moves its VM; 502 with `"code": "nexus_unreachable"` when Nexus does not answer. `?force=true` then
+  deletes it anyway and needs `agent:manage` on all teams
 - `PUT /v1/agents/:id/roles` — set role assignments (with priorities)
 - `POST /v1/agents/claim` — atomically claim a free agent for a workflow (returns agent or 409 on pool exhaustion)
 - `POST /v1/agents/:id/release` — release a claim (CAS on `workflow_id`)
@@ -2625,6 +2628,28 @@ back. An agent's cleanup checks all of this and sets `agents.cleanup_fence` in o
 transaction. The fence refuses wakes, leases, memory and new reports. Then the
 credentials are retired (`AgentEnrollments`), unused drives are removed, and the
 agent goes. The same key resumes a cleanup that was interrupted.
+
+### Deleting an agent (migration 073)
+
+`DELETE /v1/agents/:id` (`agentDeleter`) works in this order:
+
+1. Check the rights, tasks, replacements, the switch and the replacement lock. A
+   refusal changes nothing.
+2. Set the fence, in the same transaction: a row in `agent_delete_fences` with the
+   exact node URL, VM ID, enrollments and drives, plus `agents.cleanup_fence`. From
+   then on triggers refuse wakes, replacements, switches, leases and new uses of the
+   agent. Its lease ends and its pending replacements are dropped.
+3. Revoke its certificates at the CA and its local API key. What the CA can't do now
+   goes on in the background; Hive refuses the credentials at once.
+4. With a VM: find it on the agent's node, else through `--nexus-url`, and delete it.
+   Then have the node retire the drive credentials. 404 counts as done. An agent
+   without `nexus_vm_id` needs no call to Nexus.
+5. Delete the record. The fence goes in the same transaction.
+
+If step 4 fails, the agent stays fenced and the same call goes on with the targets of
+the fence, whatever changed since. `force` skips step 4 only when Nexus gives no
+answer or a server error, or when the VM belongs to another agent; the audit log says
+what was skipped. Hive never deletes a drive here.
 
 ### Setup grants for new teams (migration 072)
 

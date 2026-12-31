@@ -537,6 +537,11 @@ func (s *EnrollmentService) resolveStale(ctx context.Context, id string) error {
 
 // advance goes on with a revocation as far as it can. The node isn't needed.
 func (s *EnrollmentService) advance(ctx context.Context, id string) (*domain.AgentEnrollment, error) {
+	return s.revoke(ctx, id, true)
+}
+
+// revoke is advance that only asks the node to drop the credential with retire.
+func (s *EnrollmentService) revoke(ctx context.Context, id string, retire bool) (*domain.AgentEnrollment, error) {
 	if err := s.resolveStale(ctx, id); err != nil {
 		return nil, err
 	}
@@ -577,7 +582,9 @@ func (s *EnrollmentService) advance(ctx context.Context, id string) (*domain.Age
 			return nil, err
 		}
 	}
-	s.retire(ctx, e)
+	if retire {
+		s.retire(ctx, e)
+	}
 	return s.store.SettleRevocation(ctx, id, s.Now().Add(-enrollmentSkew), s.SessionGrace)
 }
 
@@ -586,19 +593,32 @@ func (s *EnrollmentService) retire(ctx context.Context, e *domain.AgentEnrollmen
 	if e.Mode != domain.EnrollmentHostCSR || e.NodeRetired || !s.hostCSR() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, retireTimeout)
-	defer cancel()
-	node, err := s.Node(e.NodeURL, e.NodeID)
-	if err == nil {
-		err = node.RetireDriveCredential(ctx, domain.DriveRetirement{IdempotencyKey: "retire:" + e.ID, DriveID: e.DriveID, EnrollmentID: e.ID})
-	}
-	if err != nil && domain.RemoteStatus(err) != http.StatusNotFound {
+	if err := s.retireOnNode(ctx, e); err != nil {
 		log.Warn("retire drive credential (the revocation goes on without the node)", "enrollment_id", e.ID, "node_id", e.NodeID, "err", err)
 		return
 	}
 	if err := s.store.MarkNodeRetired(context.WithoutCancel(ctx), e.ID); err != nil {
 		log.Warn("record retired drive credential", "enrollment_id", e.ID, "err", err)
 	}
+}
+
+// retireOnNode has the node drop the credential. One that is gone already counts
+// as dropped.
+func (s *EnrollmentService) retireOnNode(ctx context.Context, e *domain.AgentEnrollment) error {
+	if !s.hostCSR() {
+		return errors.New("Hive isn't set up for enrollment any more")
+	}
+	ctx, cancel := context.WithTimeout(ctx, retireTimeout)
+	defer cancel()
+	node, err := s.Node(e.NodeURL, e.NodeID)
+	if err != nil {
+		return err
+	}
+	err = node.RetireDriveCredential(ctx, domain.DriveRetirement{IdempotencyKey: "retire:" + e.ID, DriveID: e.DriveID, EnrollmentID: e.ID})
+	if domain.RemoteStatus(err) == http.StatusNotFound {
+		return nil
+	}
+	return err
 }
 
 // RevokeForCleanup implements AgentEnrollments. The cleanup has fenced the

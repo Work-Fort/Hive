@@ -221,16 +221,21 @@ func newAgentsCmd() *cobra.Command {
 	updateCmd.Flags().StringVar(&updateToolSet, "tool-set", "", "Tool set whose images the agent runs on from its next replacement (empty string clears)")
 	updateCmd.Flags().StringVar(&updateProject, "project", "", "Name of the project the agent works on (empty string clears)")
 
+	var deleteForce bool
 	deleteCmd := &cobra.Command{
 		Use:   "delete <id>",
-		Short: "Delete an agent",
+		Short: "Delete an agent and its Nexus VM",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newClient(cmd, &opts)
 			if err != nil {
 				return err
 			}
-			if err := c.DeleteAgent(cmd.Context(), args[0]); err != nil {
+			var delOpts []client.DeleteAgentOption
+			if deleteForce {
+				delOpts = append(delOpts, client.ForceDelete())
+			}
+			if err := c.DeleteAgent(cmd.Context(), args[0], delOpts...); err != nil {
 				return err
 			}
 			if jsonOut {
@@ -240,6 +245,8 @@ func newAgentsCmd() *cobra.Command {
 			return nil
 		},
 	}
+
+	deleteCmd.Flags().BoolVar(&deleteForce, "force", false, "Delete the agent also when Nexus is unreachable; its VM may still exist on that host")
 
 	var roleSpecs []string
 	setRolesCmd := &cobra.Command{

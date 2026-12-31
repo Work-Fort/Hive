@@ -720,7 +720,7 @@ func readableAgents(ctx context.Context, store domain.Store, authz *AuthzService
 	return &AgentListOutput{Body: resp}, nil
 }
 
-func registerAgentRoutes(api huma.API, store domain.Store, provisioning *ProvisioningService, authz *AuthzService) {
+func registerAgentRoutes(api huma.API, store domain.Store, provisioning *ProvisioningService, authz *AuthzService, deleter *agentDeleter) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-agents",
 		Method:      http.MethodGet,
@@ -1107,38 +1107,7 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 
 	registerAgentAccessRoute(api, store, authz)
 
-	huma.Register(api, huma.Operation{
-		OperationID:   "delete-agent",
-		Method:        http.MethodDelete,
-		Path:          "/v1/agents/{id}",
-		Summary:       "Delete an agent",
-		DefaultStatus: http.StatusNoContent,
-		Tags:          []string{"Agents"},
-	}, func(ctx context.Context, input *IDPathInput) (*struct{}, error) {
-		existing, err := store.GetAgent(ctx, input.ID)
-		if err != nil {
-			if authz.PolicyActive() && errors.Is(err, domain.ErrNotFound) {
-				if authErr := authz.AuthorizeREST(ctx, "agent:manage", ""); authErr != nil {
-					return nil, mapDomainErr(authErr)
-				}
-			}
-			return nil, mapDomainErr(err)
-		}
-		if err := refuseSelf(ctx, store, existing, "delete"); err != nil {
-			return nil, mapDomainErr(err)
-		}
-		if err := authz.AuthorizeREST(ctx, "agent:manage", existing.TeamID); err != nil {
-			return nil, mapDomainErr(err)
-		}
-		err = authz.delegatedWrite(ctx, checkAgentDelete(existing.ID), func(w domain.GuardedWriter) error {
-			return w.DeleteAgent(ctx, input.ID, callerActor(ctx))
-		})
-		if err != nil {
-			return nil, mapDomainErr(err)
-		}
-		auditTeam(ctx, "agent.delete", existing.TeamID, existing.ID, "agent_id", existing.ID)
-		return nil, nil
-	})
+	registerAgentDeleteRoute(api, store, authz, deleter)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "set-agent-roles",
