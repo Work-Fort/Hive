@@ -34,6 +34,7 @@ describe('projects and agent projects', () => {
   beforeEach(() => {
     routes = {
       '/v1/health': { status: 'healthy', checks: [] },
+      'POST /v1/authz/check': { allowed: true },
       '/v1/teams': [{ ID: 't1', Name: 'Team One' }, { ID: 't2', Name: 'Team Two' }],
       '/v1/agents': [agent, { ID: 'a2', Name: 'Agent Two', TeamID: 't1', Project: 'flow' }],
       '/v1/projects': [

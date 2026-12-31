@@ -6,24 +6,15 @@ import { DocumentList, MemoryOps } from '../memory/MemoryList';
 import { mapLimit } from '../profiles/model';
 import { BasePromptsPanel } from '../prompts/BasePromptsPanel';
 import { createReload } from '../reactive';
-import { Choice, ErrorAlert, ListProblem, ListProblemNotice } from '../profiles/shared';
+import { Choice, ConfirmDialog, ErrorAlert, ListProblem, ListProblemNotice } from '../profiles/shared';
 import { errorText } from '../profiles/store';
-import { plural } from '../ui';
-import { EXEMPT_HELP, LOCK_HELP, LOCK_LABELS, RoleAccess, lockOf, lockSummary, roleAccess, teamName, whyReadOnly } from './access';
+import { createRights } from '../rights';
+import { RowMenu, plural } from '../ui';
+import { RoleEditor } from './RoleEditor';
+import { RoleGrants } from './RoleGrants';
+import { EXEMPT_HELP, LOCK_HELP, LOCK_LABELS, RoleAccess, lockOf, lockSummary, mayWriteRole, roleAccess, roleChain, teamName, whyReadOnly } from './access';
 
 export type RolesView = 'roles' | 'prompts';
-
-/** A role and its ancestors, root first. A cycle or unknown parent ends the chain. */
-export function roleChain(roles: Role[], id: string): Role[] {
-  const byID = new Map(roles.map((r) => [r.ID, r]));
-  const chain: Role[] = [];
-  const seen = new Set<string>();
-  for (let r = byID.get(id); r && !seen.has(r.ID); r = r.ParentID ? byID.get(r.ParentID) : undefined) {
-    seen.add(r.ID);
-    chain.unshift(r);
-  }
-  return chain;
-}
 
 export function roleDocOps(client: HiveClient, roleID: string): MemoryOps {
   return {
@@ -55,6 +46,25 @@ export function RolesDomain(props: {
   onChanged?: () => void;
 }) {
   const [teamFilter, setTeamFilter] = createSignal('');
+  /** The role in the editor; an empty object creates one. */
+  const [editing, setEditing] = createSignal<{ role?: Role }>();
+  const [deleting, setDeleting] = createSignal<Role>();
+  const can = createRights(
+    () => ({
+      client: props.client,
+      teams: [...props.teams.map((t) => t.ID), ...props.roles.map((r) => r.owner_team_id ?? '')],
+      refresh: props.refresh,
+    }),
+    ['role:write', 'role:lock', 'team:manage'],
+  );
+  const mayCreate = () =>
+    can('role:write') || props.teams.some((t) => can('role:write', t.ID) && (!t.roles_locked || can('role:lock', t.ID)));
+  const removeRole = async (r: Role) => {
+    await props.client.deleteRole(r.ID);
+    toast({ color: 'success', description: `${r.Name} deleted.` });
+    if (props.openRole === r.ID) props.onOpenRole('');
+    props.onChanged?.();
+  };
   const docCounts = createReload(
     () => [props.client, props.roles, props.refresh],
     async () => {
@@ -111,23 +121,30 @@ export function RolesDomain(props: {
           <void-section-head>
             <h2>Roles</h2>
             <p>Select a role for its documents, its team and its lock.</p>
-            <void-actions>
-              <Choice
-                label="Team"
-                value={teamFilter()}
-                onChange={setTeamFilter}
-                groups={[
-                  {
-                    options: [
-                      { value: '', label: 'All teams' },
-                      { value: 'none', label: 'No owner' },
-                      ...ownerTeams(),
-                    ],
-                  },
-                ]}
-              />
-            </void-actions>
+            <Show when={mayCreate()}>
+              <void-actions>
+                <void-button size="sm" variant="filled" ref={on('void-button', { 'void-click': () => setEditing({}) })}>
+                  New role
+                </void-button>
+              </void-actions>
+            </Show>
           </void-section-head>
+          <void-toolbar aria-label="Role filters">
+            <Choice
+              label="Team"
+              value={teamFilter()}
+              onChange={setTeamFilter}
+              groups={[
+                {
+                  options: [
+                    { value: '', label: 'All teams' },
+                    { value: 'none', label: 'No owner' },
+                    ...ownerTeams(),
+                  ],
+                },
+              ]}
+            />
+          </void-toolbar>
           <ListProblemNotice problem={props.rolesProblem} what="the role list" capability="role:read" />
           <Show when={props.roles.length > 0}>
             <ListProblemNotice problem={props.teamsProblem} what="the team list" capability="team:read" instead="Teams are shown by ID." />
@@ -161,7 +178,7 @@ export function RolesDomain(props: {
                         data-inspectable=""
                         aria-current={props.openRole === role.ID ? 'true' : undefined}
                         onClick={(ev) => {
-                          if ((ev.target as Element).closest('void-button')) return;
+                          if ((ev.target as Element).closest('void-button, void-dropdown-menu')) return;
                           props.onOpenRole(role.ID);
                         }}
                       >
@@ -182,14 +199,29 @@ export function RolesDomain(props: {
                         </td>
                         <td data-align="end">{docCounts.value().get(role.ID) ?? '—'}</td>
                         <td>
-                          <void-button
-                            variant="ghost"
-                            size="sm"
-                            aria-label={`Open ${role.Name}`}
-                            ref={on('void-button', { 'void-click': () => props.onOpenRole(role.ID) })}
-                          >
-                            Open
-                          </void-button>
+                          <void-actions>
+                            <void-button
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Open ${role.Name}`}
+                              ref={on('void-button', { 'void-click': () => props.onOpenRole(role.ID) })}
+                            >
+                              Open
+                            </void-button>
+                            <RowMenu
+                              label={`More actions for ${role.Name}`}
+                              items={
+                                // Built-in roles ship inside Hive and never change.
+                                !role.builtin && mayWriteRole(role, can)
+                                  ? [
+                                      { value: 'edit', label: 'Edit role' },
+                                      { value: 'delete', label: 'Delete role', destructive: true, separated: true },
+                                    ]
+                                  : []
+                              }
+                              onSelect={(v) => (v === 'edit' ? setEditing({ role }) : setDeleting(role))}
+                            />
+                          </void-actions>
                         </td>
                       </tr>
                     )}
@@ -199,8 +231,33 @@ export function RolesDomain(props: {
             </void-table>
           </Show>
         </void-section>
+        <RoleGrants client={props.client} teams={props.teams} roles={props.roles} can={can} refresh={props.refresh} />
       </Show>
 
+      <Show when={editing()} keyed>
+        {(target) => (
+          <RoleEditor
+            client={props.client}
+            roles={props.roles}
+            teams={props.teams}
+            can={can}
+            role={target.role}
+            onSaved={() => props.onChanged?.()}
+            onClose={() => setEditing(undefined)}
+          />
+        )}
+      </Show>
+      <Show when={deleting()} keyed>
+        {(role) => (
+          <ConfirmDialog
+            title={`Delete ${role.Name}?`}
+            description="Its documents are deleted too."
+            action="Delete role"
+            onConfirm={() => removeRole(role)}
+            onClose={() => setDeleting(undefined)}
+          />
+        )}
+      </Show>
       <Show when={open()} keyed>
         {(role) => (
           <RoleDrawer

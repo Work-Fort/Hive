@@ -1,4 +1,4 @@
-import { For, Show, createSignal } from 'solid-js';
+import { For, Show, createSignal, untrack } from 'solid-js';
 import { toast } from '@voidable/ui';
 import { on } from '../events';
 import { useBusy } from '../busy';
@@ -6,7 +6,9 @@ import type { Agent, HiveClient, Project, Team } from '../api';
 import { createReload } from '../reactive';
 import { Choice, ConfirmDialog, ErrorAlert, FormDrawer, Text, formatTime } from '../profiles/shared';
 import { errorText } from '../profiles/store';
+import { createRights } from '../rights';
 import { RowMenu } from '../ui';
+import { ProjectLeadsDialog } from './ProjectLeadsDialog';
 
 /** Lowercase letters, digits and inner hyphens, as Hive accepts. */
 const PROJECT_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -18,7 +20,7 @@ export function validateProjectName(name: string): string {
   return '';
 }
 
-/** Projects of every team, or of one, with create and delete. */
+/** Projects of every team, or of one, with their Leads, and create, edit and delete for those who may. */
 export function ProjectsCard(props: {
   client: HiveClient;
   teams: Team[];
@@ -34,6 +36,18 @@ export function ProjectsCard(props: {
     [] as Project[],
   );
   const [adding, setAdding] = createSignal(false);
+  const [editing, setEditing] = createSignal<Project>();
+  const [leading, setLeading] = createSignal<Project>();
+  const can = createRights(
+    () => ({
+      client: props.client,
+      teams: [...props.teams.map((t) => t.ID), ...projects.value().map((p) => p.TeamID)],
+      refresh: props.refresh,
+    }),
+    ['agent:manage', 'project:lead:manage'],
+  );
+  /** The teams the user may create projects in and move them to. */
+  const ownTeams = () => props.teams.filter((t) => can('agent:manage', t.ID));
   const [removing, setRemoving] = createSignal<Project>();
   const teamName = (id: string) => props.teams.find((t) => t.ID === id)?.Name ?? id;
   const shown = () => projects.value().filter((p) => !props.teamID || p.TeamID === props.teamID);
@@ -51,7 +65,7 @@ export function ProjectsCard(props: {
         <h2>Projects{props.teamID ? ` of ${teamName(props.teamID)}` : ''}</h2>
         <p>Projects agents work on, each owned by one team. An agent's project scopes the project memory it reads.</p>
         <void-actions>
-          <void-button size="sm" variant="filled" disabled={props.teams.length === 0} ref={on('void-button', { 'void-click': () => setAdding(true) })}>
+          <void-button size="sm" variant="filled" disabled={ownTeams().length === 0} ref={on('void-button', { 'void-click': () => setAdding(true) })}>
             Add project
           </void-button>
         </void-actions>
@@ -89,8 +103,14 @@ export function ProjectsCard(props: {
                     <td>
                       <RowMenu
                         label={`More actions for ${p.Name}`}
-                        items={[{ value: 'delete', label: 'Delete project', destructive: true }]}
-                        onSelect={() => setRemoving(p)}
+                        items={[
+                          ...(can('agent:manage', p.TeamID) ? [{ value: 'edit', label: 'Edit project' }] : []),
+                          { value: 'leads', label: 'Project leads' },
+                          ...(can('agent:manage', p.TeamID)
+                            ? [{ value: 'delete', label: 'Delete project', destructive: true, separated: true }]
+                            : []),
+                        ]}
+                        onSelect={(v) => (v === 'edit' ? setEditing(p) : v === 'leads' ? setLeading(p) : setRemoving(p))}
                       />
                     </td>
                   </tr>
@@ -103,11 +123,34 @@ export function ProjectsCard(props: {
       <Show when={adding()}>
         <ProjectEditor
           client={props.client}
-          teams={props.teams}
+          teams={ownTeams()}
           defaultTeam={props.teamID}
           onSaved={() => void projects.reload()}
           onClose={() => setAdding(false)}
         />
+      </Show>
+      <Show when={editing()} keyed>
+        {(p) => (
+          <ProjectEditor
+            client={props.client}
+            project={p}
+            // The current team stays listed even if its name could not be read.
+            teams={[...(props.teams.some((t) => t.ID === p.TeamID) ? [] : [{ ID: p.TeamID, Name: p.TeamID } as Team]), ...ownTeams()]}
+            onSaved={() => void projects.reload()}
+            onClose={() => setEditing(undefined)}
+          />
+        )}
+      </Show>
+      <Show when={leading()} keyed>
+        {(p) => (
+          <ProjectLeadsDialog
+            client={props.client}
+            project={p}
+            agents={props.agents ?? []}
+            mayManage={can('project:lead:manage', p.TeamID)}
+            onClose={() => setLeading(undefined)}
+          />
+        )}
       </Show>
       <Show when={removing()} keyed>
         {(p) => (
@@ -124,13 +167,31 @@ export function ProjectsCard(props: {
   );
 }
 
-function ProjectEditor(props: { client: HiveClient; teams: Team[]; defaultTeam?: string; onSaved: () => void; onClose: () => void }) {
-  const [name, setName] = createSignal('');
-  const [teamID, setTeamID] = createSignal(props.defaultTeam || props.teams[0]?.ID || '');
+/** Creates a project, or renames one and moves it to another team. */
+function ProjectEditor(props: {
+  client: HiveClient;
+  /** The teams to choose from. */
+  teams: Team[];
+  defaultTeam?: string;
+  /** The project to edit; without one, a project is created. */
+  project?: Project;
+  onSaved: () => void;
+  onClose: () => void;
+}) {
+  const editing = props.project;
+  const [name, setName] = createSignal(editing?.Name ?? '');
+  const [teamID, setTeamID] = createSignal(
+    editing?.TeamID ?? untrack(() => (props.teams.find((t) => t.ID === props.defaultTeam) ?? props.teams[0])?.ID ?? ''),
+  );
   const [submitted, setSubmitted] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [failure, setFailure] = createSignal('');
   const nameError = () => (submitted() ? validateProjectName(name().trim()) : '');
+
+  const changes = () => ({
+    ...(name().trim() !== editing?.Name ? { name: name().trim() } : {}),
+    ...(teamID() !== editing?.TeamID ? { team_id: teamID() } : {}),
+  });
 
   const save = async () => {
     setSubmitted(true);
@@ -139,8 +200,9 @@ function ProjectEditor(props: { client: HiveClient; teams: Team[]; defaultTeam?:
     if (validateProjectName(n) || !teamID()) return;
     setBusy(true);
     try {
-      await props.client.createProject({ name: n, team_id: teamID() });
-      toast({ color: 'success', description: `Project ${n} added.` });
+      if (editing) await props.client.updateProject(editing.ID, changes());
+      else await props.client.createProject({ name: n, team_id: teamID() });
+      toast({ color: 'success', description: `Project ${n} ${editing ? 'saved' : 'added'}.` });
       props.onSaved();
       props.onClose();
     } catch (err) {
@@ -152,17 +214,18 @@ function ProjectEditor(props: { client: HiveClient; teams: Team[]; defaultTeam?:
 
   return (
     <FormDrawer
-      title="Add project"
-      description="Agents of the team can then be set to work on it and share its memory."
+      title={editing ? 'Edit project' : 'Add project'}
+      description={editing ? undefined : 'Agents of the team can then be set to work on it and share its memory.'}
       busy={busy()}
-      submitLabel="Add project"
+      submitLabel={editing ? 'Save' : 'Add project'}
+      submitDisabled={!!editing && Object.keys(changes()).length === 0}
       onSubmit={() => void save()}
       onClose={props.onClose}
     >
       <ErrorAlert title="Not saved" message={failure()} />
-      <Text label="Name" required value={name()} error={nameError()} placeholder="sharkfin" helper="Cannot be changed later." onChange={setName} />
+      <Text label="Name" required value={name()} error={nameError()} placeholder="sharkfin" onChange={setName} />
       <Choice
-        label="Team"
+        label={editing ? 'Move to team' : 'Team'}
         required
         value={teamID()}
         groups={[{ options: props.teams.map((t) => ({ value: t.ID, label: t.Name })) }]}

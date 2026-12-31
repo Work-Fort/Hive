@@ -10,7 +10,9 @@ import { EXEMPT_HELP, LOCK_HELP, LOCK_LABELS, lockOf } from '../roles/access';
 import type { ProfilesStore, TeamRow } from '../profiles/store';
 import { SettingsSummary } from '../profiles/TeamsView';
 import { createReload } from '../reactive';
+import { createRights } from '../rights';
 import { RowMenu, plural } from '../ui';
+import { CreateTeamDrawer } from './CreateTeamDrawer';
 import { TeamDetailsDialog, teamLabel } from './TeamDetailsDialog';
 
 /** Teams with their default profile and their projects, in one place. */
@@ -38,20 +40,9 @@ export function TeamsDomain(props: {
   const [editing, setEditing] = createSignal<EditorTarget>();
   const [removing, setRemoving] = createSignal<TeamRow>();
   const [renaming, setRenaming] = createSignal<Team>();
-  /** The listed teams the signed-in user may manage (rename and edit). */
-  const manageable = createReload(
-    () => [props.client, props.teams, props.refresh],
-    async () => {
-      const out = new Set<string>();
-      await Promise.all(
-        props.teams.map(async (t) => {
-          if (await props.client.can('team:manage', t.ID).catch(() => false)) out.add(t.ID);
-        }),
-      );
-      return out;
-    },
-    new Set<string>(),
-  );
+  const [creating, setCreating] = createSignal(false);
+  const [deleting, setDeleting] = createSignal<Team>();
+  const can = createRights(() => ({ client: props.client, teams: props.teams.map((t) => t.ID), refresh: props.refresh }), ['team:manage']);
   const listedTeam = (id: string) => props.teams.find((t) => t.ID === id);
 
   /** Every team known: listed ones, and those the profile store derived from agents. */
@@ -72,6 +63,14 @@ export function TeamsDomain(props: {
     void store.load();
   };
 
+  const removeTeam = async (t: Team) => {
+    await props.client.deleteTeam(t.ID);
+    toast({ color: 'success', description: `${t.Name} deleted.` });
+    if (focus() === t.ID) setFocus('');
+    props.onTeamsChanged?.();
+    void store.load();
+  };
+
   return (
     <>
       <void-page-head>
@@ -84,6 +83,13 @@ export function TeamsDomain(props: {
         <void-section-head>
           <h2>Teams</h2>
           <p>Select a team to show only its projects.</p>
+          <Show when={can('team:manage')}>
+            <void-actions>
+              <void-button size="sm" variant="filled" ref={on('void-button', { 'void-click': () => setCreating(true) })}>
+                New team
+              </void-button>
+            </void-actions>
+          </Show>
         </void-section-head>
         <Show when={props.teamsDenied}>
           <PermissionNotice
@@ -186,14 +192,18 @@ export function TeamsDomain(props: {
                               label={`More actions for ${row.team.Name}`}
                               items={[
                                 { value: 'agents', label: 'View agents' },
-                                ...(manageable.value().has(row.team.ID) && listedTeam(row.team.ID)
-                                  ? [{ value: 'details', label: 'Edit team details' }]
+                                ...(listedTeam(row.team.ID)
+                                  ? [can('team:manage', row.team.ID) ? { value: 'details', label: 'Edit team details' } : { value: 'members', label: 'Members' }]
                                   : []),
                                 ...(row.editable && spec() ? [{ value: 'remove', label: 'Remove default', destructive: true, separated: true }] : []),
+                                ...(can('team:manage', row.team.ID) && listedTeam(row.team.ID)
+                                  ? [{ value: 'delete', label: 'Delete team', destructive: true, separated: !(row.editable && spec()) }]
+                                  : []),
                               ]}
                               onSelect={(v) => {
                                 if (v === 'agents') props.onShowAgents(row.team.ID);
-                                else if (v === 'details') setRenaming(listedTeam(row.team.ID));
+                                else if (v === 'details' || v === 'members') setRenaming(listedTeam(row.team.ID));
+                                else if (v === 'delete') setDeleting(listedTeam(row.team.ID));
                                 else setRemoving(row);
                               }}
                             />
@@ -228,8 +238,30 @@ export function TeamsDomain(props: {
           <TeamDetailsDialog
             client={props.client}
             team={team}
+            mayManage={can('team:manage', team.ID)}
             onSaved={() => props.onTeamsChanged?.()}
             onClose={() => setRenaming(undefined)}
+          />
+        )}
+      </Show>
+      <Show when={creating()}>
+        <CreateTeamDrawer
+          client={props.client}
+          onSaved={() => {
+            props.onTeamsChanged?.();
+            void store.load();
+          }}
+          onClose={() => setCreating(false)}
+        />
+      </Show>
+      <Show when={deleting()} keyed>
+        {(team) => (
+          <ConfirmDialog
+            title={`Delete ${team.Name}?`}
+            description="Delete this team? This hides the team from the directory."
+            action="Delete team"
+            onConfirm={() => removeTeam(team)}
+            onClose={() => setDeleting(undefined)}
           />
         )}
       </Show>
