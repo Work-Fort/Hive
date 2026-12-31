@@ -38,3 +38,31 @@ export function NavIcon(props: { name: NavIconName }) {
     </svg>
   );
 }
+
+/** Line icons of the pause, emergency stop and resume controls. */
+const FLEET_PATHS = {
+  pause: ['M8 4v16', 'M16 4v16'],
+  stop: ['M8 2.5h8L21.5 8v8L16 21.5H8L2.5 16V8z'],
+  resume: ['M7 4.5v15L19 12z'],
+  warning: ['M12 3.5L22 20.5H2z', 'M12 10v4.5M12 17.4v.1'],
+} as const;
+
+export function FleetIcon(props: { name: keyof typeof FLEET_PATHS; size?: number }) {
+  return (
+    <svg
+      width={props.size ?? 16}
+      height={props.size ?? 16}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.8"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+      data-fleet-icon={props.name}
+    >
+      <For each={FLEET_PATHS[props.name]}>{(d) => <path d={d} />}</For>
+      {props.name === 'stop' ? <rect x="8.5" y="8.5" width="7" height="7" fill="currentColor" stroke="none" /> : null}
+    </svg>
+  );
+}

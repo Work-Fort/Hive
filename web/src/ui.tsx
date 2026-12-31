@@ -15,6 +15,25 @@ export const HIVE_CSS = `
 [data-hive-app] void-sidebar void-nav-links > a[aria-current="page"] > svg { color: var(--void-color-accent); }
 /* Browsers read align="end" of the popover as text alignment too. */
 [data-hive-app] void-popover-content { text-align: start; }
+/* The bar of a pause or emergency stop: icon, text, and Resume at the end. */
+[data-hive-app] void-alert[data-fleet-pause] { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--void-space-4); padding-inline-start: calc(var(--void-container-padding) + 1.5rem + var(--void-space-4)); }
+[data-hive-app] void-alert[data-fleet-pause] > void-alert-title > svg { position: absolute; inset-block: 0; inset-inline-start: var(--void-container-padding); margin-block: auto; }
+[data-hive-app] void-alert[data-fleet-pause="stop"] > void-alert-title > svg { color: var(--void-color-error); }
+[data-hive-app] void-alert[data-fleet-pause] void-alert-description { color: var(--void-color-text-secondary); }
+[data-hive-app] void-alert[data-fleet-pause] > void-alert-actions { grid-area: 1 / 2 / span 2; margin-top: 0; }
+[data-hive-app] [data-pause-caption="stop"] { color: var(--void-color-error); }
+[data-hive-app] [data-stop-warning] { display: flex; align-items: flex-start; gap: var(--void-space-3); }
+[data-hive-app] [data-stop-warning] > svg { flex: none; color: var(--void-color-warning); }
+[data-hive-app] [data-stop-warning] > p { margin: 0; }
+@media (max-width: 48rem) {
+  [data-hive-app] void-actions[data-fleet-actions] { display: flex; flex-wrap: nowrap; grid-column: 1 / -1; grid-row: auto; margin-top: var(--void-gap-inside); }
+  [data-hive-app] void-actions[data-fleet-actions] > void-button { flex: 1 1 0; --void-button-height: var(--void-hit-target); --void-button-padding: var(--void-space-2); }
+  [data-hive-app] void-alert[data-fleet-pause] { grid-template-columns: minmax(0, 1fr); padding-inline-start: var(--void-container-padding); }
+  [data-hive-app] void-alert[data-fleet-pause] > void-alert-title { display: flex; align-items: center; gap: var(--void-space-2); }
+  [data-hive-app] void-alert[data-fleet-pause] > void-alert-title > svg { position: static; flex: none; margin: 0; }
+  [data-hive-app] void-alert[data-fleet-pause] > void-alert-actions { grid-area: auto; margin-top: var(--void-space-3); }
+  [data-hive-app] void-alert[data-fleet-pause] > void-alert-actions > void-button { flex: 1 1 100%; --void-button-height: var(--void-hit-target); }
+}
 `;
 
 /** Markdown rendered safely (escaped first) inside <void-prose>. */

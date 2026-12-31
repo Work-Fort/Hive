@@ -15,6 +15,8 @@ import { ErrorAlert, ListProblem, listProblem } from './profiles/shared';
 import { ROLLOUT_POLL_MS } from './profiles/rollout';
 import { createProfilesStore } from './profiles/store';
 import { MyDevices } from './devices/MyDevices';
+import { PauseBar } from './pause/controls';
+import { createPauseStore } from './pause/store';
 import { createReload } from './reactive';
 import { MemoryFocus, MemoryLevel } from './memory/MemoryList';
 import { MemoryPanel } from './memory/MemoryPanel';
@@ -247,6 +249,7 @@ export function App(props: HiveAppProps) {
   const [teamsProblem, setTeamsProblem] = createSignal<ListProblem>();
   const [rolesProblem, setRolesProblem] = createSignal<ListProblem>();
   const [agentsProblem, setAgentsProblem] = createSignal<ListProblem>();
+  const pauses = createPauseStore(() => ({ client: client(), teams: teams(), agents: agents(), refresh: refreshCount() }));
   /** Why Hive refused the team list (403), or '' when it was listed. */
   const teamsDenied = () => (teamsProblem()?.denied ? teamsProblem()!.message || 'team:read required' : '');
   /** The models in use that are no longer offered, and whether they were read. */
@@ -598,6 +601,7 @@ export function App(props: HiveAppProps) {
 
   const alerts = (): JSX.Element => (
     <>
+      <PauseBar pauses={pauses} teams={teams()} agents={agents()} />
       <Show when={modelIssues().length > 0 && shown() !== 'model-issues'}>
         <void-alert color="warning" data-model-issues-banner="">
           <void-alert-title>{issueSummary(modelIssues())}</void-alert-title>
@@ -697,6 +701,7 @@ export function App(props: HiveAppProps) {
             <ErrorAlert title="Profiles could not be loaded" message={store.state.error} />
             <AgentsView
               store={store}
+              pauses={pauses}
               teams={teams()}
               accountFilter={accountFilter()}
               onAccountFilter={setAccountFilter}
@@ -714,6 +719,7 @@ export function App(props: HiveAppProps) {
               <TeamsDomain
                 client={client()}
                 store={store}
+                pauses={pauses}
                 teams={teams()}
                 teamsDenied={teamsDenied()}
                 teamsProblem={teamsProblem()}

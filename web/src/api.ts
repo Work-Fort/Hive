@@ -1055,6 +1055,37 @@ export interface SetupGrantBulkRevocation {
   note?: string;
 }
 
+/** After the running turn, or at once: an emergency stop. */
+export type PauseMode = 'AGENT_PAUSE_MODE_AFTER_TURN' | 'AGENT_PAUSE_MODE_IMMEDIATE';
+
+export interface PauseState {
+  paused: boolean;
+  mode?: PauseMode;
+  /** The revision of the change that made it. */
+  revision?: string;
+  reason?: string;
+  paused_at?: string;
+  updated_by?: string;
+}
+
+/** The active pauses that the caller may see. */
+export interface FleetPause {
+  /** Goes up with every change of any pause. */
+  revision: string;
+  fort: PauseState;
+  teams: { target_id: string; state: PauseState }[];
+  agents: { target_id: string; state: PauseState }[];
+}
+
+/** The whole Fort, or teams and agents. */
+export type PauseTargets = { all: true } | { all?: undefined; team_ids?: string[]; agent_ids?: string[] };
+
+/** ProtoJSON leaves false, zero and empty lists out. */
+const withPauses = (p: Partial<FleetPause>): FleetPause => {
+  const scoped = (list: FleetPause['teams'] | undefined) => (list ?? []).map((s) => ({ ...s, state: { ...s.state, paused: !!s.state?.paused } }));
+  return { revision: p.revision ?? '0', fort: { ...p.fort, paused: !!p.fort?.paused }, teams: scoped(p.teams), agents: scoped(p.agents) };
+};
+
 export class APIError extends Error {
   constructor(
     public readonly status: number,
@@ -1129,6 +1160,19 @@ export class HiveClient {
 
   health(): Promise<HealthReport> {
     return this.get<HealthReport>('/v1/health');
+  }
+
+  async getFleetPause(): Promise<FleetPause> {
+    return withPauses(await this.get<Partial<FleetPause>>('/v1/fleet/pause'));
+  }
+
+  async pauseFleet(targets: PauseTargets, mode: PauseMode): Promise<FleetPause> {
+    return withPauses(await this.request<Partial<FleetPause>>('POST', '/v1/fleet/pause', { ...targets, mode }));
+  }
+
+  /** Clears the pauses of the targets only; 409 when any pause changed since expectedRevision. */
+  async resumeFleet(targets: PauseTargets, expectedRevision: string): Promise<FleetPause> {
+    return withPauses(await this.request<Partial<FleetPause>>('POST', '/v1/fleet/resume', { ...targets, expected_revision: expectedRevision }));
   }
 
   /** The caller's devices with saved grants, by kind and serial. Not a list of the devices themselves. */
