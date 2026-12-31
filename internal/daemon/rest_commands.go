@@ -77,7 +77,7 @@ func hiveCommands() []commandDef {
 	return []commandDef{
 		{
 			Name:           "roster",
-			Description:    "Show Hive agent roster summary",
+			Description:    "See all agents and their state",
 			Usage:          "/roster [team or agent]",
 			ArgPlaceholder: "team or agent",
 			RequiresArg:    false,
@@ -86,7 +86,7 @@ func hiveCommands() []commandDef {
 		},
 		{
 			Name:        "teams",
-			Description: "Open Hive Teams view",
+			Description: "Open Teams",
 			Usage:       "/teams",
 			RequiresArg: false,
 			Shareable:   false,
@@ -95,7 +95,7 @@ func hiveCommands() []commandDef {
 		{
 			Name:                "doc",
 			Aliases:             []string{"memory"},
-			Description:         "Open a Hive document",
+			Description:         "Open a document",
 			Usage:               "/doc [title or id]",
 			ArgPlaceholder:      "title or id",
 			Action:              commandAction{Kind: "navigate", Route: "/documents/{arg}", EmptyRoute: "/memory"},
@@ -103,7 +103,7 @@ func hiveCommands() []commandDef {
 		},
 		{
 			Name:                "agent",
-			Description:         "Open a Hive agent",
+			Description:         "Open an agent",
 			Usage:               "/agent [name or id]",
 			ArgPlaceholder:      "name or id",
 			Action:              commandAction{Kind: "navigate", Route: "/agents/{arg}", EmptyRoute: "/agents"},
