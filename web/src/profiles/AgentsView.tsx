@@ -407,7 +407,7 @@ export function AgentsView(props: {
 
   return (
     <>
-      <void-page-head>
+      <void-page-head data-agents-head="">
         <h1>Agents</h1>
         <p>Persistent leads and on-demand workers in one roster. Select any row to open the inspector.</p>
         <FortActions pauses={props.pauses} onStop={() => setStopping(stopAll(rows().length))} />
@@ -921,13 +921,13 @@ function AgentTableRow(props: {
         <void-state color={state().color}>{state().label}</void-state>
         <Show when={props.pause}>
           {(p) => (
-            <div data-void-type="caption" data-pause-caption={p().stop ? 'stop' : 'pause'}>
+            <div data-void-type="caption" data-state-caption="" data-pause-caption={p().stop ? 'stop' : 'pause'}>
               {p().text}
             </div>
           )}
         </Show>
         <Show when={agent().AssignedRole && isLeased(props.row)}>
-          <div data-void-type="caption">{agent().AssignedRole}</div>
+          <div data-void-type="caption" data-state-caption="">{agent().AssignedRole}</div>
         </Show>
       </td>
       <td>

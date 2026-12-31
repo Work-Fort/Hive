@@ -221,6 +221,16 @@ describe('TestHiveEmergencyStopConfirmationModalAndResume', { timeout: 15_000 },
     ]);
   });
 
+  it('says "Not set" where a team has no default to follow', async () => {
+    await admin('/hive/teams');
+    const cells = (team: string) => {
+      const row = button(`More actions for ${team}`, domain(el, 'teams')).closest('tr')!;
+      return [...row.querySelectorAll('td')].map((td) => td.textContent?.trim());
+    };
+    await settled(() => expect(cells('Platform')[4]).toMatch(/^\d+ of 30$/));
+    expect(cells('Studio')[4]).toBe('Not set');
+  });
+
   it('sums several pauses up in one bar and resumes them all, the Fort last', async () => {
     hive.pause({ agent_ids: ['agent-1', 'agent-2'], mode: IMMEDIATE });
     hive.pause({ team_ids: ['t2'], mode: AFTER_TURN }, 'Ada');

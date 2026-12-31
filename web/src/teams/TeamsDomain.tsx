@@ -209,7 +209,11 @@ export function TeamsDomain(props: {
                         <td>
                           <SettingsSummary settings={spec()?.settings} />
                         </td>
-                        <td>{spec() && !props.agentsProblem ? `${followers(row)} of ${members(row.team.ID).length}` : '—'}</td>
+                        <td>
+                          <Show when={spec()} fallback={<span data-void-type="caption">Not set</span>}>
+                            {props.agentsProblem ? '—' : `${followers(row)} of ${members(row.team.ID).length}`}
+                          </Show>
+                        </td>
                         <td>
                           <void-actions>
                             <void-button
