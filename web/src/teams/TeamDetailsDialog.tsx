@@ -5,6 +5,7 @@ import type { HiveClient, Team, TeamUpdate } from '../api';
 import { useBusy } from '../busy';
 import { ErrorAlert, Text } from '../profiles/shared';
 import { errorText } from '../profiles/store';
+import { TeamMembers } from './TeamMembers';
 
 /** The name a team is shown by: its display name, or its name without one. */
 export const teamLabel = (t: Pick<Team, 'Name' | 'DisplayName'>) => t.DisplayName?.trim() || t.Name;
@@ -24,8 +25,11 @@ export function teamChanges(t: Team, form: { name: string; display: string; hand
   return out;
 }
 
-/** Edits a team's name, display name and Sharkfin handle. The slug stays. */
-export function TeamDetailsDialog(props: { client: HiveClient; team: Team; onSaved: () => void; onClose: () => void }) {
+/**
+ * Edits a team's name, display name, Sharkfin handle and members. The slug
+ * stays. Those who may not manage the team only see its members.
+ */
+export function TeamDetailsDialog(props: { client: HiveClient; team: Team; mayManage: boolean; onSaved: () => void; onClose: () => void }) {
   useBusy();
   const [name, setName] = createSignal(props.team.Name);
   const [display, setDisplay] = createSignal(props.team.DisplayName ?? '');
@@ -36,6 +40,8 @@ export function TeamDetailsDialog(props: { client: HiveClient; team: Team; onSav
   const changes = () => teamChanges(props.team, { name: name(), display: display(), handle: handle() });
   const nameProblem = () => (name().trim() ? '' : 'Enter a name.');
   const changed = () => Object.keys(changes()).length > 0;
+
+  const title = () => (props.mayManage ? `Edit ${props.team.Name}` : props.team.Name);
 
   const save = async () => {
     if (nameProblem() || !changed()) return;
@@ -56,50 +62,58 @@ export function TeamDetailsDialog(props: { client: HiveClient; team: Team; onSav
     <void-dialog
       open
       size="md"
-      aria-label={`Edit ${props.team.Name}`}
+      aria-label={title()}
       ref={on('void-dialog', { 'void-close': (ev) => (busy() ? ev.preventDefault() : props.onClose()) })}
     >
-      <void-dialog-title>Edit {props.team.Name}</void-dialog-title>
-      <void-dialog-description>Rename the team or change how Sharkfin and Scope show it.</void-dialog-description>
+      <void-dialog-title>{title()}</void-dialog-title>
+      <Show when={props.mayManage}>
+        <void-dialog-description>Rename the team or change how Sharkfin and Scope show it.</void-dialog-description>
+      </Show>
       <void-dialog-body>
         <void-stack gap="inside">
-          <ErrorAlert title="Nothing was changed" message={error()} />
-          <Text label="Name" value={name()} required error={nameProblem()} onChange={setName} />
-          <Text
-            label="Display name"
-            value={display()}
-            placeholder={name().trim()}
-            helper="Shown as the team's section label in Sharkfin and Scope. Empty uses the name."
-            onChange={setDisplay}
-          />
-          <Text
-            label="Sharkfin handle"
-            value={handle()}
-            placeholder="team-handle"
-            helper="Mention handle, without the @. Optional; empty removes it."
-            onChange={setHandle}
-          />
-          <Show when={props.team.Slug}>
-            <void-field label="Slug">
-              <span data-void-type="code" data-team-slug="">
-                {props.team.Slug}
-              </span>
-              <void-field-helper>The slug never changes, so references to the team in other services keep working.</void-field-helper>
-            </void-field>
+          <Show when={props.mayManage}>
+            <ErrorAlert title="Nothing was changed" message={error()} />
+            <Text label="Name" value={name()} required error={nameProblem()} onChange={setName} />
+            <Text
+              label="Display name"
+              value={display()}
+              placeholder={name().trim()}
+              helper="Shown as the team's section label in Sharkfin and Scope. Empty uses the name."
+              onChange={setDisplay}
+            />
+            <Text
+              label="Sharkfin handle"
+              value={handle()}
+              placeholder="team-handle"
+              helper="Mention handle, without the @. Optional; empty removes it."
+              onChange={setHandle}
+            />
+            <Show when={props.team.Slug}>
+              <void-field label="Slug">
+                <span data-void-type="code" data-team-slug="">
+                  {props.team.Slug}
+                </span>
+                <void-field-helper>The slug never changes, so references to the team in other services keep working.</void-field-helper>
+              </void-field>
+            </Show>
           </Show>
+          <TeamMembers client={props.client} team={props.team} mayManage={props.mayManage} />
         </void-stack>
       </void-dialog-body>
       <void-dialog-actions>
         <void-button disabled={busy()} ref={on('void-button', { 'void-click': () => props.onClose() })}>
-          Cancel
+          {/* Member changes are already saved: there is only something to cancel in the fields. */}
+          {changed() ? 'Cancel' : 'Close'}
         </void-button>
-        <void-button
-          variant="filled"
-          disabled={busy() || !!nameProblem() || !changed()}
-          ref={on('void-button', { 'void-click': () => void save() })}
-        >
-          Save
-        </void-button>
+        <Show when={props.mayManage}>
+          <void-button
+            variant="filled"
+            disabled={busy() || !!nameProblem() || !changed()}
+            ref={on('void-button', { 'void-click': () => void save() })}
+          >
+            Save
+          </void-button>
+        </Show>
       </void-dialog-actions>
     </void-dialog>
   );

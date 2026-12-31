@@ -31,6 +31,27 @@ export interface TeamUpdate {
   sharkfin_handle?: string;
 }
 
+/** A new team; Hive derives the slug from the name and falls back to it as display name. */
+export interface TeamInput {
+  name: string;
+  slug?: string;
+  display_name?: string;
+  sharkfin_handle?: string;
+}
+
+/** An effective member of a team. */
+export interface TeamMember {
+  kind: 'agent' | 'user';
+  /** The agent ID, or the OIDC subject of a user. */
+  principal: string;
+  /** Exact Sharkfin username; the agent ID for agents. */
+  username: string;
+  /** Whether the member may hold the team's Sharkfin handle. */
+  can_hold_handle: boolean;
+  /** False when the member only comes from the agent's primary team. */
+  explicit: boolean;
+}
+
 /** How a role is locked: follow its team, or override it. */
 export type RoleLock = 'inherit' | 'locked' | 'unlocked';
 
@@ -132,6 +153,24 @@ export interface Project {
   CreatedAt: string;
   UpdatedAt: string;
 }
+
+/** The Leads of a project; a change must name the revision it is based on. */
+export interface ProjectLeads {
+  project_id: string;
+  lead_agent_ids: string[];
+  /** An int64, so a string in ProtoJSON. */
+  revision: string;
+}
+
+export interface RoleInput {
+  name: string;
+  parent_id?: string;
+  owner_team_id?: string;
+  lock?: RoleLock;
+}
+
+/** Who holds a role by a grant: a person (by OIDC subject) or the people of a team. */
+export type RoleHolderKind = 'user' | 'team';
 
 export interface BasePrompt {
   id: string;
@@ -798,6 +837,8 @@ export interface DirectoryPrincipal {
   principal: string;
   /** Empty when unknown. */
   display_name: string;
+  /** Exact Sharkfin username, when known. */
+  username?: string;
 }
 
 /** An entry of the team directory. */
@@ -818,6 +859,14 @@ export class APIError extends Error {
 
 const deviceGrantsPath = (kind: string, serial: string) =>
   `/v1/me/devices/${encodeURIComponent(kind)}/${encodeURIComponent(serial)}/grants`;
+
+/** ProtoJSON leaves an empty list out. */
+const withLeads = (l: ProjectLeads): ProjectLeads => ({ ...l, lead_agent_ids: l.lead_agent_ids ?? [] });
+
+const memberPath = (teamID: string) => `/v1/teams/${encodeURIComponent(teamID)}/members`;
+
+const roleGrantsPath = (kind: RoleHolderKind, holder: string) =>
+  `/v1/${kind === 'team' ? 'teams' : 'users'}/${encodeURIComponent(holder)}/roles`;
 
 export class HiveClient {
   private readonly base: string;
@@ -894,12 +943,66 @@ export class HiveClient {
     return (await this.get<{ principals?: DirectoryPrincipal[] }>('/v1/directory/principals?kind=agent')).principals ?? [];
   }
 
+  async listDirectoryUsers(): Promise<DirectoryPrincipal[]> {
+    return (await this.get<{ principals?: DirectoryPrincipal[] }>('/v1/directory/principals?kind=user')).principals ?? [];
+  }
+
   async listDirectoryTeams(): Promise<DirectoryTeam[]> {
     return (await this.get<{ teams?: DirectoryTeam[] }>('/v1/directory/teams')).teams ?? [];
   }
 
   listTeams(): Promise<Team[]> {
     return this.get<Team[]>('/v1/teams');
+  }
+
+  createTeam(input: TeamInput): Promise<Team> {
+    return this.request<Team>('POST', '/v1/teams', input);
+  }
+
+  /** Refused with 409 while the team has agents or tasks. */
+  deleteTeam(teamID: string): Promise<void> {
+    return this.request<void>('DELETE', `/v1/teams/${encodeURIComponent(teamID)}`);
+  }
+
+  /** The effective members, including agents whose primary team it is. */
+  listTeamMembers(teamID: string): Promise<TeamMember[]> {
+    return this.get<TeamMember[]>(memberPath(teamID));
+  }
+
+  /** Adds a member, or replaces its username and handle permission. */
+  putTeamMember(teamID: string, member: Omit<TeamMember, 'explicit' | 'username'> & { username?: string }): Promise<TeamMember> {
+    return this.request<TeamMember>('PUT', memberPath(teamID), member);
+  }
+
+  /** Removes an explicit member; an agent stays a member of its primary team. */
+  removeTeamMember(teamID: string, kind: TeamMember['kind'], principal: string): Promise<void> {
+    return this.request<void>('DELETE', `${memberPath(teamID)}/${kind}/${encodeURIComponent(principal)}`);
+  }
+
+  createRole(input: RoleInput): Promise<Role> {
+    return this.request<Role>('POST', '/v1/roles', input);
+  }
+
+  /** Replaces the name and the parent; an empty parent_id clears it. */
+  updateRole(roleID: string, input: { name: string; parent_id: string }): Promise<Role> {
+    return this.request<Role>('PUT', `/v1/roles/${encodeURIComponent(roleID)}`, input);
+  }
+
+  deleteRole(roleID: string): Promise<void> {
+    return this.request<void>('DELETE', `/v1/roles/${encodeURIComponent(roleID)}`);
+  }
+
+  /** The roles granted directly to a person, or to the people of a team. */
+  listRoleGrants(kind: RoleHolderKind, holder: string): Promise<Role[]> {
+    return this.get<Role[]>(roleGrantsPath(kind, holder));
+  }
+
+  grantRole(kind: RoleHolderKind, holder: string, roleID: string): Promise<void> {
+    return this.request<void>('PUT', `${roleGrantsPath(kind, holder)}/${encodeURIComponent(roleID)}`);
+  }
+
+  revokeRole(kind: RoleHolderKind, holder: string, roleID: string): Promise<void> {
+    return this.request<void>('DELETE', `${roleGrantsPath(kind, holder)}/${encodeURIComponent(roleID)}`);
   }
 
   setRoleOwner(roleID: string, ownerTeamID: string): Promise<Role> {
@@ -1107,6 +1210,24 @@ export class HiveClient {
 
   createProject(input: { name: string; team_id: string }): Promise<Project> {
     return this.request<Project>('POST', '/v1/projects', input);
+  }
+
+  /** Renames a project or moves it to another team; a missing field stays as it is. */
+  updateProject(id: string, input: { name?: string; team_id?: string }): Promise<Project> {
+    return this.request<Project>('PATCH', `/v1/projects/${encodeURIComponent(id)}`, input);
+  }
+
+  async getProjectLeads(id: string): Promise<ProjectLeads> {
+    return withLeads(await this.get<ProjectLeads>(`/v1/projects/${encodeURIComponent(id)}/leads`));
+  }
+
+  /** Replaces the Leads; refused with 409 when they changed since `revision`. */
+  async setProjectLeads(id: string, revision: string, agentIDs: string[]): Promise<ProjectLeads> {
+    const body = {
+      expected_revision: revision,
+      ...(agentIDs.length > 0 ? { lead_agent_ids: agentIDs } : { clear_all: true }),
+    };
+    return withLeads(await this.request<ProjectLeads>('PUT', `/v1/projects/${encodeURIComponent(id)}/leads`, body));
   }
 
   deleteProject(id: string): Promise<void> {

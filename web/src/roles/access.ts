@@ -41,3 +41,22 @@ export function whyReadOnly(role: Role, access: RoleAccess | undefined, teams: T
 
 export const lockSummary = (r: Role) =>
   r.locked ? 'Locked' : lockOf(r) === 'inherit' ? 'Open' : LOCK_LABELS[lockOf(r)];
+
+/** A role and its ancestors, root first. A cycle or unknown parent ends the chain. */
+export function roleChain(roles: Role[], id: string): Role[] {
+  const byID = new Map(roles.map((r) => [r.ID, r]));
+  const chain: Role[] = [];
+  const seen = new Set<string>();
+  for (let r = byID.get(id); r && !seen.has(r.ID); r = r.ParentID ? byID.get(r.ParentID) : undefined) {
+    seen.add(r.ID);
+    chain.unshift(r);
+  }
+  return chain;
+}
+
+/** Whether the user holds a capability on a team, or on all teams without one. */
+export type Can = (capability: string, teamID?: string) => boolean;
+
+/** The rights that changing, granting and revoking the role all take. */
+export const mayWriteRole = (r: Role, can: Can) =>
+  can('role:write', r.owner_team_id ?? '') && (!r.locked || can('role:lock', r.owner_team_id ?? ''));
