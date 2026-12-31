@@ -63,7 +63,8 @@ describe('account rollout', () => {
       const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
       if (init?.method === 'POST') {
         const body = init.body ? (JSON.parse(init.body as string) as RolloutRequest) : undefined;
-        server.posts.push({ url, body });
+        // The authorization check is a POST that only reads.
+        if (url !== '/v1/authz/check') server.posts.push({ url, body });
         if (url === '/v1/account-rollouts') {
           const p = preview(body!.exclude);
           if (body!.dry_run) return json({ preview: p });

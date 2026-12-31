@@ -10,6 +10,7 @@ import { PresetsView } from './profiles/PresetsView';
 import { KeepersView } from './profiles/KeepersView';
 import { RuntimeEnvView } from './profiles/RuntimeEnvView';
 import { RuntimeImagesView } from './profiles/RuntimeImagesView';
+import { ToolSetsView } from './profiles/ToolSetsView';
 import { ErrorAlert, ListProblem, listProblem } from './profiles/shared';
 import { ROLLOUT_POLL_MS } from './profiles/rollout';
 import { createProfilesStore } from './profiles/store';
@@ -24,12 +25,13 @@ import { HIVE_CSS, plural } from './ui';
 /** The domains of the sidebar, and the model issues. */
 export type HiveSection = 'agents' | 'teams' | 'roles' | 'memory' | 'devices' | 'accounts' | 'model-issues';
 
-export type AccountsTab = 'accounts' | 'presets' | 'images' | 'runtime-env' | 'keepers';
+export type AccountsTab = 'accounts' | 'presets' | 'images' | 'tool-sets' | 'runtime-env' | 'keepers';
 
 const ACCOUNTS_TABS: { value: AccountsTab; label: string }[] = [
   { value: 'accounts', label: 'Provider accounts' },
   { value: 'presets', label: 'Model presets' },
   { value: 'images', label: 'Runtime images' },
+  { value: 'tool-sets', label: 'Tool sets' },
   { value: 'runtime-env', label: 'Runtime environment' },
   { value: 'keepers', label: 'Default keepers' },
 ];
@@ -64,7 +66,7 @@ export function sectionFromRoute(route?: string): HiveSection {
   if (memoryScopeFromRoute(route)) return 'memory';
   const s = segmentsOf(route);
   if (modelIssueFromRoute(route)) return 'model-issues';
-  if (['accounts', 'presets', 'images', 'runtime-env', 'keepers'].some((tab) => s.includes(tab))) return 'accounts';
+  if (['accounts', 'presets', 'images', 'tool-sets', 'runtime-env', 'keepers'].some((tab) => s.includes(tab))) return 'accounts';
   if (s.includes('base-prompts') || s.includes('prompts') || s.includes('roles') || s.includes('docs')) return 'roles';
   if (s.includes('memory')) return 'memory';
   if (s.includes('teams') || s.includes('team-defaults')) return 'teams';
@@ -84,6 +86,7 @@ export function accountsTabFromRoute(route?: string): AccountsTab | undefined {
   const s = segmentsOf(route);
   if (s.includes('presets')) return 'presets';
   if (s.includes('images')) return 'images';
+  if (s.includes('tool-sets')) return 'tool-sets';
   if (s.includes('runtime-env')) return 'runtime-env';
   if (s.includes('keepers')) return 'keepers';
   if (s.includes('accounts')) return 'accounts';
@@ -689,6 +692,8 @@ export function App(props: HiveAppProps) {
               teamFilter={teamFilter()}
               onTeamFilter={setTeamFilter}
               refresh={refreshCount()}
+              roles={roles()}
+              onAgentsChanged={() => void refreshAll()}
               inspect={agentRequest()}
               onInspectorClose={() => setPendingAgent('')}
             />
@@ -828,6 +833,13 @@ export function App(props: HiveAppProps) {
                   <Show when={accountsTab() === 'images'}>
                     <void-stack gap="group">
                       <RuntimeImagesView client={client()} refresh={refreshCount()} />
+                    </void-stack>
+                  </Show>
+                </void-tabs-content>
+                <void-tabs-content value="tool-sets">
+                  <Show when={accountsTab() === 'tool-sets'}>
+                    <void-stack gap="group">
+                      <ToolSetsView client={client()} refresh={refreshCount()} />
                     </void-stack>
                   </Show>
                 </void-tabs-content>

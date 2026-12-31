@@ -1,7 +1,8 @@
 import { For, Show, createEffect, createMemo, createSignal, untrack } from 'solid-js';
 import { toast } from '@voidable/ui';
 import { on } from '../events';
-import type { Agent, Team } from '../api';
+import type { Agent, Role, Team } from '../api';
+import { createRights } from '../rights';
 import { AgentProjectDialog } from '../projects/ProjectsCard';
 import { MenuItem, RowMenu, plural } from '../ui';
 import {
@@ -39,12 +40,13 @@ import {
 } from './model';
 import { DisableDialog } from './AgentSwitch';
 import { AgentInspector, InspectorTab } from './AgentInspector';
+import { CreateAgentDrawer } from './CreateAgentDrawer';
 import { EditorTarget, ProfileEditor } from './ProfileEditor';
 import { RolloutDialog } from './RolloutDialog';
 import { RolloutProgress } from './RolloutProgress';
 import { isActive } from './rollout';
 import { ConfirmDialog } from './shared';
-import type { ProfilesStore } from './store';
+import { ProfilesStore, errorText } from './store';
 
 const SOURCE_LABEL: Record<ProfileState, string> = {
   own: 'Own profile',
@@ -61,6 +63,9 @@ const PERSISTENCE_LABEL: Record<Exclude<Persistence, ''>, string> = {
 
 export const DEFAULT_PAGE_SIZE = 50;
 
+/** A status of Hive, such as already_running, as words. */
+const words = (status: string) => status.replaceAll('_', ' ');
+
 /** The default Agents view: the whole fleet, filtered, paged and inspectable. */
 export function AgentsView(props: {
   store: ProfilesStore;
@@ -74,6 +79,10 @@ export function AgentsView(props: {
   teams: Team[];
   /** Reloads inspector reads whenever this changes. */
   refresh: number;
+  /** Offered when assigning roles to an agent. */
+  roles: Role[];
+  /** Called after an agent was created or deleted. */
+  onAgentsChanged?: () => void;
   /** Opens the inspector of this agent; each new object opens it again. */
   inspect?: { id: string };
   /** Called when the inspector is closed. */
@@ -101,6 +110,15 @@ export function AgentsView(props: {
   const [replacing, setReplacing] = createSignal<AgentRow>();
   const [projectFor, setProjectFor] = createSignal<Agent>();
   const [rollingOut, setRollingOut] = createSignal<AgentRow[]>();
+  const [creating, setCreating] = createSignal(false);
+  const [deleting, setDeleting] = createSignal<AgentRow>();
+  const [recovering, setRecovering] = createSignal<AgentRow>();
+  const can = createRights(
+    () => ({ client: store.client(), teams: props.teams.map((t) => t.ID), refresh: props.refresh }),
+    ['agent:manage', 'team:manage', 'agent:wake'],
+  );
+  /** Creating an agent also makes it a member of its team. */
+  const createTeams = () => props.teams.filter((t) => can('agent:manage', t.ID) && can('team:manage', t.ID));
   let table: HTMLElementTagNameMap['void-table'] | undefined;
 
   const rows = () => store.state.agents;
@@ -242,7 +260,57 @@ export function AgentsView(props: {
     }
   };
 
+  const wake = async (row: AgentRow) => {
+    try {
+      const { status } = await store.client().wakeAgent(row.agent.ID);
+      toast({ color: 'success', description: `${row.agent.Name}: ${words(status)}` });
+      void store.refreshReplacements((r) => r.agent.ID === row.agent.ID);
+    } catch (err) {
+      toast({ color: 'error', title: `${row.agent.Name} was not changed`, description: errorText(err) });
+    }
+  };
+
+  const recover = async (row: AgentRow) => {
+    const { action, reason } = await store.client().recoverAgent(row.agent.ID);
+    toast({
+      color: action === 'queued' ? 'success' : 'warning',
+      description: `${row.agent.Name}: ${words(action)}${reason ? ` (${words(reason)})` : ''}`,
+    });
+    void store.refreshReplacements((r) => r.agent.ID === row.agent.ID);
+  };
+
+  const changed = () => {
+    void store.load();
+    props.onAgentsChanged?.();
+  };
+
+  const remove = async (row: AgentRow) => {
+    const { ID, Name } = row.agent;
+    await store.client().deleteAgent(ID);
+    toast({ color: 'success', description: `Deleted ${Name}.` });
+    if (inspecting() === ID) {
+      setInspecting('');
+      props.onInspectorClose?.();
+    }
+    setSelected((ids) => ids.filter((id) => id !== ID));
+    changed();
+  };
+
+  /** Starting, recovering and deleting the agent, as far as the user may. */
+  const lifecycleMenu = (row: AgentRow): { start: MenuItem[]; remove: MenuItem[] } => ({
+    start: [
+      ...(row.manageable || can('agent:wake', row.agent.TeamID)
+        ? [{ value: 'wake', label: 'Wake agent', disabled: row.agent.Switch?.enabled === false }]
+        : []),
+      ...(row.editable ? [{ value: 'recover', label: 'Recover agent' }] : []),
+    ],
+    remove: row.manageable ? [{ value: 'delete', label: 'Delete agent', destructive: true, separated: true }] : [],
+  });
   const menuFor = (row: AgentRow): MenuItem[] => {
+    const { start, remove } = lifecycleMenu(row);
+    return [...profileMenu(row), ...start, ...switchMenu(row), ...remove];
+  };
+  const profileMenu = (row: AgentRow): MenuItem[] => {
     if (!row.editable) return [];
     const items: MenuItem[] = [{ value: 'project', label: row.agent.Project ? 'Change project' : 'Set project' }];
     if (row.replacements?.available) {
@@ -253,14 +321,15 @@ export function AgentsView(props: {
       });
     }
     if (row.profile?.profile) items.push({ value: 'reset', label: 'Reset to default' });
-    if (row.agent.Switch && row.replacements?.available) {
-      items.push(
-        row.agent.Switch.enabled
-          ? { value: 'disable', label: 'Disable', destructive: true, separated: true, disabled: isSwitching(row) }
-          : { value: 'enable', label: 'Enable', separated: true, disabled: isSwitching(row) },
-      );
-    }
     return items;
+  };
+  const switchMenu = (row: AgentRow): MenuItem[] => {
+    if (!row.editable || !row.agent.Switch || !row.replacements?.available) return [];
+    return [
+      row.agent.Switch.enabled
+        ? { value: 'disable', label: 'Disable', destructive: true, separated: true, disabled: isSwitching(row) }
+        : { value: 'enable', label: 'Enable', separated: true, disabled: isSwitching(row) },
+    ];
   };
   const onMenu = (row: AgentRow, value: string) => {
     if (value === 'project') setProjectFor(row.agent);
@@ -268,6 +337,9 @@ export function AgentsView(props: {
     else if (value === 'reset') setResetting(row);
     else if (value === 'disable') setDisabling(row);
     else if (value === 'enable') void enable(row);
+    else if (value === 'wake') void wake(row);
+    else if (value === 'recover') setRecovering(row);
+    else if (value === 'delete') setDeleting(row);
   };
 
   /** Removable chips for the filters in force. */
@@ -402,10 +474,11 @@ export function AgentsView(props: {
           <RowMenu
             label="More actions"
             items={[
+              ...(createTeams().length > 0 ? [{ value: 'create', label: 'New agent' }] : []),
               { value: 'advanced', label: advanced() ? 'Hide advanced columns' : 'Show advanced columns' },
               { value: 'reset', label: 'Reset filters', disabled: !hasFilters(filters()) },
             ]}
-            onSelect={(v) => (v === 'advanced' ? setAdvanced((on) => !on) : clearFilters())}
+            onSelect={(v) => (v === 'create' ? setCreating(true) : v === 'advanced' ? setAdvanced((on) => !on) : clearFilters())}
           />
         </void-toolbar>
 
@@ -582,6 +655,9 @@ export function AgentsView(props: {
             tab={inspectorTab()}
             onTab={setInspectorTab}
             refresh={props.refresh}
+            roles={props.roles}
+            menu={[...lifecycleMenu(row).start, ...lifecycleMenu(row).remove]}
+            onMenu={(v) => onMenu(row, v)}
             onReset={() => setResetting(row)}
             onReplace={() => setReplacing(row)}
             onDisable={() => setDisabling(row)}
@@ -631,6 +707,32 @@ export function AgentsView(props: {
             name={row.agent.Name}
             onDisable={(now) => store.switchAgent(row.agent.ID, false, now)}
             onClose={() => setDisabling(undefined)}
+          />
+        )}
+      </Show>
+      <Show when={creating()}>
+        <CreateAgentDrawer store={store} teams={createTeams()} onSaved={changed} onClose={() => setCreating(false)} />
+      </Show>
+      <Show when={recovering()} keyed>
+        {(row) => (
+          <ConfirmDialog
+            title="Recover agent"
+            description={`${row.agent.Name}: recover an agent that cannot start to its last verified image and own profile.`}
+            action="Recover agent"
+            harmless
+            onConfirm={() => recover(row)}
+            onClose={() => setRecovering(undefined)}
+          />
+        )}
+      </Show>
+      <Show when={deleting()} keyed>
+        {(row) => (
+          <ConfirmDialog
+            title="Delete agent"
+            description={`${row.agent.Name} (${row.agent.ID})`}
+            action="Delete agent"
+            onConfirm={() => remove(row)}
+            onClose={() => setDeleting(undefined)}
           />
         )}
       </Show>

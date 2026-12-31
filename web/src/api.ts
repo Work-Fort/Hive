@@ -87,8 +87,25 @@ export interface Document {
   UpdatedBy?: string;
   /** always: in every provisioning response; reference: only counted, fetched on demand. Older servers omit it (always). */
   Load?: MemoryLoad;
+  /** Memory: the person who gave the rule; memory reviews never delete it on their own judgment. */
+  GivenBy?: string;
+  /** Memory: the lower-level documents a promoted rule was made from. */
+  PromotedFrom?: MemorySource[];
   CreatedAt: string;
   UpdatedAt: string;
+}
+
+/** A lower-level memory document that a promoted rule was made from. */
+export interface MemorySource {
+  document_id: string;
+  level: 'agent' | 'team' | 'project';
+  owner_id: string;
+}
+
+/** The review marks of a memory document; a missing one stays as it is, an empty one is cleared. */
+export interface MemoryMarks {
+  given_by?: string;
+  promoted_from?: MemorySource[];
 }
 
 /** A file attached to a document, without its bytes: a workfort.hive.v1 DocumentAttachment. */
@@ -234,6 +251,123 @@ export interface Agent {
   UpdatedAt: string;
   /** Absent when the server cannot switch agents. */
   Switch?: AgentSwitch;
+  /** Whether the agent may act at all; independent of Switch. Older servers omit it. */
+  access_state?: AgentAccessState;
+}
+
+export type AgentAccessState = 'AGENT_ACCESS_STATE_ACTIVE' | 'AGENT_ACCESS_STATE_DISABLED';
+
+/** A single agent, with the roles assigned to it. */
+export interface AgentDetail extends Agent {
+  roles?: AgentRole[];
+}
+
+export interface AgentRole {
+  RoleID: string;
+  /** Lower numbers take precedence. */
+  Priority: number;
+}
+
+export interface CreateAgentInput {
+  id: string;
+  name: string;
+  team_id: string;
+  model?: string;
+  runtime?: string;
+  lead_id?: string;
+  /** Needs agent:manage on all teams, as does tool_set. */
+  nexus_vm_id?: string;
+  tool_set?: string;
+  project?: string;
+}
+
+/** The answer to a wake that Hive accepted. */
+export interface WakeResult {
+  status: string;
+}
+
+/** The answer to a recovery; reason says why nothing was queued. */
+export interface RecoverResult {
+  action: 'queued' | 'skipped' | 'noop';
+  reason?: string;
+}
+
+export interface WakeDrive {
+  id: string;
+  read_only?: boolean;
+}
+
+/** How Hive recreates an agent's VM. A PUT replaces all of it. */
+export interface WakeSpecInput {
+  node_url?: string;
+  node_id?: string;
+  vm_name?: string;
+  state_drive?: string;
+  secrets_drive?: string;
+  secrets_drive_read_only?: boolean;
+  drives?: WakeDrive[];
+  shares?: string[];
+  network_id?: string;
+  cores: number;
+  memory_gib: number;
+  root_size?: string;
+  tags?: string[];
+  runs_as?: string;
+  /** Never secrets. */
+  env?: Record<string, string>;
+  restart_policy?: string;
+  max_idle_minutes?: number;
+  max_duration_minutes?: number;
+  stopped_ttl_sec?: number;
+  allow_root?: boolean;
+  allow_root_reason?: string;
+}
+
+export interface WakeSpec extends WakeSpecInput {
+  agent_id: string;
+  updated_by?: string;
+  updated_at: string;
+}
+
+export interface ToolPackage {
+  name: string;
+  source?: string;
+}
+
+export interface ToolDownload {
+  url: string;
+  sha256: string;
+  path?: string;
+}
+
+export interface ToolBinary {
+  name: string;
+  version: string;
+  /** By architecture: amd64, arm64. */
+  arch: Record<string, ToolDownload>;
+}
+
+export interface ToolCheck {
+  name: string;
+  script: string;
+}
+
+/** What an agent image is built from. A PUT replaces all of it. */
+export interface ToolSetInput {
+  description?: string;
+  packages?: ToolPackage[];
+  binaries?: ToolBinary[];
+  /** Never secrets. */
+  env?: Record<string, string>;
+  checks?: ToolCheck[];
+}
+
+export interface ToolSet extends ToolSetInput {
+  name: string;
+  /** Rises when the content changes. */
+  revision: number;
+  /** The current image per runtime and node. */
+  images: { runtime: string; node_id: string; image: string; set_revision: number }[];
 }
 
 export type SwitchStep =
@@ -1051,8 +1185,73 @@ export class HiveClient {
     return this.get<Agent[]>('/v1/agents');
   }
 
-  getAgent(agentID: string): Promise<Agent> {
-    return this.get<Agent>(`/v1/agents/${encodeURIComponent(agentID)}`);
+  getAgent(agentID: string): Promise<AgentDetail> {
+    return this.get<AgentDetail>(agentPath(agentID));
+  }
+
+  createAgent(input: CreateAgentInput): Promise<Agent> {
+    return this.request<Agent>('POST', '/v1/agents', input);
+  }
+
+  deleteAgent(agentID: string): Promise<void> {
+    return this.request<void>('DELETE', agentPath(agentID));
+  }
+
+  /** Replaces every role assignment of the agent. */
+  setAgentRoles(agentID: string, roles: AgentRole[]): Promise<AgentRole[]> {
+    return this.request<AgentRole[]>('PUT', `${agentPath(agentID)}/roles`, {
+      roles: roles.map((r) => ({ role_id: r.RoleID, priority: r.Priority })),
+    });
+  }
+
+  setAgentAccess(agentID: string, state: AgentAccessState, reason = ''): Promise<{ access_state?: AgentAccessState }> {
+    return this.request('PUT', `${agentPath(agentID)}/access`, { access_state: state, ...(reason ? { reason } : {}) });
+  }
+
+  /** Starts the agent's VM or recreates it from its wake spec; returns at once. */
+  wakeAgent(agentID: string): Promise<WakeResult> {
+    return this.request<WakeResult>('POST', `${agentPath(agentID)}/wake`);
+  }
+
+  /** Returns a broken agent to its last verified image and profile, if Hive finds it broken. */
+  recoverAgent(agentID: string): Promise<RecoverResult> {
+    return this.request<RecoverResult>('POST', `${agentPath(agentID)}/recover`);
+  }
+
+  /** Undefined while the agent has no wake spec. */
+  async getWakeSpec(agentID: string): Promise<WakeSpec | undefined> {
+    try {
+      return await this.get<WakeSpec>(`${agentPath(agentID)}/wake-spec`);
+    } catch (err) {
+      if (err instanceof APIError && err.status === 404) return undefined;
+      throw err;
+    }
+  }
+
+  putWakeSpec(agentID: string, spec: WakeSpecInput): Promise<WakeSpec> {
+    return this.request<WakeSpec>('PUT', `${agentPath(agentID)}/wake-spec`, spec);
+  }
+
+  deleteWakeSpec(agentID: string): Promise<void> {
+    return this.request<void>('DELETE', `${agentPath(agentID)}/wake-spec`);
+  }
+
+  async listToolSets(): Promise<ToolSet[]> {
+    return (await this.get<ToolSet[] | null>('/v1/tool-sets')) ?? [];
+  }
+
+  /** Creates the tool set or replaces it. */
+  putToolSet(name: string, input: ToolSetInput): Promise<ToolSet> {
+    return this.request<ToolSet>('PUT', `/v1/tool-sets/${encodeURIComponent(name)}`, input);
+  }
+
+  /** Refused with 409 while an agent uses the set. */
+  deleteToolSet(name: string): Promise<void> {
+    return this.request<void>('DELETE', `/v1/tool-sets/${encodeURIComponent(name)}`);
+  }
+
+  setMemoryMarks(docID: string, marks: MemoryMarks): Promise<Document> {
+    return this.request<Document>('PATCH', `/v1/memory/${encodeURIComponent(docID)}/marks`, marks);
   }
 
   /** Returns at once; the agent's `Switch.step` tells the progress. */
@@ -1502,6 +1701,10 @@ export class HiveClient {
   skipRolloutAgent(id: string, agentID: string): Promise<Rollout> {
     return this.request<Rollout>('POST', `${rolloutPath(id)}/skip/${encodeURIComponent(agentID)}`);
   }
+}
+
+function agentPath(id: string): string {
+  return `/v1/agents/${encodeURIComponent(id)}`;
 }
 
 function documentPath(id: string): string {

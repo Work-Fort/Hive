@@ -330,6 +330,29 @@ type DocumentRevisionPage struct {
 	NextBefore int `json:"NextBefore,omitempty"`
 }
 
+// DeletedDocument is a deleted document, as its deleting version says.
+type DeletedDocument struct {
+	DocumentID string `json:"DocumentID"`
+	Kind       string `json:"Kind"`
+	OwnerID    string `json:"OwnerID,omitempty"`
+	// OwnerExists is false when the owner is gone too: the document cannot be
+	// restored.
+	OwnerExists bool      `json:"OwnerExists"`
+	Title       string    `json:"Title"`
+	Load        string    `json:"Load"`
+	Number      int       `json:"Number"`
+	DeletedAt   time.Time `json:"DeletedAt"`
+	DeletedBy   string    `json:"DeletedBy"`
+	Purged      bool      `json:"Purged,omitempty"`
+}
+
+// DeletedDocumentPage is a page of deleted documents, newest deletion first.
+type DeletedDocumentPage struct {
+	Documents []DeletedDocument `json:"Documents"`
+	// NextCursor is the Cursor of the next page, 0 on the last one.
+	NextCursor int `json:"NextCursor,omitempty"`
+}
+
 // MemorySearchResult is a memory document matching a search, without its
 // content.
 type MemorySearchResult struct {
