@@ -304,7 +304,7 @@ type teamProfileResponse struct {
 type heldAgentResponse struct {
 	AgentID   string `json:"agent_id"`
 	AgentName string `json:"agent_name,omitempty"`
-	HoldCheck string `json:"hold_check" enum:"held,nexus_held,unavailable" doc:"held (Flow), nexus_held (Nexus) or unavailable (the Flow hold lookup failed, so Hive could not tell)"`
+	HoldCheck string `json:"hold_check" enum:"held,nexus_held,paused,unavailable" doc:"held (Flow), nexus_held (Nexus), paused (the agent, its team or the Fort is paused) or unavailable (the Flow hold lookup failed, so Hive could not tell)"`
 	HoldID    string `json:"hold_id,omitempty" doc:"The hold's ID, when known"`
 	Detail    string `json:"detail,omitempty"`
 }

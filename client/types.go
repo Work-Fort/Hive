@@ -559,6 +559,8 @@ type ProvisioningResponse struct {
 	// no_wake_spec, no_node_url, backend_unconfigured or spec_not_wakeable.
 	// Empty when Wakeable.
 	WakeBlocker string `json:"wake_blocker"`
+	// AgentPause is the agent's pause at boot. Absent from older servers.
+	AgentPause *AgentPause `json:"agent_pause,omitempty"`
 }
 
 // PolicyGroup is a DB-backed authorization group (referenced as group:<name>).

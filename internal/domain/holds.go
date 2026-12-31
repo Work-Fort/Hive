@@ -16,6 +16,9 @@ const (
 	HoldCheckUnavailable = "unavailable"
 	// HoldCheckNexusHeld is a direct Nexus hold of the agent's VM.
 	HoldCheckNexusHeld = "nexus_held"
+	// HoldCheckPaused is a pause of the agent, its team or the Fort, which Hive
+	// itself keeps (see AgentPause).
+	HoldCheckPaused = "paused"
 )
 
 // HoldSkip is an agent that a change fanning out to many agents left alone

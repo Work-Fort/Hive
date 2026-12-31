@@ -79,6 +79,10 @@ type GuardedWriter interface {
 	MintHandoffContextRef(ctx context.Context, agentID string) (string, error)
 	PutAgentHandoff(ctx context.Context, w HandoffWrite) (*AgentHandoff, error)
 	DeleteAgentHandoff(ctx context.Context, agentID, noteVersion string) error
+
+	// ChangeFleetPause applies c and raises the revision once, or not at all when
+	// a resume finds nothing paused. It doesn't check that the targets exist.
+	ChangeFleetPause(ctx context.Context, c FleetPauseChange) (*FleetPause, error)
 }
 
 // GuardedTx reads and writes in one transaction.

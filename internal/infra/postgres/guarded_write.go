@@ -39,6 +39,8 @@ type guardedTx struct {
 	failed bool
 	// invalidations are added to the log at the end (see commitInvalidating).
 	invalidations []domain.AuthzInvalidation
+	// pauseChanged wakes the watchers of the pauses after the commit.
+	pauseChanged bool
 }
 
 // txEnd ends a transaction that Store.begin returned. As with sql.Tx,
@@ -87,7 +89,7 @@ func (s *Store) GuardedWrite(ctx context.Context, fn func(tx domain.GuardedTx) e
 	}
 	defer tx.Rollback() //nolint:errcheck
 	outer := &guardedTx{tx: tx}
-	if err := fn(&Store{db: guardedConn{tx}, pool: s.pool, guarded: outer, invalidated: s.invalidated}); err != nil {
+	if err := fn(&Store{db: guardedConn{tx}, pool: s.pool, guarded: outer, invalidated: s.invalidated, paused: s.paused}); err != nil {
 		return err
 	}
 	if outer.failed {
@@ -95,6 +97,9 @@ func (s *Store) GuardedWrite(ctx context.Context, fn func(tx domain.GuardedTx) e
 	}
 	if err := s.commitInvalidating(ctx, tx, tx, outer.invalidations...); err != nil {
 		return fmt.Errorf("commit guarded write: %w", err)
+	}
+	if outer.pauseChanged {
+		s.paused.Notify()
 	}
 	return nil
 }

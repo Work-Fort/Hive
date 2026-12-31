@@ -667,6 +667,31 @@ wakeable) says why not. An agent's runner sleeps only when `wakeable` is true
 (decision 0071, #workfort#3173). Both are JSON only until provisioning gets its
 Proto type; `hive get-provisioning` shows them as `- Wakeable:`.
 
+### Pausing agents
+
+An admin can pause the whole Fort, teams or single agents (migration 074). The contract is Proto's `workfort.hive.v1`
+`agent_pause.proto`; each agent's runner acts on it. The three scopes are independent and never expire. An agent is
+paused while any scope that covers it is; `immediate` (an emergency stop, which cancels running turns) wins over
+`after_turn`.
+
+- One revision for the whole Fort goes up with each change. A resume that finds nothing paused changes nothing.
+- `last_stop_revision` goes up only with `immediate`, also when that escalates a pause. A scope's row keeps it after a
+  resume, so a runner that missed a quick stop and resume still cancels the turns it started before the stop. What an
+  agent sees is the highest of its three scopes.
+- `POST /v1/fleet/pause` and `/v1/fleet/resume` take either `all`, or `team_ids` and `agent_ids`. `all` needs a global
+  `agent:manage` or `policy:admin` and is refused for agents; targets need `agent:manage` on each one's team. The checks
+  and the change are one guarded write, so a refusal (400, 403, 404, or 409 for a stale `expected_revision`) changes
+  nothing. A resume clears only the scopes it names. Audit: `fleet.pause`, `fleet.resume`.
+- `GET /v1/fleet/pause` and `/v1/fleet/pause/watch` show the Fort's pause to every authenticated caller, and those of
+  teams and agents to who may list the team's agents.
+- `GET /v1/agents/me/pause/watch` gives an agent its own resolved state only, and needs no capability, so that no policy
+  can keep a stop from it. `agent_pause` in provisioning is the same state at boot.
+- The watches are long polls: they answer when the revision is above `after_revision`, or after 20 seconds with the
+  current state. On PostgreSQL a change made through another Hive instance is seen within a second.
+- Hive itself doesn't wake, start or replace a paused agent (see the hold checks).
+
+CLI: `hive fleet pause-status`, `hive fleet pause`, `hive fleet resume`.
+
 ### Teams without organization memory
 
 A team has the setting `org_memory`: `full` (the default) or `none` (migration 070).
@@ -1589,13 +1614,17 @@ timeout and no caching. It has three outcomes:
 A **direct Nexus hold** (the VM reports `hold.held`, or Nexus refuses a start because the VM is held) is never
 overridden, even when Flow says `clear`; it counts as `held` (`hold_check: nexus_held`).
 
+A **pause** (see *Pausing agents*) blocks at the same places and before Flow is asked, also without a configured Flow;
+it counts as `held` (`hold_check: paused`). Unlike a hold it also refuses the wake of a running agent. An agent that is
+switched on while paused starts once it is resumed.
+
 Where Hive checks, always right before it acts:
 
 - **Wake**: under the wake lock, only on paths that start or create something: before a stopped VM is changed or
   started (after the direct Nexus hold check), before a reaped VM is recreated, and before Flow's local runtime is
   asked to start the agent; again right before the VM starts when the wake changed its image or environment first. A
   wake of a running agent changes nothing and stays **200 `already_running`** whatever Flow says (on Nexus). `held` answers **409 `held`**, `unavailable` **503 `hold_unavailable`**,
-  each with `hold_check` (`held`, `nexus_held` or `unavailable`) and, when known, `hold_id`.
+  each with `hold_check` (`held`, `nexus_held`, `paused` or `unavailable`) and, when known, `hold_id`.
 - **Replacement start** (and recovery start), before the drain.
 - **After the drain**, right before the stop, and again before the stop when Hive resumes a replacement after a
   restart.
@@ -1618,7 +1647,7 @@ is released, only a fresh admission (the next rollout, profile change or auto sw
 
 - **Account rollouts** (`hive rollout`) and **auto switch** (an auto rollout): right before an agent's profile is
   saved (both `switch` and `update`), Hive looks the hold up. `held` or `unavailable` leaves the agent untouched (no
-  profile change, no replacement) and marks it `skipped` with `hold_check` (`held`, `nexus_held` or `unavailable`),
+  profile change, no replacement) and marks it `skipped` with `hold_check` (`held`, `nexus_held`, `paused` or `unavailable`),
   `hold_id` when known, and a reason starting `Held: ...` or `Hold lookup unavailable: ...`. Unlike a failure, it does
   not pause the rollout, and `resume` does not retry it. When the agent's replacement is deferred later (a hold
   appeared during the drain, say), the rollout gives the agent its previous profile back and skips it the same way.

@@ -29,6 +29,8 @@ type Store struct {
 	guarded *guardedTx
 	// invalidated is notified when the authorization invalidation log grew.
 	invalidated *wake.Notifier
+	// paused is notified when a pause of agents changed.
+	paused *wake.Notifier
 }
 
 // pragmas is the connection setup every store uses.
@@ -65,7 +67,7 @@ func open(dsn, extraPragmas string) (*Store, error) {
 		return nil, fmt.Errorf("run migrations: %w", err)
 	}
 
-	return &Store{db: db, pool: db, invalidated: &wake.Notifier{}}, nil
+	return &Store{db: db, pool: db, invalidated: &wake.Notifier{}, paused: &wake.Notifier{}}, nil
 }
 
 // Ping verifies that the SQLite connection is alive.

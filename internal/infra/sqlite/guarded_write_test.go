@@ -221,6 +221,10 @@ var guardedWrites = []struct {
 		}
 		return w.DeleteAgentHandoff(ctx, "plain", h.NoteVersion)
 	}},
+	{"ChangeFleetPause", func(ctx context.Context, w domain.GuardedWriter) error {
+		_, err := w.ChangeFleetPause(ctx, domain.FleetPauseChange{All: true, Mode: domain.PauseImmediate})
+		return err
+	}},
 	{"RevokeEnrollment", func(ctx context.Context, w domain.GuardedWriter) error {
 		_, err := w.RevokeEnrollment(ctx, guardedCall(domain.OpRevokeEnrollment, "revoke"), "enr-old")
 		return err
@@ -283,7 +287,9 @@ func guardedState(t *testing.T, s *Store) string {
 	add(nil, s.db.QueryRow("SELECT COUNT(*) FROM handoff_context_refs").Scan(&refs))
 	add(nil, s.db.QueryRow("SELECT COUNT(*) FROM agent_handoffs").Scan(&notes))
 	add(nil, s.db.QueryRow("SELECT COUNT(*) FROM agent_handoffs_unverified").Scan(&unverified))
-	return out + fmt.Sprint(fenced, ops, revisions, refs, notes, unverified)
+	var pauses int
+	add(nil, s.db.QueryRow("SELECT revision FROM fleet_pause").Scan(&pauses))
+	return out + fmt.Sprint(fenced, ops, revisions, refs, notes, unverified, pauses)
 }
 
 // Every guarded write is undone when the guard refuses, whether it ran before

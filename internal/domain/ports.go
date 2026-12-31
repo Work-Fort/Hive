@@ -556,6 +556,7 @@ type Store interface {
 	UserPreferenceStore
 	DeviceGrantStore
 	AuthzInvalidationStore
+	FleetPauseStore
 	ProvisioningStore
 	EnrollmentStore
 	WorkerEnrollmentStore

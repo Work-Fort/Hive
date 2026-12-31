@@ -497,6 +497,13 @@ func TestHolds_WakeFlowRuntime(t *testing.T) {
 
 // RestartHoldSkip is asked by team profile changes before they restart an
 // agent: only agents Hive would replace are looked up.
+// unpausedStore has no paused agents, and nothing else.
+type unpausedStore struct{ Store }
+
+func (unpausedStore) GetAgentPause(context.Context, string) (domain.AgentPause, error) {
+	return domain.AgentPause{}, nil
+}
+
 func TestHolds_RestartHoldSkip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -505,7 +512,7 @@ func TestHolds_RestartHoldSkip(t *testing.T) {
 	if nilSvc.RestartHoldSkip(ctx, agent) != nil {
 		t.Error("nil service")
 	}
-	s := &Service{}
+	s := &Service{Config: Config{Store: unpausedStore{}}}
 	if s.RestartHoldSkip(ctx, agent) != nil {
 		t.Error("without Flow")
 	}

@@ -127,7 +127,7 @@ type rolloutAgentResponse struct {
 	FromModel     string     `json:"from_model,omitempty"`
 	ToModel       string     `json:"to_model,omitempty"`
 	ReplacementID string     `json:"replacement_id,omitempty"`
-	HoldCheck     string     `json:"hold_check,omitempty" enum:"held,nexus_held,unavailable" doc:"Set when the agent was skipped because of a hold: held (Flow), nexus_held (Nexus) or unavailable (the Flow hold lookup failed); unlike failed, the rollout goes on"`
+	HoldCheck     string     `json:"hold_check,omitempty" enum:"held,nexus_held,paused,unavailable" doc:"Set when the agent was skipped because of a hold: held (Flow), nexus_held (Nexus), paused (the agent, its team or the Fort is paused) or unavailable (the Flow hold lookup failed); unlike failed, the rollout goes on"`
 	HoldID        string     `json:"hold_id,omitempty" doc:"The hold's ID, when known"`
 	ToRevision    int64      `json:"to_revision,omitempty" doc:"Profile revision a pending agent must report applied"`
 	PendingSince  *time.Time `json:"pending_since,omitempty" doc:"When the agent began waiting for its next turn (set once it was pending)"`

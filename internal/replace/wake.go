@@ -200,6 +200,10 @@ func (s *Service) Wake(ctx context.Context, agentID, actor string, req WakeReque
 		}
 		return nil, wakeErr(WakeLocked, "the agent is being switched on (step %s)", agent.Switch.Step)
 	}
+	// Also when it runs already: it would take no work.
+	if err := s.checkPause(ctx, agent.ID); err != nil {
+		return nil, holdWakeErr(err)
+	}
 	spec, err := s.Store.GetAgentWakeSpec(ctx, agent.ID)
 	if errors.Is(err, domain.ErrNotFound) {
 		spec, err = nil, nil

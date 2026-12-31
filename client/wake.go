@@ -31,7 +31,7 @@ type Wake struct {
 	NexusVMID         string `json:"nexus_vm_id,omitempty"`
 	Recreated         bool   `json:"recreated,omitempty"`
 	RetryAfterSeconds int    `json:"retry_after_seconds,omitempty"`
-	// HoldCheck is held, nexus_held or unavailable with the statuses held
+	// HoldCheck is held, nexus_held, paused or unavailable with the statuses held
 	// and hold_unavailable; HoldID names the hold when known.
 	HoldCheck string `json:"hold_check,omitempty"`
 	HoldID    string `json:"hold_id,omitempty"`

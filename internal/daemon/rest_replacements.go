@@ -27,7 +27,7 @@ type replacementResponse struct {
 	PrevImage      string          `json:"prev_image,omitempty"`
 	TargetImage    string          `json:"target_image,omitempty" doc:"Absent when the image does not change"`
 	Error          string          `json:"error,omitempty" doc:"Why it failed or is being rolled back"`
-	HoldCheck      string          `json:"hold_check,omitempty" enum:"held,nexus_held,unavailable" doc:"Set when a hold ended it without changing the agent further: held (Flow), nexus_held (Nexus) or unavailable (the Flow hold lookup failed)"`
+	HoldCheck      string          `json:"hold_check,omitempty" enum:"held,nexus_held,paused,unavailable" doc:"Set when a hold ended it without changing the agent further: held (Flow), nexus_held (Nexus), paused (the agent, its team or the Fort is paused) or unavailable (the Flow hold lookup failed)"`
 	HoldID         string          `json:"hold_id,omitempty" doc:"The hold's ID, when known"`
 	Resize         *resizeResponse `json:"resize,omitempty" doc:"Set when the replacement resized the stopped VM to the agent's wake spec, or tried to"`
 	Actor          string          `json:"actor,omitempty" doc:"Who requested it"`
