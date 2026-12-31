@@ -74,6 +74,18 @@ export const FULL_HIVE: Record<string, unknown> = {
   '/v1/projects/pr1/memory': [doc('doc_00000000000000a3', 'project', 'Project notes')],
   '/v1/agents/agent-0/memory': [doc('doc_00000000000000a4', 'agent', 'Agent notes')],
   '/v1/me/devices/grants': { devices: [{ owner: 'me', kind: 'android', serial: 'R1', grants: [{ kind: 'agent', id: 'agent-0' }] }] },
+  '/v1/policy/setup-grants/rules': {
+    rules: [
+      { service_principal: 'service-flow', operation: 'provisioning:delegate_preview', state: 'SETUP_GRANT_RULE_STATE_ENABLED', cutoff: { opt_in_after_seq: '4' }, revision: '7', active_grant_count: 1 },
+    ],
+    operations: ['provisioning:delegate_preview', 'provisioning:delegate_project_create'],
+    revision: '7',
+  },
+  '/v1/policy/setup-grants/grants': {
+    grants: [
+      { service_principal: 'service-flow', operation: 'provisioning:delegate_preview', team_id: 't1', state: 'SETUP_GRANT_STATE_ACTIVE', rule_revision: '7', issued_at: at },
+    ],
+  },
   'POST /v1/authz/check': { allowed: true },
 };
 for (const a of AGENTS) {

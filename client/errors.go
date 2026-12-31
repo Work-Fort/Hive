@@ -67,14 +67,16 @@ func (e *APIError) Unwrap() error { return e.sentinel }
 // decodeAPIError reads the response body and returns an *APIError. It maps
 // known status codes to sentinel errors via Unwrap.
 //
-// It handles two error response formats:
+// It handles three error response formats:
 //   - Legacy:  {"error": "message"}
 //   - Huma/RFC 9457: {"status": 404, "title": "Not Found", "detail": "message"}
+//   - workfort.common.v1.ProvisioningError: {"code": "...", "message": "message"}
 func decodeAPIError(resp *http.Response) *APIError {
 	var body struct {
-		Error  string `json:"error"`  // legacy format
-		Detail string `json:"detail"` // Huma / RFC 9457 format
-		Code   string `json:"code"`
+		Error   string `json:"error"`   // legacy format
+		Detail  string `json:"detail"`  // Huma / RFC 9457 format
+		Message string `json:"message"` // ProvisioningError
+		Code    string `json:"code"`
 	}
 	// Best-effort decode; ignore errors (body may be empty or non-JSON).
 	json.NewDecoder(resp.Body).Decode(&body) //nolint:errcheck
@@ -82,6 +84,9 @@ func decodeAPIError(resp *http.Response) *APIError {
 	msg := body.Error
 	if msg == "" {
 		msg = body.Detail
+	}
+	if msg == "" {
+		msg = body.Message
 	}
 
 	ae := &APIError{StatusCode: resp.StatusCode, Message: msg}

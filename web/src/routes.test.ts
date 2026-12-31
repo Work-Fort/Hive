@@ -19,6 +19,8 @@ describe('routes of the domains', () => {
     ['/hive/memory', 'memory'],
     ['/hive/devices', 'devices'],
     ['/forts/kaz/hive/devices', 'devices'],
+    ['/hive/policy', 'policy'],
+    ['/forts/kaz/hive/setup-grants', 'policy'],
     ['/hive/accounts', 'accounts'],
     ['/hive/presets', 'accounts'],
     ['/hive/images', 'accounts'],

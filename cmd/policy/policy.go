@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Work-Fort/Hive/client"
+	"github.com/Work-Fort/Hive/cmd/cli"
 	"github.com/Work-Fort/Hive/internal/cliclient"
 	internalpolicy "github.com/Work-Fort/Hive/internal/policy"
 )
@@ -28,8 +29,8 @@ stored in the database) and validate HuJSON policy files.
 
 Runtime subcommands talk to the daemon over REST (subject to the two-tier
 admin boundary) or, with --db <dsn>, operate directly on the database for
-offline/bootstrap work. The bundles and assignments subcommands always need
-the daemon (no --db).`,
+offline/bootstrap work. The bundles, assignments and setup-grants subcommands
+always need the daemon (no --db).`,
 	}
 	cmd.PersistentFlags().StringVar(&dbFlag, "db", "", "Database DSN for direct (offline) DB access")
 	cliclient.RegisterPersistentFlags(cmd, &opts)
@@ -44,6 +45,7 @@ the daemon (no --db).`,
 		newRuleCmd(&opts, &dbFlag),
 		newBundlesCmd(&opts),
 		newAssignmentsCmd(&opts),
+		cli.NewPolicySetupGrantsCmd(&opts),
 	)
 	return cmd
 }

@@ -982,6 +982,79 @@ export interface DirectoryTeam {
   display_name: string;
 }
 
+/** Who changed something, in workfort.common.v1. */
+export interface ActorRef {
+  id?: string;
+  username?: string;
+  kind?: string;
+}
+
+/** An opt-in that gives a service a grant on each team created from then on. int64 values are strings in ProtoJSON. */
+export interface SetupGrantRule {
+  service_principal: string;
+  operation: string;
+  /** SETUP_GRANT_RULE_STATE_ENABLED, _DISABLED or _SUSPENDED; any other value issues nothing. */
+  state?: string;
+  cutoff?: { directory_epoch?: string; opt_in_after_seq?: string; cutoff_digest?: string };
+  suspension_reason?: string;
+  revision?: string;
+  updated_by?: ActorRef;
+  updated_at?: string;
+  active_grant_count?: number;
+}
+
+export interface SetupGrantRules {
+  rules: SetupGrantRule[];
+  /** Every operation that can be opted in to. */
+  operations: string[];
+  /** The base_revision of the next change. */
+  revision: string;
+}
+
+/** Enables or disables rules. */
+export interface SetupGrantRuleChange {
+  idempotency_key: string;
+  service_principal: string;
+  operations: string[];
+  base_revision: string;
+  note?: string;
+}
+
+/** A grant issued to a service for one operation on one team. */
+export interface SetupGrant {
+  service_principal: string;
+  operation: string;
+  team_id: string;
+  /** SETUP_GRANT_STATE_ACTIVE or _REVOKED; any other value allows nothing. */
+  state?: string;
+  rule_revision?: string;
+  issued_at?: string;
+  revoked_at?: string;
+  revoked_by?: ActorRef;
+}
+
+export interface SetupGrantFilter {
+  service_principal?: string;
+  operation?: string;
+  team_id?: string;
+  include_revoked?: boolean;
+  page_token?: string;
+}
+
+export interface SetupGrantPage {
+  grants: SetupGrant[];
+  next_page_token?: string;
+}
+
+/** Exactly one of team_ids and all_teams is set. */
+export interface SetupGrantBulkRevocation {
+  service_principal: string;
+  operations: string[];
+  team_ids?: string[];
+  all_teams?: boolean;
+  note?: string;
+}
+
 export class APIError extends Error {
   constructor(
     public readonly status: number,
@@ -1031,10 +1104,12 @@ export class HiveClient {
           detail?: string;
           error?: string;
           title?: string;
+          /** The text of a workfort.common.v1 ProvisioningError. */
+          message?: string;
           errors?: { message?: string; location?: string }[];
         };
         code = problem.code;
-        detail = problem.detail ?? problem.error ?? problem.title ?? detail;
+        detail = problem.detail ?? problem.error ?? problem.title ?? problem.message ?? detail;
         const causes = (problem.errors ?? [])
           .map((e) => [e.location, e.message].filter(Boolean).join(': '))
           .filter(Boolean);
@@ -1593,6 +1668,47 @@ export class HiveClient {
     return this.allowed(KEEPERS_PATH);
   }
 
+  /** Resolves true only for holders of policy:admin, on a Hive that has setup grants and a policy. */
+  async canManageSetupGrants(): Promise<boolean> {
+    return (await this.can('policy:admin').catch(() => false)) && this.allowed(`${SETUP_GRANTS_PATH}/rules`);
+  }
+
+  async listSetupGrantRules(): Promise<SetupGrantRules> {
+    // ProtoJSON leaves empty lists out.
+    const out = await this.get<Partial<SetupGrantRules>>(`${SETUP_GRANTS_PATH}/rules`);
+    return { rules: out.rules ?? [], operations: out.operations ?? [], revision: out.revision ?? '0' };
+  }
+
+  /** Issues grants for teams created from now on; 409 when base_revision isn't the current revision. */
+  enableSetupGrants(change: SetupGrantRuleChange): Promise<unknown> {
+    return this.request('POST', `${SETUP_GRANTS_PATH}/rules/enable`, change);
+  }
+
+  /** Stops issuing grants; issued ones keep working. */
+  disableSetupGrants(change: SetupGrantRuleChange): Promise<unknown> {
+    return this.request('POST', `${SETUP_GRANTS_PATH}/rules/disable`, change);
+  }
+
+  /** One page of the issued grants. */
+  async listSetupGrants(filter: SetupGrantFilter = {}): Promise<SetupGrantPage> {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(filter)) if (v) q.set(k, String(v));
+    const query = q.toString();
+    const out = await this.get<Partial<SetupGrantPage>>(`${SETUP_GRANTS_PATH}/grants${query ? `?${query}` : ''}`);
+    return { ...out, grants: out.grants ?? [] };
+  }
+
+  /** Revokes one grant for good. */
+  revokeSetupGrant(grant: Pick<SetupGrant, 'service_principal' | 'operation' | 'team_id'> & { note?: string }): Promise<unknown> {
+    return this.request('POST', `${SETUP_GRANTS_PATH}/grants/revoke`, grant);
+  }
+
+  /** Revokes grants for good and returns how many. Rules stay as they are. */
+  async bulkRevokeSetupGrants(revocation: SetupGrantBulkRevocation): Promise<number> {
+    const out = await this.request<{ revoked_count?: number }>('POST', `${SETUP_GRANTS_PATH}/grants/bulk-revoke`, revocation);
+    return out.revoked_count ?? 0;
+  }
+
   getKeeperSettings(): Promise<KeeperSettings> {
     return this.get<KeeperSettings>(KEEPERS_PATH);
   }
@@ -1745,6 +1861,8 @@ function accountPath(name: string): string {
 function presetPath(name: string): string {
   return `/v1/catalog/presets/${encodeURIComponent(name)}`;
 }
+
+const SETUP_GRANTS_PATH = '/v1/policy/setup-grants';
 
 const KEEPERS_PATH = '/v1/settings/keepers';
 

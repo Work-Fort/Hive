@@ -82,6 +82,7 @@ describe('TestMaxFourControlsPerLine', () => {
       ['/hive/memory/org', 'memory', 'More actions for Conventions'],
       ['/hive/memory/team/t1', 'memory', 'More actions for Team notes'],
       ['/hive/devices', 'devices', 'More actions for android R1'],
+      ['/hive/policy', 'policy', 'Revoke grant service-flow provisioning:delegate_preview Platform'],
       ['/hive/accounts', 'accounts', 'Sign in to chatgpt-new'],
       ['/hive/presets', 'accounts', 'More actions for careful'],
       ['/hive/images', 'accounts', 'More actions for adjutant-acp default'],
@@ -241,7 +242,7 @@ describe('TestMaxFourControlsPerLine', () => {
       const lists = sidebar().querySelectorAll('void-nav-links');
       expect(lists).toHaveLength(1);
       expect([...lists[0].querySelectorAll(':scope > a')].map((a) => a.textContent)).toEqual([
-        'Agents', 'Teams', 'Roles & Prompts', 'Memory', 'My devices', 'Accounts & Models',
+        'Agents', 'Teams', 'Roles & Prompts', 'Memory', 'My devices', 'Policy', 'Accounts & Models',
       ]);
     });
 

@@ -18,6 +18,7 @@ import { MyDevices } from './devices/MyDevices';
 import { createReload } from './reactive';
 import { MemoryFocus, MemoryLevel } from './memory/MemoryList';
 import { MemoryPanel } from './memory/MemoryPanel';
+import { SetupGrantsView } from './policy/SetupGrantsView';
 import { RolesDomain, RolesView } from './roles/RolesDomain';
 import { TeamsDomain } from './teams/TeamsDomain';
 import { NavIcon } from './icons';
@@ -25,7 +26,7 @@ import type { NavIconName } from './icons';
 import { HIVE_CSS } from './ui';
 
 /** The domains of the sidebar, and the model issues. */
-export type HiveSection = 'agents' | 'teams' | 'roles' | 'memory' | 'devices' | 'accounts' | 'model-issues';
+export type HiveSection = 'agents' | 'teams' | 'roles' | 'memory' | 'devices' | 'policy' | 'accounts' | 'model-issues';
 
 export type AccountsTab = 'accounts' | 'presets' | 'images' | 'tool-sets' | 'runtime-env' | 'keepers';
 
@@ -73,6 +74,7 @@ export function sectionFromRoute(route?: string): HiveSection {
   if (s.includes('memory')) return 'memory';
   if (s.includes('teams') || s.includes('team-defaults')) return 'teams';
   if (s.includes('devices')) return 'devices';
+  if (s.includes('policy') || s.includes('setup-grants')) return 'policy';
   return 'agents';
 }
 
@@ -206,6 +208,7 @@ const NAV: { section: NavIconName; label: string; path: string; group: 'fleet' |
   { section: 'roles', label: 'Roles & Prompts', path: 'roles', group: 'fleet' },
   { section: 'memory', label: 'Memory', path: 'memory', group: 'fleet' },
   { section: 'devices', label: 'My devices', path: 'devices', group: 'fleet' },
+  { section: 'policy', label: 'Policy', path: 'policy', group: 'fleet' },
   { section: 'accounts', label: 'Accounts & Models', path: 'accounts', group: 'providers' },
 ];
 
@@ -228,6 +231,7 @@ export function App(props: HiveAppProps) {
   const rolesOpened = opened('roles');
   const memoryOpened = opened('memory');
   const devicesOpened = opened('devices');
+  const policyOpened = opened('policy');
   const accountsOpened = opened('accounts');
 
   const [refreshCount, setRefreshCount] = createSignal(0);
@@ -276,14 +280,23 @@ export function App(props: HiveAppProps) {
     false,
   );
 
+  /** Whether the user may manage setup grants; undefined until Hive answered. */
+  const policyAdmin = createReload(
+    () => [client(), refreshCount()],
+    () => client().canManageSetupGrants(),
+    undefined as boolean | undefined,
+  );
+
   const offeredTabs = createMemo(() => ACCOUNTS_TABS.filter((t) => t.value !== 'keepers' || keeperAdmin.value()));
   const pickAccountsTab = (tab: AccountsTab) => {
     setAccountsTab(tab);
     if (shown() === 'accounts') syncHistory(routeForState('accounts', rolesView(), tab), 'push');
   };
 
-  // The account and model views are for admins; a deep link to them falls back to the agents.
-  const shown = (): HiveSection => (section() === 'accounts' && store.state.loaded && !store.state.catalogAdmin ? 'agents' : section());
+  // The policy, account and model views are for admins; a deep link to them falls back to the agents.
+  const refused = () =>
+    (section() === 'accounts' && store.state.loaded && !store.state.catalogAdmin) || (section() === 'policy' && policyAdmin.value() === false);
+  const shown = (): HiveSection => (refused() ? 'agents' : section());
 
   // Only the newest deep link may apply its document: older answers are stale.
   let linkSeq = 0;
@@ -420,14 +433,14 @@ export function App(props: HiveAppProps) {
     else window.history.pushState(null, '', target);
   };
 
-  // Non-admins may not stay on the accounts route: normalize it to the agents.
+  // Non-admins may not stay on the policy or accounts route: normalize it to the agents.
   createEffect(
-    () => section() === 'accounts' && store.state.loaded && !store.state.catalogAdmin,
+    refused,
     (denied) => {
       if (!denied) return;
       untrack(() => {
         const path = window.location.pathname;
-        if (isHiveRoute(path) && accountsTabFromRoute(path)) syncHistory('agents', 'replace');
+        if (isHiveRoute(path) && ['policy', 'accounts'].includes(sectionFromRoute(path))) syncHistory('agents', 'replace');
       });
     },
   );
@@ -573,7 +586,7 @@ export function App(props: HiveAppProps) {
   // On a narrow screen the links scroll sideways: keep the current one in sight, also when it arrives late.
   let navLinks: HTMLElement | undefined;
   createEffect(
-    () => [shown(), store.state.catalogAdmin],
+    () => [shown(), store.state.catalogAdmin, policyAdmin.value()],
     () => {
       const link = navLinks?.querySelector('a[aria-current="page"]');
       if (!navLinks || !link) return;
@@ -654,7 +667,7 @@ export function App(props: HiveAppProps) {
             <span data-void-type="label" data-void-hide="narrow">
               Fleet
             </span>
-            <For each={NAV.filter((n) => n.group === 'fleet')}>{navLink}</For>
+            <For each={NAV.filter((n) => n.group === 'fleet' && (n.section !== 'policy' || policyAdmin.value()))}>{navLink}</For>
             <Show when={store.state.catalogAdmin}>
               <span data-void-type="label" data-void-hide="narrow">
                 Providers
@@ -770,6 +783,11 @@ export function App(props: HiveAppProps) {
           <Page section="devices">
             <Show when={devicesOpened()}>
               <MyDevices client={client()} refresh={refreshCount()} />
+            </Show>
+          </Page>
+          <Page section="policy">
+            <Show when={policyOpened() && policyAdmin.value()}>
+              <SetupGrantsView client={client()} teams={teams()} refresh={refreshCount()} />
             </Show>
           </Page>
           <Page section="model-issues">

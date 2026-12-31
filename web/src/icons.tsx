@@ -12,6 +12,8 @@ const PATHS = {
   memory: ['M5 18.5V5.5A2.5 2.5 0 0 1 7.5 3H19v18H7.5a2.5 2.5 0 0 1 0-5H19'],
   // A laptop behind a phone.
   devices: ['M12 17H2.5M4 17V6a1 1 0 0 1 1-1h13a1 1 0 0 1 1 1v1', 'M15 10h6v10h-6z'],
+  // A shield with a tick.
+  policy: ['M12 3l7.5 2.8v5.7c0 4.4-3 7.8-7.5 9.5-4.5-1.7-7.5-5.1-7.5-9.5V5.8z', 'M8.8 12l2.3 2.3 4.2-4.4'],
   // A key.
   accounts: ['M8 20a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9z', 'M11.2 12.3L20 3.5M16 7.5l3 3'],
 } as const;
