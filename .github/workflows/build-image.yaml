@@ -36,7 +36,7 @@ permissions:
   packages: write
 
 concurrency:
-  group: build-image-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
