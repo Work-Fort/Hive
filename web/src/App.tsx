@@ -22,7 +22,7 @@ import { RolesDomain, RolesView } from './roles/RolesDomain';
 import { TeamsDomain } from './teams/TeamsDomain';
 import { NavIcon } from './icons';
 import type { NavIconName } from './icons';
-import { HIVE_CSS, plural } from './ui';
+import { HIVE_CSS } from './ui';
 
 /** The domains of the sidebar, and the model issues. */
 export type HiveSection = 'agents' | 'teams' | 'roles' | 'memory' | 'devices' | 'accounts' | 'model-issues';
@@ -668,11 +668,6 @@ export function App(props: HiveAppProps) {
             <void-state color={healthColor(health()?.status)} data-void-hide={!ready() || health()?.status === 'healthy' ? 'narrow' : undefined}>
               Hive {health()?.status ?? 'unknown'}
             </void-state>
-            <span data-void-type="caption" data-void-hide="narrow">
-              {props.fort ? `${props.fort} · ` : ''}
-              {agentsProblem() ? 'agents not loaded' : plural(agents().length, 'agent')} ·{' '}
-              {teamsProblem() ? 'teams not loaded' : plural(teams().length, 'team')}
-            </span>
             <void-button
               variant="outline"
               size="sm"

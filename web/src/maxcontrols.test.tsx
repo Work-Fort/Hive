@@ -224,13 +224,12 @@ describe('TestMaxFourControlsPerLine', () => {
     const hidden = (c: Element | undefined) => c?.getAttribute('data-void-hide') === 'narrow';
     const state = () => sidebar().querySelector('void-state')!;
 
-    it('hides the healthy status, the counts, Refresh and the section labels', async () => {
+    it('hides the healthy status, Refresh and the section labels', async () => {
       open('/hive/agents');
       await agentsLoaded();
       await vi.waitFor(() => expect(state().textContent).toContain('Hive healthy'));
       expect(hidden(state())).toBe(true);
       expect(hidden(button('Refresh', sidebar()))).toBe(true);
-      expect(hidden([...sidebar().querySelectorAll('[data-void-type="caption"]')].find((c) => c.textContent?.includes('60 agents')))).toBe(true);
       const labels = [...sidebar().querySelectorAll('[data-void-type="label"]')];
       expect(labels.map((l) => l.textContent?.trim())).toEqual(['Fleet', 'Providers']);
       expect(labels.every(hidden)).toBe(true);

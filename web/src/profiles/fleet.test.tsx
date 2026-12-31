@@ -77,7 +77,7 @@ describe('agents at fleet scale', () => {
     el = document.createElement('div');
     document.body.append(el);
     mount(el, { apiBase: '', route: '/hive/agents' });
-    await vi.waitFor(() => expect(status()).toBe('Showing 1–50 of 500 agents'), { timeout: 5000 });
+    await vi.waitFor(() => expect(status()).toBe('Showing 1 to 50 of 500 agents'), { timeout: 5000 });
   });
 
   afterEach(() => {
@@ -125,20 +125,20 @@ describe('agents at fleet scale', () => {
   it('pages with a page size and resets to the first page on a filter change', () => {
     choose('25', '100');
     expect(rows()).toHaveLength(100);
-    expect(status()).toBe('Showing 1–100 of 500 agents');
+    expect(status()).toBe('Showing 1 to 100 of 500 agents');
     page().querySelector('void-pagination')!.dispatchEvent(new CustomEvent('void-change', { detail: { value: 3 } }));
     flush();
-    expect(status()).toBe('Showing 201–300 of 500 agents');
+    expect(status()).toBe('Showing 201 to 300 of 500 agents');
     choose('All teams', 't1');
     const inTeam = count((a) => a.TeamID === 't1');
-    expect(status()).toBe(`Showing 1–${inTeam} of ${inTeam} agents (filtered from 500)`);
+    expect(status()).toBe(`Showing 1 to ${inTeam} of ${inTeam} agents (filtered from 500)`);
   });
 
   it('filters by team, account, search and lifecycle, with removable chips', () => {
     choose('All teams', 't2');
     choose('All accounts', 'acct-b');
     const both = count((a, i) => a.TeamID === 't2' && accountOf(i).name === 'acct-b');
-    expect(status()).toBe(`Showing 1–${both} of ${both} agents (filtered from 500)`);
+    expect(status()).toBe(`Showing 1 to ${both} of ${both} agents (filtered from 500)`);
     const chips = [...page().querySelectorAll('void-toolbar[aria-label="Active filters"] void-tag')].map((t) => t.textContent?.trim());
     expect(chips).toEqual(['Team: Team 2', 'Account: acct-b']);
 
@@ -146,9 +146,9 @@ describe('agents at fleet scale', () => {
     page().querySelector('void-toolbar[aria-label="Active filters"] void-tag')!.dispatchEvent(new CustomEvent('void-remove'));
     flush();
     const onB = count((_a, i) => accountOf(i).name === 'acct-b');
-    expect(status()).toBe(`Showing 1–50 of ${onB} agents (filtered from 500)`);
+    expect(status()).toBe(`Showing 1 to 50 of ${onB} agents (filtered from 500)`);
     clearAll();
-    expect(status()).toBe('Showing 1–50 of 500 agents');
+    expect(status()).toBe('Showing 1 to 50 of 500 agents');
 
     search('worker-42');
     expect(rows().map((r) => r.getAttribute('data-value')).sort()).toEqual(
@@ -159,24 +159,24 @@ describe('agents at fleet scale', () => {
     clearAll();
 
     pick(page(), 'Lifecycle', 'ondemand');
-    expect(status()).toBe('Showing 1–50 of 480 agents (filtered from 500)');
+    expect(status()).toBe('Showing 1 to 50 of 480 agents (filtered from 500)');
     pick(page(), 'Lifecycle', 'active');
-    expect(status()).toBe('Showing 1–50 of 60 agents (filtered from 500)');
+    expect(status()).toBe('Showing 1 to 50 of 60 agents (filtered from 500)');
     expect(rows()[0].textContent).toContain('Leased');
     pick(page(), 'Lifecycle', 'lead');
-    expect(status()).toBe('Showing 1–10 of 10 agents (filtered from 500)');
+    expect(status()).toBe('Showing 1 to 10 of 10 agents (filtered from 500)');
   });
 
   it('narrows further in the Filters popover and counts its filters', () => {
     const trigger = button('Filters', page());
     expect(trigger.querySelector('void-badge')).toBeNull();
     segment('Persistence', 'persistent');
-    expect(status()).toBe('Showing 1–20 of 20 agents (filtered from 500)');
+    expect(status()).toBe('Showing 1 to 20 of 20 agents (filtered from 500)');
     expect(trigger.querySelector('void-badge')?.textContent?.trim()).toBe('1');
     choose('All providers', 'google');
     expect(trigger.querySelector('void-badge')?.textContent?.trim()).toBe('2');
     const google = AGENTS.filter((a, i) => a.NexusVMID && accountOf(i).provider === 'google').length;
-    expect(status()).toBe(`Showing 1–${google} of ${google} agents (filtered from 500)`);
+    expect(status()).toBe(`Showing 1 to ${google} of ${google} agents (filtered from 500)`);
     clearAll();
     expect(trigger.querySelector('void-badge')).toBeNull();
   });
@@ -187,7 +187,7 @@ describe('agents at fleet scale', () => {
     await vi.waitFor(() => click(button('Show agents on acct-c', domain(el, 'accounts'))));
     expect(el.querySelector('void-page[data-domain]:not([hidden])')?.getAttribute('data-domain')).toBe('agents');
     const onC = count((_a, i) => accountOf(i).name === 'acct-c');
-    expect(status()).toBe(`Showing 1–50 of ${onC} agents (filtered from 500)`);
+    expect(status()).toBe(`Showing 1 to 50 of ${onC} agents (filtered from 500)`);
   });
 
   it('inspects an agent in the wide drawer with its stat strip', async () => {
@@ -221,11 +221,11 @@ describe('agents at fleet scale', () => {
     expect(badge('lead-0')).toBe('on');
     expect(badge('lead-1')).toBe('off');
     choose('Auto switch: All', 'on');
-    expect(status()).toBe('Showing 1–1 of 1 agent (filtered from 500)');
+    expect(status()).toBe('Showing 1 to 1 of 1 agent (filtered from 500)');
     choose('Auto switch: All', 'off');
     choose('All accounts', 'acct-a');
     const matching = AGENTS.filter((_a, i) => accountOf(i).name === 'acct-a' && i !== 0);
-    expect(status()).toBe(`Showing 1–50 of ${matching.length} agents (filtered from 500)`);
+    expect(status()).toBe(`Showing 1 to 50 of ${matching.length} agents (filtered from 500)`);
     const chips = [...page().querySelectorAll('void-toolbar[aria-label="Active filters"] void-tag')].map((t) => t.textContent?.trim());
     expect(chips).toEqual(['Account: acct-a', 'Auto switch: Off']);
 

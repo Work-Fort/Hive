@@ -46,9 +46,8 @@ describe('lists that load on their own', () => {
     expect(domain(el, 'roles').textContent).not.toContain('No roles defined');
     expect(notices('roles')).toEqual(['team:read']);
     expect(status()).toContain('Hive healthy');
-    expect(status()).toContain('1 agent');
-    expect(status()).toContain('teams not loaded');
-    expect(status()).not.toContain('0 teams');
+    // The pages explain a refused team list; the agents and roles were read.
+    expect(warning()).toBe('');
   });
 
   it('shows roles, health and teams when only the agent list is refused', async () => {
@@ -57,9 +56,6 @@ describe('lists that load on their own', () => {
     expect(roleRows()[0]).toContain('Alpha');
     expect(domain(el, 'roles').textContent).not.toContain('No roles defined');
     expect(status()).toContain('Hive healthy');
-    expect(status()).toContain('1 team');
-    expect(status()).toContain('agents not loaded');
-    expect(status()).not.toContain('0 agents');
     expect(warning()).toContain('Agents: Permission denied: agent:read required');
   });
 
@@ -68,8 +64,6 @@ describe('lists that load on their own', () => {
     await vi.waitFor(() => expect(roleRows()).toHaveLength(2));
     expect(roleRows()[0]).toContain('t1');
     expect(status()).toContain('Hive healthy');
-    expect(status()).toContain('agents not loaded');
-    expect(status()).toContain('teams not loaded');
     expect(warning()).toContain('agent:read required');
   });
 
@@ -99,6 +93,7 @@ describe('lists that load on their own', () => {
     mount(el, { apiBase: '', route: '/hive/roles' });
     await vi.waitFor(() => expect(notices('roles')).toEqual(['role:read']));
     expect(domain(el, 'roles').textContent).not.toContain('No roles defined');
-    expect(status()).toContain('1 team');
+    expect(warning()).toContain('Roles: Permission denied: role:read required');
+    expect(warning()).not.toContain('Teams');
   });
 });
