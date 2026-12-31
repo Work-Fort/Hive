@@ -42,6 +42,7 @@ func Commands() []*cobra.Command {
 		newProjectsCmd(),
 		newPoolCmd(),
 		newRolloutCmd(),
+		newFleetCmd(),
 	}
 }
 

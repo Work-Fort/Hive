@@ -32,7 +32,7 @@ type wakeResponse struct {
 	NexusVMID         string          `json:"nexus_vm_id,omitempty"`
 	Recreated         *bool           `json:"recreated,omitempty" doc:"Set on success: Hive created a new VM from the wake spec"`
 	RetryAfterSeconds int             `json:"retry_after_seconds,omitempty" doc:"With capacity_exceeded: when to try again"`
-	HoldCheck         string          `json:"hold_check,omitempty" enum:"held,nexus_held,unavailable" doc:"With held or hold_unavailable: held (a Flow hold), nexus_held (a direct Nexus hold of the VM) or unavailable (Flow could not say)"`
+	HoldCheck         string          `json:"hold_check,omitempty" enum:"held,nexus_held,paused,unavailable" doc:"With held or hold_unavailable: held (a Flow hold), nexus_held (a direct Nexus hold of the VM), paused (the agent, its team or the Fort is paused) or unavailable (Flow could not say)"`
 	HoldID            string          `json:"hold_id,omitempty" doc:"With held: the hold's ID, when known"`
 	Resize            *resizeResponse `json:"resize,omitempty" doc:"Set when Hive resized the stopped VM to the wake spec's cores and memory_gib before starting it, or tried to"`
 	Error             string          `json:"error,omitempty"`
@@ -245,7 +245,7 @@ func registerWakeRoutes(api huma.API, store domain.Store, svc *replace.Service, 
 		Description: "Starts the agent's stopped VM, or recreates the VM that Nexus reaped from the agent's wake spec, on its last image and with its current profile. " +
 			"In local mode Flow's local agent runtime starts the agent instead (--wake-backend flow). " +
 			"Returns at once. Every answer has a status: 202 waking, 200 already_running, 409 disabled or locked, 404 or 422 not_wakeable, " +
-			"503 capacity_exceeded (with Retry-After) or drive_attached, 502 nexus_unavailable or runtime_unavailable (Flow's agent runtime cannot be reached), 409 held (a Flow or direct Nexus hold), 503 hold_unavailable (Flow could not say whether the agent is held). Needs agent:wake or agent:manage.",
+			"503 capacity_exceeded (with Retry-After) or drive_attached, 502 nexus_unavailable or runtime_unavailable (Flow's agent runtime cannot be reached), 409 held (a Flow or direct Nexus hold, or a pause), 503 hold_unavailable (Flow could not say whether the agent is held). Needs agent:wake or agent:manage.",
 		Tags: tags,
 	}, func(ctx context.Context, input *WakeAgentInput) (*WakeAgentOutput, error) {
 		agent, err := load(ctx, input.ID, "agent:wake", "agent:manage")

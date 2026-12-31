@@ -31,6 +31,8 @@ const (
 	HoldCheckUnavailable = domain.HoldCheckUnavailable
 	// HoldCheckNexusHeld is a direct Nexus hold of the agent's VM.
 	HoldCheckNexusHeld = domain.HoldCheckNexusHeld
+	// HoldCheckPaused is a pause of the agent, its team or the Fort.
+	HoldCheckPaused = domain.HoldCheckPaused
 )
 
 // HoldBlock says why an agent may not be woken, started or changed now.
@@ -63,11 +65,29 @@ func asHoldBlock(err error) (*HoldBlock, bool) {
 	return b, ok
 }
 
-// checkHold asks Flow whether the agent is held, right before Hive mutates
-// or starts its VM. Only an explicit "active": false lets it pass; anything
-// else is a *HoldBlock. Without a configured Flow it always passes. what
+// checkPause returns a *HoldBlock while the agent is paused, also through its
+// team or the Fort, and when that can't be read.
+func (s *Service) checkPause(ctx context.Context, agentID string) error {
+	p, err := s.Store.GetAgentPause(ctx, agentID)
+	if err != nil {
+		s.log().Warn("pause check failed; deferring", "agent_id", agentID, "err", err)
+		return &HoldBlock{Check: HoldCheckUnavailable, Detail: "Hive could not read whether the agent is paused"}
+	}
+	if p.Paused {
+		return &HoldBlock{Check: HoldCheckPaused, Detail: p.Describe()}
+	}
+	return nil
+}
+
+// checkHold checks that the agent is not paused and asks Flow whether it is
+// held, right before Hive mutates or starts its VM. Of Flow's answers, only an
+// explicit "active": false lets it pass; anything else is a *HoldBlock. Without
+// a configured Flow only a pause blocks. what
 // names the step, for the log.
 func (s *Service) checkHold(ctx context.Context, agentID, what string) error {
+	if err := s.checkPause(ctx, agentID); err != nil {
+		return err
+	}
 	if s.Holds == nil {
 		return nil
 	}
@@ -130,14 +150,13 @@ func (s *Service) deferReplacement(ctx context.Context, r *domain.AgentReplaceme
 	return s.finish(ctx, r, domain.ReplacementFailed, fmt.Sprintf("Deferred (%s): %s. %s", label, b.Detail, note))
 }
 
-// RestartHoldSkip asks Flow whether a change that fans out to many agents (a team
+// RestartHoldSkip checks the pauses and asks Flow whether a change that fans out to many agents (a team
 // profile change) may restart agent now. It returns nil when the agent may
 // be restarted, or when Hive would not restart it anyway (no VM of its own
-// where Nexus runs the agents, switched off, or replacements or hold checks
-// off), and otherwise the skip to report. Each agent is checked on its own: one agent's hold or failed
+// where Nexus runs the agents, switched off, or replacements off), and otherwise the skip to report. Each agent is checked on its own: one agent's hold or failed
 // lookup never affects another.
 func (s *Service) RestartHoldSkip(ctx context.Context, agent *domain.Agent) *domain.HoldSkip {
-	if s == nil || s.Holds == nil || !agent.Switch.Enabled {
+	if s == nil || !agent.Switch.Enabled {
 		return nil
 	}
 	if agent.NexusVMID == "" && !s.RestartsThroughFlow() {

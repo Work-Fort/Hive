@@ -90,6 +90,7 @@ type Store interface {
 	domain.SwitchStore
 	domain.ToolSetStore
 	domain.AppliedProfileStore
+	GetAgentPause(ctx context.Context, agentID string) (domain.AgentPause, error)
 	GetAgent(ctx context.Context, id string) (*domain.Agent, error)
 	GetAgentProfile(ctx context.Context, agentID string) (*domain.AgentProfile, error)
 	ListAgents(ctx context.Context, teamID string) ([]*domain.Agent, error)

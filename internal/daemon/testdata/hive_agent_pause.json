@@ -1,0 +1,422 @@
+{
+  "version": 1,
+  "description": "Contract vectors for pausing agents; the rules are in proto/workfort/hive/v1/agent_pause.proto. All IDs, names and values are synthetic. `states`, `scoped`, `snapshots` and `provisioning` are bodies that Hive sends, with what a reader gets. `pauses` and `resumes` are request bodies: `expected_revision` is null when it is absent, and `status` is 400 for a body that Hive refuses whoever sends it. `resolved` combines the states of the Fort, the agent's team and the agent into what its runner gets. `cancels` says whether a runner cancels a turn that it started at `started_at_stop`, the last_stop_revision it knew then.",
+  "states": [
+    {
+      "id": "never-paused",
+      "paused": false,
+      "mode": 0,
+      "revision": "0",
+      "last_stop_revision": "0",
+      "body": {}
+    },
+    {
+      "id": "running-after-stop",
+      "paused": false,
+      "mode": 0,
+      "revision": "43",
+      "last_stop_revision": "42",
+      "body": {
+        "revision": "43",
+        "last_stop_revision": "42",
+        "reason": "Fixed",
+        "updated_by": "usr_1"
+      }
+    },
+    {
+      "id": "after-turn",
+      "paused": true,
+      "mode": 1,
+      "revision": "41",
+      "last_stop_revision": "0",
+      "body": {
+        "paused": true,
+        "mode": "AGENT_PAUSE_MODE_AFTER_TURN",
+        "revision": "41",
+        "reason": "Maintenance",
+        "paused_at": "2026-12-31T05:00:00Z",
+        "updated_by": "usr_1"
+      }
+    },
+    {
+      "id": "immediate",
+      "paused": true,
+      "mode": 2,
+      "revision": "42",
+      "last_stop_revision": "42",
+      "body": {
+        "paused": true,
+        "mode": "AGENT_PAUSE_MODE_IMMEDIATE",
+        "revision": "42",
+        "last_stop_revision": "42",
+        "reason": "Emergency stop",
+        "paused_at": "2026-12-31T05:01:00Z",
+        "updated_by": "usr_1"
+      }
+    },
+    {
+      "id": "above-2-to-53",
+      "paused": true,
+      "mode": 2,
+      "revision": "18446744073709551615",
+      "last_stop_revision": "9007199254740993",
+      "body": {
+        "paused": true,
+        "mode": "AGENT_PAUSE_MODE_IMMEDIATE",
+        "revision": "18446744073709551615",
+        "last_stop_revision": "9007199254740993"
+      }
+    }
+  ],
+  "scoped": [
+    {
+      "id": "team",
+      "target_id": "team_1",
+      "body": {
+        "target_id": "team_1",
+        "state": {
+          "paused": true,
+          "mode": "AGENT_PAUSE_MODE_AFTER_TURN",
+          "revision": "41"
+        }
+      }
+    },
+    {
+      "id": "agent",
+      "target_id": "agt_1",
+      "body": {
+        "target_id": "agt_1",
+        "state": {
+          "paused": true,
+          "mode": "AGENT_PAUSE_MODE_IMMEDIATE",
+          "revision": "42",
+          "last_stop_revision": "42"
+        }
+      }
+    }
+  ],
+  "snapshots": [
+    {
+      "id": "nothing-paused",
+      "revision": "43",
+      "fort_paused": false,
+      "teams": [],
+      "agents": [],
+      "body": {
+        "revision": "43",
+        "fort": {
+          "revision": "43",
+          "last_stop_revision": "42"
+        }
+      }
+    },
+    {
+      "id": "every-scope",
+      "revision": "45",
+      "fort_paused": true,
+      "teams": ["team_1"],
+      "agents": ["agt_1", "agt_2"],
+      "body": {
+        "revision": "45",
+        "fort": {
+          "paused": true,
+          "mode": "AGENT_PAUSE_MODE_AFTER_TURN",
+          "revision": "45",
+          "reason": "Maintenance",
+          "paused_at": "2026-12-31T05:03:00Z",
+          "updated_by": "usr_1"
+        },
+        "teams": [
+          {
+            "target_id": "team_1",
+            "state": {
+              "paused": true,
+              "mode": "AGENT_PAUSE_MODE_AFTER_TURN",
+              "revision": "43"
+            }
+          }
+        ],
+        "agents": [
+          {
+            "target_id": "agt_1",
+            "state": {
+              "paused": true,
+              "mode": "AGENT_PAUSE_MODE_IMMEDIATE",
+              "revision": "44",
+              "last_stop_revision": "44"
+            }
+          },
+          {
+            "target_id": "agt_2",
+            "state": {
+              "paused": true,
+              "mode": "AGENT_PAUSE_MODE_IMMEDIATE",
+              "revision": "44",
+              "last_stop_revision": "44"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "provisioning": [
+    {
+      "id": "older-hive",
+      "has_pause": false,
+      "paused": false,
+      "body": {
+        "agent": {
+          "id": "agt_1"
+        }
+      }
+    },
+    {
+      "id": "running",
+      "has_pause": true,
+      "paused": false,
+      "body": {
+        "agent": {
+          "id": "agt_1"
+        },
+        "agent_pause": {
+          "revision": "43",
+          "last_stop_revision": "42"
+        }
+      }
+    },
+    {
+      "id": "paused",
+      "has_pause": true,
+      "paused": true,
+      "body": {
+        "agent": {
+          "id": "agt_1"
+        },
+        "agent_pause": {
+          "paused": true,
+          "mode": "AGENT_PAUSE_MODE_IMMEDIATE",
+          "revision": "42",
+          "last_stop_revision": "42",
+          "reason": "Emergency stop",
+          "paused_at": "2026-12-31T05:01:00Z",
+          "updated_by": "usr_1"
+        }
+      }
+    }
+  ],
+  "pauses": [
+    {
+      "id": "all",
+      "expected_revision": null,
+      "status": 200,
+      "body": {
+        "mode": "AGENT_PAUSE_MODE_IMMEDIATE",
+        "reason": "Emergency stop",
+        "all": true
+      }
+    },
+    {
+      "id": "all-expected",
+      "expected_revision": "41",
+      "status": 200,
+      "body": {
+        "mode": "AGENT_PAUSE_MODE_AFTER_TURN",
+        "expected_revision": "41",
+        "all": true
+      }
+    },
+    {
+      "id": "scoped",
+      "expected_revision": null,
+      "status": 200,
+      "body": {
+        "mode": "AGENT_PAUSE_MODE_AFTER_TURN",
+        "team_ids": ["team_1", "team_2"],
+        "agent_ids": ["agt_1"]
+      }
+    },
+    {
+      "id": "scoped-expected-zero",
+      "expected_revision": "0",
+      "status": 200,
+      "body": {
+        "mode": "AGENT_PAUSE_MODE_AFTER_TURN",
+        "expected_revision": "0",
+        "agent_ids": ["agt_1"]
+      }
+    },
+    {
+      "id": "no-target",
+      "expected_revision": null,
+      "status": 400,
+      "body": {
+        "mode": "AGENT_PAUSE_MODE_IMMEDIATE"
+      }
+    },
+    {
+      "id": "all-and-team",
+      "expected_revision": null,
+      "status": 400,
+      "body": {
+        "mode": "AGENT_PAUSE_MODE_IMMEDIATE",
+        "all": true,
+        "team_ids": ["team_1"]
+      }
+    },
+    {
+      "id": "no-mode",
+      "expected_revision": null,
+      "status": 400,
+      "body": {
+        "all": true
+      }
+    }
+  ],
+  "resumes": [
+    {
+      "id": "all",
+      "expected_revision": null,
+      "status": 200,
+      "body": {
+        "reason": "Fixed",
+        "all": true
+      }
+    },
+    {
+      "id": "all-expected",
+      "expected_revision": "42",
+      "status": 200,
+      "body": {
+        "reason": "Fixed",
+        "expected_revision": "42",
+        "all": true
+      }
+    },
+    {
+      "id": "scoped",
+      "expected_revision": null,
+      "status": 200,
+      "body": {
+        "team_ids": ["team_1"],
+        "agent_ids": ["agt_1", "agt_2"]
+      }
+    },
+    {
+      "id": "scoped-expected-zero",
+      "expected_revision": "0",
+      "status": 200,
+      "body": {
+        "expected_revision": "0",
+        "team_ids": ["team_1"]
+      }
+    },
+    {
+      "id": "no-target",
+      "expected_revision": "42",
+      "status": 400,
+      "body": {
+        "expected_revision": "42"
+      }
+    },
+    {
+      "id": "all-and-agent",
+      "expected_revision": null,
+      "status": 400,
+      "body": {
+        "all": true,
+        "agent_ids": ["agt_1"]
+      }
+    }
+  ],
+  "resolved": [
+    {
+      "id": "none",
+      "scopes": [{}, {}, {}],
+      "paused": false,
+      "mode": 0,
+      "last_stop_revision": "0"
+    },
+    {
+      "id": "immediate-agent-overrides-fort",
+      "scopes": [
+        { "paused": true, "mode": "AGENT_PAUSE_MODE_AFTER_TURN" },
+        {},
+        { "paused": true, "mode": "AGENT_PAUSE_MODE_IMMEDIATE", "last_stop_revision": "44" }
+      ],
+      "paused": true,
+      "mode": 2,
+      "last_stop_revision": "44"
+    },
+    {
+      "id": "fort-resumed-team-still-paused",
+      "scopes": [
+        { "last_stop_revision": "42" },
+        { "paused": true, "mode": "AGENT_PAUSE_MODE_AFTER_TURN" },
+        {}
+      ],
+      "paused": true,
+      "mode": 1,
+      "last_stop_revision": "42"
+    },
+    {
+      "id": "agent-resumed-fort-still-paused",
+      "scopes": [
+        { "paused": true, "mode": "AGENT_PAUSE_MODE_IMMEDIATE", "last_stop_revision": "45" },
+        {},
+        { "last_stop_revision": "44" }
+      ],
+      "paused": true,
+      "mode": 2,
+      "last_stop_revision": "45"
+    },
+    {
+      "id": "all-resumed-keeps-highest-stop",
+      "scopes": [{ "last_stop_revision": "9" }, { "last_stop_revision": "10" }, {}],
+      "paused": false,
+      "mode": 0,
+      "last_stop_revision": "10"
+    }
+  ],
+  "cancels": [
+    {
+      "id": "stop",
+      "started_at_stop": "0",
+      "state": {
+        "paused": true,
+        "mode": "AGENT_PAUSE_MODE_IMMEDIATE",
+        "revision": "42",
+        "last_stop_revision": "42"
+      },
+      "cancel": true
+    },
+    {
+      "id": "missed-stop-and-resume",
+      "started_at_stop": "9",
+      "state": {
+        "revision": "43",
+        "last_stop_revision": "42"
+      },
+      "cancel": true
+    },
+    {
+      "id": "started-after-resume",
+      "started_at_stop": "42",
+      "state": {
+        "revision": "43",
+        "last_stop_revision": "42"
+      },
+      "cancel": false
+    },
+    {
+      "id": "after-turn",
+      "started_at_stop": "42",
+      "state": {
+        "paused": true,
+        "mode": "AGENT_PAUSE_MODE_AFTER_TURN",
+        "revision": "44",
+        "last_stop_revision": "42"
+      },
+      "cancel": false
+    }
+  ]
+}

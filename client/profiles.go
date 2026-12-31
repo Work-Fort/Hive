@@ -332,7 +332,7 @@ type TeamProfile struct {
 }
 
 // HeldAgent is an agent that a change fanning out to many agents left alone
-// because of a hold. HoldCheck is held, nexus_held or unavailable (the Flow
+// because of a hold. HoldCheck is held, nexus_held, paused or unavailable (the Flow
 // hold lookup failed).
 type HeldAgent struct {
 	AgentID   string `json:"agent_id"`

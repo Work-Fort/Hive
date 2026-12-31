@@ -578,6 +578,22 @@ hive rollout skip <agent>                                       # then resume
   the helper you would use to fix it. Keep one (ideally the infrastructure agent) with `--exclude`; starting anyway
   needs `--i-understand-all-agents`.
 
+#### Pausing and stopping agents
+
+To pause agents, or stop them in an emergency:
+
+```bash
+hive fleet pause-status                                                    # what is paused, and the revision
+hive fleet pause --team tm_1 --mode after-turn --reason "Maintenance"      # running turns finish, no new ones start
+hive fleet pause --all --mode immediate --reason "Emergency stop"          # cancels running turns too
+hive fleet resume --all                                                    # the Fort's pause only: paused teams and agents stay paused
+```
+
+`--team` and `--agent` can be repeated and combined, and need `agent:manage` on every target; `--all` needs it for all
+teams, or `policy:admin`, and is refused for agents. A pause stays until somebody resumes that scope. While an agent is
+paused, wakes answer 409 `held` with `hold_check: paused`, and replacements end as deferred: request them again after
+the resume.
+
 #### Quarantining an agent
 
 ```bash

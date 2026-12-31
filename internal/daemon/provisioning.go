@@ -337,6 +337,11 @@ func (ps *ProvisioningService) resolve(ctx context.Context, agentID string, opt 
 		sel.tokens, sel.dropped = 0, nil
 	}
 
+	pause, err := ps.store.GetAgentPause(ctx, agent.ID)
+	if err != nil {
+		return nil, fmt.Errorf("get agent pause: %w", err)
+	}
+
 	return &domain.ProvisioningResponse{
 		Profile: profile,
 		Agent: domain.AgentIdentity{
@@ -371,6 +376,7 @@ func (ps *ProvisioningService) resolve(ctx context.Context, agentID string, opt 
 		ToolBindings:          toolBindings,
 		Wakeable:              wakeBlocker == "",
 		WakeBlocker:           wakeBlocker,
+		AgentPause:            provisioningPause(pause),
 	}, nil
 }
 

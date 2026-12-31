@@ -99,6 +99,9 @@ type ServerConfig struct {
 	// streamCheck is how often an idle event stream sends a comment and checks
 	// its caller again; zero means defaultStreamCheck.
 	streamCheck time.Duration
+	// pauseWait is how long a watch of the pauses waits for a change; zero means
+	// defaultPauseWait.
+	pauseWait time.Duration
 }
 
 // endStreamsWith returns a function that makes servers end the event streams of
@@ -218,6 +221,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	registerPreferenceRoutes(api, cfg.Store)
 	registerDeviceRoutes(api, cfg.Store, authz)
 	registerAuthzInvalidationRoutes(api, cfg.Store, authz, cmp.Or(cfg.streamCheck, defaultStreamCheck), cfg.streamsEnd)
+	registerFleetPauseRoutes(api, cfg.Store, authz, cmp.Or(cfg.pauseWait, defaultPauseWait), cfg.streamsEnd)
 
 	// Health & Micro-UI discovery/assets
 	mux.HandleFunc("GET /v1/health", HandleHealth(cfg.Health))

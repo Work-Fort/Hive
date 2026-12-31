@@ -506,6 +506,10 @@ func (s *Service) switchStart(ctx context.Context, w *switchWork) (time.Duration
 		return s.Timing.Retry, nil
 	}
 	if !w.running() {
+		// Switched on while paused: it starts once it is resumed.
+		if b, ok := asHoldBlock(s.checkPause(ctx, w.ID)); ok {
+			return s.Timing.Retry, s.note(ctx, w, "Waiting to start: "+b.Detail)
+		}
 		if err := s.mut().Start(ctx, w.vm.ID); err != nil {
 			return s.retryOrGiveUp(ctx, w, "the VM could not be started", err)
 		}

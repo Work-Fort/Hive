@@ -408,6 +408,8 @@ type ProvisioningResponse struct {
 	// no_wake_spec, no_node_url, backend_unconfigured or spec_not_wakeable.
 	// Empty when Wakeable.
 	WakeBlocker string `json:"wake_blocker"`
+	// AgentPause is the agent's resolved pause (see ResolveAgentPause).
+	AgentPause *ProvisioningAgentPause `json:"agent_pause,omitempty"`
 }
 
 // AgentIdentity is the subset of agent fields returned in a provisioning

@@ -23,6 +23,7 @@ type Store interface {
 	LookupTeamByName(ctx context.Context, name string) (*domain.Team, error)
 	GetAgentProfile(ctx context.Context, agentID string) (*domain.AgentProfile, error)
 	GetProviderAccount(ctx context.Context, name string) (*domain.ProviderAccount, error)
+	GetAgentPause(ctx context.Context, agentID string) (domain.AgentPause, error)
 	GetAppliedProfile(ctx context.Context, agentID string) (*domain.AppliedProfile, error)
 	ListProviderAccounts(ctx context.Context) ([]*domain.ProviderAccount, error)
 	ListDiscoveredModels(ctx context.Context, account string) ([]*domain.DiscoveredModel, error)
@@ -632,10 +633,19 @@ func (s *Service) preflight(ctx context.Context, agent *domain.Agent, spec *doma
 	return s.Credentials.PreflightCredential(ctx, agent, prof)
 }
 
-// holdSkip asks Flow whether agent may be changed now. It returns nil when it
-// may (or without hold checks), and otherwise the skip to record: held, or
-// lookup unavailable. Only Flow's explicit "not held" lets an agent pass.
+// holdSkip checks that agent is not paused and asks Flow whether it may be
+// changed now. It returns nil when it may, and otherwise the skip to record:
+// held or paused, or lookup unavailable. Of Flow's answers, only an explicit
+// "not held" lets an agent pass.
 func (s *Service) holdSkip(ctx context.Context, agent *domain.Agent) *domain.HoldSkip {
+	pause, err := s.Store.GetAgentPause(ctx, agent.ID)
+	switch {
+	case err != nil:
+		log.Warn("account rollout: could not read whether the agent is paused; skipping it", "agent_id", agent.ID, "err", err)
+		return &domain.HoldSkip{AgentID: agent.ID, AgentName: agent.Name, Check: domain.HoldCheckUnavailable, Detail: "Hive could not read whether the agent is paused"}
+	case pause.Paused:
+		return &domain.HoldSkip{AgentID: agent.ID, AgentName: agent.Name, Check: domain.HoldCheckPaused, Detail: pause.Describe()}
+	}
 	if s.Holds == nil {
 		return nil
 	}

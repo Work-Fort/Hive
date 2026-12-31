@@ -35,7 +35,7 @@ func TestCommands_RegistrationAndZeroSecretFlags(t *testing.T) {
 		"settings",
 		"project",
 		"pool",
-		"rollout",
+		"rollout", "fleet",
 	}
 	var gotNames []string
 	for _, c := range cmds {

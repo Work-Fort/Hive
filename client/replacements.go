@@ -21,7 +21,7 @@ type AgentReplacement struct {
 	TargetImage    string `json:"target_image,omitempty"`
 	Error          string `json:"error,omitempty"`
 	// HoldCheck is set when a hold ended the replacement without changing
-	// the agent further: held, nexus_held or unavailable (the Flow hold
+	// the agent further: held, nexus_held, paused or unavailable (the Flow hold
 	// lookup failed). HoldID names the hold when known.
 	HoldCheck string `json:"hold_check,omitempty"`
 	HoldID    string `json:"hold_id,omitempty"`
