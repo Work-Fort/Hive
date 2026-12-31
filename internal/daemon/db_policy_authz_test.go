@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -253,53 +254,52 @@ func TestDBPolicy_TwoTierAdminBoundary(t *testing.T) {
 	// (b) OIDC-only privileged group hijack: create it and join.
 	e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/groups", ops,
 		map[string]any{"name": "oidc-root", "members": []string{e.opsName}})
-	// Delegated admins cannot grow their own privileged group either.
-	e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/groups/agent-operations/members", ops, map[string]any{"principal": e.agentA.ID})
+	// Groups with policy:manage are ordinary.
+	e.expect(http.StatusOK, http.MethodPost, "/v1/policy/groups/agent-operations/members", ops, map[string]any{"principal": e.agentA.ID})
 	// ... nor create protected groups or toggle protection.
 	e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/groups", ops, map[string]any{"name": "p2", "protected": true})
 	e.expect(http.StatusForbidden, http.MethodPut, "/v1/policy/groups/workers", ops, map[string]any{"protected": true})
-	// (c) remove super-admin from any group.
-	e.expect(http.StatusForbidden, http.MethodDelete, "/v1/policy/groups/humans/members/root-admin", ops, nil)
-	e.expect(http.StatusForbidden, http.MethodDelete, "/v1/policy/groups/humans", ops, nil)
-	// ... nor anyone else from a group that lists one.
-	e.expect(http.StatusForbidden, http.MethodDelete, "/v1/policy/groups/humans/members/rita", ops, nil)
-	// (d) privileged rules / protected principals / protected groups.
-	for _, caps := range [][]string{{"*"}, {"policy:admin"}, {"policy:manage"}} {
+	// (c) an ordinary group may list a super-admin.
+	e.expect(http.StatusNoContent, http.MethodDelete, "/v1/policy/groups/humans/members/root-admin", ops, nil)
+	e.expect(http.StatusNoContent, http.MethodDelete, "/v1/policy/groups/humans/members/rita", ops, nil)
+	e.expect(http.StatusNoContent, http.MethodDelete, "/v1/policy/groups/humans", ops, nil)
+	// (d) rules that grant super-admin rights.
+	for _, caps := range [][]string{{"*"}, {"policy:admin"}} {
 		e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/rules", ops,
 			map[string]any{"team": "*", "principals": []string{"group:workers"}, "capabilities": caps})
 		e.expect(http.StatusForbidden, http.MethodPut, "/v1/policy/rules/"+rule.ID, ops,
 			map[string]any{"team": "*", "principals": []string{"group:workers"}, "capabilities": caps})
 	}
-	e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/rules", ops,
+	// Any other rule may name a super-admin or a protected group.
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/rules", ops,
 		map[string]any{"team": "*", "principals": []string{"root-admin"}, "capabilities": []string{"task:read"}})
-	e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/rules", ops,
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/rules", ops,
 		map[string]any{"team": "*", "principals": []string{"group:admin"}, "capabilities": []string{"task:read"}})
 	snap, _ := e.store.GetPolicySnapshot(ctx)
 	for _, r := range snap.Rules {
-		if r.ID == rule.ID || (len(r.Principals) == 1 && r.Principals[0] == "rita") {
-			continue // non-privileged rules are fair game for delegated admins
+		if !slices.Contains(r.Capabilities, "*") && !slices.Contains(r.Capabilities, "policy:admin") {
+			continue // for policy:manage to change
 		}
 		e.expect(http.StatusForbidden, http.MethodDelete, "/v1/policy/rules/"+r.ID, ops, nil)
 	}
-	// (e) bulk import.
+	// (e) bulk import that drops the super-admin rules.
 	e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/import", ops, map[string]any{"document": `{"hive": []}`, "replace": true})
 
 	fresh := &domain.Agent{ID: "fresh-bot", Name: "fresh-bot", TeamID: e.teamA.ID}
 	if err := e.store.CreateAgent(ctx, fresh); err != nil {
 		t.Fatal(err)
 	}
-	// (f) API keys: no keys for root-admin, non-agents, or privileged principals; no privileged scopes.
+	// (f) API keys: none for super-admins, none with their scopes.
 	e.expect(http.StatusForbidden, http.MethodPost, "/v1/api-keys", ops, map[string]any{"name": "k", "principal": "root-admin"})
-	e.expect(http.StatusForbidden, http.MethodPost, "/v1/api-keys", ops, map[string]any{"name": "k", "principal": "someone-human"})
-	e.expect(http.StatusForbidden, http.MethodPost, "/v1/api-keys", ops, map[string]any{"name": "k", "principal": e.opsName})
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/api-keys", ops, map[string]any{"name": "k", "principal": e.opsName})
 	e.expect(http.StatusForbidden, http.MethodPost, "/v1/api-keys", ops,
-		map[string]any{"name": "k", "principal": fresh.ID, "scopes": []string{"policy:manage"}})
+		map[string]any{"name": "k", "principal": fresh.ID, "scopes": []string{"policy:admin"}})
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/api-keys", ops,
 		map[string]any{"name": "k", "principal": fresh.ID, "scopes": []string{"task:read"}})
-	// Unscoped keys from non-admins are rejected outright (see test (g)).
-	e.expect(http.StatusForbidden, http.MethodPost, "/v1/api-keys", ops,
+	// Unscoped keys, too. Blank scopes count as none.
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/api-keys", ops,
 		map[string]any{"name": "k", "principal": fresh.ID})
-	e.expect(http.StatusForbidden, http.MethodPost, "/v1/api-keys", ops,
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/api-keys", ops,
 		map[string]any{"name": "k", "principal": fresh.ID, "scopes": []string{" "}})
 	rootKey := &domain.APIKey{ID: "ak_root", Name: "root", Principal: "root-admin", KeyPrefix: "hvk_x", KeyHash: "h1"}
 	if err := e.store.CreateAPIKey(ctx, rootKey); err != nil {
@@ -311,12 +311,12 @@ func TestDBPolicy_TwoTierAdminBoundary(t *testing.T) {
 	var keys []apiKeyResponse
 	_ = json.Unmarshal(e.expect(http.StatusOK, http.MethodGet, "/v1/api-keys", ops, nil), &keys)
 	for _, k := range keys {
-		if k.Principal != fresh.ID {
+		if k.Principal == "root-admin" {
 			t.Errorf("delegated admin listed key for %s", k.Principal)
 		}
 	}
-	if len(keys) != 1 {
-		t.Errorf("delegated list = %d keys, want 1", len(keys))
+	if len(keys) != 4 {
+		t.Errorf("delegated list = %d keys, want 4", len(keys))
 	}
 
 	// Super-admin tier: OIDC admin group and bootstrap can do all of it.

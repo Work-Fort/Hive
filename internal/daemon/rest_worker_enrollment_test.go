@@ -221,7 +221,7 @@ func (w *workerEnv) wantRevoked(serials ...any) {
 }
 
 func (w *workerEnv) privileged(agent string) {
-	w.policy.p = parsePolicy(w.t, workerGrant+`, {"team": "*", "principals": ["agent:`+agent+`"], "capabilities": ["policy:manage"]}`)
+	w.policy.p = parsePolicy(w.t, workerGrant+`, {"team": "*", "principals": ["agent:`+agent+`"], "capabilities": ["policy:admin"]}`)
 }
 
 // TestWorkerEnrollmentVectors runs Proto's contract-tests/worker_enrollment.json
@@ -718,6 +718,15 @@ func TestWorkerPoolEligibility(t *testing.T) {
 			w.wantRefused(agent, 403, "DELEGATION_DENIED", status, out)
 		}
 		w.eligible("agt-2", false) // always possible
+		// policy:manage may change the pool, but not add a super-admin.
+		must(t, store.DeleteAgentWakeSpec(context.Background(), "agt-2"))
+		w.policy.p = parsePolicy(t, `, {"team": "*", "principals": ["user:manager"], "capabilities": ["policy:manage"]}`)
+		if status, out := set("user:manager", "agt-2", true); status != 200 {
+			t.Errorf("policy:manage: %d %v", status, out)
+		}
+		status, out := set("user:manager", "boot", true)
+		w.wantRefused("policy:manage adding a super-admin", 403, "DELEGATION_DENIED", status, out)
+		w.eligible("agt-2", false)
 		if status, _ := w.call("user:admin", http.MethodPut, "/v1/agents/agt-2/worker-pool-eligibility", obj{"agent_id": "example-dev", "worker_pool_eligible": true}); status != 400 {
 			t.Errorf("another agent in the body: %d", status)
 		}

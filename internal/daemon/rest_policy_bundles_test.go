@@ -269,7 +269,7 @@ func TestPolicyBundles_PrivilegedNeedsPolicyAdmin(t *testing.T) {
 	s.expect(http.StatusForbidden, http.MethodGet, "/v1/policy/bundles", "nora", nil)
 	s.expect(http.StatusForbidden, http.MethodGet, "/v1/policy/assignments", "nora", nil)
 
-	privileged := []string{"hive:policy:admin", "policy:manage", "*:policy:admin", "combine:policy:admin", "combine:policy:read", "combine:repo:forge_admin", "combine:agent-key:manage", "flow:policy:admin"}
+	privileged := []string{"hive:policy:admin", "*:policy:admin", "nexus:policy:admin", "sharkfin:policy:admin", "allot:policy:admin", "flow:policy:super_admin", "*:policy:super_admin"}
 	for _, perm := range privileged {
 		t.Run(perm, func(t *testing.T) {
 			name := strings.NewReplacer(":", "-", "*", "all", "_", "-").Replace(perm)
@@ -280,7 +280,21 @@ func TestPolicyBundles_PrivilegedNeedsPolicyAdmin(t *testing.T) {
 			}
 		})
 	}
-	// Wildcard resources never match a privileged permission.
+	// These only take effect without a scope, and policy:manage manages them.
+	for _, perm := range []string{"policy:manage", "*:policy:manage", "combine:policy:manage", "combine:policy:admin", "flow:policy:admin", "combine:policy:read", "combine:repo:forge_admin", "combine:agent-key:manage"} {
+		name := strings.NewReplacer(":", "-", "*", "every", "_", "-").Replace(perm)
+		if out := s.expect(http.StatusCreated, http.MethodPost, "/v1/policy/bundles", "mia", grantsBody(name, perm)); out["privileged"] != nil {
+			t.Errorf("%s: privileged = %v", perm, out["privileged"])
+		}
+		assignment := map[string]any{"id": name, "bundle": name, "principals": []string{"team:core"}}
+		s.expect(http.StatusCreated, http.MethodPost, "/v1/policy/assignments", "mia", assignment)
+		assignment["scope"] = map[string]string{"repo": "hive"}
+		s.expect(http.StatusUnprocessableEntity, http.MethodPut, "/v1/policy/assignments/"+name, "mia", assignment)
+		s.expect(http.StatusOK, http.MethodPut, "/v1/policy/bundles/"+name, "mia", grantsBody(name, perm, "*:*:read"))
+		s.expect(http.StatusNoContent, http.MethodDelete, "/v1/policy/assignments/"+name, "mia", nil)
+		s.expect(http.StatusNoContent, http.MethodDelete, "/v1/policy/bundles/"+name, "mia", nil)
+	}
+	// Wildcard resources never match policy:admin.
 	for _, perm := range []string{"*:*:admin", "combine:*:admin", "hive:*:admin", "*:*:read"} {
 		name := strings.NewReplacer(":", "-", "*", "all").Replace(perm)
 		out := s.expect(http.StatusCreated, http.MethodPost, "/v1/policy/bundles", "mia", grantsBody(name, perm))

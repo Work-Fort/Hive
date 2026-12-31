@@ -234,6 +234,10 @@ var guardedWrites = []struct {
 		_, err := w.BeginAgentDelete(ctx, "update", "test")
 		return err
 	}},
+	{"ReplacePolicy", func(ctx context.Context, w domain.GuardedWriter) error {
+		_, err := w.ReplacePolicy(ctx, &domain.PolicySnapshot{Groups: []domain.PolicyGroup{{Name: "replaced", Members: []string{"plain"}}}})
+		return err
+	}},
 }
 
 // guardedState is all that the writes in guardedWrites change.

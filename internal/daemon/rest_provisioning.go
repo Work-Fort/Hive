@@ -459,9 +459,9 @@ func requestedAgent(req *hivev1.ProvisionAgentRequest, teamID string) (*domain.A
 // checkRequestedAgent checks in a guarded write that the person may create the
 // agent with these roles.
 func (p *provisioner) checkRequestedAgent(d *delegation, agent *domain.Agent, roles []domain.AgentRole) func(domain.GuardedTx, *policy.Guard) error {
-	delegated := p.authz.isDelegated(d.ctx)
+	caller := p.authz.newAgentCaller(d.ctx)
 	return func(tx domain.GuardedTx, guard *policy.Guard) error {
-		if err := checkNewAgent(d.ctx, tx, guard, delegated, agent, roles); err != nil {
+		if err := checkNewAgent(d.ctx, tx, guard, caller, agent, roles); err != nil {
 			return err
 		}
 		return p.authz.checkRestrictedAgentID(d.ctx, tx, agent.ID, agent.TeamID)

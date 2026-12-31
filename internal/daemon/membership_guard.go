@@ -14,8 +14,8 @@ import (
 // Joining a team or a role gives everything that central bundle assignments
 // give to it, and leaving it takes that away. So without policy:admin nobody
 // may join, leave or delete one that carries a protected capability, and
-// nobody may change the teams, roles or assignment names of an admin of either
-// tier, or delete an admin's agent record. The checks run in the transaction of
+// nobody may change the teams, roles or assignment names of a super-admin, or
+// delete a super-admin's agent record. The checks run in the transaction of
 // the write (see delegatedWrite), so nobody can make a team, role or principal
 // privileged in between.
 
@@ -83,15 +83,15 @@ func memberPrincipal(kind domain.MemberKind, principal string) string {
 
 func refuseAdminMember(guard *policy.Guard, kind domain.MemberKind, principal string) error {
 	if guard.IsPrivilegedPrincipal(memberPrincipal(kind, principal)) {
-		return forbiddenAdmin(fmt.Sprintf("%s %q is an admin", kind, principal))
+		return forbiddenAdmin(fmt.Sprintf("%s %q is a super-admin", kind, principal))
 	}
 	return nil
 }
 
 // checkNewAgent guards a new agent: its ID and, for delegated callers, its
 // name, its primary team and its roles.
-func checkNewAgent(ctx context.Context, r domain.GuardReader, guard *policy.Guard, delegated bool, agent *domain.Agent, roles []domain.AgentRole) error {
-	if err := checkNewAgentID(guard, delegated, agent.ID); err != nil || !delegated {
+func checkNewAgent(ctx context.Context, r domain.GuardReader, guard *policy.Guard, caller newAgentCaller, agent *domain.Agent, roles []domain.AgentRole) error {
+	if err := checkNewAgentID(guard, caller, agent.ID); err != nil || !caller.delegated {
 		return err
 	}
 	if err := refusePrivilegedTarget(guard, agent.Name); err != nil {

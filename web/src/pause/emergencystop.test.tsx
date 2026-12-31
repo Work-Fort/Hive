@@ -254,6 +254,13 @@ describe('TestHiveEmergencyStopConfirmationModalAndResume', { timeout: 15_000 },
     expect(domain(el, page).hidden).toBe(false);
   });
 
+  it.each(['agent:manage', 'policy:manage', 'policy:admin'])('lets holders of %s alone resume the Fort', async (held) => {
+    hive.pause({ all: true, mode: AFTER_TURN });
+    await open('/hive/agents', { 'POST /v1/authz/check': ({ body }: { body?: unknown }) => ({ allowed: (body as { capability: string }).capability === held }) });
+    await settled(() => expect(bar()[0].querySelector('void-button')).not.toBeNull());
+    expect(names()).toContain('Emergency stop');
+  });
+
   it('shows others the bar without any button', async () => {
     hive.pause({ all: true, mode: AFTER_TURN });
     await open('/hive/agents', { 'POST /v1/authz/check': { allowed: false } });

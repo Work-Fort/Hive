@@ -22,15 +22,15 @@ type mcpKeeperSettings struct {
 
 // requireOrgCapability resolves the agent and checks that it holds the
 // capability on every team; the tool filter only checks its own team.
-func requireOrgCapability(ctx context.Context, deps MCPDeps, capability string) (context.Context, *mcp.CallToolResult) {
+func requireOrgCapability(ctx context.Context, deps MCPDeps, capabilities ...string) (context.Context, *mcp.CallToolResult) {
 	ctx, agent, errResult := requireAgent(ctx, deps.Store)
 	if errResult != nil {
 		return ctx, errResult
 	}
-	if err := deps.Authz.CheckPermission(ctx, agent.ID, capability, ""); err != nil {
+	if err := deps.Authz.checkAnyPermission(ctx, agent.ID, "", capabilities...); err != nil {
 		return ctx, mcp.NewToolResultError(err.Error())
 	}
-	if err := deps.Authz.AuthorizeREST(ctx, capability, ""); err != nil {
+	if err := deps.Authz.AuthorizeRESTAny(ctx, "", capabilities...); err != nil {
 		return ctx, mcp.NewToolResultError(err.Error())
 	}
 	return ctx, nil
@@ -128,14 +128,14 @@ func makeDeleteRuntimeEnv(deps MCPDeps) server.ToolHandlerFunc {
 func registerKeeperSettingsTools(s *server.MCPServer, deps MCPDeps) {
 	s.AddTool(
 		mcp.NewTool("get_keeper_settings",
-			mcp.WithDescription("Get the default keepers of model accounts. Requires policy:admin."),
+			mcp.WithDescription("Get the default keepers of model accounts. Requires policy:manage or policy:admin."),
 		),
 		makeGetKeeperSettings(deps),
 	)
 	s.AddTool(
 		mcp.NewTool("set_keeper_settings",
 			mcp.WithDescription("Change the default keepers of model accounts; takes effect without a restart of Hive. "+
-				"A field that is left out stays, an empty one is cleared. Requires policy:admin."),
+				"A field that is left out stays, an empty one is cleared. Requires policy:manage or policy:admin."),
 			mcp.WithString("default_keeper", mcp.Description("Keeper of new openai-chatgpt accounts that name none")),
 			mcp.WithString("default_login_keeper", mcp.Description("Keeper that apps suggest for claude-acp, agy-acp and github-copilot accounts; never filled in")),
 		),
@@ -145,7 +145,7 @@ func registerKeeperSettingsTools(s *server.MCPServer, deps MCPDeps) {
 
 func makeGetKeeperSettings(deps MCPDeps) server.ToolHandlerFunc {
 	return func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		ctx, errResult := requireOrgCapability(ctx, deps, "policy:admin")
+		ctx, errResult := requireOrgCapability(ctx, deps, "policy:manage", "policy:admin")
 		if errResult != nil {
 			return errResult, nil
 		}
@@ -159,7 +159,7 @@ func makeGetKeeperSettings(deps MCPDeps) server.ToolHandlerFunc {
 
 func makeSetKeeperSettings(deps MCPDeps) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		ctx, errResult := requireOrgCapability(ctx, deps, "policy:admin")
+		ctx, errResult := requireOrgCapability(ctx, deps, "policy:manage", "policy:admin")
 		if errResult != nil {
 			return errResult, nil
 		}

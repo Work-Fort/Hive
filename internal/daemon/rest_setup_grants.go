@@ -56,14 +56,14 @@ type setupGrantsAPI struct {
 	authz *AuthzService
 }
 
-// admin returns the caller, who must be a policy administrator. policy:manage
-// is not enough, and without a policy there is no administrator.
+// admin returns the caller, who must hold policy:manage or policy:admin.
+// Without a policy nobody does.
 func (a *setupGrantsAPI) admin(ctx context.Context) (hiveauth.Identity, error) {
 	id, ok := hiveauth.IdentityFromContext(ctx)
 	if !ok || !a.authz.PolicyActive() {
 		return id, forbiddenAdmin("setup grants")
 	}
-	return id, mapDomainErr(a.authz.AuthorizeREST(ctx, "policy:admin", ""))
+	return id, mapDomainErr(a.authz.AuthorizeRESTAny(ctx, "", "policy:manage", "policy:admin"))
 }
 
 func setupGrantActor(id hiveauth.Identity) domain.SetupGrantActor {
@@ -344,7 +344,7 @@ func (a *setupGrantsAPI) bulkRevoke(ctx context.Context, body *provisioningBody[
 
 func registerSetupGrantRoutes(api huma.API, store domain.Store, authz *AuthzService) {
 	a := &setupGrantsAPI{store: store, authz: authz}
-	const who = " Only for policy:admin; policy:manage is not enough."
+	const who = " Needs policy:manage or policy:admin."
 	op := func(id, method, path, summary, description string) huma.Operation {
 		return huma.Operation{
 			OperationID: id, Method: method, Path: "/v1/policy/setup-grants/" + path, Summary: summary, Description: description + who,

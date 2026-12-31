@@ -357,9 +357,10 @@ func TestAutoSetupChecksPersonFirst(t *testing.T) {
 	})
 }
 
-// TestAutoSetupPolicyAdminOnly: only policy:admin manages setup grants. Enabling
+// TestAutoSetupAdminsOnly: only policy:manage and policy:admin manage setup
+// grants. Enabling
 // needs the current revision; stopping never waits for it.
-func TestAutoSetupPolicyAdminOnly(t *testing.T) {
+func TestAutoSetupAdminsOnly(t *testing.T) {
 	forEachTestStore(t, func(t *testing.T, store domain.Store) {
 		e := setupEnv(t, store)
 		op := domain.SetupOpProjectCreate
@@ -381,7 +382,7 @@ func TestAutoSetupPolicyAdminOnly(t *testing.T) {
 			{http.MethodPost, "grants/revoke", obj{"service_principal": "service-flow", "operation": op, "team_id": "team-a"}},
 			{http.MethodPost, "grants/bulk-revoke", obj{"service_principal": "service-flow", "operations": []string{op}, "all_teams": true}},
 		}
-		for _, caller := range []string{"user:manager", "user:person-1", "service-flow", "service-hand"} {
+		for _, caller := range []string{"user:person-1", "service-flow", "service-hand"} {
 			for _, r := range routes {
 				e.setup(caller, http.StatusForbidden, r.method, r.path, r.body)
 			}
@@ -392,9 +393,9 @@ func TestAutoSetupPolicyAdminOnly(t *testing.T) {
 		}
 
 		e.setup("user:root", http.StatusBadRequest, http.MethodPost, "rules/enable", body("k", nil))
-		first := e.setup("user:root", http.StatusOK, http.MethodPost, "rules/enable", body("k", obj{"base_revision": "0"}))
+		first := e.setup("user:manager", http.StatusOK, http.MethodPost, "rules/enable", body("k", obj{"base_revision": "0"}))
 		by, _ := first["rules"].([]any)[0].(map[string]any)["updated_by"].(map[string]any)
-		if first["revision"] != "1" || by["id"] != "root" || by["kind"] != "user" {
+		if first["revision"] != "1" || by["id"] != "manager" || by["kind"] != "user" {
 			t.Errorf("enabled: %v", first)
 		}
 		e.team("team-new")
@@ -408,18 +409,18 @@ func TestAutoSetupPolicyAdminOnly(t *testing.T) {
 		if stale["code"] != "PROVISIONING_ERROR_CODE_POLICY_REVISION_STALE" {
 			t.Errorf("stale disable: %v", stale)
 		}
-		if out := e.setup("user:root", http.StatusConflict, http.MethodPost, "rules/disable", body("k", nil)); out["code"] != "PROVISIONING_ERROR_CODE_IDEMPOTENCY_CONFLICT" {
+		if out := e.setup("user:manager", http.StatusConflict, http.MethodPost, "rules/disable", body("k", nil)); out["code"] != "PROVISIONING_ERROR_CODE_IDEMPOTENCY_CONFLICT" {
 			t.Errorf("key used twice: %v", out)
 		}
 		// Neither needs a revision.
-		e.setup("user:root", http.StatusOK, http.MethodPost, "rules/disable", body("off", nil))
-		e.setup("user:root", http.StatusOK, http.MethodPost, "grants/revoke", obj{"service_principal": "service-flow", "operation": op, "team_id": "team-new"})
+		e.setup("user:manager", http.StatusOK, http.MethodPost, "rules/disable", body("off", nil))
+		e.setup("user:manager", http.StatusOK, http.MethodPost, "grants/revoke", obj{"service_principal": "service-flow", "operation": op, "team_id": "team-new"})
 		e.setup("user:root", http.StatusNotFound, http.MethodPost, "grants/revoke", obj{"service_principal": "service-flow", "operation": op, "team_id": "team-a"})
 		for _, targets := range []obj{{}, {"all_teams": true, "team_ids": []string{"team-new"}}, {"all_teams": true, "operations": []string{}}} {
 			e.setup("user:root", http.StatusBadRequest, http.MethodPost, "grants/bulk-revoke", body("", targets))
 		}
 		// A replay has the first answer, whatever happened since.
-		replay := e.setup("user:root", http.StatusOK, http.MethodPost, "rules/enable", body("k", obj{"base_revision": "0"}))
+		replay := e.setup("user:manager", http.StatusOK, http.MethodPost, "rules/enable", body("k", obj{"base_revision": "0"}))
 		if fmt.Sprint(replay) != fmt.Sprint(first) {
 			t.Errorf("replay %v, want %v", replay, first)
 		}

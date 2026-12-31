@@ -157,7 +157,7 @@ func registerFleetPauseRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		Path:        "/v1/fleet/pause",
 		Summary:     "Pause the Fort, teams or agents",
 		Description: "Takes either all, or team_ids and agent_ids. Mode AGENT_PAUSE_MODE_AFTER_TURN lets running turns finish; AGENT_PAUSE_MODE_IMMEDIATE is an " +
-			"emergency stop. all needs a global agent:manage or policy:admin and is never allowed for agents; targets need agent:manage on every one of them. " +
+			"emergency stop. all needs a global agent:manage, policy:manage or policy:admin and is never allowed for agents; targets need agent:manage on every one of them. " +
 			"A refusal changes nothing: 400 for a bad scope or mode, 403, 404 for an unknown target, 409 when expected_revision is stale.",
 		Tags: tags,
 	}, func(ctx context.Context, input *PauseAgentsInput) (*fleetPauseOutput, error) {
@@ -344,7 +344,7 @@ func authorizePauseChange(ctx context.Context, authz *AuthzService, tx domain.Gu
 		if err := refuseAgentCaller(ctx, tx); err != nil {
 			return err
 		}
-		return authz.AuthorizeRESTAny(ctx, "", "agent:manage", "policy:admin")
+		return authz.AuthorizeRESTAny(ctx, "", "agent:manage", "policy:manage", "policy:admin")
 	}
 	for _, id := range c.TeamIDs {
 		if _, err := tx.GetTeam(ctx, id); err != nil {

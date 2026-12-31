@@ -100,7 +100,7 @@ func TestApply_FirstStart(t *testing.T) {
 	}
 	pol := policy.FromSnapshot(snap)
 	guard := policy.NewGuard(snap, nil)
-	if !guard.IsProtectedPrincipal("human-sub") {
+	if !guard.IsPrivilegedPrincipal("human-sub") {
 		t.Error("the human is not protected")
 	}
 	if guard.IsPrivilegedPrincipal("flow") || guard.IsPrivilegedPrincipal("local-worker-wi-1") {

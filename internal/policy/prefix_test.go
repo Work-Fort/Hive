@@ -4,8 +4,6 @@ package policy
 import (
 	"strings"
 	"testing"
-
-	"github.com/Work-Fort/Hive/internal/domain"
 )
 
 func TestPrefixPrincipal_Matches(t *testing.T) {
@@ -55,36 +53,6 @@ func TestPrincipal_RejectsOtherWildcards(t *testing.T) {
 	}
 	if _, err := Parse([]byte(`{"groups": {"g": ["agent-*"]}}`)); err == nil || !strings.Contains(err.Error(), "must not contain '*'") {
 		t.Errorf("wildcard group member: %v", err)
-	}
-}
-
-func TestGuard_PrefixCoversProtected(t *testing.T) {
-	admin := func(principals ...string) domain.PolicyRule {
-		return domain.PolicyRule{Team: "*", Principals: principals, Capabilities: []string{"*"}}
-	}
-	for _, c := range []struct {
-		name      string
-		rule      domain.PolicyRule
-		groups    []domain.PolicyGroup
-		bootstrap string
-		principal string
-		want      bool
-	}{
-		{"literal covered", admin("root-admin"), nil, "", "root-*", true},
-		{"literal not covered", admin("root-admin"), nil, "", "agent-*", false},
-		{"group member", admin("group:ops"), []domain.PolicyGroup{{Name: "ops", Members: []string{"root-admin"}}}, "", "root-*", true},
-		{"unprivileged group member", admin("x"), []domain.PolicyGroup{{Name: "ops", Members: []string{"root-admin"}}}, "", "root-*", false},
-		{"bootstrap admin", admin("x"), nil, "boot-1", "boot-*", true},
-		{"privileged prefix is wider", admin("root-*"), nil, "", "root-eu-*", true},
-		{"privileged prefix is narrower", admin("root-eu-*"), nil, "", "root-*", true},
-		{"disjoint prefixes", admin("root-*"), nil, "", "agent-*", false},
-		{"everyone is admin", admin("*"), nil, "", "agent-*", true},
-		{"literal under a privileged prefix", admin("root-*"), nil, "", "root-1", true},
-	} {
-		g := NewGuard(&domain.PolicySnapshot{Rules: []domain.PolicyRule{c.rule}, Groups: c.groups}, map[string]struct{}{c.bootstrap: {}})
-		if got, why := g.RuleRequiresAdmin("*", []string{c.principal}, []string{"task:read"}); got != c.want {
-			t.Errorf("%s: RuleRequiresAdmin = %v (%s), want %v", c.name, got, why, c.want)
-		}
 	}
 }
 

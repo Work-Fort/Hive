@@ -26,7 +26,7 @@ describe('TestPolicySetupGrantsMFE', () => {
     window.history.replaceState(null, '', route);
     const hive = fakeHive({
       '/v1/teams': [{ ID: 't1', Name: 'Platform' }, { ID: 't2', Name: 'Studio' }],
-      'POST /v1/authz/check': ({ body }: Call) => ({ allowed: (body as { capability: string }).capability === 'policy:admin' }),
+      'POST /v1/authz/check': ({ body }: Call) => ({ allowed: (body as { capability: string }).capability === 'policy:manage' }),
       [`${BASE}/rules`]: () => ({
         rules: [rule(PREVIEW, 'ENABLED', { active_grant_count: 2 }), rule(CREATE, 'DISABLED'), rule(CLEANUP, 'SUSPENDED')],
         operations: [PREVIEW, CREATE, CLEANUP],
@@ -214,8 +214,8 @@ describe('TestPolicySetupGrantsMFE', () => {
   });
 
   it.each([
-    ['lack policy:admin', { 'POST /v1/authz/check': { allowed: false } }],
-    ['are refused by the route', { [`${BASE}/rules`]: { $status: 403, detail: 'requires policy:admin' } }],
+    ['lack policy:manage and policy:admin', { 'POST /v1/authz/check': { allowed: false } }],
+    ['are refused by the route', { [`${BASE}/rules`]: { $status: 403, detail: 'requires policy:manage' } }],
   ])('is hidden from callers who %s', async (_why, routes) => {
     const hive = open(routes);
     await vi.waitFor(() => expect(window.location.pathname).toBe('/hive/agents'));
@@ -223,6 +223,12 @@ describe('TestPolicySetupGrantsMFE', () => {
     expect(policyLink()).toBeUndefined();
     expect(page().querySelector('h1')).toBeNull();
     expect(hive.calls.some((c) => c.url.startsWith(`${BASE}/grants`))).toBe(false);
+  });
+
+  it.each(['policy:manage', 'policy:admin'])('is offered to holders of %s alone', async (held) => {
+    open({ 'POST /v1/authz/check': ({ body }: Call) => ({ allowed: (body as { capability: string }).capability === held }) });
+    await loaded();
+    expect(policyLink()).toBeDefined();
   });
 
   it('keeps every line to four controls, without ghost buttons', async () => {

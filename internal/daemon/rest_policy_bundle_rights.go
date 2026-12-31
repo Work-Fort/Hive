@@ -16,7 +16,7 @@ var bundleWriteCaps = []string{"policy:manage", "policy:admin"}
 
 // bundleRights is what the caller may do with bundles. It comes from the
 // same check the write endpoints run (authorizeWrite and the privileged
-// and target guards), worked out once per request, so a listing needs no
+// guard), worked out once per request, so a listing needs no
 // store reads per bundle and the answer can't drift from what a save does.
 type bundleRights struct {
 	// write: the caller passes authorizeWrite (policy:manage or
@@ -24,9 +24,6 @@ type bundleRights struct {
 	write bool
 	// admin: the caller holds policy:admin, which privileged bundles need.
 	admin bool
-	// adminBundles are the bundles assigned to an admin, which need
-	// policy:admin too. Only set for a caller with write and without admin.
-	adminBundles map[string]bool
 }
 
 // canCreate reports whether the caller may create bundles
@@ -35,8 +32,8 @@ func (r bundleRights) canCreate() bool { return r.write }
 
 // canReplace reports whether the caller may save (replace or delete) a
 // bundle that is privileged or not (workfort.policy.v1 can_replace).
-func (r bundleRights) canReplace(name string, privileged bool) bool {
-	return r.write && (r.admin || (!privileged && !r.adminBundles[name]))
+func (r bundleRights) canReplace(privileged bool) bool {
+	return r.write && (r.admin || !privileged)
 }
 
 // rights works out the caller's bundleRights without denying the request:
@@ -50,25 +47,7 @@ func (b *bundleAPI) rights(ctx context.Context) (bundleRights, error) {
 		}
 		return bundleRights{}, mapDomainErr(err)
 	}
-	r := bundleRights{write: true, admin: b.authz.HasCapability(ctx, "policy:admin")}
-	if r.admin {
-		return r, nil
-	}
-	guard, err := b.authz.CurrentGuard(ctx)
-	if err != nil {
-		return bundleRights{}, mapDomainErr(err)
-	}
-	assignments, err := b.store.ListBundleAssignments(ctx)
-	if err != nil {
-		return bundleRights{}, mapDomainErr(err)
-	}
-	r.adminBundles = map[string]bool{}
-	for _, a := range assignments {
-		if !r.adminBundles[a.Bundle] && guard.TargetCoversAdmin(a.Target) {
-			r.adminBundles[a.Bundle] = true
-		}
-	}
-	return r, nil
+	return bundleRights{write: true, admin: b.authz.HasCapability(ctx, "policy:admin")}, nil
 }
 
 // createBundleBody and updateBundleBody read a bundle create or replace as
@@ -120,6 +99,6 @@ func (b *bundleAPI) oneView(bundle *domain.PolicyBundle, r bundleRights, rev int
 // names and omitempty leave a false can_replace out, as ProtoJSON does.
 func (b *bundleAPI) view(bundle *domain.PolicyBundle, r bundleRights) *policyv1.Bundle {
 	p := b.toProto(bundle)
-	p.CanReplace = r.canReplace(p.Name, p.Privileged)
+	p.CanReplace = r.canReplace(p.Privileged)
 	return p
 }

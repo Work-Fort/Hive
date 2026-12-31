@@ -216,11 +216,11 @@ func registerKeeperSettingsRoutes(api huma.API, store domain.KeeperSettingsStore
 		Path:        keeperSettingsPath,
 		Summary:     "Get the default keepers of model accounts",
 		Description: "default_keeper keeps new openai-chatgpt accounts that name no keeper. default_login_keeper is only suggested by apps for " +
-			"claude-acp, agy-acp and github-copilot accounts. An empty one is left out. Requires policy:admin.",
+			"claude-acp, agy-acp and github-copilot accounts. An empty one is left out. Requires policy:manage or policy:admin.",
 		Tags:   tags,
 		Errors: []int{http.StatusForbidden},
 	}, func(ctx context.Context, _ *struct{}) (*keeperSettingsOutput, error) {
-		if err := authz.AuthorizeREST(ctx, "policy:admin", ""); err != nil {
+		if err := authz.AuthorizeRESTAny(ctx, "", "policy:manage", "policy:admin"); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		k, err := store.GetKeeperSettings(ctx)
@@ -239,13 +239,13 @@ func registerKeeperSettingsRoutes(api huma.API, store domain.KeeperSettingsStore
 		Summary:     "Change the default keepers of model accounts",
 		Description: "A field that is left out, or null, stays; an empty one is cleared. 422 when one of them isn't the name of a principal " +
 			"(1 to 256 printable characters without spaces) or for an unknown field, and then nothing changes. " +
-			"Takes effect without a restart; accounts that have a keeper keep it. Requires policy:admin.",
+			"Takes effect without a restart; accounts that have a keeper keep it. Requires policy:manage or policy:admin.",
 		Tags:   tags,
 		Errors: []int{http.StatusForbidden, http.StatusUnprocessableEntity},
 		// strictBody checks it without repeating it.
 		SkipValidateBody: true,
 	}, func(ctx context.Context, input *putKeeperSettingsInput) (*keeperSettingsOutput, error) {
-		if err := authz.AuthorizeREST(ctx, "policy:admin", ""); err != nil {
+		if err := authz.AuthorizeRESTAny(ctx, "", "policy:manage", "policy:admin"); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		req := &hivev1.PutKeeperSettingsRequest{}

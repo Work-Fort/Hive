@@ -146,8 +146,8 @@ func TestDBPolicy_ZeroDowntimeCutover(t *testing.T) {
 		t.Fatalf("GetPolicy after cutover = %+v, %v", p, err)
 	}
 	for _, g := range p.Groups {
-		if (g.Name == "admin" || g.Name == "agent-operations") && !g.Protected {
-			t.Errorf("group %s not protected after import", g.Name)
+		if want := g.Name == "admin"; g.Protected != want {
+			t.Errorf("group %s protected after import = %v, want %v", g.Name, g.Protected, want)
 		}
 	}
 
@@ -181,6 +181,12 @@ func TestDBPolicy_ZeroDowntimeCutover(t *testing.T) {
 	}
 	if _, err := ops.CreatePolicyRule(ctx(), client.PolicyRuleInput{Team: "*", Principals: []string{"group:reviewers"}, Capabilities: []string{"policy:admin"}}); !errors.Is(err, client.ErrForbidden) {
 		t.Errorf("ops privileged rule: got %v, want ErrForbidden", err)
+	}
+	if _, err := ops.CreatePolicyRule(ctx(), client.PolicyRuleInput{Team: "*", Principals: []string{"group:reviewers"}, Capabilities: []string{"policy:manage", "agent:manage"}}); err != nil {
+		t.Errorf("ops policy:manage rule: %v", err)
+	}
+	if out, err := ops.ImportPolicy(ctx(), client.PolicyImportInput{Document: `{"groups": {"writers": ["agent-alpha-claude"]}}`}); err != nil || !out.Applied {
+		t.Errorf("ops ordinary import = %+v, %v", out, err)
 	}
 	if _, err := ops.ImportPolicy(ctx(), client.PolicyImportInput{Document: `{"hive": []}`, Replace: true}); !errors.Is(err, client.ErrForbidden) {
 		t.Errorf("ops import: got %v, want ErrForbidden", err)

@@ -130,7 +130,6 @@ func TestBundleRevisions_RollbackRestoresContent(t *testing.T) {
 	}
 
 	s.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/bundles/rollback", "rita", map[string]any{"revision": target})
-	s.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/bundles/rollback", "mia", map[string]any{"revision": target})
 	s.expect(http.StatusNotFound, http.MethodPost, "/v1/policy/bundles/rollback", "alice", map[string]any{"revision": 9999})
 	s.expect(http.StatusConflict, http.MethodPost, "/v1/policy/bundles/rollback", "alice", map[string]any{"revision": target, "base_revision": before - 1})
 
@@ -184,7 +183,7 @@ func TestBundleRevisions_RollbackRevalidates(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	// Under these rules no other service's permission is privileged, so a
+	// Under these rules no other service's permission must be unscoped, so a
 	// scoped combine:policy:read grant is accepted.
 	lax, err := policy.NewBundleRules([]string{})
 	if err != nil {
@@ -197,7 +196,7 @@ func TestBundleRevisions_RollbackRevalidates(t *testing.T) {
 	target := old.currentRevision()
 	old.expect(http.StatusNoContent, http.MethodDelete, "/v1/policy/bundles/policy-read", "mia", nil)
 
-	// Today's rules make combine:policy:read privileged, so the old
+	// Today's rules make combine:policy:read unscoped only, so the old
 	// revision's scoped grant no longer validates.
 	s := newBundleTestServerWith(t, store, nil)
 	before := s.currentRevision()
@@ -213,7 +212,7 @@ func TestBundleRevisions_RollbackRevalidates(t *testing.T) {
 	}
 }
 
-func TestBundleRevisions_RollbackNeedsPolicyAdmin(t *testing.T) {
+func TestBundleRevisions_RollbackByPolicyManage(t *testing.T) {
 	s := newBundleTestServer(t)
 	s.expect(http.StatusCreated, http.MethodPost, "/v1/policy/bundles", "alice", grantsBody("padmin", "hive:policy:admin"))
 	revs := revisionsOf(t, s.expect(http.StatusOK, http.MethodGet, "/v1/policy/bundles/revisions", "rita", nil))
@@ -223,8 +222,12 @@ func TestBundleRevisions_RollbackNeedsPolicyAdmin(t *testing.T) {
 	ordinary := s.currentRevision()
 	s.expect(http.StatusOK, http.MethodPut, "/v1/policy/bundles/reader", "mia", grantsBody("reader", "*:*:read", "*:*:write"))
 
-	// policy:manage can't roll back, not even changes to ordinary bundles.
-	s.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/bundles/rollback", "mia", map[string]any{"revision": ordinary})
+	// policy:manage may roll back changes to ordinary bundles.
+	s.expect(http.StatusOK, http.MethodPost, "/v1/policy/bundles/rollback", "mia", map[string]any{"revision": ordinary})
+	got := s.expect(http.StatusOK, http.MethodGet, "/v1/policy/bundles/reader", "mia", nil)
+	if grants := got["grants"].([]any); len(grants) != 1 {
+		t.Errorf("reader after the rollback = %v", got)
+	}
 
 	// Rolling back to before the privileged bundle existed removes it.
 	before := s.currentRevision()

@@ -142,7 +142,7 @@ func newSettingsCmd() *cobra.Command {
 	keepers := &cobra.Command{
 		Use:   "keepers",
 		Short: "Get and set the default keepers of model accounts",
-		Long:  "The default sign-in keepers used when creating model accounts. Requires policy:admin.",
+		Long:  "The default sign-in keepers used when creating model accounts. Requires policy:manage or policy:admin.",
 	}
 	keepers.AddCommand(newKeepersGetCmd(&opts, &jsonOut), newKeepersSetCmd(&opts, &jsonOut))
 	cmd.AddCommand(keepers)

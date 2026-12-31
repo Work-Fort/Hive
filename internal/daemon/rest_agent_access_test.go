@@ -212,8 +212,9 @@ func TestAgentAccess_WhoMayChangeIt(t *testing.T) {
 		e, _ := newDelegatedEnvOn(t, store)
 		for _, state := range []string{stateDisabled, stateActive} {
 			e.setAccess(http.StatusOK, "ops-tok", "plain", state)
-			// Admins of either tier, through rules or bundles.
-			for _, id := range []string{"bundle-admin", "bundle-mgr"} {
+			e.setAccess(http.StatusOK, "ops-tok", "bundle-mgr", state) // policy:manage only
+			// Super-admins, through rules or bundles.
+			for _, id := range []string{"bundle-admin", "self-locker"} {
 				from := e.storedAccess(id).State
 				e.setAccess(http.StatusForbidden, "ops-tok", id, state)
 				if got := e.storedAccess(id).State; got != from {

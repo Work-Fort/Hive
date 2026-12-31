@@ -1505,15 +1505,33 @@
       "status": 200
     },
     {
+      "id": "keepers-policy-manage",
+      "route": "/v1/settings/keepers",
+      "grants": [
+        {
+          "capability": "policy:manage",
+          "scope": "global"
+        }
+      ],
+      "status": 200
+    },
+    {
+      "id": "keepers-policy-manage-team",
+      "route": "/v1/settings/keepers",
+      "grants": [
+        {
+          "capability": "policy:manage",
+          "scope": "team"
+        }
+      ],
+      "status": 403
+    },
+    {
       "id": "keepers-agent-manage",
       "route": "/v1/settings/keepers",
       "grants": [
         {
           "capability": "agent:manage",
-          "scope": "global"
-        },
-        {
-          "capability": "policy:manage",
           "scope": "global"
         }
       ],

@@ -27,7 +27,7 @@ func NewPolicySetupGrantsCmd(opts *cliclient.Options) *cobra.Command {
 		Long: "Manage setup grants. An enabled rule gives a service a grant for one operation on\n" +
 			"each team created from then on. Disabling a rule stops new grants; issued grants\n" +
 			"work until they are revoked, which is final.\n\n" +
-			"Needs policy:admin (policy:manage is not enough) and a running daemon (no --db).",
+			"Needs policy:manage or policy:admin, and a running daemon (no --db).",
 	}
 	cmd.PersistentFlags().BoolVar(&jsonOut, "json", false, "Emit JSON output")
 	cmd.AddCommand(

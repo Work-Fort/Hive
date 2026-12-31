@@ -5,7 +5,7 @@ import { createReload } from '../reactive';
 import { GrantsSection } from './GrantsSection';
 import { RulesSection } from './RulesSection';
 
-/** The setup grants of new teams: the rules that issue them, and those issued. For holders of policy:admin. */
+/** The setup grants of new teams: the rules that issue them, and those issued. For holders of policy:manage or policy:admin. */
 export function SetupGrantsView(props: { client: HiveClient; teams: Team[]; refresh: number }) {
   const rules = createReload(
     () => [props.client, props.refresh],
@@ -26,7 +26,7 @@ export function SetupGrantsView(props: { client: HiveClient; teams: Team[]; refr
         <span data-void-type="label">Policy</span>
         <h1>Setup grants</h1>
       </void-page-head>
-      <ListProblemNotice problem={problem()} what="the auto-grant rules" capability="policy:admin" />
+      <ListProblemNotice problem={problem()} what="the auto-grant rules" capability="policy:manage" />
       <Show when={!problem()?.denied}>
         <RulesSection
           client={props.client}

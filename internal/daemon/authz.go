@@ -233,6 +233,23 @@ func (a *AuthzService) CheckPermission(ctx context.Context, agentID, permName, s
 	return err
 }
 
+// checkAnyPermission is CheckPermission for a caller who needs only one of
+// permNames.
+func (a *AuthzService) checkAnyPermission(ctx context.Context, agentID, scopeTeamID string, permNames ...string) error {
+	var denied error
+	for _, name := range permNames {
+		err := a.checkPermission(ctx, agentID, name, scopeTeamID)
+		if err == nil || !errors.Is(err, domain.ErrPermissionDenied) {
+			return err
+		}
+		if denied == nil {
+			denied = err
+		}
+	}
+	recordDenial(ctx, denied, permNames[0])
+	return denied
+}
+
 func (a *AuthzService) checkPermission(ctx context.Context, agentID, permName, scopeTeamID string) error {
 	if !hasScopeOrUnscoped(callerScopes(ctx), permName) {
 		return fmt.Errorf("%w: api key scope excludes %s", domain.ErrPermissionDenied, permName)

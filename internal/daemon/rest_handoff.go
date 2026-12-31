@@ -299,7 +299,7 @@ func registerHandoffRoutes(api huma.API, store domain.Store, authz *AuthzService
 			OperationID: id, Method: method, Path: requirement, Summary: summary, Description: description,
 			DefaultStatus: http.StatusNoContent, Tags: tags,
 		}, func(ctx context.Context, _ *struct{}) (*struct{}, error) {
-			if err := authz.AuthorizeREST(ctx, "policy:admin", ""); err != nil {
+			if err := authz.AuthorizeRESTAny(ctx, "", "policy:manage", "policy:admin"); err != nil {
 				return nil, mapDomainErr(err)
 			}
 			return nil, mapDomainErr(run(ctx))
@@ -309,11 +309,11 @@ func registerHandoffRoutes(api huma.API, store domain.Store, authz *AuthzService
 		return func(ctx context.Context) error { return store.SetHandoffProofRequired(ctx, required, callerActor(ctx)) }
 	}
 	settings("require-handoff-proof", http.MethodPut, "Require a context_ref for every handoff",
-		"Hive then refuses (412) every handoff without a context_ref. Clients that don't send it yet lose their handoffs. Needs policy:admin.", set(true))
+		"Hive then refuses (412) every handoff without a context_ref. Clients that don't send it yet lose their handoffs. Needs policy:manage or policy:admin.", set(true))
 	settings("allow-handoff-without-proof", http.MethodDelete, "Stop requiring a context_ref for every handoff",
-		"The default: a handoff without a context_ref is accepted but never returned. Needs policy:admin.", set(false))
+		"The default: a handoff without a context_ref is accepted but never returned. Needs policy:manage or policy:admin.", set(false))
 	settings("get-handoff-proof-required", http.MethodGet, "See whether every handoff needs a context_ref",
-		"204 when it does, 404 when it doesn't. Needs policy:admin.", func(ctx context.Context) error {
+		"204 when it does, 404 when it doesn't. Needs policy:manage or policy:admin.", func(ctx context.Context) error {
 			required, err := store.HandoffProofRequired(ctx)
 			if err == nil && !required {
 				err = fmt.Errorf("%w: a context_ref is not required", domain.ErrNotFound)

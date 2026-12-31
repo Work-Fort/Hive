@@ -234,16 +234,10 @@ func forbiddenAdmin(reason string) error {
 	return huma.NewError(http.StatusForbidden, "requires policy:admin: "+reason)
 }
 
-// checkGroupWrite refuses changing a protected group, or adding or removing
-// members who are admins.
-func checkGroupWrite(guard *policy.Guard, group string, members ...string) error {
+// checkGroupWrite refuses changing a protected group or its members.
+func checkGroupWrite(guard *policy.Guard, group string) error {
 	if guard.IsProtectedGroup(group) {
 		return forbiddenAdmin("group " + group + " is protected")
-	}
-	for _, m := range members {
-		if guard.IsPrivilegedPrincipal(m) {
-			return forbiddenAdmin("principal " + m + " is protected")
-		}
 	}
 	return nil
 }
@@ -365,34 +359,65 @@ func trimNonEmpty(in []string) []string {
 	return out
 }
 
-// checkKeyScopes refuses key scopes that take policy:admin: protected ones, and
-// none at all. An unscoped key carries every capability its principal holds
-// at use time, so a key minted for a non-privileged agent would silently gain
-// policy:admin / policy:manage if that agent were later promoted. Requiring
-// explicit, non-privileged scopes pins the key's power at mint time.
-func checkKeyScopes(scopes []string) error {
-	if len(scopes) == 0 {
-		return forbiddenAdmin("unscoped key")
+// keyCaller is what a caller of /v1/api-keys may do.
+type keyCaller int
+
+const (
+	// keyCallerAgents holds only agent:manage: explicit, unprivileged scopes,
+	// and new keys only as checkAPIKeyIssue says.
+	keyCallerAgents keyCaller = iota
+	// keyCallerManager holds policy:manage: every key of agents that are not
+	// super-admins, except those with a protected scope.
+	keyCallerManager
+	// keyCallerAdmin holds policy:admin: every key.
+	keyCallerAdmin
+)
+
+// authorizeAPIKeys authorizes a call of /v1/api-keys and says what the caller
+// may do. It may read the store, so call it before a guarded write.
+func (a *AuthzService) authorizeAPIKeys(ctx context.Context) (keyCaller, error) {
+	if err := a.AuthorizeRESTAny(ctx, "", "agent:manage", "policy:manage", "policy:admin"); err != nil {
+		return keyCallerAgents, mapDomainErr(err)
+	}
+	switch {
+	case a.HasCapability(ctx, "policy:admin"):
+		return keyCallerAdmin, nil
+	case a.HasCapability(ctx, "policy:manage"):
+		return keyCallerManager, nil
+	}
+	return keyCallerAgents, nil
+}
+
+// checkKeyScopes refuses the key scopes that caller may not give. An unscoped
+// key carries every capability its principal holds at use time, so with only
+// agent:manage a key minted for an agent without rights would silently gain
+// those the agent gets later. Requiring explicit scopes pins the key's power
+// at mint time.
+func checkKeyScopes(caller keyCaller, scopes []string) error {
+	if caller == keyCallerAdmin {
+		return nil
+	}
+	if caller == keyCallerAgents && len(scopes) == 0 {
+		return huma.Error403Forbidden("requires policy:manage: unscoped key")
 	}
 	return refusePrivilegedScopes(scopes)
 }
 
-// checkAPIKeyIssue decides who may issue a key for principal without
-// policy:admin (but with agent:manage). There are two cases, both only with
-// explicit, unprivileged scopes (checkKeyScopes) and for a principal that
-// authorizeAPIKeyPrincipal accepts:
+// checkAPIKeyIssue decides whether caller, who doesn't hold policy:admin, may
+// issue a key for principal. authorizeAPIKeyPrincipal and checkKeyScopes must
+// accept it. With only agent:manage it must also be one of:
 //   - a local worker, in local mode;
 //   - the first key ever (revoked keys count) of an agent without any rights.
 //
 // It runs in the transaction that stores the key.
-func checkAPIKeyIssue(ctx context.Context, r domain.GuardReader, authz *AuthzService, guard *policy.Guard, principal string, scopes []string) error {
-	if err := checkKeyScopes(scopes); err != nil {
+func checkAPIKeyIssue(ctx context.Context, r domain.GuardReader, authz *AuthzService, guard *policy.Guard, caller keyCaller, principal string, scopes []string) error {
+	if err := checkKeyScopes(caller, scopes); err != nil {
 		return err
 	}
-	if err := authorizeAPIKeyPrincipal(ctx, r, authz, guard, principal, scopes); err != nil {
+	if err := authorizeAPIKeyPrincipal(ctx, r, authz, guard, caller, principal, scopes); err != nil {
 		return err
 	}
-	if authz.isLocalWorker(principal) {
+	if caller == keyCallerManager || authz.isLocalWorker(principal) {
 		return nil
 	}
 	keys, err := r.ListAPIKeys(ctx, principal)
@@ -400,34 +425,32 @@ func checkAPIKeyIssue(ctx context.Context, r domain.GuardReader, authz *AuthzSer
 		return mapDomainErr(err)
 	}
 	if len(keys) > 0 {
-		return forbiddenAdmin(fmt.Sprintf("principal %q already has or had an API key", principal))
+		return huma.Error403Forbidden(fmt.Sprintf("requires policy:manage: principal %q already has or had an API key", principal))
 	}
 	if source, ok := guard.AgentRights(principal); ok {
-		return forbiddenAdmin(fmt.Sprintf("principal %q already has rights (%s)", principal, source))
+		return huma.Error403Forbidden(fmt.Sprintf("requires policy:manage: principal %q already has rights (%s)", principal, source))
 	}
 	return nil
 }
 
-// authorizeAPIKeyPrincipal enforces the API key no-escalation rule: callers
-// without policy:admin may only manage keys for registered, non-privileged
-// agent principals, and none with a protected scope. Known humans
-// (observed OIDC subjects and usernames, reserved human names) are never such
-// principals,
-// and OIDC-group-only admins count as privileged. Local workers need not be
-// registered yet: creating their first key registers them.
+// authorizeAPIKeyPrincipal enforces the API key no-escalation rule for callers
+// without policy:admin: they may not manage keys with a protected scope, nor
+// keys of super-admins (OIDC-group-only ones included) or known humans
+// (observed OIDC subjects and usernames, reserved human names). With only
+// agent:manage the principal must also be a registered agent. Local workers
+// need not be registered yet: creating their first key registers them.
 //
-// Issuing and revoking a key run it in the transaction of the write. A later
-// promotion of the principal gives its keys nothing: they have explicit
-// non-privileged scopes (checkKeyScopes).
-func authorizeAPIKeyPrincipal(ctx context.Context, r domain.GuardReader, authz *AuthzService, guard *policy.Guard, principal string, scopes []string) error {
+// Issuing and revoking a key run it in the transaction of the write.
+func authorizeAPIKeyPrincipal(ctx context.Context, r domain.GuardReader, authz *AuthzService, guard *policy.Guard, caller keyCaller, principal string, scopes []string) error {
 	if err := refusePrivilegedScopes(scopes); err != nil {
 		return err
 	}
-	if _, err := r.GetAgent(ctx, principal); err != nil && !(errors.Is(err, domain.ErrNotFound) && authz.isLocalWorker(principal)) {
-		if errors.Is(err, domain.ErrNotFound) {
-			return forbiddenAdmin(fmt.Sprintf("principal %q is not a registered agent", principal))
+	if caller == keyCallerAgents && !authz.isLocalWorker(principal) {
+		if _, err := r.GetAgent(ctx, principal); errors.Is(err, domain.ErrNotFound) {
+			return huma.Error403Forbidden(fmt.Sprintf("requires policy:manage: principal %q is not a registered agent", principal))
+		} else if err != nil {
+			return mapDomainErr(err)
 		}
-		return mapDomainErr(err)
 	}
 	if guard.IsKnownHuman(principal) {
 		return huma.Error403Forbidden(fmt.Sprintf("principal %q is a human; API keys are for agents", principal))
@@ -438,11 +461,10 @@ func authorizeAPIKeyPrincipal(ctx context.Context, r domain.GuardReader, authz *
 	return nil
 }
 
-// refusePrivilegedScopes refuses key scopes with a protected capability. A
-// scope names no team, so role:write counts as for all teams.
+// refusePrivilegedScopes refuses key scopes with a protected capability.
 func refusePrivilegedScopes(scopes []string) error {
 	for _, s := range scopes {
-		if policy.IsPrivilegedCapabilityOn(s, "*") {
+		if policy.IsPrivilegedCapability(s) {
 			return forbiddenAdmin("scope " + s + " is privileged")
 		}
 	}
@@ -450,15 +472,15 @@ func refusePrivilegedScopes(scopes []string) error {
 }
 
 // authorizeAPIKeyAccess guards reading key.
-func authorizeAPIKeyAccess(ctx context.Context, store domain.Store, authz *AuthzService, key *domain.APIKey) error {
-	if authz.HasCapability(ctx, "policy:admin") {
+func authorizeAPIKeyAccess(ctx context.Context, store domain.Store, authz *AuthzService, caller keyCaller, key *domain.APIKey) error {
+	if caller == keyCallerAdmin {
 		return nil
 	}
 	guard, err := authz.CurrentGuard(ctx)
 	if err != nil {
 		return mapDomainErr(err)
 	}
-	return authorizeAPIKeyPrincipal(ctx, store, authz, guard, key.Principal, key.Scopes)
+	return authorizeAPIKeyPrincipal(ctx, store, authz, guard, caller, key.Principal, key.Scopes)
 }
 
 // --- routes ---
@@ -623,7 +645,7 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		var resp policyGroupResponse
 		err = p.write(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
 			if !isAdmin {
-				if err := checkGroupWrite(guard, name, g.Members...); err != nil {
+				if err := checkGroupWrite(guard, name); err != nil {
 					return err
 				}
 			}
@@ -712,7 +734,7 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		var resp policyGroupResponse
 		err = p.write(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
 			if !isAdmin {
-				if err := checkGroupWrite(guard, in.Name, principal); err != nil {
+				if err := checkGroupWrite(guard, in.Name); err != nil {
 					return err
 				}
 			}
@@ -746,7 +768,7 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		}
 		return nil, p.write(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
 			if !isAdmin {
-				if err := checkGroupWrite(guard, in.Name, principal); err != nil {
+				if err := checkGroupWrite(guard, in.Name); err != nil {
 					return err
 				}
 			}
@@ -806,7 +828,7 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		rule.ID = policy.NewRuleID()
 		err = p.write(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
 			if !isAdmin {
-				if needs, why := guard.RuleRequiresAdmin(rule.Team, rule.Principals, rule.Capabilities); needs {
+				if needs, why := policy.RuleRequiresAdmin(rule.Capabilities); needs {
 					return forbiddenAdmin(why)
 				}
 			}
@@ -836,10 +858,10 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 				return err
 			}
 			if !isAdmin {
-				if needs, why := guard.RuleRequiresAdmin(existing.Team, existing.Principals, existing.Capabilities); needs {
+				if needs, why := policy.RuleRequiresAdmin(existing.Capabilities); needs {
 					return forbiddenAdmin("existing " + why)
 				}
-				if needs, why := guard.RuleRequiresAdmin(rule.Team, rule.Principals, rule.Capabilities); needs {
+				if needs, why := policy.RuleRequiresAdmin(rule.Capabilities); needs {
 					return forbiddenAdmin(why)
 				}
 			}
@@ -867,7 +889,7 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 				return err
 			}
 			if !isAdmin {
-				if needs, why := guard.RuleRequiresAdmin(existing.Team, existing.Principals, existing.Capabilities); needs {
+				if needs, why := policy.RuleRequiresAdmin(existing.Capabilities); needs {
 					return forbiddenAdmin(why)
 				}
 			}
@@ -879,13 +901,12 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "import-policy", Method: http.MethodPost, Path: "/v1/policy/import",
-		Summary: "Import a HuJSON permissions document into the DB policy (policy:admin)", Tags: tags,
+		Summary: "Import a HuJSON permissions document into the DB policy", Tags: tags,
+		Description: "Needs policy:manage, and policy:admin (403 otherwise, also for a dry run) when the import would add, change or remove a rule that grants policy:admin or *, or a protected group.",
 	}, func(ctx context.Context, in *PolicyImportInput) (*PolicyImportOutput, error) {
-		if err := authz.AuthorizeREST(ctx, "policy:admin", ""); err != nil {
-			return nil, mapDomainErr(err)
-		}
-		if p.dbProvider() == nil {
-			return nil, errPolicyReadOnly
+		isAdmin, err := p.authorizeWrite(ctx)
+		if err != nil {
+			return nil, err
 		}
 		doc, err := policy.Parse([]byte(in.Body.Document))
 		if err != nil {
@@ -897,29 +918,50 @@ func registerPolicyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 				return nil, huma.Error400BadRequest("invalid tests document: " + err.Error())
 			}
 		}
-		current, err := store.GetPolicySnapshot(ctx)
-		if err != nil {
-			return nil, mapDomainErr(err)
-		}
-		rep := policy.PlanImport(doc, current, policy.ImportOptions{Replace: in.Body.Replace}, suite)
-		resp := importReportToResponse(rep, in.Body.DryRun)
-		resp.Revision = current.Revision
-		if !rep.OK() && !in.Body.DryRun {
-			return nil, huma.NewError(http.StatusUnprocessableEntity,
-				fmt.Sprintf("decision parity check failed (%d mismatches, %d test failures); nothing applied", len(rep.Mismatches), len(rep.TestFailures)))
+		var resp policyImportResponse
+		// plan works out what the import does to current and whether the
+		// caller may do it.
+		plan := func(current *domain.PolicySnapshot) (*policy.ImportReport, error) {
+			rep := policy.PlanImport(doc, current, policy.ImportOptions{Replace: in.Body.Replace}, suite)
+			if !isAdmin {
+				if needs, why := policy.ImportRequiresAdmin(current, rep.Snapshot); needs {
+					return nil, forbiddenAdmin(why)
+				}
+			}
+			resp = importReportToResponse(rep, in.Body.DryRun)
+			resp.Revision = current.Revision
+			return rep, nil
 		}
 		if in.Body.DryRun {
+			current, err := store.GetPolicySnapshot(ctx)
+			if err != nil {
+				return nil, mapDomainErr(err)
+			}
+			if _, err := plan(current); err != nil {
+				return nil, err
+			}
 			return &PolicyImportOutput{Body: resp}, nil
 		}
-		rev, err := store.ReplacePolicy(ctx, rep.Snapshot)
+		err = p.write(ctx, func(tx domain.GuardedTx, _ *policy.Guard) error {
+			current, err := tx.GetPolicySnapshot(ctx)
+			if err != nil {
+				return err
+			}
+			rep, err := plan(current)
+			if err != nil {
+				return err
+			}
+			if !rep.OK() {
+				return huma.NewError(http.StatusUnprocessableEntity,
+					fmt.Sprintf("decision parity check failed (%d mismatches, %d test failures); nothing applied", len(rep.Mismatches), len(rep.TestFailures)))
+			}
+			resp.Revision, err = tx.ReplacePolicy(ctx, rep.Snapshot)
+			return err
+		})
 		if err != nil {
-			return nil, mapDomainErr(err)
-		}
-		if err := p.refresh(ctx); err != nil {
 			return nil, err
 		}
 		resp.Applied = true
-		resp.Revision = rev
 		return &PolicyImportOutput{Body: resp}, nil
 	})
 }

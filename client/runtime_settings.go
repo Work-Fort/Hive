@@ -36,14 +36,15 @@ func (c *Client) DeleteRuntimeEnv(ctx context.Context, runtime string) error {
 }
 
 // GetKeeperSettings returns the default keepers of model accounts. Requires
-// policy:admin.
+// policy:manage or policy:admin.
 func (c *Client) GetKeeperSettings(ctx context.Context) (*hivev1.KeeperSettings, error) {
 	out := &hivev1.KeeperSettings{}
 	return out, c.do(ctx, http.MethodGet, keeperSettingsPath, nil, out)
 }
 
 // PutKeeperSettings changes the default keepers and returns them: a nil field
-// of req stays and an empty one is cleared. Requires policy:admin.
+// of req stays and an empty one is cleared. Requires policy:manage
+// or policy:admin.
 func (c *Client) PutKeeperSettings(ctx context.Context, req *hivev1.PutKeeperSettingsRequest) (*hivev1.KeeperSettings, error) {
 	out := &hivev1.KeeperSettings{}
 	return out, c.do(ctx, http.MethodPut, keeperSettingsPath, req, out)

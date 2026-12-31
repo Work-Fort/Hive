@@ -89,7 +89,7 @@ func documentOwnerExists(ctx context.Context, store domain.Store, doc *domain.Do
 
 // authorizeRevisions allows reading the revisions of document id to whoever
 // may read the document or, once it is deleted, could read it if it still
-// existed. When its owner is gone as well, that takes policy:admin. An unknown
+// existed. When its owner is gone as well, that takes policy:manage or policy:admin. An unknown
 // document and one the caller may not read both give the same ErrNotFound.
 func authorizeRevisions(ctx context.Context, store domain.Store, authz *AuthzService, id string) error {
 	notFound := documentNotFound(id)
@@ -108,7 +108,7 @@ func authorizeRevisions(ctx context.Context, store domain.Store, authz *AuthzSer
 	if exists {
 		err = authorizeDocument(ctx, store, authz, doc, false)
 	} else {
-		err = authz.AuthorizeREST(ctx, "policy:admin", "")
+		err = authz.AuthorizeRESTAny(ctx, "", "policy:manage", "policy:admin")
 	}
 	if errors.Is(err, domain.ErrPermissionDenied) || errors.Is(err, domain.ErrNotFound) {
 		return notFound
@@ -380,7 +380,7 @@ func registerRevisionRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		return &PurgeOutput{Body: purgeResponse{Documents: res.Documents, Revisions: res.Revisions, DryRun: b.DryRun}}, nil
 	})
 
-	const access = "Needs the permission to read the document, also after its deletion; when its owner is deleted too, policy:admin. Answers 404 for an unknown document and for one the caller may not read."
+	const access = "Needs the permission to read the document, also after its deletion; when its owner is deleted too, policy:manage or policy:admin. Answers 404 for an unknown document and for one the caller may not read."
 
 	huma.Register(api, huma.Operation{
 		OperationID: "list-document-revisions",

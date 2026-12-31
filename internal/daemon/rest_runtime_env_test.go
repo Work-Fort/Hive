@@ -144,8 +144,8 @@ func TestMCPRuntimeEnvAndKeepers(t *testing.T) {
 		t.Error("agent:manage was enough for the keepers")
 	}
 	ctx := context.Background()
-	must(t, env.deps.Store.SeedPermissions(ctx, []string{"policy:admin"}))
-	perms := []domain.AgentPermission{{AgentID: env.agent.ID, PermissionID: "policy:admin"}}
+	must(t, env.deps.Store.SeedPermissions(ctx, []string{"policy:manage"}))
+	perms := []domain.AgentPermission{{AgentID: env.agent.ID, PermissionID: "policy:manage"}}
 	must(t, env.deps.Store.SetAgentPermissions(ctx, env.agent.ID, perms))
 	if res := callTool(t, setKeepers, env.ctx, map[string]any{"default_keeper": "k1", "default_login_keeper": "k2"}); res.IsError {
 		t.Fatalf("set keepers: %s", resultText(t, res))

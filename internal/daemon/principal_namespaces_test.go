@@ -40,8 +40,9 @@ const delegatedOpsDoc = `{
 }`
 
 // An admin only through an OIDC group claim is protected once Hive has seen
-// them authenticate: delegated admins cannot touch rules or groups naming
-// them, register an agent with their sub or username, or mint them a key.
+// them authenticate: policy:manage may change ordinary rules and groups naming
+// them, but can't register an agent with their sub or username, or mint them a
+// key.
 func TestPrincipalNamespaces_OIDCGroupOnlyAdminIsProtected(t *testing.T) {
 	e := newDBPolicyEnv(t, []string{"root-admin"})
 	ctx := context.Background()
@@ -57,34 +58,33 @@ func TestPrincipalNamespaces_OIDCGroupOnlyAdminIsProtected(t *testing.T) {
 
 	// Rules naming carol, exactly, by sub, typed, or by a covering prefix.
 	for _, p := range []string{"carol", "sub-carol", "user:carol", "ca*", "sub-*", "user:c*"} {
-		e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/rules", ops,
+		e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/rules", ops,
 			map[string]any{"team": "*", "principals": []string{p}, "capabilities": []string{"task:read"}})
+		e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/rules", ops,
+			map[string]any{"team": "*", "principals": []string{p}, "capabilities": []string{"policy:admin"}})
 	}
-	// Positive control: an unrelated prefix is still delegated.
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/rules", ops,
 		map[string]any{"team": "*", "principals": []string{"worker-*"}, "capabilities": []string{"task:read"}})
 
-	// Existing rule naming carol: no edit, no delete.
+	// Existing rule naming carol.
 	var rule policyRuleResponse
 	_ = json.Unmarshal(e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/rules", "root-tok",
 		map[string]any{"team": "*", "principals": []string{"carol"}, "capabilities": []string{"task:read"}}), &rule)
-	e.expect(http.StatusForbidden, http.MethodPut, "/v1/policy/rules/"+rule.ID, ops,
+	e.expect(http.StatusOK, http.MethodPut, "/v1/policy/rules/"+rule.ID, ops,
 		map[string]any{"team": "*", "principals": []string{"nobody"}, "capabilities": []string{"task:read"}})
-	e.expect(http.StatusForbidden, http.MethodDelete, "/v1/policy/rules/"+rule.ID, ops, nil)
+	e.expect(http.StatusNoContent, http.MethodDelete, "/v1/policy/rules/"+rule.ID, ops, nil)
 
 	// Group membership.
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/groups", "root-tok",
 		map[string]any{"name": "humans", "members": []string{"carol"}})
-	e.expect(http.StatusForbidden, http.MethodDelete, "/v1/policy/groups/humans/members/carol", ops, nil)
-	e.expect(http.StatusForbidden, http.MethodDelete, "/v1/policy/groups/humans", ops, nil)
+	e.expect(http.StatusNoContent, http.MethodDelete, "/v1/policy/groups/humans/members/carol", ops, nil)
+	e.expect(http.StatusNoContent, http.MethodDelete, "/v1/policy/groups/humans", ops, nil)
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/groups", ops, map[string]any{"name": "workers"})
-	e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/groups/workers/members", ops, map[string]any{"principal": "carol"})
-	e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/groups/workers/members", ops, map[string]any{"principal": "sub-carol"})
-	// Nor by creating a new group that already lists her.
-	for _, m := range []string{"carol", "sub-carol", "user:carol"} {
-		e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/groups", ops,
-			map[string]any{"name": "sneaky", "members": []string{m}})
-	}
+	e.expect(http.StatusOK, http.MethodPost, "/v1/policy/groups/workers/members", ops, map[string]any{"principal": "carol"})
+	e.expect(http.StatusOK, http.MethodPost, "/v1/policy/groups/workers/members", ops, map[string]any{"principal": "sub-carol"})
+	// No joining her in the group that makes her an admin.
+	e.expect(http.StatusForbidden, http.MethodPost, "/v1/policy/groups", ops,
+		map[string]any{"name": "admin", "members": []string{"worker-1"}})
 	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/groups", ops,
 		map[string]any{"name": "bots", "members": []string{"worker-1"}})
 

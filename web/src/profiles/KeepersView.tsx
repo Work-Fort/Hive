@@ -6,7 +6,7 @@ import { createReload } from '../reactive';
 import { ErrorAlert, ListProblemNotice, Text, listProblem } from './shared';
 import { errorText } from './store';
 
-/** The default keepers of new accounts. Shown to holders of policy:admin only. */
+/** The default keepers of new accounts. Shown to holders of policy:manage or policy:admin only. */
 export function KeepersView(props: { client: HiveClient; refresh: number }) {
   const settings = createReload(
     () => [props.client, props.refresh],
@@ -22,7 +22,7 @@ export function KeepersView(props: { client: HiveClient; refresh: number }) {
       <ListProblemNotice
         problem={settings.error() ? listProblem(settings.error()) : undefined}
         what="the default keepers"
-        capability="policy:admin"
+        capability="policy:manage"
       />
       <Show when={!settings.error() && settings.value()} keyed>
         {(s) => <KeepersForm client={props.client} settings={s} onSaved={(saved) => settings.mutate(() => saved)} />}

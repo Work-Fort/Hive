@@ -4,6 +4,7 @@ package policy
 import (
 	"crypto/rand"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -27,12 +28,23 @@ type ImportOptions struct {
 
 // BuildImportSnapshot computes the DB policy that results from importing doc
 // on top of current. Groups named "admin" and every group referenced by a rule
-// granting a privileged capability are marked protected (creating an empty
+// granting policy:admin or "*" are marked protected (creating an empty
 // protected row for OIDC-only groups so protection is explicit in the DB).
 func BuildImportSnapshot(doc *Policy, current *domain.PolicySnapshot, opts ImportOptions) *domain.PolicySnapshot {
 	out := &domain.PolicySnapshot{}
 	groupIdx := map[string]int{}
 	seenRules := map[string]struct{}{}
+	// What a replace import leaves as it is keeps its description and ID.
+	oldGroups := map[string]domain.PolicyGroup{}
+	oldRules := map[string]domain.PolicyRule{}
+	if opts.Replace && current != nil {
+		for _, g := range current.Groups {
+			oldGroups[g.Name] = g
+		}
+		for _, r := range current.Rules {
+			oldRules[canonicalRule(ruleOf(r))] = r
+		}
+	}
 
 	if !opts.Replace && current != nil {
 		for _, g := range current.Groups {
@@ -41,7 +53,7 @@ func BuildImportSnapshot(doc *Policy, current *domain.PolicySnapshot, opts Impor
 			out.Groups = append(out.Groups, g)
 		}
 		for _, r := range current.Rules {
-			seenRules[canonicalRule(Rule{Team: r.Team, Principals: r.Principals, Capabilities: r.Capabilities})] = struct{}{}
+			seenRules[canonicalRule(ruleOf(r))] = struct{}{}
 			out.Rules = append(out.Rules, r)
 		}
 	}
@@ -54,7 +66,10 @@ func BuildImportSnapshot(doc *Policy, current *domain.PolicySnapshot, opts Impor
 				continue
 			}
 			groupIdx[name] = len(out.Groups)
-			out.Groups = append(out.Groups, domain.PolicyGroup{Name: name, Members: mergeMembers(nil, members)})
+			old := oldGroups[name]
+			out.Groups = append(out.Groups, domain.PolicyGroup{
+				Name: name, Description: old.Description, Members: mergeMembers(nil, members), CreatedAt: old.CreatedAt,
+			})
 		}
 		for _, r := range doc.Hive {
 			key := canonicalRule(r)
@@ -62,6 +77,10 @@ func BuildImportSnapshot(doc *Policy, current *domain.PolicySnapshot, opts Impor
 				continue
 			}
 			seenRules[key] = struct{}{}
+			if old, ok := oldRules[key]; ok {
+				out.Rules = append(out.Rules, old)
+				continue
+			}
 			out.Rules = append(out.Rules, domain.PolicyRule{
 				ID:           NewRuleID(),
 				Team:         r.Team,
@@ -83,7 +102,7 @@ func BuildImportSnapshot(doc *Policy, current *domain.PolicySnapshot, opts Impor
 		protect(SuperAdminGroup)
 	}
 	for _, r := range out.Rules {
-		if !RuleIsPrivilegedGrant(r.Team, r.Capabilities) {
+		if !RuleIsPrivilegedGrant(r.Capabilities) {
 			continue
 		}
 		for _, p := range r.Principals {
@@ -93,6 +112,75 @@ func BuildImportSnapshot(doc *Policy, current *domain.PolicySnapshot, opts Impor
 		}
 	}
 	sort.SliceStable(out.Groups, func(i, j int) bool { return out.Groups[i].Name < out.Groups[j].Name })
+	return out
+}
+
+func ruleOf(r domain.PolicyRule) Rule {
+	return Rule{Team: r.Team, Principals: r.Principals, Capabilities: r.Capabilities}
+}
+
+// ImportRequiresAdmin reports whether turning current into next, as planned by
+// BuildImportSnapshot, requires policy:admin, and why: it adds, changes or
+// removes a rule that grants a protected capability, or a protected group
+// (its members or its protection included). Only making explicit in the DB that
+// a group is protected already doesn't.
+func ImportRequiresAdmin(current, next *domain.PolicySnapshot) (bool, string) {
+	before, after := privilegedRules(current), privilegedRules(next)
+	for _, r := range sortedKeys(before) {
+		if _, ok := after[r]; !ok {
+			return true, "the import removes or changes the privileged " + r
+		}
+	}
+	for _, r := range sortedKeys(after) {
+		if _, ok := before[r]; !ok {
+			return true, "the import adds the privileged " + r
+		}
+	}
+	was, is := NewGuard(current, nil), NewGuard(next, nil)
+	old, now := groupsByName(current), groupsByName(next)
+	names := map[string]struct{}{}
+	for _, groups := range []map[string]domain.PolicyGroup{old, now} {
+		for name := range groups {
+			names[name] = struct{}{}
+		}
+	}
+	for _, name := range sortedKeys(names) {
+		if !was.IsProtectedGroup(name) && !is.IsProtectedGroup(name) {
+			continue
+		}
+		o, existed := old[name]
+		n, exists := now[name]
+		// A group that only tokens carry gets an empty row.
+		madeExplicit := !existed && len(n.Members) == 0 && was.privilegedByRule(name)
+		if was.IsProtectedGroup(name) != is.IsProtectedGroup(name) || !exists || (!existed && !madeExplicit) ||
+			!slices.Equal(mergeMembers(nil, o.Members), mergeMembers(nil, n.Members)) {
+			return true, "the import changes the protected group " + name
+		}
+	}
+	return false, ""
+}
+
+// privilegedRules are the canonical forms of the rules of snap that grant a
+// protected capability.
+func privilegedRules(snap *domain.PolicySnapshot) map[string]struct{} {
+	out := map[string]struct{}{}
+	if snap != nil {
+		for _, r := range snap.Rules {
+			if RuleIsPrivilegedGrant(r.Capabilities) {
+				out[canonicalRule(ruleOf(r))] = struct{}{}
+			}
+		}
+	}
+	return out
+}
+
+func groupsByName(snap *domain.PolicySnapshot) map[string]domain.PolicyGroup {
+	out := map[string]domain.PolicyGroup{}
+	if snap != nil {
+		for _, g := range snap.Groups {
+			out[g.Name] = g
+		}
+	}
 	return out
 }
 

@@ -49,8 +49,8 @@ export function createPauseStore(deps: () => { client: HiveClient; teams: Team[]
   });
 
   const teamIDs = () => [...new Set([...deps().teams.map((t) => t.ID), ...deps().agents.map((a) => a.TeamID)])].filter(Boolean).sort();
-  const can = createRights(() => ({ client: deps().client, teams: teamIDs(), refresh: deps().refresh }), ['agent:manage', 'policy:admin']);
-  const mayAll = () => can('agent:manage') || can('policy:admin');
+  const can = createRights(() => ({ client: deps().client, teams: teamIDs(), refresh: deps().refresh }), ['agent:manage', 'policy:manage', 'policy:admin']);
+  const mayAll = () => can('agent:manage') || can('policy:manage') || can('policy:admin');
   const mayTeam = (teamID: string) => can('agent:manage', teamID);
   /** Whether the user may clear every active pause. */
   const mayResumeAll = () => {

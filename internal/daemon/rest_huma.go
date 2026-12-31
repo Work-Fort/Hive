@@ -923,9 +923,9 @@ func registerAgentRoutes(api huma.API, store domain.Store, provisioning *Provisi
 		if err := authorizeToolSet(ctx, authz, "", agent.ToolSet); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		delegated := authz.isDelegated(ctx)
+		caller := authz.newAgentCaller(ctx)
 		err := authz.guardedWrite(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
-			if err := checkNewAgent(ctx, tx, guard, delegated, agent, nil); err != nil {
+			if err := checkNewAgent(ctx, tx, guard, caller, agent, nil); err != nil {
 				return err
 			}
 			if err := authz.checkRestrictedAgentID(ctx, tx, agent.ID, agent.TeamID); err != nil {
@@ -1547,13 +1547,14 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		Method:      http.MethodPost,
 		Path:        "/v1/api-keys",
 		Summary:     "Create a scoped API key",
-		Description: "Needs agent:manage, and policy:admin except for local workers (local mode) and for the first key of an agent without any rights; " +
-			"without policy:admin the scopes must be explicit and unprivileged.",
+		Description: "Needs policy:manage; keys of super-admins and keys with the scope policy:admin or * need policy:admin, and without it a human can't get a key. " +
+			"agent:manage alone is enough for local workers (local mode) and for the first key of an agent without any rights, with explicit scopes.",
 		DefaultStatus: http.StatusCreated,
 		Tags:          []string{"API Keys"},
 	}, func(ctx context.Context, input *CreateAPIKeyInput) (*CreateAPIKeyOutput, error) {
-		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
-			return nil, mapDomainErr(err)
+		caller, err := authz.authorizeAPIKeys(ctx)
+		if err != nil {
+			return nil, err
 		}
 		req := input.Body.Message()
 		name := strings.TrimSpace(req.GetName())
@@ -1568,12 +1569,9 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		if err != nil {
 			return nil, err
 		}
-		isAdmin := authz.HasCapability(ctx, "policy:admin")
-		if !isAdmin {
-			// Needs nothing from the store; the rest is checked with the write.
-			if err := checkKeyScopes(scopes); err != nil {
-				return nil, err
-			}
+		// Needs nothing from the store; the rest is checked with the write.
+		if err := checkKeyScopes(caller, scopes); err != nil {
+			return nil, err
 		}
 		now := time.Now().UTC()
 		var expiresAt *time.Time
@@ -1611,12 +1609,12 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			}
 			return w.CreateAPIKey(ctx, key)
 		}
-		if isAdmin && !localWorker {
+		if caller == keyCallerAdmin && !localWorker {
 			err = write(store)
 		} else {
 			err = authz.guardedWrite(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
-				if !isAdmin {
-					if err := checkAPIKeyIssue(ctx, tx, authz, guard, principal, scopes); err != nil {
+				if caller != keyCallerAdmin {
+					if err := checkAPIKeyIssue(ctx, tx, authz, guard, caller, principal, scopes); err != nil {
 						return err
 					}
 				}
@@ -1646,11 +1644,12 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		Summary:     "List API keys",
 		Tags:        []string{"API Keys"},
 	}, func(ctx context.Context, input *ListAPIKeysInput) (*APIKeyListOutput, error) {
-		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
-			return nil, mapDomainErr(err)
+		caller, err := authz.authorizeAPIKeys(ctx)
+		if err != nil {
+			return nil, err
 		}
 		principal := strings.TrimSpace(input.Principal)
-		isAdmin := authz.HasCapability(ctx, "policy:admin")
+		isAdmin := caller == keyCallerAdmin
 		var guard *policy.Guard
 		if !isAdmin {
 			var err error
@@ -1658,7 +1657,7 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 				return nil, mapDomainErr(err)
 			}
 			if principal != "" {
-				if err := authorizeAPIKeyPrincipal(ctx, store, authz, guard, principal, nil); err != nil {
+				if err := authorizeAPIKeyPrincipal(ctx, store, authz, guard, caller, principal, nil); err != nil {
 					return nil, err
 				}
 			}
@@ -1673,7 +1672,7 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			if !isAdmin {
 				ok, seen := allowed[k.Principal]
 				if !seen {
-					ok = authorizeAPIKeyPrincipal(ctx, store, authz, guard, k.Principal, nil) == nil
+					ok = authorizeAPIKeyPrincipal(ctx, store, authz, guard, caller, k.Principal, nil) == nil
 					allowed[k.Principal] = ok
 				}
 				if !ok || refusePrivilegedScopes(k.Scopes) != nil {
@@ -1692,14 +1691,15 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		Summary:     "Get API key metadata by ID",
 		Tags:        []string{"API Keys"},
 	}, func(ctx context.Context, input *IDPathInput) (*APIKeyOutput, error) {
-		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
-			return nil, mapDomainErr(err)
+		caller, err := authz.authorizeAPIKeys(ctx)
+		if err != nil {
+			return nil, err
 		}
 		key, err := store.GetAPIKey(ctx, input.ID)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := authorizeAPIKeyAccess(ctx, store, authz, key); err != nil {
+		if err := authorizeAPIKeyAccess(ctx, store, authz, caller, key); err != nil {
 			return nil, err
 		}
 		return &APIKeyOutput{Body: apiKeyToResponse(key)}, nil
@@ -1713,11 +1713,11 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		DefaultStatus: http.StatusNoContent,
 		Tags:          []string{"API Keys"},
 	}, func(ctx context.Context, input *IDPathInput) (*struct{}, error) {
-		if err := authz.AuthorizeREST(ctx, "agent:manage", ""); err != nil {
-			return nil, mapDomainErr(err)
+		caller, err := authz.authorizeAPIKeys(ctx)
+		if err != nil {
+			return nil, err
 		}
-		var err error
-		if authz.HasCapability(ctx, "policy:admin") {
+		if caller == keyCallerAdmin {
 			err = store.RevokeAPIKey(ctx, input.ID, time.Now().UTC())
 		} else {
 			err = authz.guardedWrite(ctx, func(tx domain.GuardedTx, guard *policy.Guard) error {
@@ -1725,7 +1725,7 @@ func registerAPIKeyRoutes(api huma.API, store domain.Store, authz *AuthzService)
 				if err != nil {
 					return err
 				}
-				if err := authorizeAPIKeyPrincipal(ctx, tx, authz, guard, key.Principal, key.Scopes); err != nil {
+				if err := authorizeAPIKeyPrincipal(ctx, tx, authz, guard, caller, key.Principal, key.Scopes); err != nil {
 					return err
 				}
 				return tx.RevokeAPIKey(ctx, input.ID, time.Now().UTC())
