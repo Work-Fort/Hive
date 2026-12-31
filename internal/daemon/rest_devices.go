@@ -205,7 +205,7 @@ func registerDeviceRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		Method:      http.MethodPut,
 		Path:        path,
 		Summary:     "Replace the allow-list of one of your devices",
-		Description: "Self only. Grants let an agent, or every member of a team, use the device; they also need the device:use capability. " +
+		Description: "Self only. Grants let an agent, or every member of a team, use the device; no device:use policy rule is needed. " +
 			"You can always use your own devices.",
 		Tags: tags,
 	}, func(ctx context.Context, input *PutDeviceGrantsInput) (*DeviceGrantsOutput, error) {
@@ -267,9 +267,9 @@ func registerDeviceRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		Path:        "/v1/authz/check",
 		Summary:     "Check whether a principal may use a capability",
 		Description: "Without principal, checks the caller; with principal, the caller needs authz:check (403 otherwise). " +
-			"Device resources (capability device:use) allow the owner, and principals that hold device:use and are on the owner's " +
-			"allow-list by agent ID or team. Other capabilities use the policy, globally or on a team resource. " +
-			"owner_lend asks whether the owner may lend the device to principal for one lease: it skips the allow-list alone, and only a service " +
+			"Device resources (capability device:use) allow the owner, and principals on the owner's allow-list by agent ID or team, " +
+			"which is sufficient without a device:use policy rule. Other capabilities use the policy, globally or on a team resource. " +
+			"owner_lend asks whether the owner may lend the device to principal for one lease: it goes by the principal's device:use policy instead of the allow-list, and only a service " +
 			"with a global authz:check may set it (403 for people and agents). A denial is 200 with allowed false.",
 		Tags: []string{"Authorization"},
 	}, func(ctx context.Context, input *AuthzCheckInput) (*AuthzCheckOutput, error) {

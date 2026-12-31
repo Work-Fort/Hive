@@ -15,8 +15,10 @@ import (
 
 // Capabilities of the Scope Device Bridge (#workfort#1746).
 const (
-	// CapDeviceUse lets a principal use devices of other owners that put it,
-	// or one of its teams, on their allow-list.
+	// CapDeviceUse is the capability of device checks. An owner's standing
+	// allow-list is enough to use a device: no policy rule for it is needed.
+	// Owner-lend and checks without a device do go by the policy, and an API
+	// key with scopes needs it among them.
 	CapDeviceUse = "device:use"
 	// CapAuthzCheck lets a service ask POST /v1/authz/check on behalf of
 	// another principal.
@@ -28,17 +30,16 @@ const (
 const (
 	// ReasonOwner: the principal owns the device.
 	ReasonOwner = "owner"
-	// ReasonGrantedAgent: the principal holds device:use and the owner's
-	// allow-list names it.
+	// ReasonGrantedAgent: the owner's allow-list names the principal.
 	ReasonGrantedAgent = "granted_agent"
-	// ReasonGrantedTeam: the principal holds device:use and the owner's
-	// allow-list names one of its teams.
+	// ReasonGrantedTeam: the owner's allow-list names one of the principal's
+	// teams.
 	ReasonGrantedTeam = "granted_team"
 	// ReasonOwnerLend: the principal is eligible for a loan by the owner (it
 	// holds device:use). It says nothing about the owner's consent.
 	ReasonOwnerLend = "owner_lend"
-	// ReasonNotGranted: the principal holds device:use, but the owner's
-	// allow-list names neither it nor any of its teams.
+	// ReasonNotGranted: the owner's allow-list names neither the principal nor
+	// any of its teams.
 	ReasonNotGranted = "not_granted"
 	// ReasonPolicyAllows: the policy grants the capability.
 	ReasonPolicyAllows = "policy_allows"
@@ -212,8 +213,9 @@ func validateOwnerLend(ctx context.Context, req AuthzCheckRequest) error {
 	return nil
 }
 
-// checkOwnerLend is checkDevice for a loan by the owner: it doesn't look at the
-// owner's allow-list, and being the owner gives nothing.
+// checkOwnerLend answers for a loan by the owner: the policy must give the
+// borrower device:use. It doesn't look at the owner's allow-list, and being the
+// owner gives nothing.
 func (a *AuthzService) checkOwnerLend(ctx context.Context, p *checkPrincipal) (AuthzDecision, error) {
 	ok, err := a.principalHolds(ctx, p, CapDeviceUse, "", true)
 	if err != nil {
@@ -251,17 +253,16 @@ func validateCheckResource(req AuthzCheckRequest) error {
 	return nil
 }
 
-// checkDevice allows the owner, and principals that hold device:use and are
-// on the owner's allow-list (by agent ID or by one of their teams).
+// checkDevice allows the owner, and principals on the owner's allow-list (by
+// agent ID or by one of their teams). The allow-list is the owner's explicit
+// choice and is sufficient: no policy rule for device:use is needed. CheckAuthz
+// has already refused disabled agents.
 func (a *AuthzService) checkDevice(ctx context.Context, p *checkPrincipal, r *AuthzCheckResource) (AuthzDecision, error) {
 	if p.subject != "" && p.subject == r.Owner {
 		return AuthzDecision{Allowed: true, Reason: ReasonOwner}, nil
 	}
-	ok, err := a.principalHolds(ctx, p, CapDeviceUse, "", true)
-	if err != nil {
-		return AuthzDecision{}, err
-	}
-	if !ok {
+	// The scopes of an API key still limit it.
+	if !hasScopeOrUnscoped(p.scopes, CapDeviceUse) {
 		return AuthzDecision{Reason: ReasonMissingCapability}, nil
 	}
 	grants, err := a.store.ListDeviceGrants(ctx, domain.DeviceRef{Owner: r.Owner, Kind: r.Kind, Serial: r.Serial})

@@ -554,7 +554,7 @@ Seeded permissions:
 | `directory:read` | Services that need everyone (Flow, Nexus, Pylon, Uplink): the whole [principal directory](#principal-directory) instead of the caller's own part. Global only: a grant on a team other than `*` allows nothing. Protected: only `policy:admin` may grant it. No other capability implies it, and wildcard bundle grants (`*:*:read`) don't give it |
 | `team:memory:write` | Create, change and delete the shared memory of target teams (implied by `team:manage`). Members need no permission to read it |
 | `team:manage` | Everything in `team:read`, plus manage target teams, their members, memory and base prompts. Also needed, on top of `agent:manage`, to create an agent, change its `team_id` (on both teams) or rename it, since these change team membership |
-| `device:use` | Use the devices of other owners (Scope Device Bridge) whose allow-list names the principal or one of its teams. Team-scoped: evaluated on the principal's own team, so `team: "self"` and team globs apply. No default grant; owners always use their own devices without it |
+| `device:use` | Borrow a device of another owner for one lease (`owner_lend`, Scope Device Bridge). Not needed by the owner, nor by agents and teams on the owner's allow-list, which is sufficient by itself. An API key with scopes needs it among them to use a listed device. Team-scoped: evaluated on the principal's own team, so `team: "self"` and team globs apply. No default grant |
 | `provisioning:delegate` | Provision projects, roles and agents of a team for a person (`/v1/provisioning`, below). Explicit-only: a rule must name it and the caller or its group; `*`, wildcard principals, bundles and bootstrap admins never give it. The person's own rights still decide |
 | `agent:worker-enroll` | Flow's service identity: request, read and retire the certificates of ephemeral worker attempts (`/v1/worker-enrollments`, below) for agents of the team that are in the worker pool. Explicit-only like `provisioning:delegate`, and neither gives the other. No default grant |
 | `project:lead:manage` | Choose the Leads of the projects of target teams (`PUT /v1/projects/{id}/leads`, and `is_project_lead` when provisioning an agent, below). Protected: only `policy:admin` may grant it. Neither `agent:manage` nor `team:manage` implies it, and an agent can never add itself |
@@ -1868,7 +1868,9 @@ never on Nexus's device ID, which is new on every tunnel connect.
   `{"grants":[{"kind":"agent","id":"<agent ID>"},{"kind":"team","id":"<team ID or name>"}]}`
   (stored by team ID; `[]` empties it); unknown agents or teams are 404.
   `DELETE` removes the list (404 when empty). Grants disappear with their
-  agent or team. CLI: `hive devices grants list|set|add|remove|clear <kind> <serial>`.
+  agent or team. The allow-list is sufficient: the agents and teams on it
+  need no `device:use` policy rule (#scope#4859).
+  CLI: `hive devices grants list|set|add|remove|clear <kind> <serial>`.
 - `GET /v1/me/devices/grants` — every device of the calling OIDC user that has
   grants, with its allow-list, by kind and then serial in byte order
   (`workfort.hive.v1.ListDeviceGrantsResponse`; `{}` when there are none).
@@ -1881,10 +1883,11 @@ never on Nexus's device ID, which is new on every tunnel connect.
   `principal` the caller is checked; with one (an agent ID or OIDC subject,
   optionally prefixed `agent:` or `user:`) the caller needs `authz:check`
   (403 otherwise). Device resources take `device:use` only and allow the
-  owner (`owner`), or a principal that holds `device:use` and is on the
-  owner's allow-list by agent ID (`granted_agent`) or by one of its teams
-  (`granted_team`). Otherwise `missing_capability` (no `device:use`, checked
-  first) or `not_granted` (not on the list). Other capabilities use the policy
+  owner (`owner`), or a principal on the owner's allow-list by agent ID
+  (`granted_agent`) or by one of its teams (`granted_team`), whatever the
+  policy says about `device:use`. Otherwise `not_granted` (not on the list), or
+  `missing_capability` for a disabled agent, listed or not, and for an API key
+  whose scopes leave out `device:use`. Other capabilities use the policy
   evaluator, globally or on `{"type":"team","team":"<ID or name>"}`:
   `policy_allows` or `missing_capability`. An unknown `agent:` principal is
   `unknown_principal`; an unknown capability or malformed resource is 422.
@@ -1892,8 +1895,8 @@ never on Nexus's device ID, which is new on every tunnel connect.
   before it, also those of another instance.
 - **Owner-lend:** `"owner_lend": true` in the same body asks whether the owner
   may lend the device to `principal` for one lease, without a standing grant.
-  Everything is checked but the allow-list, and nothing is written: `owner_lend`
-  when eligible, `missing_capability` (no `device:use` on its own team, or a
+  It goes by the policy instead of the allow-list, and nothing is written:
+  `owner_lend` when eligible, `missing_capability` (no `device:use` on its own team, or a
   disabled agent), or `unknown_principal` (no agent, no signed-in user and no
   team member). It says nothing about the owner's consent, which the lending
   service proves itself, and is never a second try after a denial. Only a

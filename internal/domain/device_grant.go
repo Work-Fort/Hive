@@ -25,7 +25,7 @@ type DeviceRef struct {
 }
 
 // DeviceGrant lets an agent, or every member of a team, use a device of its
-// owner (on top of the device:use capability). Exactly one of AgentID and
+// owner; no policy rule for device:use is needed. Exactly one of AgentID and
 // TeamID is set.
 type DeviceGrant struct {
 	AgentID   string

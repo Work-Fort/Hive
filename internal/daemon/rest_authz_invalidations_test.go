@@ -369,6 +369,13 @@ func TestAuthzInvalidationStream_Live(t *testing.T) {
 				t.Errorf("check = %q, want %q", reason, want)
 			}
 		}
+		// Owner-lend goes by the policy, so it shows whether the cache is fresh.
+		checkLend := func(want string) {
+			t.Helper()
+			if _, reason := e.authzCheck("svc-tok", map[string]any{"capability": "device:use", "owner_lend": true, "principal": agent, "resource": carolDevice()}); reason != want {
+				t.Errorf("owner-lend check = %q, want %q", reason, want)
+			}
+		}
 		expect := func(kind hivev1.AuthzInvalidationKind, set *hivev1.AuthzInvalidationEvent) {
 			t.Helper()
 			got := nextInvalidation(t, s)
@@ -385,6 +392,7 @@ func TestAuthzInvalidationStream_Live(t *testing.T) {
 		// Written past this server, so its policy cache is stale.
 		must(t, store.CreatePolicyRule(context.Background(), &domain.PolicyRule{ID: "use", Team: "self", Principals: []string{agent}, Capabilities: []string{"device:use"}}))
 		expect(pol, &hivev1.AuthzInvalidationEvent{})
+		checkLend(ReasonOwnerLend)
 		check(ReasonNotGranted)
 		e.expect(http.StatusOK, http.MethodPut, deviceGrantsPath, "carol-tok", map[string]any{"grants": []map[string]string{{"kind": "agent", "id": agent}}})
 		expect(device, carols())
@@ -406,7 +414,8 @@ func TestAuthzInvalidationStream_Live(t *testing.T) {
 		expect(team, &hivev1.AuthzInvalidationEvent{AgentId: agent, TeamId: "tm-b"})
 		must(t, store.DeletePolicyRule(context.Background(), "use"))
 		expect(pol, &hivev1.AuthzInvalidationEvent{})
-		check(ReasonMissingCapability)
+		checkLend(ReasonMissingCapability)
+		check(ReasonNotGranted)
 
 		// Resuming, and positions that Hive can't go on from.
 		resumed := e.watch(epoch, seq-1)
