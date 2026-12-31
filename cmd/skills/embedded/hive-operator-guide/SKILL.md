@@ -817,6 +817,23 @@ Shared bundles (`hive policy bundles`) and Hive's central assignments (`hive pol
 
 Principals are bare (`alice`, `local-worker-*`), typed, or `group:<name>`. A bare principal matches every auth method, as before. `user:<name>` matches only OIDC callers (humans) and `agent:<name>` only mTLS and API key callers (agents), by subject or username; both allow a trailing `*` in rules (`user:*`, `agent:ops-*`) and can be group members without `*` (`user:alice`). `POST /v1/policy/evaluate` and `hive policy eval` take an optional `auth_method` / `--auth-method` (`oidc`, `mtls`, `api_key`); without it typed principals do not match.
 
+### Setup grants for new teams
+
+A setup grant lets a service run one setup operation on one team created after the service was opted in. Only `policy:admin` may manage them, with these commands or in the web UI under Policy:
+
+```bash
+hive policy setup-grants rules [--json]              # rules, and the operations that can be enabled
+hive policy setup-grants enable --service service-flow --operation provisioning:delegate_preview --note "why"
+hive policy setup-grants disable --service service-flow --operation provisioning:delegate_preview
+hive policy setup-grants list [--service S] [--team T] [--operation OP] [--include-revoked] [--json]
+hive policy setup-grants revoke --service service-flow --team <team-id> --operation provisioning:delegate_preview
+hive policy setup-grants bulk-revoke --service service-flow --operation provisioning:delegate_preview --all-teams   # or --team, repeatable
+```
+
+- `enable` reads the current revision by itself. When someone else changes the rules in between, it fails with `409`: run it again.
+- `disable` only stops new grants. Issued grants work until they are revoked, and revoking is final.
+- `bulk-revoke` leaves the rules on: `disable` them first to stop new grants.
+
 ### Two-tier admin boundary
 
 | Capability | Who | May |

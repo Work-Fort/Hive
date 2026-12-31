@@ -2702,6 +2702,9 @@ policy document:
   `POST /grants/bulk-revoke` (needs `operations`, and either `team_ids` or
   `all_teams`; an enabled rule stays on). Revoking takes no revision.
 
+`hive policy setup-grants` and the web UI's Policy page (hidden from callers without
+`policy:admin`) call all six. Both read the revision themselves.
+
 ### Agent enrollment (migration 063)
 
 `POST /v1/provisioning/agents/{id}/enrollment` gives an agent its credential. The

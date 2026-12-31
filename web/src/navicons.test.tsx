@@ -11,6 +11,7 @@ const SECTIONS = [
   ['roles', 'Roles & Prompts'],
   ['memory', 'Memory'],
   ['devices', 'My devices'],
+  ['policy', 'Policy'],
   ['accounts', 'Accounts & Models'],
 ] as const;
 
