@@ -372,7 +372,6 @@ export function AgentsView(props: {
   return (
     <>
       <void-page-head>
-        <span data-void-type="label">Fleet</span>
         <h1>Agents</h1>
         <p>Persistent leads and on-demand workers in one roster. Select any row to open the inspector.</p>
       </void-page-head>
@@ -504,7 +503,7 @@ export function AgentsView(props: {
 
         <p role="status" data-void-type="caption">
           <Show when={shown().total > 0} fallback="No agents match">
-            Showing {shown().first}–{shown().last} of {plural(shown().total, 'agent')}
+            Showing {shown().first} to {shown().last} of {plural(shown().total, 'agent')}
           </Show>
           {shown().total !== rows().length ? ` (filtered from ${rows().length.toLocaleString('en-US')})` : ''}
         </p>

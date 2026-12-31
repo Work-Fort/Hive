@@ -30,7 +30,7 @@ describe('agent filters', () => {
     el = document.createElement('div');
     document.body.append(el);
     mount(el, { apiBase: '', route: '/hive/profiles' });
-    await vi.waitFor(() => expect(status()).toBe('Showing 1–2 of 2 agents'));
+    await vi.waitFor(() => expect(status()).toBe('Showing 1 to 2 of 2 agents'));
   }
 
   afterEach(() => {
@@ -63,7 +63,7 @@ describe('agent filters', () => {
 
     choose('All credentials', 'key-a');
     expect(names()).toEqual(['One']);
-    expect(status()).toBe('Showing 1–1 of 1 agent (filtered from 2)');
+    expect(status()).toBe('Showing 1 to 1 of 1 agent (filtered from 2)');
 
     choose('All providers', 'google');
     expect(names()).toEqual([]);
@@ -105,7 +105,7 @@ describe('agent model filter', () => {
     el = document.createElement('div');
     document.body.append(el);
     mount(el, { apiBase: '', route: '/hive/profiles' });
-    await vi.waitFor(() => expect(status()).toBe('Showing 1–3 of 3 agents'));
+    await vi.waitFor(() => expect(status()).toBe('Showing 1 to 3 of 3 agents'));
   }
 
   afterEach(() => {
