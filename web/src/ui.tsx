@@ -11,6 +11,8 @@ export const HIVE_CSS = `
 [data-hive-app] void-table tbody tr[aria-current="true"] { background: var(--void-item-surface-selected); }
 [data-hive-app] void-table tbody tr[aria-current="true"] > :first-child { box-shadow: inset var(--void-item-border-width-selected) 0 0 var(--void-item-border-selected); }
 [data-hive-app] void-table tbody tr[data-inspectable] { cursor: pointer; }
+/* The open section keeps the text colour of a selected item; only its icon takes the accent. */
+[data-hive-app] void-sidebar void-nav-links > a[aria-current="page"] > svg { color: var(--void-color-accent); }
 /* Browsers read align="end" of the popover as text alignment too. */
 [data-hive-app] void-popover-content { text-align: start; }
 `;

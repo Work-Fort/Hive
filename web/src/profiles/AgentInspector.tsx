@@ -308,9 +308,13 @@ export function AgentInspector(props: {
             <void-tabs-list>
               <void-tabs-trigger value="profile">Profile & Model</void-tabs-trigger>
               <void-tabs-trigger value="roles">
-                Roles & Prompts{layers() ? ` (${layers()!.base + layers()!.roleDocs})` : ''}
+                Roles & Prompts
+                <TabCount value={layers() && layers()!.base + layers()!.roleDocs} />
               </void-tabs-trigger>
-              <void-tabs-trigger value="memory">Agent Memory{layers() ? ` (${layers()!.memory.agent})` : ''}</void-tabs-trigger>
+              <void-tabs-trigger value="memory">
+                Agent Memory
+                <TabCount value={layers()?.memory.agent} />
+              </void-tabs-trigger>
             </void-tabs-list>
 
             <void-tabs-content value="profile">
@@ -512,6 +516,18 @@ export function AgentInspector(props: {
         </void-button>
       </void-drawer-actions>
     </void-drawer>
+  );
+}
+
+/** The total of a tab, after its name; nothing until it is known. */
+function TabCount(props: { value: number | undefined }) {
+  return (
+    <Show when={props.value !== undefined}>
+      {' '}
+      <span data-void-type="caption" data-tab-count="">
+        {String(props.value)}
+      </span>
+    </Show>
   );
 }
 
