@@ -113,7 +113,7 @@ describe('TestMaxFourControlsPerLine', () => {
       expect(items(bar('Active filters'))).toHaveLength(3);
 
       selectRow('agent-0');
-      expect(lineControls(bar('Selected agents')).map(nameOf)).toEqual(['Edit selected', 'Move or roll out', 'More actions']);
+      expect(lineControls(bar('Selected agents')).map(nameOf)).toEqual(['Edit selected', 'Pause selected', 'Stop selected', 'More actions']);
       click(button('Edit lead-0', el));
       expect(el.querySelector('void-drawer')).not.toBeNull();
       checkBars(el);
@@ -147,7 +147,7 @@ describe('TestMaxFourControlsPerLine', () => {
     expect(el.querySelector('void-toolbar[aria-label="Active filters"]')).toBeNull();
 
     selectRow('agent-0');
-    expect(items(bar('Selected agents'))).toEqual(['Select all matching', 'Clear selection']);
+    expect(items(bar('Selected agents'))).toEqual(['Move or roll out', 'Select all matching', 'Clear selection']);
     menu(bar('Selected agents'), 'More actions', 'all');
     expect(bar('Selected agents').querySelector('strong')?.textContent).toBe('60');
     menu(bar('Selected agents'), 'More actions', 'clear');

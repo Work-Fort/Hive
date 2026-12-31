@@ -9,9 +9,12 @@ import { errorText } from '../profiles/store';
 import { EXEMPT_HELP, LOCK_HELP, LOCK_LABELS, lockOf } from '../roles/access';
 import type { ProfilesStore, TeamRow } from '../profiles/store';
 import { SettingsSummary } from '../profiles/TeamsView';
+import { StopDialog } from '../pause/controls';
+import { isStop, ownPause, stopTeam } from '../pause/model';
+import type { PauseStore } from '../pause/store';
 import { createReload } from '../reactive';
 import { createRights } from '../rights';
-import { RowMenu, plural } from '../ui';
+import { type MenuItem, RowMenu, plural } from '../ui';
 import { CreateTeamDrawer } from './CreateTeamDrawer';
 import { TeamDetailsDialog, teamLabel } from './TeamDetailsDialog';
 
@@ -19,6 +22,7 @@ import { TeamDetailsDialog, teamLabel } from './TeamDetailsDialog';
 export function TeamsDomain(props: {
   client: HiveClient;
   store: ProfilesStore;
+  pauses: PauseStore;
   teams: Team[];
   /** Why Hive refused the team list, or '' when it was listed. */
   teamsDenied?: string;
@@ -39,6 +43,7 @@ export function TeamsDomain(props: {
   const [focus, setFocus] = createSignal('');
   const [editing, setEditing] = createSignal<EditorTarget>();
   const [removing, setRemoving] = createSignal<TeamRow>();
+  const [stopping, setStopping] = createSignal<TeamRow>();
   const [renaming, setRenaming] = createSignal<Team>();
   const [creating, setCreating] = createSignal(false);
   const [deleting, setDeleting] = createSignal<Team>();
@@ -69,6 +74,34 @@ export function TeamsDomain(props: {
     if (focus() === t.ID) setFocus('');
     props.onTeamsChanged?.();
     void store.load();
+  };
+
+  const menuFor = (row: TeamRow): MenuItem[] => {
+    const { ID } = row.team;
+    const listed = !!listedTeam(ID);
+    const mayPause = props.pauses.mayTeam(ID);
+    const pause = ownPause(props.pauses.snapshot().teams, ID);
+    const destructive: MenuItem[] = [
+      ...(mayPause && !isStop(pause) ? [{ value: 'stop', label: 'Stop team' }] : []),
+      ...(row.editable && row.profile?.profile ? [{ value: 'remove', label: 'Remove default' }] : []),
+      ...(can('team:manage', ID) && listed ? [{ value: 'delete', label: 'Delete team' }] : []),
+    ].map((item, i) => ({ ...item, destructive: true, separated: i === 0 }));
+    return [
+      { value: 'agents', label: 'View agents' },
+      ...(listed ? [can('team:manage', ID) ? { value: 'details', label: 'Edit team details' } : { value: 'members', label: 'Members' }] : []),
+      ...(mayPause ? [pause ? { value: 'resume', label: 'Resume team' } : { value: 'pause', label: 'Pause team' }] : []),
+      ...destructive,
+    ];
+  };
+  const onMenu = (row: TeamRow, value: string) => {
+    const { ID } = row.team;
+    if (value === 'agents') props.onShowAgents(ID);
+    else if (value === 'details' || value === 'members') setRenaming(listedTeam(ID));
+    else if (value === 'pause') void props.pauses.pause({ team_ids: [ID] });
+    else if (value === 'resume') void props.pauses.resume([{ team_ids: [ID] }]);
+    else if (value === 'stop') setStopping(row);
+    else if (value === 'delete') setDeleting(listedTeam(ID));
+    else if (value === 'remove') setRemoving(row);
   };
 
   return (
@@ -176,7 +209,11 @@ export function TeamsDomain(props: {
                         <td>
                           <SettingsSummary settings={spec()?.settings} />
                         </td>
-                        <td>{spec() && !props.agentsProblem ? `${followers(row)} of ${members(row.team.ID).length}` : '—'}</td>
+                        <td>
+                          <Show when={spec()} fallback={<span data-void-type="caption">Not set</span>}>
+                            {props.agentsProblem ? '—' : `${followers(row)} of ${members(row.team.ID).length}`}
+                          </Show>
+                        </td>
                         <td>
                           <void-actions>
                             <void-button
@@ -190,22 +227,8 @@ export function TeamsDomain(props: {
                             </void-button>
                             <RowMenu
                               label={`More actions for ${row.team.Name}`}
-                              items={[
-                                { value: 'agents', label: 'View agents' },
-                                ...(listedTeam(row.team.ID)
-                                  ? [can('team:manage', row.team.ID) ? { value: 'details', label: 'Edit team details' } : { value: 'members', label: 'Members' }]
-                                  : []),
-                                ...(row.editable && spec() ? [{ value: 'remove', label: 'Remove default', destructive: true, separated: true }] : []),
-                                ...(can('team:manage', row.team.ID) && listedTeam(row.team.ID)
-                                  ? [{ value: 'delete', label: 'Delete team', destructive: true, separated: !(row.editable && spec()) }]
-                                  : []),
-                              ]}
-                              onSelect={(v) => {
-                                if (v === 'agents') props.onShowAgents(row.team.ID);
-                                else if (v === 'details' || v === 'members') setRenaming(listedTeam(row.team.ID));
-                                else if (v === 'delete') setDeleting(listedTeam(row.team.ID));
-                                else setRemoving(row);
-                              }}
+                              items={menuFor(row)}
+                              onSelect={(v) => onMenu(row, v)}
                             />
                           </void-actions>
                         </td>
@@ -253,6 +276,9 @@ export function TeamsDomain(props: {
           }}
           onClose={() => setCreating(false)}
         />
+      </Show>
+      <Show when={stopping()} keyed>
+        {(row) => <StopDialog pauses={props.pauses} request={stopTeam(row.team)} onClose={() => setStopping(undefined)} />}
       </Show>
       <Show when={deleting()} keyed>
         {(team) => (

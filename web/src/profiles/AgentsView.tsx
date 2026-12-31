@@ -4,6 +4,10 @@ import { on } from '../events';
 import { APIError, type Agent, type Role, type Team } from '../api';
 import { createRights } from '../rights';
 import { AgentProjectDialog } from '../projects/ProjectsCard';
+import { FleetIcon } from '../icons';
+import { FortActions, StopDialog } from '../pause/controls';
+import { type StopRequest, isStop, ownPause, pauseCaption, stopAgents, stopAll } from '../pause/model';
+import type { PauseStore } from '../pause/store';
 import { MenuItem, RowMenu, plural } from '../ui';
 import {
   AUTO_SWITCH_FILTERS,
@@ -69,6 +73,7 @@ const words = (status: string) => status.replaceAll('_', ' ');
 /** The default Agents view: the whole fleet, filtered, paged and inspectable. */
 export function AgentsView(props: {
   store: ProfilesStore;
+  pauses: PauseStore;
   /** Account name to show, or empty for all. */
   accountFilter: string;
   onAccountFilter: (account: string) => void;
@@ -115,6 +120,7 @@ export function AgentsView(props: {
   /** The agent that Nexus kept from being deleted. */
   const [forcing, setForcing] = createSignal<AgentRow>();
   const [recovering, setRecovering] = createSignal<AgentRow>();
+  const [stopping, setStopping] = createSignal<StopRequest>();
   const can = createRights(
     () => ({ client: store.client(), teams: props.teams.map((t) => t.ID), refresh: props.refresh }),
     ['agent:manage', 'team:manage', 'agent:wake'],
@@ -197,6 +203,27 @@ export function AgentsView(props: {
 
   const anyEditable = () => rows().some((r) => r.editable);
   const targets = () => rows().filter((r) => r.editable && selected().includes(r.agent.ID));
+  /** The selected agents that the user may pause, by the pause each has itself. */
+  const pausable = createMemo(() => {
+    const ids = new Set(selected());
+    const paused = props.pauses.snapshot().agents;
+    const list = rows()
+      .filter((r) => ids.has(r.agent.ID) && props.pauses.mayTeam(r.agent.TeamID))
+      .map((r) => ({ agent: r.agent, pause: ownPause(paused, r.agent.ID) }));
+    return {
+      any: list.length > 0,
+      running: list.filter((a) => !a.pause).map((a) => a.agent),
+      paused: list.filter((a) => a.pause).map((a) => a.agent),
+      // Paused agents can still be stopped at once.
+      stoppable: list.filter((a) => !isStop(a.pause)).map((a) => a.agent),
+    };
+  });
+  const pauseSelected = async () => {
+    if (await props.pauses.pause({ agent_ids: pausable().running.map((a) => a.ID) })) select([]);
+  };
+  const resumeSelected = async () => {
+    if (await props.pauses.resume([{ agent_ids: pausable().paused.map((a) => a.ID) }])) select([]);
+  };
   const rolloutActive = () => !!store.state.rollout && isActive(store.state.rollout.state);
 
   // The table only knows the rows of this page; the rest of the selection is kept here.
@@ -380,9 +407,10 @@ export function AgentsView(props: {
 
   return (
     <>
-      <void-page-head>
+      <void-page-head data-agents-head="">
         <h1>Agents</h1>
         <p>Persistent leads and on-demand workers in one roster. Select any row to open the inspector.</p>
+        <FortActions pauses={props.pauses} onStop={() => setStopping(stopAll(rows().length))} />
       </void-page-head>
 
       <FleetFigures store={store} />
@@ -530,27 +558,54 @@ export function AgentsView(props: {
             >
               Edit selected
             </void-button>
-            <void-button
-              size="sm"
-              disabled={targets().length === 0 || rolloutActive()}
-              title={
-                rolloutActive()
-                  ? store.state.rollout?.scope === 'auto'
-                    ? 'An automatic rollout is active. Wait for it to finish.'
-                    : 'Another rollout is active. Wait for it, or cancel it first.'
-                  : ''
-              }
-              ref={on('void-button', { 'void-click': () => setRollingOut(targets()) })}
-            >
-              Move or roll out
-            </void-button>
+            {/* Four controls fit in the line: the pause buttons send the rollout to the menu. */}
+            <Show when={!pausable().any}>
+              <void-button
+                size="sm"
+                disabled={targets().length === 0 || rolloutActive()}
+                title={
+                  rolloutActive()
+                    ? store.state.rollout?.scope === 'auto'
+                      ? 'An automatic rollout is active. Wait for it to finish.'
+                      : 'Another rollout is active. Wait for it, or cancel it first.'
+                    : ''
+                }
+                ref={on('void-button', { 'void-click': () => setRollingOut(targets()) })}
+              >
+                Move or roll out
+              </void-button>
+            </Show>
+            <Show when={pausable().running.length > 0}>
+              <void-button size="sm" variant="outline" disabled={props.pauses.busy()} ref={on('void-button', { 'void-click': () => void pauseSelected() })}>
+                <FleetIcon name="pause" />
+                Pause selected
+              </void-button>
+            </Show>
+            <Show when={pausable().any && pausable().running.length === 0}>
+              <void-button size="sm" variant="outline" disabled={props.pauses.busy()} ref={on('void-button', { 'void-click': () => void resumeSelected() })}>
+                <FleetIcon name="resume" />
+                Resume selected
+              </void-button>
+            </Show>
+            <Show when={pausable().stoppable.length > 0}>
+              <void-button size="sm" variant="outline" color="error" ref={on('void-button', { 'void-click': () => setStopping(stopAgents(pausable().stoppable)) })}>
+                <FleetIcon name="stop" />
+                Stop selected
+              </void-button>
+            </Show>
             <RowMenu
               label="More actions"
               items={[
+                ...(pausable().any ? [{ value: 'rollout', label: 'Move or roll out', disabled: targets().length === 0 || rolloutActive() }] : []),
+                ...(pausable().running.length > 0 && pausable().paused.length > 0 ? [{ value: 'resume', label: 'Resume selected' }] : []),
                 { value: 'all', label: 'Select all matching', disabled: allSelected() },
                 { value: 'clear', label: 'Clear selection' },
               ]}
-              onSelect={(v) => select(v === 'all' ? matching() : [])}
+              onSelect={(v) => {
+                if (v === 'rollout') setRollingOut(targets());
+                else if (v === 'resume') void resumeSelected();
+                else select(v === 'all' ? matching() : []);
+              }}
             />
           </void-toolbar>
         </Show>
@@ -612,6 +667,7 @@ export function AgentsView(props: {
                       advanced={advanced()}
                       active={inspecting() === row.agent.ID}
                       credential={rowCredential(row, store.state.accounts)}
+                      pause={pauseCaption(props.pauses.snapshot(), row.agent, row.teamName)}
                       menu={menuFor(row)}
                       onInspect={(tab) => inspect(row.agent.ID, tab)}
                       onMenu={(v) => onMenu(row, v)}
@@ -718,6 +774,18 @@ export function AgentsView(props: {
           />
         )}
       </Show>
+      <Show when={stopping()} keyed>
+        {(request) => (
+          <StopDialog
+            pauses={props.pauses}
+            request={request}
+            onStopped={() => {
+              if (!request.targets.all) select([]);
+            }}
+            onClose={() => setStopping(undefined)}
+          />
+        )}
+      </Show>
       <Show when={creating()}>
         <CreateAgentDrawer store={store} teams={createTeams()} onSaved={changed} onClose={() => setCreating(false)} />
       </Show>
@@ -805,6 +873,8 @@ function AgentTableRow(props: {
   advanced: boolean;
   active: boolean;
   credential: string | undefined;
+  /** The pause that applies to the agent, shown under its state. */
+  pause: { text: string; stop: boolean } | undefined;
   menu: MenuItem[];
   onInspect: (tab?: InspectorTab) => void;
   onMenu: (value: string) => void;
@@ -849,8 +919,15 @@ function AgentTableRow(props: {
       </td>
       <td>
         <void-state color={state().color}>{state().label}</void-state>
+        <Show when={props.pause}>
+          {(p) => (
+            <div data-void-type="caption" data-state-caption="" data-pause-caption={p().stop ? 'stop' : 'pause'}>
+              {p().text}
+            </div>
+          )}
+        </Show>
         <Show when={agent().AssignedRole && isLeased(props.row)}>
-          <div data-void-type="caption">{agent().AssignedRole}</div>
+          <div data-void-type="caption" data-state-caption="">{agent().AssignedRole}</div>
         </Show>
       </td>
       <td>
