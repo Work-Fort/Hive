@@ -2,11 +2,13 @@ import { For, Show, createMemo, createSignal } from 'solid-js';
 import { toast } from '@voidable/ui';
 import { on } from '../events';
 import { useBusy } from '../busy';
-import type { EffectiveProfile, Project, Provisioning } from '../api';
+import type { EffectiveProfile, Project, Provisioning, Role } from '../api';
 import { APIError } from '../api';
 import { createReload } from '../reactive';
 import { MemoryList } from '../memory/MemoryList';
-import { DocumentBody, Markdown, SourceCode, plural } from '../ui';
+import { DocumentBody, Markdown, MenuItem, RowMenu, SourceCode, plural } from '../ui';
+import { AccessStateRow } from './AgentAccess';
+import { AgentRoles } from './AgentRoles';
 import { AgentSwitchCell } from './AgentSwitch';
 import { AutoSwitchSection } from './AutoSwitch';
 import { autoSwitchToForm } from './autoswitchform';
@@ -14,6 +16,7 @@ import { InlineEditor, ProfileEditor } from './ProfileEditor';
 import { AgentRow, REPLACEMENT_VIEW, agentState, driftView, isReplacing, isSwitching, profileDrift, profileState, roleOf } from './model';
 import { ErrorAlert } from './shared';
 import { ProfilesStore, errorText } from './store';
+import { WakeSettingsRow } from './WakeSettings';
 
 export type InspectorTab = 'profile' | 'roles' | 'memory';
 
@@ -70,6 +73,11 @@ export function AgentInspector(props: {
   tab: InspectorTab;
   onTab: (tab: InspectorTab) => void;
   refresh: number;
+  /** Offered when assigning roles. */
+  roles: Role[];
+  /** Waking, recovering and deleting the agent, as far as the user may. */
+  menu: MenuItem[];
+  onMenu: (value: string) => void;
   onReset: () => void;
   onReplace: () => void;
   onDisable: () => void;
@@ -400,6 +408,8 @@ export function AgentInspector(props: {
                       <AgentSwitchCell store={store} row={props.row} onDisable={props.onDisable} />
                     </void-row>
                   </Show>
+                  <AccessStateRow store={store} row={props.row} />
+                  <WakeSettingsRow client={store.client()} row={props.row} refresh={props.refresh} />
                   <Show when={drift()}>
                     {(d) => (
                       <void-row data-drift={d().kind}>
@@ -464,6 +474,9 @@ export function AgentInspector(props: {
             </void-tabs-content>
 
             <void-tabs-content value="roles">
+              <Show when={props.tab === 'roles'}>
+                <AgentRoles client={store.client()} row={props.row} roles={props.roles} refresh={props.refresh} onSaved={() => void provisioning.reload()} />
+              </Show>
               <RolesAndPrompts provisioning={provisioning.value()} error={provisioning.error()} loading={provisioning.loading()} />
             </void-tabs-content>
 
@@ -481,6 +494,7 @@ export function AgentInspector(props: {
         </void-stack>
       </void-drawer-body>
       <void-drawer-actions>
+        <RowMenu label={`More actions for ${agent().Name}`} items={props.menu} onSelect={props.onMenu} />
         <Show when={props.row.editable && props.row.profile?.profile}>
           <void-button variant="outline" disabled={saving()} ref={on('void-button', { 'void-click': () => props.onReset() })}>
             Reset to default

@@ -23,6 +23,89 @@ func parseWhen(v string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("invalid --before %q: use a date (2026-12-01) or an RFC 3339 time", v)
 }
 
+// deletedLevels are the levels 'hive history deleted' filters by, with the
+// document kind of each.
+var deletedLevels = map[string]string{
+	"org": "org_memory", "team": "team_memory", "project": "project_memory", "agent": "memory", "role": "role",
+}
+
+// deletedLevel is the level of a document kind, or the kind itself when unknown.
+func deletedLevel(kind string) string {
+	for level, k := range deletedLevels {
+		if k == kind {
+			return level
+		}
+	}
+	return kind
+}
+
+// newHistoryCmd is 'hive history': what became of documents of every level.
+// The history of one document is under 'hive memory' and 'hive docs'.
+func newHistoryCmd() *cobra.Command {
+	var opts cliclient.Options
+	var jsonOut bool
+	cmd := &cobra.Command{
+		Use:   "history",
+		Short: "List deleted memory and role documents",
+	}
+	bindClientFlags(cmd, &opts, &jsonOut)
+
+	var list client.DeletedListOptions
+	deleted := &cobra.Command{
+		Use:   "deleted",
+		Short: "List deleted documents, newest deletion first",
+		Long: "Lists the deleted documents you could read while they existed. Each line shows the ID, level,\n" +
+			"owner, number of the deleting version, time, who deleted it and title. Bring one back with\n" +
+			"'hive memory restore <doc-id> <number>', or 'hive docs restore' for a role document.",
+		Example: "  hive history deleted\n" +
+			"  hive history deleted --level team --owner team_abc --json",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if _, ok := deletedLevels[list.Level]; list.Level != "" && !ok {
+				return fmt.Errorf("invalid --level %q: must be org, team, project, agent or role", list.Level)
+			}
+			if list.Cursor < 0 {
+				return fmt.Errorf("invalid --cursor %d: must not be negative", list.Cursor)
+			}
+			c, err := newClient(cmd, &opts)
+			if err != nil {
+				return err
+			}
+			page, err := c.ListDeletedDocuments(cmd.Context(), list)
+			if err != nil {
+				return err
+			}
+			w := cmd.OutOrStdout()
+			if jsonOut {
+				return writeJSON(w, page)
+			}
+			for _, d := range page.Documents {
+				owner, title := d.OwnerID, d.Title
+				switch {
+				case owner == "":
+					owner = "-"
+				case !d.OwnerExists:
+					owner += " (gone)"
+				}
+				if d.Purged {
+					title = "(purged)"
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
+					d.DocumentID, deletedLevel(d.Kind), owner, d.Number, d.DeletedAt.UTC().Format(time.RFC3339), d.DeletedBy, title)
+			}
+			if page.NextCursor > 0 {
+				fmt.Fprintf(w, "More: --cursor %d\n", page.NextCursor)
+			}
+			return nil
+		},
+	}
+	deleted.Flags().StringVar(&list.Level, "level", "", "Only documents of this level: org, team, project, agent or role")
+	deleted.Flags().StringVar(&list.Owner, "owner", "", "Only documents of this team, project, agent or role ID")
+	deleted.Flags().IntVar(&list.Cursor, "cursor", 0, "The next page, as printed at the end of the previous one")
+	cmd.AddCommand(deleted)
+	return cmd
+}
+
 // newHistoryCmds returns the version commands, history, show, restore and
 // purge, for 'hive memory' and 'hive docs'. noun is "memory" or "docs"
 // (role documents); purge targets differ by it.

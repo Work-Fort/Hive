@@ -415,7 +415,7 @@ versions for good. The row stays (number, action, actor, time) and gets `purged_
 - MCP: `list_memory_revisions`, `get_memory_revision`, `restore_memory_revision` and
   `purge_memory_revisions` (memory documents only; purge also needs `history:purge`).
   CLI: `hive memory history|show|restore|purge` and the same under `hive docs` for role
-  documents
+  documents; `hive history deleted` lists the deleted documents of every level
 
 **What an agent had loaded.** Provisioning records which versions of which documents it
 served to an agent (role chain, organization, team, project and agent memory; reference

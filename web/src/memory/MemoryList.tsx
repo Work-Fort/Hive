@@ -8,6 +8,7 @@ import { Choice, ConfirmDialog, ErrorAlert, FormDrawer, PermissionNotice, Text, 
 import { errorText } from '../profiles/store';
 import { DocumentBody, RowMenu } from '../ui';
 import { DocumentAttachments } from '../attachments/DocumentAttachments';
+import { MarksDrawer, marksText } from './MemoryMarks';
 import { HistoryDrawer } from '../history/HistoryDrawer';
 
 export type MemoryLevel = MemoryLevelName;
@@ -169,6 +170,7 @@ export function DocumentList(props: {
   const [viewing, setViewing] = createSignal<string>((prev) => props.open ?? prev ?? '');
   const [editing, setEditing] = createSignal<{ doc?: Document }>();
   const [removing, setRemoving] = createSignal<Document>();
+  const [marking, setMarking] = createSignal<Document>();
   const [historyOf, setHistoryOf] = createSignal<Document>();
   // Shared by the viewer and the editor, so that a change in one shows in both.
   const [attachmentsVersion, setAttachmentsVersion] = createSignal(0);
@@ -203,6 +205,9 @@ export function DocumentList(props: {
           <ReferenceBadge />
         </Show>
       </p>
+      <Show when={props.loads}>
+        <For each={marksText(doc)}>{(line) => <p data-void-type="caption">{line}</p>}</For>
+      </Show>
       <DocumentBody source={doc.Content} label={doc.Title} />
       {attachments(doc)}
     </void-stack>
@@ -286,6 +291,7 @@ export function DocumentList(props: {
                       </Show>
                       <div data-void-type="caption">
                         <span data-void-type="code">{doc.ID}</span>
+                        <Show when={props.loads && doc.GivenBy}> · Given by {doc.GivenBy}</Show>
                       </div>
                     </td>
                     <td>{doc.AuthorID || '—'}</td>
@@ -309,10 +315,13 @@ export function DocumentList(props: {
                               ? []
                               : [
                                   { value: 'edit', label: 'Edit' },
+                                  ...(props.loads ? [{ value: 'marks', label: 'Edit marks' }] : []),
                                   { value: 'delete', label: 'Delete', destructive: true, separated: true },
                                 ]),
                           ]}
-                          onSelect={(v) => (v === 'history' ? setHistoryOf(doc) : v === 'edit' ? setEditing({ doc }) : setRemoving(doc))}
+                          onSelect={(v) =>
+                            v === 'history' ? setHistoryOf(doc) : v === 'edit' ? setEditing({ doc }) : v === 'marks' ? setMarking(doc) : setRemoving(doc)
+                          }
                         />
                       </void-actions>
                     </td>
@@ -342,6 +351,11 @@ export function DocumentList(props: {
                     <void-button variant="outline" ref={on('void-button', { 'void-click': () => setRemoving(doc) })}>
                       Delete
                     </void-button>
+                    <Show when={props.loads}>
+                      <void-button variant="outline" ref={on('void-button', { 'void-click': () => setMarking(doc) })}>
+                        Edit marks
+                      </void-button>
+                    </Show>
                     <void-button variant="filled" ref={on('void-button', { 'void-click': () => setEditing({ doc }) })}>
                       Edit
                     </void-button>
@@ -391,6 +405,19 @@ export function DocumentList(props: {
               props.onChanged?.();
             }}
             onClose={() => setEditing(undefined)}
+          />
+        )}
+      </Show>
+      <Show when={marking()} keyed>
+        {(doc) => (
+          <MarksDrawer
+            client={props.client}
+            doc={doc}
+            onSaved={() => {
+              void docs.reload();
+              props.onChanged?.();
+            }}
+            onClose={() => setMarking(undefined)}
           />
         )}
       </Show>

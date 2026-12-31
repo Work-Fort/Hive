@@ -245,6 +245,10 @@ export function ConfirmDialog(props: {
   offerApply?: boolean;
   /** Title of the alert shown when it fails. */
   failure?: string;
+  /** The action destroys nothing, so its button is not red. */
+  harmless?: boolean;
+  /** Fields shown under the description. */
+  children?: JSX.Element;
   onConfirm: (applyImmediately: boolean) => Promise<void>;
   onClose: () => void;
 }) {
@@ -276,13 +280,14 @@ export function ConfirmDialog(props: {
           <Show when={props.offerApply}>
             <ApplyImmediately checked={apply()} onChange={setApply} />
           </Show>
+          {props.children}
         </void-stack>
       </void-dialog-body>
       <void-dialog-actions>
         <void-button disabled={busy()} ref={on('void-button', { 'void-click': () => props.onClose() })}>
           Cancel
         </void-button>
-        <void-button variant="filled" color="error" disabled={busy()} ref={on('void-button', { 'void-click': () => void confirm() })}>
+        <void-button variant="filled" color={props.harmless ? undefined : 'error'} disabled={busy()} ref={on('void-button', { 'void-click': () => void confirm() })}>
           {props.action}
         </void-button>
       </void-dialog-actions>

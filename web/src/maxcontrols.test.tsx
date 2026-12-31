@@ -85,6 +85,7 @@ describe('TestMaxFourControlsPerLine', () => {
       ['/hive/accounts', 'accounts', 'Sign in to chatgpt-new'],
       ['/hive/presets', 'accounts', 'More actions for careful'],
       ['/hive/images', 'accounts', 'More actions for adjutant-acp default'],
+      ['/hive/tool-sets', 'accounts', 'More actions for media'],
       ['/hive/runtime-env', 'accounts', 'Edit adjutant-acp'],
       ['/hive/keepers', 'accounts', 'Save'],
     ])('%s (%s) keeps every bar to four controls', async (route, section, loaded) => {
@@ -129,11 +130,11 @@ describe('TestMaxFourControlsPerLine', () => {
     open('/hive/agents');
     await agentsLoaded();
     const filters = bar('Agent filters');
-    expect(items(filters)).toEqual(['Show advanced columns', 'Reset filters']);
+    expect(items(filters)).toEqual(['New agent', 'Show advanced columns', 'Reset filters']);
     expect(() => menu(filters, 'More actions', 'reset')).toThrow('disabled');
     menu(filters, 'More actions', 'advanced');
     expect(table().querySelector('thead')!.textContent).toContain('Credential');
-    expect(items(filters)).toEqual(['Hide advanced columns', 'Reset filters']);
+    expect(items(filters)).toEqual(['New agent', 'Hide advanced columns', 'Reset filters']);
     menu(filters, 'More actions', 'advanced');
     expect(table().querySelector('thead')!.textContent).not.toContain('Credential');
 
@@ -192,7 +193,7 @@ describe('TestMaxFourControlsPerLine', () => {
     expect(line.map((c) => c.getAttribute('size') ?? 'md')).toEqual(['md', 'md', 'md']);
   });
 
-  const TABS = ['accounts', 'presets', 'images', 'runtime-env', 'keepers'];
+  const TABS = ['accounts', 'presets', 'images', 'tool-sets', 'runtime-env', 'keepers'];
   const accountsTabs = () => domain(el, 'accounts').querySelector<HTMLElement & { value: string }>('void-tabs')!;
   const tabValues = () => [...accountsTabs().querySelectorAll('void-tabs-list > void-tabs-trigger')].map((t) => t.getAttribute('value'));
   const panels = () => [...accountsTabs().querySelectorAll(':scope > void-tabs-content')].filter((c) => c.childElementCount > 0).map((c) => c.getAttribute('value'));

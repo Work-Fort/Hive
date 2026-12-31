@@ -57,6 +57,9 @@ export const FULL_HIVE: Record<string, unknown> = {
     { name: 'careful', provider_pattern: 'anthropic', model_pattern: '*', priority: 1, settings: {}, created_at: at, updated_at: at },
   ],
   '/v1/runtime-images': { images: [{ runtime: 'adjutant-acp', tool_set: 'default', image: 'registry.example/agent:1' }] },
+  '/v1/tool-sets': [
+    { name: 'media', description: 'Video tools', packages: [{ name: 'ffmpeg' }], revision: 2, images: [{ runtime: 'adjutant-acp', node_id: 'n1', image: 'registry.example/media:2', set_revision: 2 }] },
+  ],
   '/v1/runtime-env': { runtimes: [{ runtime: 'adjutant-acp', env: { MODE: 'fast' } }] },
   '/v1/settings/keepers': { default_keeper: 'keeper' },
   '/v1/projects': [{ ID: 'pr1', Name: 'hive', TeamID: 't1', CreatedAt: at, UpdatedAt: at }],

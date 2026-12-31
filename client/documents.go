@@ -152,6 +152,35 @@ func (c *Client) ListDocumentRevisions(ctx context.Context, id string, opts Revi
 	return &out, c.do(ctx, http.MethodGet, path, nil, &out)
 }
 
+// DeletedListOptions selects a page of ListDeletedDocuments. Zero values mean
+// every level and owner, and the first page.
+type DeletedListOptions struct {
+	Level  string // org, team, project, agent or role
+	Owner  string // team, project, agent or role ID
+	Cursor int    // NextCursor of the previous page
+}
+
+// ListDeletedDocuments returns the deleted documents that the caller could read
+// while they existed, newest deletion first and without content.
+func (c *Client) ListDeletedDocuments(ctx context.Context, opts DeletedListOptions) (*DeletedDocumentPage, error) {
+	v := url.Values{}
+	if opts.Level != "" {
+		v.Set("level", opts.Level)
+	}
+	if opts.Owner != "" {
+		v.Set("owner", opts.Owner)
+	}
+	if opts.Cursor > 0 {
+		v.Set("cursor", strconv.Itoa(opts.Cursor))
+	}
+	path := "/v1/documents/deleted"
+	if len(v) > 0 {
+		path += "?" + v.Encode()
+	}
+	var out DeletedDocumentPage
+	return &out, c.do(ctx, http.MethodGet, path, nil, &out)
+}
+
 // GetDocumentRevision returns one version of a document with its content.
 func (c *Client) GetDocumentRevision(ctx context.Context, id string, number int) (*DocumentRevision, error) {
 	var out DocumentRevision

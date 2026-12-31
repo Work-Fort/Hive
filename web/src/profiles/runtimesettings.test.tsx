@@ -167,6 +167,6 @@ describe('default keepers', () => {
     open('/hive/accounts', { '/v1/settings/keepers': { $status: 403, detail: 'policy:admin required' } });
     await vi.waitFor(() => expect(hive.calls.some((c) => c.url === '/v1/settings/keepers')).toBe(true));
     await new Promise((r) => setTimeout(r));
-    expect(tabs()).toEqual(['accounts', 'presets', 'images', 'runtime-env']);
+    expect(tabs()).toEqual(['accounts', 'presets', 'images', 'tool-sets', 'runtime-env']);
   });
 });
