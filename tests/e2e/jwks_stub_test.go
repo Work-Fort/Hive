@@ -10,9 +10,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v2/jwa"
-	"github.com/lestrrat-go/jwx/v2/jwk"
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v4/jwa"
+	"github.com/lestrrat-go/jwx/v4/jwk"
+	"github.com/lestrrat-go/jwx/v4/jwt"
 )
 
 // startOIDCStub starts an in-process OIDC issuer serving:
@@ -38,12 +38,12 @@ func startOIDCStubFor(iss, aud string) (stubURL string, stop func(), signJWT fun
 		panic(fmt.Sprintf("oidc_stub: generate RSA key: %v", err))
 	}
 
-	privJWK, err := jwk.FromRaw(rawKey)
+	privJWK, err := jwk.Import[jwk.Key](rawKey)
 	if err != nil {
 		panic(fmt.Sprintf("oidc_stub: create JWK from private key: %v", err))
 	}
 	_ = privJWK.Set(jwk.KeyIDKey, "test-key-1")
-	_ = privJWK.Set(jwk.AlgorithmKey, jwa.RS256)
+	_ = privJWK.Set(jwk.AlgorithmKey, jwa.RS256())
 
 	privSet := jwk.NewSet()
 	_ = privSet.AddKey(privJWK)
@@ -108,7 +108,7 @@ func startOIDCStubFor(iss, aud string) (stubURL string, stop func(), signJWT fun
 		if err != nil {
 			panic(fmt.Sprintf("oidc_stub: build JWT: %v", err))
 		}
-		signedBytes, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256, privJWK))
+		signedBytes, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256(), privJWK))
 		if err != nil {
 			panic(fmt.Sprintf("oidc_stub: sign JWT: %v", err))
 		}

@@ -6,13 +6,13 @@ they don't build it.
 
 ## What it contains
 
-Built from `Dockerfile.build` on Debian bookworm:
+Built from `Dockerfile.build` on Debian trixie:
 
 - mise, with `/etc/mise/config.toml` holding the tools from `mise.toml` plus
   Node, so the tools resolve from any directory
 - Go and golangci-lint at the versions in `mise.toml`, on `PATH`
   (`GOTOOLCHAIN=local`, so a mismatch fails instead of downloading)
-- Node LTS (22) with npm, for `mise run build:ui`
+- Node LTS (26) with npm, for `mise run build:ui`
 - git (all directories marked safe) and gcc, which `go test -race` needs
 - a Go module cache warmed from `go.mod`/`go.sum` and `client/go.mod`/`client/go.sum`
   (`GOMODCACHE=/go/pkg/mod`)

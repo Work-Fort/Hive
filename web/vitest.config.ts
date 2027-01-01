@@ -5,5 +5,5 @@ import { defineConfig } from 'vitest/config';
 // @solidjs/vite-plugin compiles for the server when the environment is node.
 export default defineConfig({
   plugins: [solid()],
-  test: { environment: 'happy-dom', include: ['src/**/*.test.{ts,tsx}'] },
+  test: { environment: 'happy-dom', setupFiles: ['./vitest.setup.ts'], include: ['src/**/*.test.{ts,tsx}'] },
 });

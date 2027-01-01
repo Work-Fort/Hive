@@ -6,10 +6,10 @@
 # warm Go module cache. No secrets, no Hive binary, no web/node_modules.
 # See docs/build-image.md.
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
-ARG MISE_VERSION=v2026.12.6
-ARG NODE_VERSION=22
+ARG MISE_VERSION=v2026.12.23
+ARG NODE_VERSION=26
 
 ENV MISE_DATA_DIR=/opt/mise \
     MISE_CACHE_DIR=/opt/mise/cache \
