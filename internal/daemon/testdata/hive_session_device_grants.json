@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Contract vectors for the session-grant check of Hive; the rules are in proto/workfort/hive/v1/agent_api.proto (\"Session-grant check\"). All names and values are synthetic. `checks` run against `principals` (`device_use`: it has device:use on its own team; `teams`: the teams it is a member of) and the stored `grants`, which here exist for the same kind and serial only to show that they are not used; `authz:check@team` is the capability on one team only. A check without `session_grants` is a standing check. `reads`: whether the asking service may use the answer for a session-only device.",
+  "description": "Contract vectors for the session-grant check of Hive; the rules are in proto/workfort/hive/v1/agent_api.proto (\"Session-grant check\"). All names and values are synthetic. `checks` run against `principals` (`device_use`: a policy rule gives it device:use on its own team, which neither a session-grant check nor a standing check needs; `teams`: the teams it is a member of) and the stored `grants`, which here exist for the same kind and serial only to show that they are not used; `authz:check@team` is the capability on one team only. A check without `session_grants` is a standing check. `reads`: whether the asking service may use the answer for a session-only device.",
   "principals": [
     {
       "id": "agt_1",
@@ -422,7 +422,8 @@
       },
       "status": 200,
       "answer": {
-        "reason": "missing_capability"
+        "allowed": true,
+        "reason": "session_agent"
       }
     },
     {

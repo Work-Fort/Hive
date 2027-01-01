@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"os"
 	"testing"
@@ -188,14 +187,6 @@ func TestSessionGrantWorksWithoutDeviceUseRule(t *testing.T) {
 	})
 }
 
-// knownVectorDifferences are checks that Hive answers differently from the
-// vectors of Proto v0.195.0 on purpose: they ask for a device:use policy rule as
-// for an owner-lend, which a session grant doesn't need
-// (TestSessionGrantWorksWithoutDeviceUseRule).
-var knownVectorDifferences = map[string]string{
-	"listed_without_device_use": `{"allowed":true,"reason":"session_agent"}`,
-}
-
 // TestSessionGrantVectors runs Proto's contract-tests/hive_session_device_grants.json.
 func TestSessionGrantVectors(t *testing.T) {
 	raw, err := os.ReadFile("testdata/hive_session_device_grants.json")
@@ -225,13 +216,6 @@ func TestSessionGrantVectors(t *testing.T) {
 	must(t, json.Unmarshal(raw, &v))
 	if len(v.Principals) == 0 || len(v.Grants) == 0 || len(v.Checks) == 0 {
 		t.Fatal("no vectors")
-	}
-	differences := maps.Clone(knownVectorDifferences)
-	for _, c := range v.Checks {
-		delete(differences, c.ID)
-	}
-	if len(differences) != 0 {
-		t.Errorf("differences without a vector: %v", differences)
 	}
 
 	forEachTestStore(t, func(t *testing.T, store domain.Store) {
@@ -294,13 +278,9 @@ func TestSessionGrantVectors(t *testing.T) {
 				if c.Answer == nil {
 					return
 				}
-				answer := c.Answer
-				if a, ok := knownVectorDifferences[c.ID]; ok {
-					answer = json.RawMessage(a)
-				}
 				var got, want decision
 				must(t, json.Unmarshal(out, &got))
-				must(t, json.Unmarshal(answer, &want))
+				must(t, json.Unmarshal(c.Answer, &want))
 				if got != want {
 					t.Errorf("answer %+v, want %+v", got, want)
 				}
