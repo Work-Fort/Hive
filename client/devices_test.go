@@ -53,6 +53,25 @@ func TestClient_DeviceGrantsAndAuthzCheck(t *testing.T) {
 	if r, _ := lastBody["resource"].(map[string]any); lastBody["principal"] != "dev" || r["owner"] != "sub-kim" || r["team"] != nil {
 		t.Errorf("check body = %v", lastBody)
 	}
+
+	// Empty session grants are sent, and differ from none.
+	if _, sent := lastBody["session_grants"]; sent {
+		t.Errorf("check body without session grants = %v", lastBody)
+	}
+	for _, s := range []struct {
+		grants SessionDeviceGrants
+		want   string
+	}{
+		{SessionDeviceGrants{}, `{}`},
+		{SessionDeviceGrants{AgentIDs: []string{"dev"}, TeamIDs: []string{"tm-1"}}, `{"agent_ids":["dev"],"team_ids":["tm-1"]}`},
+	} {
+		if _, err := c.CheckAuthz(ctx, AuthzCheckRequest{Capability: "device:use", Principal: "dev", SessionGrants: &s.grants}); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := json.Marshal(lastBody["session_grants"]); string(got) != s.want {
+			t.Errorf("session_grants = %s, want %s", got, s.want)
+		}
+	}
 }
 
 func TestClient_ListMyDeviceGrants(t *testing.T) {

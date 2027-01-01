@@ -375,12 +375,15 @@ hive devices grants add android R58M123 --agent dev-claude --team mobile
 hive devices grants list   # every device of yours that has grants
 ```
 
-Two more things need `authz:check` on `--team '*'`, and only a service gets them (an identity that is neither a
+Three more things need `authz:check` on `--team '*'`, and only a service gets them (an identity that is neither a
 person nor a registered agent; those get 403 even with `*`):
 
 - `"owner_lend": true` in `POST /v1/authz/check`: may the owner lend the device to this principal for one lease? The
   borrower needs a `device:use` policy rule (nobody has one by default) but no standing grant, and none is made:
   `hive policy rule create --team self --principal group:device-users --cap device:use`.
+- `"session_grants": {"agent_ids": [], "team_ids": []}` in the same request: may this principal use a device that is
+  shared for one session only? Only the list in the request counts, not the stored grants, and an empty one denies
+  everyone. No `device:use` policy rule is needed, and nothing is stored.
 - `GET /v1/authz/invalidations/stream`: server-sent events when a grant, an agent's access, a team or the policy
   changes, so that Nexus can end device leases at once. A proxy in front of Hive must not buffer it or cut it off
   while keepalives arrive (every 10 seconds).

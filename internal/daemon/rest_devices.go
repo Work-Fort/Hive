@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -46,7 +45,7 @@ type deviceGrantInput struct {
 type PutDeviceGrantsInput struct {
 	DevicePathInput
 	Body struct {
-		Grants []deviceGrantInput `json:"grants" maxItems:"256" doc:"The complete allow-list; [] removes every grant"`
+		Grants []deviceGrantInput `json:"grants" doc:"The complete allow-list; [] removes every grant"`
 	}
 }
 
@@ -81,6 +80,11 @@ func (authzCheckBody) Schema(huma.Registry) *huma.Schema {
 	s.Properties["principal"].Description = "Who to check: an agent ID or OIDC subject (optionally prefixed agent: or user:). Omit to check the caller; set it only with authz:check"
 	s.Properties["owner_lend"].Description = "Whether the owner may lend the device to principal for one lease, without a standing grant. " +
 		"Only for services with a global authz:check. It says nothing about the owner's consent"
+	g := s.Properties["session_grants"]
+	g.Description = "Who may use a session-only device. When present, also as {}, only this list is checked and never the stored grants: {} denies everyone. " +
+		"Only for services with a global authz:check, and not together with owner_lend. Hive does not store it"
+	g.Properties["agent_ids"].Description = "Agent IDs"
+	g.Properties["team_ids"].Description = "Team IDs, not names. Each allows every member of the team"
 	r := s.Properties["resource"]
 	r.Description = "What the capability is used on; omit for a global check"
 	r.Properties["type"].Enum = []any{"device", "team"}
@@ -96,7 +100,7 @@ func (authzCheckBody) Schema(huma.Registry) *huma.Schema {
 type AuthzCheckOutput struct {
 	Body struct {
 		Allowed bool   `json:"allowed"`
-		Reason  string `json:"reason" enum:"owner,granted_agent,granted_team,owner_lend,not_granted,policy_allows,missing_capability,unknown_principal" doc:"Why"`
+		Reason  string `json:"reason" enum:"owner,granted_agent,granted_team,owner_lend,session_agent,session_team,not_granted,policy_allows,missing_capability,unknown_principal" doc:"Why"`
 	}
 }
 
@@ -215,6 +219,7 @@ func registerDeviceRoutes(api huma.API, store domain.Store, authz *AuthzService)
 		}
 		by := callerName(ctx)
 		grants := make([]domain.DeviceGrant, 0, len(input.Body.Grants))
+		seen := make(map[[2]string]struct{}, len(input.Body.Grants))
 		for _, g := range input.Body.Grants {
 			var grant domain.DeviceGrant
 			switch g.Kind {
@@ -228,7 +233,9 @@ func registerDeviceRoutes(api huma.API, store domain.Store, authz *AuthzService)
 				grant = domain.DeviceGrant{AgentID: g.ID, CreatedBy: by}
 			}
 			// A team named by both ID and name is one grant.
-			if !slices.ContainsFunc(grants, func(o domain.DeviceGrant) bool { return o.AgentID == grant.AgentID && o.TeamID == grant.TeamID }) {
+			key := [2]string{grant.AgentID, grant.TeamID}
+			if _, dup := seen[key]; !dup {
+				seen[key] = struct{}{}
 				grants = append(grants, grant)
 			}
 		}
@@ -270,11 +277,16 @@ func registerDeviceRoutes(api huma.API, store domain.Store, authz *AuthzService)
 			"Device resources (capability device:use) allow the owner, and principals on the owner's allow-list by agent ID or team, " +
 			"which is sufficient without a device:use policy rule. Other capabilities use the policy, globally or on a team resource. " +
 			"owner_lend asks whether the owner may lend the device to principal for one lease: it goes by the principal's device:use policy instead of the allow-list, and only a service " +
-			"with a global authz:check may set it (403 for people and agents). A denial is 200 with allowed false.",
+			"with a global authz:check may set it (403 for people and agents). " +
+			"session_grants checks a session-only device against the list in the request instead of the stored one, for the same services. A denial is 200 with allowed false.",
 		Tags: []string{"Authorization"},
 	}, func(ctx context.Context, input *AuthzCheckInput) (*AuthzCheckOutput, error) {
 		b := input.Body.Message()
 		req := AuthzCheckRequest{Capability: b.GetCapability(), Principal: b.GetPrincipal(), OwnerLend: b.GetOwnerLend()}
+		// Present but empty denies everyone; absent is a standing check.
+		if g := b.GetSessionGrants(); g != nil {
+			req.SessionGrants = &SessionDeviceGrants{AgentIDs: g.GetAgentIds(), TeamIDs: g.GetTeamIds()}
+		}
 		if r := b.GetResource(); r != nil {
 			req.Resource = &AuthzCheckResource{Type: r.GetType(), Kind: r.GetKind(), Serial: r.GetSerial(), Owner: r.GetOwner(), Team: r.GetTeam()}
 		}

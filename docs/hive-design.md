@@ -559,7 +559,7 @@ Seeded permissions:
 | `agent:worker-enroll` | Flow's service identity: request, read and retire the certificates of ephemeral worker attempts (`/v1/worker-enrollments`, below) for agents of the team that are in the worker pool. Explicit-only like `provisioning:delegate`, and neither gives the other. No default grant |
 | `project:lead:manage` | Choose the Leads of the projects of target teams (`PUT /v1/projects/{id}/leads`, and `is_project_lead` when provisioning an agent, below). Neither `agent:manage` nor `team:manage` implies it, only global `policy:manage` and `policy:admin` do, and an agent can never add itself |
 | `history:purge` | Purge the old versions of documents (title and content removed for good), checked against the team of the target; organization memory, roles and documents whose owner is gone need `team: "*"`. No default grant; global `policy:manage` and `policy:admin` include it |
-| `authz:check` | Services (Nexus's service identity): `POST /v1/authz/check` with a `principal`, i.e. on behalf of someone else. Services alone, and only with a global grant: `owner_lend` and `GET /v1/authz/invalidations/stream`. Checking oneself needs no capability |
+| `authz:check` | Services (Nexus's service identity): `POST /v1/authz/check` with a `principal`, i.e. on behalf of someone else. Services alone, and only with a global grant: `owner_lend`, `session_grants` and `GET /v1/authz/invalidations/stream`. Checking oneself needs no capability |
 
 ```sql
 agent_permissions (
@@ -1895,7 +1895,7 @@ never on Nexus's device ID, which is new on every tunnel connect.
   allow-list of one device. Self only: the owner is the calling OIDC user;
   agents and API keys get 403. `PUT` replaces the list with
   `{"grants":[{"kind":"agent","id":"<agent ID>"},{"kind":"team","id":"<team ID or name>"}]}`
-  (stored by team ID; `[]` empties it); unknown agents or teams are 404.
+  (stored by team ID; `[]` empties it; no limit on the number of grants); unknown agents or teams are 404.
   `DELETE` removes the list (404 when empty). Grants disappear with their
   agent or team. The allow-list is sufficient: the agents and teams on it
   need no `device:use` policy rule (#scope#4859).
@@ -1932,6 +1932,18 @@ never on Nexus's device ID, which is new on every tunnel connect.
   service with a global `authz:check` may set it: people and agents get 403
   whatever they hold. 422 without a device resource, or when `principal` is
   empty or the caller.
+- **Session grants:** a session-only device (a shared browser tab, a serial port
+  without a hardware ID) has no stored grants. Nexus keeps its list in memory and
+  sends it in the same body as
+  `"session_grants": {"agent_ids": [...], "team_ids": [...]}` (IDs, never names; no
+  limit on their number). When present, also as `{}`, only this list counts: `{}`
+  denies everyone, and neither the stored allow-list nor being the owner allows.
+  Absent is the standing check above. Answers are `session_agent`, `session_team`,
+  `not_granted`, `missing_capability` (a disabled agent) or `unknown_principal`.
+  Like the stored allow-list, the list needs no `device:use` policy rule. Nothing
+  is written. Same callers and 422s as owner-lend, and 422 together with it or
+  with an empty ID. The caller accepts only `session_agent` and `session_team`: an
+  older Hive ignores the field and answers from the stored grants.
 - `GET /v1/authz/invalidations/stream?after_seq=<n>&epoch=<epoch>` —
   server-sent events that tell a service which answers may no longer hold; see
   below. Same callers as owner-lend.

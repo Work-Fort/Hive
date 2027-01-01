@@ -1,0 +1,853 @@
+{
+  "version": 1,
+  "description": "Contract vectors for the session-grant check of Hive; the rules are in proto/workfort/hive/v1/agent_api.proto (\"Session-grant check\"). All names and values are synthetic. `checks` run against `principals` (`device_use`: a policy rule gives it device:use on its own team, which neither a session-grant check nor a standing check needs; `teams`: the teams it is a member of) and the stored `grants`, which here exist for the same kind and serial only to show that they are not used; `authz:check@team` is the capability on one team only. A check without `session_grants` is a standing check. `reads`: whether the asking service may use the answer for a session-only device.",
+  "principals": [
+    {
+      "id": "agt_1",
+      "kind": "agent",
+      "access": "AGENT_ACCESS_STATE_ACTIVE",
+      "device_use": true,
+      "teams": [
+        "tm_1"
+      ]
+    },
+    {
+      "id": "agt_granted",
+      "kind": "agent",
+      "access": "AGENT_ACCESS_STATE_ACTIVE",
+      "device_use": true,
+      "teams": []
+    },
+    {
+      "id": "agt_team_granted",
+      "kind": "agent",
+      "access": "AGENT_ACCESS_STATE_ACTIVE",
+      "device_use": true,
+      "teams": [
+        "tm_3"
+      ]
+    },
+    {
+      "id": "agt_disabled",
+      "kind": "agent",
+      "access": "AGENT_ACCESS_STATE_DISABLED",
+      "device_use": true,
+      "teams": []
+    },
+    {
+      "id": "agt_no_use",
+      "kind": "agent",
+      "access": "AGENT_ACCESS_STATE_ACTIVE",
+      "device_use": false,
+      "teams": []
+    },
+    {
+      "id": "u-2",
+      "kind": "user",
+      "device_use": true,
+      "teams": [
+        "tm_1"
+      ]
+    }
+  ],
+  "grants": [
+    {
+      "owner": "u-1",
+      "kind": "serial",
+      "serial": "session-1",
+      "agent": "agt_granted"
+    },
+    {
+      "owner": "u-1",
+      "kind": "serial",
+      "serial": "session-1",
+      "team": "tm_3"
+    }
+  ],
+  "checks": [
+    {
+      "id": "agent_listed",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_1",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {
+          "agent_ids": [
+            "agt_1"
+          ]
+        }
+      },
+      "status": 200,
+      "answer": {
+        "allowed": true,
+        "reason": "session_agent"
+      }
+    },
+    {
+      "id": "team_listed",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_1",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {
+          "team_ids": [
+            "tm_1"
+          ]
+        }
+      },
+      "status": 200,
+      "answer": {
+        "allowed": true,
+        "reason": "session_team"
+      }
+    },
+    {
+      "id": "user_by_team",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "u-2",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {
+          "team_ids": [
+            "tm_1"
+          ]
+        }
+      },
+      "status": 200,
+      "answer": {
+        "allowed": true,
+        "reason": "session_team"
+      }
+    },
+    {
+      "id": "other_agent_listed",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_1",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {
+          "agent_ids": [
+            "agt_granted"
+          ]
+        }
+      },
+      "status": 200,
+      "answer": {
+        "reason": "not_granted"
+      }
+    },
+    {
+      "id": "other_team_listed",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_1",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {
+          "team_ids": [
+            "tm_2"
+          ]
+        }
+      },
+      "status": 200,
+      "answer": {
+        "reason": "not_granted"
+      }
+    },
+    {
+      "id": "absent_uses_stored_grants",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_granted",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        }
+      },
+      "status": 200,
+      "answer": {
+        "allowed": true,
+        "reason": "granted_agent"
+      }
+    },
+    {
+      "id": "absent_uses_stored_team_grants",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_team_granted",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        }
+      },
+      "status": 200,
+      "answer": {
+        "allowed": true,
+        "reason": "granted_team"
+      }
+    },
+    {
+      "id": "empty_denies_stored_agent_grant",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_granted",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {}
+      },
+      "status": 200,
+      "answer": {
+        "reason": "not_granted"
+      }
+    },
+    {
+      "id": "empty_denies_stored_team_grant",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_team_granted",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {}
+      },
+      "status": 200,
+      "answer": {
+        "reason": "not_granted"
+      }
+    },
+    {
+      "id": "list_does_not_add_stored_grants",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_granted",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {
+          "agent_ids": [
+            "agt_1"
+          ]
+        }
+      },
+      "status": 200,
+      "answer": {
+        "reason": "not_granted"
+      }
+    },
+    {
+      "id": "empty_denies_everyone",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_1",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {}
+      },
+      "status": 200,
+      "answer": {
+        "reason": "not_granted"
+      }
+    },
+    {
+      "id": "disabled_agent_listed",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_disabled",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {
+          "agent_ids": [
+            "agt_disabled"
+          ]
+        }
+      },
+      "status": 200,
+      "answer": {
+        "reason": "missing_capability"
+      }
+    },
+    {
+      "id": "listed_without_device_use",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_no_use",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {
+          "agent_ids": [
+            "agt_no_use"
+          ]
+        }
+      },
+      "status": 200,
+      "answer": {
+        "allowed": true,
+        "reason": "session_agent"
+      }
+    },
+    {
+      "id": "unknown_principal_listed",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_gone",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {
+          "agent_ids": [
+            "agt_gone"
+          ]
+        }
+      },
+      "status": 200,
+      "answer": {
+        "reason": "unknown_principal"
+      }
+    },
+    {
+      "id": "no_principal",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {
+          "agent_ids": [
+            "agt_1"
+          ]
+        }
+      },
+      "status": 422
+    },
+    {
+      "id": "principal_is_caller",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "svc-nexus",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {
+          "agent_ids": [
+            "svc-nexus"
+          ]
+        }
+      },
+      "status": 422
+    },
+    {
+      "id": "no_resource",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_1",
+        "session_grants": {}
+      },
+      "status": 422
+    },
+    {
+      "id": "team_resource",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_1",
+        "resource": {
+          "type": "team",
+          "team": "tm_1"
+        },
+        "session_grants": {}
+      },
+      "status": 422
+    },
+    {
+      "id": "no_serial",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_1",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "owner": "u-1"
+        },
+        "session_grants": {
+          "agent_ids": [
+            "agt_1"
+          ]
+        }
+      },
+      "status": 422
+    },
+    {
+      "id": "other_capability",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "memory:read",
+        "principal": "agt_1",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {
+          "agent_ids": [
+            "agt_1"
+          ]
+        }
+      },
+      "status": 422
+    },
+    {
+      "id": "with_owner_lend",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_1",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "owner_lend": true,
+        "session_grants": {
+          "agent_ids": [
+            "agt_1"
+          ]
+        }
+      },
+      "status": 422
+    },
+    {
+      "id": "empty_with_owner_lend",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_1",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "owner_lend": true,
+        "session_grants": {}
+      },
+      "status": 422
+    },
+    {
+      "id": "unauthenticated",
+      "caller": null,
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_1",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {
+          "agent_ids": [
+            "agt_1"
+          ]
+        }
+      },
+      "status": 401
+    },
+    {
+      "id": "service_without_capability",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": []
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_1",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {
+          "agent_ids": [
+            "agt_1"
+          ]
+        }
+      },
+      "status": 403
+    },
+    {
+      "id": "service_with_team_capability",
+      "caller": {
+        "type": "service",
+        "principal": "svc-nexus",
+        "capabilities": [
+          "authz:check@team"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_1",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {
+          "agent_ids": [
+            "agt_1"
+          ]
+        }
+      },
+      "status": 403
+    },
+    {
+      "id": "user_with_capability",
+      "caller": {
+        "type": "user",
+        "principal": "u-3",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_1",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {
+          "agent_ids": [
+            "agt_1"
+          ]
+        }
+      },
+      "status": 403
+    },
+    {
+      "id": "agent_with_capability",
+      "caller": {
+        "type": "agent",
+        "principal": "agt_granted",
+        "capabilities": [
+          "authz:check"
+        ]
+      },
+      "body": {
+        "capability": "device:use",
+        "principal": "agt_1",
+        "resource": {
+          "type": "device",
+          "kind": "serial",
+          "serial": "session-1",
+          "owner": "u-1"
+        },
+        "session_grants": {
+          "agent_ids": [
+            "agt_1"
+          ]
+        }
+      },
+      "status": 403
+    }
+  ],
+  "reads": [
+    {
+      "id": "session_agent",
+      "body": {
+        "allowed": true,
+        "reason": "session_agent"
+      },
+      "use": true
+    },
+    {
+      "id": "session_team",
+      "body": {
+        "allowed": true,
+        "reason": "session_team"
+      },
+      "use": true
+    },
+    {
+      "id": "granted_agent",
+      "body": {
+        "allowed": true,
+        "reason": "granted_agent"
+      },
+      "use": false
+    },
+    {
+      "id": "granted_team",
+      "body": {
+        "allowed": true,
+        "reason": "granted_team"
+      },
+      "use": false
+    },
+    {
+      "id": "owner",
+      "body": {
+        "allowed": true,
+        "reason": "owner"
+      },
+      "use": false
+    },
+    {
+      "id": "owner_lend",
+      "body": {
+        "allowed": true,
+        "reason": "owner_lend"
+      },
+      "use": false
+    },
+    {
+      "id": "session_other",
+      "body": {
+        "allowed": true,
+        "reason": "session_other"
+      },
+      "use": false
+    },
+    {
+      "id": "allowed_without_reason",
+      "body": {
+        "allowed": true
+      },
+      "use": false
+    },
+    {
+      "id": "denied_with_session_reason",
+      "body": {
+        "reason": "session_agent"
+      },
+      "use": false
+    },
+    {
+      "id": "denied",
+      "body": {
+        "reason": "not_granted"
+      },
+      "use": false
+    },
+    {
+      "id": "empty",
+      "body": {},
+      "use": false
+    }
+  ]
+}

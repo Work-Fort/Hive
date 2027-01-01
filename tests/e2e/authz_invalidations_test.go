@@ -76,6 +76,22 @@ func TestAuthzInvalidations(t *testing.T) {
 	gap := next(hivev1.AuthzInvalidationKind_AUTHZ_INVALIDATION_KIND_GAP, "")
 	check(true, "owner_lend")
 
+	// The same device, shared for one session only.
+	for _, c := range []struct {
+		grants client.SessionDeviceGrants
+		want   client.AuthzDecision
+	}{
+		{client.SessionDeviceGrants{AgentIDs: []string{"borrower"}}, client.AuthzDecision{Allowed: true, Reason: "session_agent"}},
+		{client.SessionDeviceGrants{TeamIDs: []string{team.ID}}, client.AuthzDecision{Allowed: true, Reason: "session_team"}},
+		{client.SessionDeviceGrants{}, client.AuthzDecision{Reason: "not_granted"}},
+	} {
+		session := lend
+		session.OwnerLend, session.SessionGrants = false, &c.grants
+		if d, err := nexus.CheckAuthz(ctx(), session); err != nil || *d != c.want {
+			t.Errorf("session grants %+v = %+v, %v, want %+v", c.grants, d, err, c.want)
+		}
+	}
+
 	// On PostgreSQL another instance makes the change.
 	other := h.Client
 	if usingPostgres() {
