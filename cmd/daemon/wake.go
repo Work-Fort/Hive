@@ -2,19 +2,16 @@
 package daemon
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"strings"
 
-	"github.com/charmbracelet/log"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 
+	"github.com/Work-Fort/Hive/internal/boot"
 	hiveDaemon "github.com/Work-Fort/Hive/internal/daemon"
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/flowruntime"
-	"github.com/Work-Fort/Hive/internal/localseed"
 	"github.com/Work-Fort/Hive/internal/replace"
 )
 
@@ -73,47 +70,11 @@ func newWake(store domain.Store, profiles *hiveDaemon.ProfileService, replacemen
 	if backend == wakeBackendNexus {
 		return replacements, nil
 	}
-	unavailable := replace.New(replace.Config{Store: store, Runtime: replace.FlowRuntime{}, Timing: replace.DefaultTiming()})
-	cfg := flowruntime.Config{
+	return boot.FlowWake(store, profiles, flowruntime.Config{
 		URL:        strings.TrimSpace(viper.GetString("flow-runtime-url")),
 		ClientCert: strings.TrimSpace(viper.GetString("flow-runtime-client-cert")),
 		ClientKey:  strings.TrimSpace(viper.GetString("flow-runtime-client-key")),
 		CACert:     strings.TrimSpace(viper.GetString("flow-runtime-ca-cert")),
 		TokenFile:  strings.TrimSpace(viper.GetString("flow-runtime-token-file")),
-	}
-	if cfg.URL == "" && localMode {
-		peer, err := localseed.LoadFlowPeer(flowPeerPath)
-		switch {
-		case err == nil:
-			// The saved key goes only to the saved URL, and credentials from
-			// flags replace it.
-			cfg.URL = peer.BaseURL
-			if cfg.ClientCert == "" && cfg.ClientKey == "" && cfg.TokenFile == "" {
-				cfg.Token = peer.Key
-			}
-		case !errors.Is(err, fs.ErrNotExist):
-			log.Warn("the Flow runtime settings saved from the seed are unusable; every wake answers runtime_unavailable", "path", flowPeerPath, "err", err)
-			return unavailable, nil
-		}
-	}
-	if cfg.URL == "" && explicit {
-		return nil, errors.New("--wake-backend flow requires --flow-runtime-url (HIVE_FLOW_RUNTIME_URL)")
-	}
-	if cfg.URL == "" {
-		log.Warn("local mode wakes persistent agents through Flow's local agent runtime, but neither --flow-runtime-url (HIVE_FLOW_RUNTIME_URL) nor the imported seed names it; every wake answers runtime_unavailable")
-		return unavailable, nil
-	}
-	client, err := flowruntime.New(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("init flow runtime client: %w", err)
-	}
-	log.Info("persistent agents wake and restart through Flow's local agent runtime")
-	svc := replace.New(replace.Config{
-		Store: store, Runtime: replace.FlowRuntime{Client: client}, Timing: replace.DefaultTiming(),
-	})
-	if profiles != nil {
-		// svc.Holds is set later, before anything runs.
-		profiles.OnFlowRestart(hiveDaemon.RestartThroughFlow(svc), svc.RestartHoldSkip)
-	}
-	return svc, nil
+	}, localMode, explicit, flowPeerPath)
 }

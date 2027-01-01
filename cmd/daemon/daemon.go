@@ -21,7 +21,7 @@ import (
 	"github.com/spf13/viper"
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
-	"github.com/Work-Fort/Hive/internal/builtinroles"
+	"github.com/Work-Fort/Hive/internal/boot"
 	"github.com/Work-Fort/Hive/internal/config"
 	hiveDaemon "github.com/Work-Fort/Hive/internal/daemon"
 	"github.com/Work-Fort/Hive/internal/domain"
@@ -109,14 +109,16 @@ func run(version string) error {
 	bind := viper.GetString("bind")
 	port := viper.GetInt("port")
 	db := viper.GetString("db")
-	oidcIssuer := strings.TrimSpace(viper.GetString("oidc-issuer"))
-	oidcJWKSURL := strings.TrimSpace(viper.GetString("oidc-jwks-url"))
-	oidcClientID := strings.TrimSpace(viper.GetString("oidc-client-id"))
-	oidcAudiences := splitList(viper.GetString("oidc-audiences"))
-	oidcGroupsClaim := viper.GetString("oidc-groups-claim")
-	oidcAgentClaim := viper.GetString("oidc-agent-claim")
-	oidcCACert := strings.TrimSpace(viper.GetString("oidc-ca-cert"))
-	jwksCacheFile := strings.TrimSpace(viper.GetString("jwks-cache-file"))
+	oidcCfg := hiveauth.OIDCConfig{
+		Issuer:      strings.TrimSpace(viper.GetString("oidc-issuer")),
+		JWKSURL:     strings.TrimSpace(viper.GetString("oidc-jwks-url")),
+		ClientID:    strings.TrimSpace(viper.GetString("oidc-client-id")),
+		Audiences:   splitList(viper.GetString("oidc-audiences")),
+		GroupsClaim: viper.GetString("oidc-groups-claim"),
+		AgentClaim:  viper.GetString("oidc-agent-claim"),
+		CACertPath:  strings.TrimSpace(viper.GetString("oidc-ca-cert")),
+		CacheFile:   strings.TrimSpace(viper.GetString("jwks-cache-file")),
+	}
 	policyFile := strings.TrimSpace(viper.GetString("policy-file"))
 	bootstrapAdmins := sortedSet(hiveDaemon.BootstrapAdminSet([]string{viper.GetString("bootstrap-admin")}))
 	policyPoll := viper.GetDuration("policy-poll-interval")
@@ -152,35 +154,9 @@ func run(version string) error {
 	}
 	defer store.Close()
 
-	// Seed legacy permission names (agent_permissions is deprecated and
-	// non-authoritative now that a policy provider is always active).
-	permNames := []string{
-		"role:read", "role:write",
-		"memory:read", "memory:write",
-		"task:read", "task:write",
-		"agent:read", "agent:manage", "agent:configure", "agent:wake", "agent:auto-switch", "profile:resolve", "catalog:report", "usage:read", "team:read", "team:manage", "team:memory:write", "directory:read",
-		"device:use", "authz:check", "history:purge", "role:lock", "provisioning:delegate", "agent:worker-enroll", "project:lead:manage",
-	}
-	if err := store.SeedPermissions(context.Background(), permNames); err != nil {
-		return fmt.Errorf("seed permissions: %w", err)
-	}
-
 	flowPeerPath := localseed.FlowPeerPath(dsn, config.GlobalPaths.StateDir)
-	if localMode {
-		if seedFile == "" {
-			seedFile = localseed.DefaultPath
-		}
-		if err := localseed.Apply(context.Background(), store, seedFile, flowPeerPath); err != nil {
-			return fmt.Errorf("local mode: %w", err)
-		}
-	}
-	// Built-in roles run after the seed import and on every start, so a fort
-	// upgrade also upgrades their prompts.
-	if err := builtinroles.Ensure(context.Background(), store, builtinroles.All()); err != nil {
-		return fmt.Errorf("built-in roles: %w", err)
-	}
-	local, err := store.GetLocalMode(context.Background())
-	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+	local, err := boot.Seed(context.Background(), store, boot.SeedOptions{LocalMode: localMode, SeedFile: seedFile, FlowPeerPath: flowPeerPath})
+	if err != nil {
 		return err
 	}
 	// The seeded user's sub stays reserved without --local-mode, because the
@@ -191,18 +167,10 @@ func run(version string) error {
 		localHumanSub = local.HumanSub
 		if localMode {
 			localWorkers = local
-			if oidcIssuer == "" {
-				oidcIssuer = local.Issuer
-			}
-			if oidcJWKSURL == "" {
-				oidcJWKSURL = local.JWKSURL
-			}
-			if oidcClientID == "" && len(oidcAudiences) == 0 {
-				oidcAudiences = []string{local.Audience}
-			}
+			boot.LocalOIDC(&oidcCfg, local)
 		}
 	}
-	if oidcJWKSURL != "" && oidcIssuer == "" {
+	if oidcCfg.JWKSURL != "" && oidcCfg.Issuer == "" {
 		return errors.New("--oidc-jwks-url requires --oidc-issuer")
 	}
 
@@ -211,17 +179,8 @@ func run(version string) error {
 
 	// OIDC validator (optional)
 	var oidcValidator hiveauth.Validator
-	if oidcIssuer != "" {
-		prov, err := hiveauth.NewOIDCProvider(rootCtx, hiveauth.OIDCConfig{
-			Issuer:      oidcIssuer,
-			JWKSURL:     oidcJWKSURL,
-			ClientID:    oidcClientID,
-			Audiences:   oidcAudiences,
-			GroupsClaim: oidcGroupsClaim,
-			AgentClaim:  oidcAgentClaim,
-			CACertPath:  oidcCACert,
-			CacheFile:   jwksCacheFile,
-		})
+	if oidcCfg.Issuer != "" {
+		prov, err := hiveauth.NewOIDCProvider(rootCtx, oidcCfg)
 		if err != nil {
 			return fmt.Errorf("init oidc provider: %w", err)
 		}
@@ -293,19 +252,7 @@ func run(version string) error {
 		sweeperInterval = 30 * time.Second
 	}
 
-	// Boot-time check: role depth audit
-	health.RegisterBootCheck("role_depth_audit", func(ctx context.Context) hiveDaemon.CheckResult {
-		provisioning.AuditRoleDepths(ctx)
-		return hiveDaemon.CheckResult{Severity: hiveDaemon.SeverityOK, Message: "role depth audit complete"}
-	})
-
-	// Periodic check: database connectivity
-	health.RegisterPeriodicCheck("database", func(ctx context.Context) hiveDaemon.CheckResult {
-		if err := store.Ping(ctx); err != nil {
-			return hiveDaemon.CheckResult{Severity: hiveDaemon.SeverityError, Message: err.Error()}
-		}
-		return hiveDaemon.CheckResult{Severity: hiveDaemon.SeverityOK}
-	})
+	boot.RegisterChecks(health, store, provisioning)
 
 	apiKeyValidator := hiveauth.NewAPIKeyValidator(store)
 
@@ -404,7 +351,7 @@ func run(version string) error {
 		Rollouts:           rollouts,
 		Metrics:            mtr,
 		PublicURL:          publicURL,
-		OIDCIssuer:         oidcIssuer,
+		OIDCIssuer:         oidcCfg.Issuer,
 		Drives:             drives,
 		ProvisioningLimits: limits,
 		Enrollment:         enrollment,

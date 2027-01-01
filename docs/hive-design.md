@@ -2481,7 +2481,9 @@ hive/
 │   ├── documents.go              # Document operations
 │   ├── tasks.go                  # Task operations
 │   └── permissions.go            # Permission operations
+├── pkg/embed/                    # PUBLIC Go module that runs Hive in another process
 ├── internal/
+│   ├── boot/                     # Startup steps shared by cmd/daemon and pkg/embed
 │   ├── config/                   # Viper + XDG paths
 │   ├── domain/
 │   │   ├── types.go              # Team, Role, Agent, Document, Task, Permission
@@ -2515,6 +2517,8 @@ hive/
 
 - `client/` — public, importable as `github.com/Work-Fort/Hive/client`. Defines
   its own response types mirroring API JSON shapes. Zero dependency on `internal/`.
+- `pkg/embed` — public, importable as `github.com/Work-Fort/Hive/pkg/embed`. See
+  *Embedding*.
 - `internal/` — private, Go compiler enforces no external imports. Contains
   domain logic, infrastructure adapters, daemon, and config.
 - `cmd/` — CLI wiring only, delegates to `internal/`.
@@ -2578,6 +2582,36 @@ Systemd user service:
 - Database: `~/.local/state/hive/hive.db` (SQLite default)
 - Config: `~/.config/hive/config.yaml`
 - Logs: `$XDG_STATE_HOME/hive/debug.log`
+
+## Embedding
+
+`pkg/embed` runs Hive inside another Go program, for the single-binary Fort:
+
+```go
+m, err := embed.Start(ctx, embed.Config{DatabaseDSN: dsn, DataDir: dir, BootstrapAdmins: admins})
+// ...
+mux.Handle(m.Prefix()+"/", http.StripPrefix(m.Prefix(), m.Handler()))
+// ...
+err = m.Close(shutdownCtx) // before or while the http.Server shuts down
+```
+
+- It opens no listeners, handles no signals and reads no flags, environment
+  variables or config files. Several modules can run in one process, each with a
+  database of its own.
+- `Handler` authenticates with OIDC tokens and API keys. `MTLSHandler` is for
+  client certificates and has to be served with `MTLSTLSConfig`.
+  `MetricsHandler` has no authentication; keep it off public listeners.
+- `Close` refuses new requests (503), ends event streams, waits for requests and
+  background work, and closes the database. It stops waiting when its context
+  ends.
+- `Logger` gets the module's lifecycle messages. Hive's services still log to the
+  default logger of `charmbracelet/log`, which the module does not change.
+- Agent replacement through Nexus, certificate enrollment and `--policy-file` are
+  only in the standalone daemon. Persistent agents wake in local mode only,
+  through Flow's runtime that the seed names.
+- `FlowURL` turns on hold lookups, with the bearer token in `FlowTokenFile`. The
+  `flow_holds` health check first runs during `Start`, so it reports an error
+  until its next run (30 s) if Flow does not serve yet.
 
 ## Model issues
 
