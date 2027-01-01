@@ -104,15 +104,6 @@ type ServerConfig struct {
 	pauseWait time.Duration
 }
 
-// endStreamsWith returns a function that makes servers end the event streams of
-// cfg when they shut down.
-func endStreamsWith(cfg *ServerConfig) func(*http.Server) {
-	end := make(chan struct{})
-	cfg.streamsEnd = end
-	stop := sync.OnceFunc(func() { close(end) })
-	return func(srv *http.Server) { srv.RegisterOnShutdown(stop) }
-}
-
 // buildMux constructs the shared HTTP handler mux (REST, health, and MCP) and
 // the AuthzService used across both main and mTLS listeners.
 func buildMux(cfg ServerConfig) *http.ServeMux {
@@ -243,43 +234,31 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	return mux, api
 }
 
-// NewServer creates and configures the primary HTTP server (OIDC Bearer JWT auth
-// when OIDCValidator is configured, unauthenticated only if OIDCValidator is nil).
-func NewServer(cfg ServerConfig) *http.Server {
-	endStreams := endStreamsWith(&cfg)
-	mux := buildMux(cfg)
-	var handler http.Handler = mux
-	if cfg.OIDCValidator != nil || cfg.APIKeyValidator != nil {
-		mw := hiveauth.NewMiddleware(hiveauth.MiddlewareOptions{
-			JWTValidator:        cfg.OIDCValidator,
-			APIKeyValidator:     cfg.APIKeyValidator,
-			ReservedSubject:     cfg.LocalHumanSub,
-			OnOIDCAuthenticated: oidcObserverFor(cfg.Store),
-			AgentExists:         agentExistsFor(cfg.Store),
-			AgentAccessDenied:   agentAccessDeniedFor(cfg.Store),
-		})
-		handler = publicPathSkip(mw(mux), mux)
-	}
-
-	addr := fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port)
-	srv := &http.Server{
-		Addr:         addr,
-		Handler:      instrument(cfg.Metrics, mux, handler),
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 30 * time.Second,
-		IdleTimeout:  60 * time.Second,
-	}
-	endStreams(srv)
-	return srv
+// Handlers are the HTTP handlers of Hive, without listeners.
+type Handlers struct {
+	// Main authenticates with OIDC tokens and API keys. It serves without
+	// authentication only if neither validator is configured.
+	Main http.Handler
+	// MTLS authenticates with client certificates. It has to be served with
+	// MTLSConfig. Both are nil without ServerConfig.MTLSConfig.
+	MTLS       http.Handler
+	MTLSConfig *tls.Config
+	// CloseStreams ends the open event streams and watches, which a server
+	// that shuts down otherwise waits for. It may be called again.
+	CloseStreams func()
 }
 
-// NewServers constructs the primary HTTP server and, when cfg.MTLSConfig is set
-// with a non-empty Addr, a dedicated TLS 1.3 mTLS server for agents and services.
-func NewServers(cfg ServerConfig) (*http.Server, *http.Server, error) {
-	endStreams := endStreamsWith(&cfg)
+// NewHandlers constructs the handlers. ServerConfig's Bind, Port and
+// MTLSConfig.Addr are not used.
+func NewHandlers(cfg ServerConfig) (*Handlers, error) {
+	end := make(chan struct{})
+	cfg.streamsEnd = end
+	if cfg.Enrollment == nil {
+		cfg.Enrollment = NewEnrollmentService(cfg.Store, EnrollmentOptions{})
+	}
 	mux := buildMux(cfg)
 
-	var mainHandler http.Handler = mux
+	var main http.Handler = mux
 	if cfg.OIDCValidator != nil || cfg.APIKeyValidator != nil {
 		mw := hiveauth.NewMiddleware(hiveauth.MiddlewareOptions{
 			JWTValidator:        cfg.OIDCValidator,
@@ -289,28 +268,19 @@ func NewServers(cfg ServerConfig) (*http.Server, *http.Server, error) {
 			AgentExists:         agentExistsFor(cfg.Store),
 			AgentAccessDenied:   agentAccessDeniedFor(cfg.Store),
 		})
-		mainHandler = publicPathSkip(mw(mux), mux)
+		main = publicPathSkip(mw(mux), mux)
 	}
-
-	mainSrv := &http.Server{
-		Addr:         fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port),
-		Handler:      instrument(cfg.Metrics, mux, mainHandler),
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 30 * time.Second,
-		IdleTimeout:  60 * time.Second,
+	h := &Handlers{
+		Main:         instrument(cfg.Metrics, mux, main),
+		CloseStreams: sync.OnceFunc(func() { close(end) }),
 	}
-
-	endStreams(mainSrv)
-	if cfg.MTLSConfig == nil || cfg.MTLSConfig.Addr == "" {
-		return mainSrv, nil, nil
+	if cfg.MTLSConfig == nil {
+		return h, nil
 	}
 
 	reloader, err := hiveauth.NewMTLSReloader(*cfg.MTLSConfig)
 	if err != nil {
-		return nil, nil, fmt.Errorf("init mtls listener: %w", err)
-	}
-	if cfg.Enrollment == nil {
-		cfg.Enrollment = NewEnrollmentService(cfg.Store, EnrollmentOptions{})
+		return nil, fmt.Errorf("init mtls listener: %w", err)
 	}
 	mtlsMW := hiveauth.NewMiddleware(hiveauth.MiddlewareOptions{
 		MTLSOnly: true,
@@ -324,16 +294,53 @@ func NewServers(cfg ServerConfig) (*http.Server, *http.Server, error) {
 		ReservedSubject:   cfg.LocalHumanSub,
 		AgentAccessDenied: agentAccessDeniedFor(cfg.Store),
 	})
-	mtlsSrv := &http.Server{
-		Addr:         cfg.MTLSConfig.Addr,
-		Handler:      instrument(cfg.Metrics, mux, publicPathSkip(nodeEnrollment(cfg.Enrollment.Nodes, mux, mtlsMW(mux)), mux)),
-		TLSConfig:    reloader.TLSConfig(),
+	h.MTLS = instrument(cfg.Metrics, mux, publicPathSkip(nodeEnrollment(cfg.Enrollment.Nodes, mux, mtlsMW(mux)), mux))
+	h.MTLSConfig = reloader.TLSConfig()
+	return h, nil
+}
+
+// NewServer creates and configures the primary HTTP server (OIDC Bearer JWT auth
+// when OIDCValidator is configured, unauthenticated only if OIDCValidator is nil).
+func NewServer(cfg ServerConfig) *http.Server {
+	cfg.MTLSConfig = nil
+	h, err := NewHandlers(cfg)
+	if err != nil {
+		panic(err) // only the mTLS handler can fail
+	}
+	return newHTTPServer(fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port), h.Main, h)
+}
+
+// NewServers constructs the primary HTTP server and, when cfg.MTLSConfig is set
+// with a non-empty Addr, a dedicated TLS 1.3 mTLS server for agents and services.
+func NewServers(cfg ServerConfig) (*http.Server, *http.Server, error) {
+	if cfg.MTLSConfig != nil && cfg.MTLSConfig.Addr == "" {
+		cfg.MTLSConfig = nil
+	}
+	h, err := NewHandlers(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	mainSrv := newHTTPServer(fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port), h.Main, h)
+	if h.MTLS == nil {
+		return mainSrv, nil, nil
+	}
+	mtlsSrv := newHTTPServer(cfg.MTLSConfig.Addr, h.MTLS, h)
+	mtlsSrv.TLSConfig = h.MTLSConfig
+	return mainSrv, mtlsSrv, nil
+}
+
+// newHTTPServer creates a server that ends the event streams of h when it
+// shuts down.
+func newHTTPServer(addr string, handler http.Handler, h *Handlers) *http.Server {
+	srv := &http.Server{
+		Addr:         addr,
+		Handler:      handler,
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
-	endStreams(mtlsSrv)
-	return mainSrv, mtlsSrv, nil
+	srv.RegisterOnShutdown(h.CloseStreams)
+	return srv
 }
 
 // nodeEnrollment serves the node enrollment routes to nodes, by their own

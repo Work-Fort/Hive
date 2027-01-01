@@ -29,6 +29,10 @@ type importRule struct {
 	forbids func(pkg string) bool
 }
 
+// compositionRoots wire the adapters: the standalone daemon, the embedded
+// module, and the startup steps they share.
+var compositionRoots = []string{"cmd", "internal/boot", "pkg/embed"}
+
 // importRules have no exceptions on purpose. When one gets in the way, add a
 // port with domain types and translate in the adapter instead.
 var importRules = []importRule{
@@ -38,8 +42,8 @@ var importRules = []importRule{
 		forbids: func(pkg string) bool { return !isStdlib(pkg) },
 	},
 	{
-		name:    "only cmd wires the adapters in internal/infra",
-		applies: outside("internal/infra", "cmd"),
+		name:    "only the composition roots wire the adapters in internal/infra",
+		applies: outside(append([]string{"internal/infra"}, compositionRoots...)...),
 		forbids: anyOf(hiveModule + "/internal/infra"),
 	},
 	{
@@ -59,8 +63,8 @@ var importRules = []importRule{
 		forbids: anyOf("github.com/coreos/go-oidc", "github.com/go-jose"),
 	},
 	{
-		name:    "only cmd imports internal/daemon",
-		applies: outside("internal/daemon", "cmd"),
+		name:    "only the composition roots import internal/daemon",
+		applies: outside(append([]string{"internal/daemon"}, compositionRoots...)...),
 		forbids: anyOf(hiveModule + "/internal/daemon"),
 	},
 }
@@ -162,7 +166,7 @@ func TestNothingGoesAroundThePorts(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A walk that misses the code would pass.
-	for _, dir := range []string{"cmd/daemon", "internal/auth", "internal/daemon", "internal/domain", "internal/infra/nexus", "internal/replace"} {
+	for _, dir := range []string{"cmd/daemon", "internal/auth", "internal/daemon", "internal/domain", "internal/infra/nexus", "internal/replace", "pkg/embed"} {
 		if !seen[dir] {
 			t.Errorf("no production Go files checked in %s", dir)
 		}
@@ -210,6 +214,11 @@ func TestImportRules(t *testing.T) {
 		{"internal/auth", "github.com/go-jose/go-jose/v4", 0},
 		{"internal/localseed", hiveModule + "/internal/daemon", 1},
 		{"cmd/policy", hiveModule + "/internal/daemon", 0},
+		{"pkg/embed", hiveModule + "/internal/daemon", 0},
+		{"pkg/embed", hiveModule + "/internal/infra", 0},
+		{"pkg/embed", "database/sql", 1},
+		{"pkg/other", hiveModule + "/internal/daemon", 1},
+		{"internal/boot", hiveModule + "/internal/infra/flowruntime", 0},
 	} {
 		if got := brokenRules(c.dir, c.pkg); len(got) != c.broken {
 			t.Errorf("%s importing %s breaks %q, want %d", c.dir, c.pkg, got, c.broken)

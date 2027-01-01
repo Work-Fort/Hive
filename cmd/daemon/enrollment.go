@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/viper"
 
 	hiveauth "github.com/Work-Fort/Hive/internal/auth"
+	"github.com/Work-Fort/Hive/internal/boot"
 	hiveDaemon "github.com/Work-Fort/Hive/internal/daemon"
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra/flow"
@@ -49,37 +50,7 @@ func addEnrollmentFlags(flags *pflag.FlagSet) {
 	flags.Duration("agent-session-grace", 0, "How long after a client certificate's expiry every service that relies on it has closed the sessions it opened; set it only when all of them do (0: an operator confirms it with hive admin enrollment sessions-closed)")
 }
 
-// localKeyDir keeps the API keys of agents in local mode.
-type localKeyDir string
-
-func (d localKeyDir) path(agentID string) string { return filepath.Join(string(d), agentID+".key") }
-
-func (d localKeyDir) Write(agentID, key string) error {
-	if agentID == "" || filepath.Base(agentID) != agentID {
-		return errors.New("the agent ID can't be a file name")
-	}
-	if err := os.MkdirAll(string(d), 0o700); err != nil {
-		return err
-	}
-	// CreateTemp makes the file private to Hive's user.
-	f, err := os.CreateTemp(string(d), ".key-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name()) //nolint:errcheck // gone after the rename
-	_, err = f.WriteString(key + "\n")
-	if err := errors.Join(err, f.Close()); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), d.path(agentID))
-}
-
-func (d localKeyDir) Remove(agentID string) error {
-	if err := os.Remove(d.path(agentID)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
-}
+type localKeyDir = boot.LocalKeyDir
 
 // newEnrollment builds the enrollment service. nodeCA is the PEM of
 // --node-enrollment-ca for the mTLS listener, nil without certificate

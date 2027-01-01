@@ -6,7 +6,7 @@ import (
 	"database/sql"
 	"embed"
 	"fmt"
-	"sync"
+	"io/fs"
 
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
@@ -16,10 +16,6 @@ import (
 
 //go:embed migrations/*.sql
 var embedMigrations embed.FS
-
-// migrateMu serializes migrations: goose keeps its file system and dialect in
-// package globals, so concurrent Opens would race on them.
-var migrateMu sync.Mutex
 
 // Store implements domain.Store using SQLite.
 type Store struct {
@@ -54,20 +50,28 @@ func open(dsn, extraPragmas string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 
-	migrateMu.Lock()
-	defer migrateMu.Unlock()
-	goose.SetBaseFS(embedMigrations)
-	if err := goose.SetDialect("sqlite3"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("set goose dialect: %w", err)
-	}
-
-	if err := goose.Up(db, "migrations"); err != nil {
+	if err := migrate(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("run migrations: %w", err)
 	}
 
 	return &Store{db: db, pool: db, invalidated: &wake.Notifier{}, paused: &wake.Notifier{}}, nil
+}
+
+// migrate applies the pending migrations. A provider keeps its state to itself,
+// unlike goose's package functions, and ignores Go migrations that other
+// modules of the process registered.
+func migrate(db *sql.DB) error {
+	fsys, err := fs.Sub(embedMigrations, "migrations")
+	if err != nil {
+		return err
+	}
+	provider, err := goose.NewProvider(goose.DialectSQLite3, db, fsys, goose.WithDisableGlobalRegistry(true))
+	if err != nil {
+		return err
+	}
+	_, err = provider.Up(context.Background())
+	return err
 }
 
 // Ping verifies that the SQLite connection is alive.
