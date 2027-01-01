@@ -1,6 +1,6 @@
 module github.com/Work-Fort/Hive/client
 
-go 1.27.0
+go 1.26
 
 require (
 	github.com/Work-Fort/Proto v0.203.0
