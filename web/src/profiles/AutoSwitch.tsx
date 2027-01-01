@@ -123,8 +123,8 @@ export function AutoSwitchSection(props: {
         <h3>Automatic account switching</h3>
         <p>
           {props.rows
-            ? 'When an account resets, Flow may move each of these agents to the first listed account that works. Saving this does not restart them.'
-            : 'When an account resets, Flow may move this agent to the first listed account that works. Saving this does not restart the agent.'}
+            ? 'When an account resets, Workflows may move each of these agents to the first listed account that works. Saving this does not restart them.'
+            : 'When an account resets, Workflows may move this agent to the first listed account that works. Saving this does not restart the agent.'}
         </p>
       </void-section-head>
       <void-stack gap="inside">
@@ -149,7 +149,7 @@ export function AutoSwitchSection(props: {
           <void-alert color="warning" data-auto-switch-off-list="">
             <void-alert-title>{current()} is not in the list</void-alert-title>
             <void-alert-description>
-              When an account resets, Flow would move this agent back to a listed account.{' '}
+              When an account resets, Workflows would move this agent back to a listed account.{' '}
               {editable() ? `Turn automatic switching off, or add ${current()} to the list.` : 'Someone with agent:manage can turn it off or add the account.'}
             </void-alert-description>
             <Show when={editable()}>
@@ -185,7 +185,7 @@ export function AutoSwitchSection(props: {
               {bulkOffList()
                 .map((o) => `${o.account} (${plural(o.agents, 'agent')})`)
                 .join(', ')}
-              . When an account resets, Flow would move them onto the listed accounts.
+              . When an account resets, Workflows would move them onto the listed accounts.
             </void-alert-description>
             <Show when={bulkMissing().length > 0 && props.form.accounts.length + bulkMissing().length <= MAX_AUTO_SWITCH_ACCOUNTS}>
               <void-actions>

@@ -34,7 +34,7 @@ export const fileProblem = (file: File) =>
 
 /** Why an upload failed, for the reader. */
 export function uploadError(file: File, err: unknown): string {
-  if (!(err instanceof APIError)) return `${file.name}: Hive could not be reached. Check your connection and try again.`;
+  if (!(err instanceof APIError)) return `${file.name}: Teams could not be reached. Check your connection and try again.`;
   // A proxy in front of Hive refuses with no reason of its own.
   if (err.status === 413 && err.message === 'HTTP 413') return `${file.name} is too large for this server.`;
   return `${file.name}: ${errorText(err)}`;

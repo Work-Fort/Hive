@@ -89,7 +89,7 @@ export function CreateAgentDrawer(props: { store: ProfilesStore; teams: Team[]; 
       <Text label="Runtime" value={runtime()} onChange={setRuntime} />
       {/* Both decide what Hive runs in a VM, which takes agent:manage on all teams. */}
       <Show when={store.state.catalogAdmin}>
-        <Text label="Nexus VM" value={vm()} onChange={setVM} />
+        <Text label="Compute VM" value={vm()} onChange={setVM} />
         <Choice
           label="Tool set"
           value={toolSet()}

@@ -42,10 +42,10 @@ export function CreateTeamDrawer(props: { client: HiveClient; onSaved: () => voi
         label="Display name"
         value={display()}
         placeholder={name().trim()}
-        helper="Shown as the team's section label in Sharkfin and Scope. Empty uses the name."
+        helper="Shown as the team's section label in Chat and WorkFort. Empty uses the name."
         onChange={setDisplay}
       />
-      <Text label="Sharkfin handle" value={handle()} placeholder="team-handle" helper="Sharkfin mention handle, without the @" onChange={setHandle} />
+      <Text label="Chat handle" value={handle()} placeholder="team-handle" helper="Chat mention handle, without the @" onChange={setHandle} />
     </FormDrawer>
   );
 }

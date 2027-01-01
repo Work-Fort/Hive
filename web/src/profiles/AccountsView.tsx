@@ -76,7 +76,7 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
     <void-section aria-label="Provider accounts">
       <void-section-head>
         <h2>Provider accounts</h2>
-        <p>Hive stores the name of each credential, never the key itself.</p>
+        <p>Teams stores the name of each credential, never the key itself.</p>
         <void-actions>
           <void-button size="sm" variant="filled" ref={on('void-button', { 'void-click': () => setEditing({}) })}>
             Add account
@@ -253,7 +253,7 @@ export function AccountsView(props: { store: ProfilesStore; onShowAgents: (accou
         {(a) => (
           <ConfirmDialog
             title={`Delete ${a.name}?`}
-            description="Its discovered models are deleted too. Hive refuses while an agent or team profile still selects the account."
+            description="Its discovered models are deleted too. Teams refuses while an agent or team profile still selects the account."
             action="Delete account"
             onConfirm={() => remove(a.name)}
             onClose={() => setRemoving(undefined)}
@@ -512,7 +512,7 @@ function AccountEditor(props: {
           fallback={
             <p data-signin-hint>
               {settings.error()
-                ? 'Hive could not check whether you can sign in from here. Close this form and open it again to retry.'
+                ? 'Could not check whether you can sign in from here. Close this form and open it again to retry.'
                 : 'Signing in from here is not set up on this installation.'}{' '}
               You can still add an account that uses a sign-in that already exists.
             </p>
@@ -523,7 +523,7 @@ function AccountEditor(props: {
             value={how()}
             helper={
               how() === 'here'
-                ? `You sign in on ${program()!.provider}'s own page. Hive never sees your sign-in.`
+                ? `You sign in on ${program()!.provider}'s own page. Teams never sees your sign-in.`
                 : 'The account uses a sign-in that was set up elsewhere.'
             }
             groups={[
@@ -544,7 +544,7 @@ function AccountEditor(props: {
           value={keyHow()}
           helper={
             keyHow() === 'enter'
-              ? 'You enter the key in the next step. It is encrypted on this device for the service that stores it; Hive never sees it.'
+              ? 'You enter the key in the next step. It is encrypted on this device for the service that stores it; Teams never sees it.'
               : 'The key is already stored as a secret on the runtime, under the credential name you choose.'
           }
           groups={[
@@ -600,8 +600,8 @@ function AccountEditor(props: {
                 label="Keeper"
                 value={form.keeper ?? ''}
                 error={errors().keeper}
-                helper={`The one Hive identity that may keep this account's sign-in. ${account ? 'Changing it signs the account out.' : "Empty uses this installation's default."}`}
-                placeholder={settings.value()?.default_keeper || 'adjutant-keeper'}
+                helper={`The one identity that may keep this account's sign-in. ${account ? 'Changing it signs the account out.' : "Empty uses this installation's default."}`}
+                placeholder={settings.value()?.default_keeper || 'sign-in-keeper'}
                 onChange={(v) => setField('keeper', v)}
               />
             </void-stack>
@@ -653,7 +653,7 @@ function CredentialPicker(props: {
           required={props.required}
           value={custom() ? CUSTOM_CREDENTIAL : props.value}
           error={custom() ? undefined : props.error}
-          helper={catalog.loading() ? 'Loading credentials...' : `Names that Hive knows; the keys stay on the runtime.${optional()}`}
+          helper={catalog.loading() ? 'Loading credentials...' : `Names that Teams knows; the keys stay on the runtime.${optional()}`}
           groups={[
             {
               options: [

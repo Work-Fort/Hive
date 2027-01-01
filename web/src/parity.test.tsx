@@ -106,7 +106,7 @@ describe('TestTeamsProjectsRolesMFEParity', () => {
       expect(fieldAttr(top(), 'Team name', 'error')).toBe('Enter a name.');
       expect(hive.writes()).toHaveLength(0);
       type(top(), 'Team name', ' Gamma ');
-      type(top(), 'Sharkfin handle', '@gamma');
+      type(top(), 'Chat handle', '@gamma');
       click(button('Create team', top()));
       await closed();
       expect(hive.writes()).toEqual([{ method: 'POST', url: '/v1/teams', body: { name: 'Gamma', sharkfin_handle: 'gamma' } }]);

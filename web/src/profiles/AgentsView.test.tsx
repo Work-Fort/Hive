@@ -313,7 +313,7 @@ describe('agent switch', () => {
   it('says why an agent cannot be switched', async () => {
     await open();
     expect(toggle('a1').disabled).toBe(false);
-    for (const [id, reason] of [['a2', 'No registered VM'], ['a3', 'No Nexus access']]) {
+    for (const [id, reason] of [['a2', 'No registered VM'], ['a3', 'No Compute access']]) {
       el.querySelector('void-drawer')!.dispatchEvent(new CustomEvent('void-close', { cancelable: true }));
       flush();
       inspect(id);

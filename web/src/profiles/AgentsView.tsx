@@ -823,7 +823,7 @@ export function AgentsView(props: {
           >
             <void-alert color="warning">
               <void-alert-description>
-                Nexus is unreachable. The VM may still exist on that host. Force-deleting revokes this agent's Hive credentials and removes its Hive record anyway.
+                Compute is unreachable. The VM may still exist on that host. Force-deleting revokes this agent's credentials and removes its record anyway.
               </void-alert-description>
             </void-alert>
           </ConfirmDialog>

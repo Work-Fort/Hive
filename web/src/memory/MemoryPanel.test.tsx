@@ -186,7 +186,7 @@ describe('memory panel', () => {
     routes['/v1/teams/t1/memory'] = { $status: 403, detail: 'lacks team:read' };
     routes['POST /v1/org/memory'] = { $status: 422, detail: 'invalid markdown' };
     level('team');
-    await vi.waitFor(() => expect(notice()?.textContent).toContain('Hive said: lacks team:read'));
+    await vi.waitFor(() => expect(notice()?.textContent).toContain('Teams said: lacks team:read'));
     expect(panel().textContent).not.toContain('No documents');
     level('org');
     await vi.waitFor(() => expect(titles()).toEqual(['Fresh note', 'Old note']));
@@ -220,7 +220,7 @@ describe('memory panel', () => {
     click(button('Refresh', el));
     level('team');
     await vi.waitFor(() => expect(notice()?.getAttribute('data-capability')).toBe('team:read'));
-    expect(notice()?.textContent).toContain('Hive said: team:read required');
+    expect(notice()?.textContent).toContain('Teams said: team:read required');
     expect(panel().textContent).not.toContain('No teams found');
     // A Team Lead still reads the memory of its own team.
     await vi.waitFor(() => expect(titles()).toEqual(['Team one doc']));

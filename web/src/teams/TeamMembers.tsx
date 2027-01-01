@@ -127,7 +127,7 @@ export function TeamMembers(props: { client: HiveClient; team: Team; mayManage: 
                   <span>{nameOf(m)}</span>
                   <span data-void-type="caption">
                     {m.kind === 'user' ? 'User' : 'Agent'} · {m.principal}
-                    {m.can_hold_handle ? ' · Sharkfin handle' : ''}
+                    {m.can_hold_handle ? ' · Chat handle' : ''}
                     {m.explicit ? '' : ' · Primary team'}
                   </span>
                 </void-row-text>
@@ -174,10 +174,10 @@ export function TeamMembers(props: { client: HiveClient; team: Team; mayManage: 
           onChange={choosePrincipal}
         />
         <Show when={kind() === 'user'}>
-          <Text label="Username" required value={username()} error={missing(username())} helper="Exact Sharkfin username" onChange={setUsername} />
+          <Text label="Username" required value={username()} error={missing(username())} helper="Exact Chat username" onChange={setUsername} />
         </Show>
         <void-checkbox checked={holder()} ref={on('void-checkbox', { 'void-change': (ev) => setHolder(ev.detail.checked) })}>
-          Allow the member to hold the team's Sharkfin handle
+          Allow the member to hold the team's Chat handle
         </void-checkbox>
         <void-actions>
           <void-button size="sm" variant="outline" disabled={busy()} ref={on('void-button', { 'void-click': () => void add() })}>

@@ -32,7 +32,7 @@ describe('lists that load on their own', () => {
     vi.unstubAllGlobals();
   });
 
-  const status = () => el.querySelector('[aria-label="Hive status"]')?.textContent ?? '';
+  const status = () => el.querySelector('[aria-label="Teams status"]')?.textContent ?? '';
   const roleRows = () => [...domain(el, 'roles').querySelectorAll('void-table[aria-label="Roles"] tbody tr')].map((r) => r.textContent ?? '');
   const warning = () => [...el.querySelectorAll('void-alert')].find((a) => a.textContent?.includes('Unable to load full workspace data'))?.textContent ?? '';
   const notices = (page: string) =>
@@ -45,7 +45,7 @@ describe('lists that load on their own', () => {
     expect(roleRows()[0]).toContain('t1');
     expect(domain(el, 'roles').textContent).not.toContain('No roles defined');
     expect(notices('roles')).toEqual(['team:read']);
-    expect(status()).toContain('Hive healthy');
+    expect(status()).toContain('Teams healthy');
     // The pages explain a refused team list; the agents and roles were read.
     expect(warning()).toBe('');
   });
@@ -55,7 +55,7 @@ describe('lists that load on their own', () => {
     await vi.waitFor(() => expect(roleRows()).toHaveLength(2));
     expect(roleRows()[0]).toContain('Alpha');
     expect(domain(el, 'roles').textContent).not.toContain('No roles defined');
-    expect(status()).toContain('Hive healthy');
+    expect(status()).toContain('Teams healthy');
     expect(warning()).toContain('Agents: Permission denied: agent:read required');
   });
 
@@ -63,7 +63,7 @@ describe('lists that load on their own', () => {
     open('/hive/roles', { teams: true, agents: true });
     await vi.waitFor(() => expect(roleRows()).toHaveLength(2));
     expect(roleRows()[0]).toContain('t1');
-    expect(status()).toContain('Hive healthy');
+    expect(status()).toContain('Teams healthy');
     expect(warning()).toContain('agent:read required');
   });
 

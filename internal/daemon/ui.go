@@ -25,7 +25,7 @@ const StatusHeadlessUI = 267
 func uiHealthManifest(version, uiHash string) *commonv1.ServiceManifest {
 	m := &commonv1.ServiceManifest{
 		Name:         "hive",
-		Label:        "Hive",
+		Label:        "Teams",
 		Route:        "/hive",
 		Display:      "nav",
 		SetupMode:    false,

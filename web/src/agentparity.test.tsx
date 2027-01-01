@@ -155,7 +155,7 @@ describe('TestAgentsToolSetsMemoryReviewMFEParity', () => {
       await vi.waitFor(() => expect(has('Force delete', top())).toBe(true));
       await left(1);
       expect(top().textContent).toContain(
-        "Nexus is unreachable. The VM may still exist on that host. Force-deleting revokes this agent's Hive credentials and removes its Hive record anyway.",
+        "Compute is unreachable. The VM may still exist on that host. Force-deleting revokes this agent's credentials and removes its record anyway.",
       );
       expect(hive.writes().map((w) => w.url)).toEqual(['/v1/agents/a1']);
       checkBars();
@@ -294,7 +294,7 @@ describe('TestAgentsToolSetsMemoryReviewMFEParity', () => {
       const field = top().querySelector('void-field[label="Team"]')!;
       expect([...field.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['—', 'Alpha']);
       // Both need agent:manage on all teams.
-      expect(top().querySelector('void-field[label="Tool set"], void-field[label="Nexus VM"]')).toBeNull();
+      expect(top().querySelector('void-field[label="Tool set"], void-field[label="Compute VM"]')).toBeNull();
     });
   });
 

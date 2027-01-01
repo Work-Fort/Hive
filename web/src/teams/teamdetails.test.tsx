@@ -94,7 +94,7 @@ describe('team details', () => {
     const hive = open({ manage: ['t1'] });
     await vi.waitFor(() => expect(menuHas('Alpha', 'details')).toBe(true));
     choose('Alpha', 'details');
-    type(dialog(), 'Sharkfin handle', '');
+    type(dialog(), 'Chat handle', '');
     save();
     await vi.waitFor(() => expect(hive.writes()).toHaveLength(1));
     expect(hive.writes()[0].body).toEqual({ sharkfin_handle: '' });
@@ -115,7 +115,7 @@ describe('team details', () => {
     open({ manage: ['t1'], patch: { $status: 409, status: 409, detail: 'sharkfin handle "beta" is taken' } });
     await vi.waitFor(() => expect(menuHas('Alpha', 'details')).toBe(true));
     choose('Alpha', 'details');
-    type(dialog(), 'Sharkfin handle', 'beta');
+    type(dialog(), 'Chat handle', 'beta');
     save();
     await vi.waitFor(() => expect(dialog().querySelector('void-alert')?.textContent).toContain('is taken'));
     expect(dialog()).toBeTruthy();

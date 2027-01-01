@@ -193,7 +193,7 @@ export function UseAccountDrawer(props: { store: ProfilesStore; account: Provide
                   {catalog.error()
                     ? errorText(catalog.error())
                     : fallback()
-                      ? `This account has not reported its models, so ${fallback()} is suggested. You can type another model ID. Hive cannot check whether the account may use it.`
+                      ? `This account has not reported its models, so ${fallback()} is suggested. You can type another model ID. Teams cannot check whether the account may use it.`
                       : 'This account has not reported its models. Try again, type a model ID, or finish later from the accounts list.'}
                 </div>
                 <void-actions>

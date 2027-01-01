@@ -244,7 +244,7 @@ describe('bulk edit modes', () => {
       setMode('auto_switch');
       click('Remove claude-work');
       expect(offList()!.textContent).toContain('claude-work (1 agent)');
-      expect(offList()!.textContent).toMatch(/Flow would move them onto the listed accounts/);
+      expect(offList()!.textContent).toMatch(/Workflows would move them onto the listed accounts/);
       toggle(false);
       expect(offList()).toBeNull();
       toggle(true);

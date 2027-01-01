@@ -100,7 +100,7 @@ export function PresetsView(props: { store: ProfilesStore }) {
         {(p) => (
           <ConfirmDialog
             title={`Delete ${p.name}?`}
-            description="Agents that matched it lose its settings. Hive refuses while a profile selects the preset by name."
+            description="Agents that matched it lose its settings. Teams refuses while a profile selects the preset by name."
             action="Delete preset"
             onConfirm={() => remove(p.name)}
             onClose={() => setRemoving(undefined)}

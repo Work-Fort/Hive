@@ -228,7 +228,7 @@ describe('TestMaxFourControlsPerLine', () => {
     it('hides the healthy status, Refresh and the section labels', async () => {
       open('/hive/agents');
       await agentsLoaded();
-      await vi.waitFor(() => expect(state().textContent).toContain('Hive healthy'));
+      await vi.waitFor(() => expect(state().textContent).toContain('Teams healthy'));
       expect(hidden(state())).toBe(true);
       expect(hidden(button('Refresh', sidebar()))).toBe(true);
       const labels = [...sidebar().querySelectorAll('[data-void-type="label"]')];
@@ -267,7 +267,7 @@ describe('TestMaxFourControlsPerLine', () => {
       open('/hive/agents', { ...FULL_HIVE, '/v1/health': health });
       await agentsLoaded();
       await vi.waitFor(() => expect(hidden(state())).toBe(false));
-      expect(state().textContent).toContain(`Hive ${status}`);
+      expect(state().textContent).toContain(`Teams ${status}`);
     });
   });
 });

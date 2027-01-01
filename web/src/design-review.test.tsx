@@ -44,7 +44,7 @@ describe('TestDesignReviewCopyCleanups', () => {
   });
 
   it('shows only the health and Refresh at the bottom of the sidebar', async () => {
-    const footer = el.querySelector('void-sidebar [aria-label="Hive status"]')!;
-    await vi.waitFor(() => expect([...footer.children].map((c) => c.textContent?.trim())).toEqual(['Hive healthy', 'Refresh']));
+    const footer = el.querySelector('void-sidebar [aria-label="Teams status"]')!;
+    await vi.waitFor(() => expect([...footer.children].map((c) => c.textContent?.trim())).toEqual(['Teams healthy', 'Refresh']));
   });
 });

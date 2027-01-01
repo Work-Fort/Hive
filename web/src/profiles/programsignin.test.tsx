@@ -43,7 +43,7 @@ describe.each([
     const created = h.posts('/v1/catalog/accounts')[0].body as Record<string, unknown>;
     expect(created).toMatchObject({ name, kind, keeper: 'login-keeper', credential_ref: '' });
     expect(h.text()).toContain('Preparing the sign-in');
-    expect(h.text()).toContain("Hive never sees your sign-in");
+    expect(h.text()).toContain("Teams never sees your sign-in");
 
     h.signIns[name] = idle({ start_requested_at: new Date().toISOString(), request: request({ account_id: name, user_code: 'ABCD-1234' }) });
     await h.advance(SIGN_IN_POLL_MS);

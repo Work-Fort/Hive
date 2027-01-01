@@ -156,7 +156,7 @@ export function ProjectsCard(props: {
         {(p) => (
           <ConfirmDialog
             title={`Delete ${p.Name}?`}
-            description="Its project memory is deleted too. Hive refuses while an agent works on the project."
+            description="Its project memory is deleted too. Teams refuses while an agent works on the project."
             action="Delete project"
             onConfirm={() => remove(p)}
             onClose={() => setRemoving(undefined)}
@@ -223,7 +223,7 @@ function ProjectEditor(props: {
       onClose={props.onClose}
     >
       <ErrorAlert title="Not saved" message={failure()} />
-      <Text label="Name" required value={name()} error={nameError()} placeholder="sharkfin" onChange={setName} />
+      <Text label="Name" required value={name()} error={nameError()} placeholder="chat" onChange={setName} />
       <Choice
         label={editing ? 'Move to team' : 'Team'}
         required

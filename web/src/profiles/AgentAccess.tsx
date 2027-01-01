@@ -61,8 +61,8 @@ export function AccessStateRow(props: { store: ProfilesStore; row: AgentRow }) {
               title={`${state.action} ${agent().Name}?`}
               description={
                 state.value === 'AGENT_ACCESS_STATE_DISABLED'
-                  ? 'Hive refuses its requests and removes its handoff. Enabling does not restore the handoff.'
-                  : 'Hive accepts its requests again.'
+                  ? 'Teams refuses its requests and removes its handoff. Enabling does not restore the handoff.'
+                  : 'Teams accepts its requests again.'
               }
               action={state.action}
               harmless={state.value === 'AGENT_ACCESS_STATE_ACTIVE'}
