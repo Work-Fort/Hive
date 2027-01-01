@@ -283,7 +283,7 @@ export function ProgramSignInDrawer(props: {
     <void-drawer open size="lg" ref={on('void-drawer', { 'void-close': close })}>
       <void-drawer-title>{`Sign in: ${account.name}`}</void-drawer-title>
       <void-drawer-description>
-        You sign in on {provider}'s own page, in your browser. Hive never sees your sign-in.
+        You sign in on {provider}'s own page, in your browser. Teams never sees your sign-in.
       </void-drawer-description>
       <void-drawer-body>
         <void-stack gap="stack">

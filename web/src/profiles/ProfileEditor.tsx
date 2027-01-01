@@ -277,7 +277,7 @@ export function ProfileEditor(props: {
       const rev = e.applied_profile_revision ?? e.profile_revision;
       return {
         title: 'Needs a replacement',
-        message: `${what}. Hive cannot replace ${name} here: the running VM stays on rev ${rev} until it is replaced.`,
+        message: `${what}. Teams cannot replace ${name} here: the running VM stays on rev ${rev} until it is replaced.`,
       };
     }
     return {
@@ -483,7 +483,7 @@ export function ProfileEditor(props: {
     if (!served || target.type !== 'agent') return undefined;
     const blocked = store.state.accounts.filter((a) => runtimeBlocked(a.runtime));
     if (blocked.length === 0) return undefined;
-    return `${target.row.agent.Name} has no VM Hive can replace, and its image runs only ${served.join(', ')}. Accounts on other runtimes are unavailable: ${blocked.map((a) => `${a.name} (${a.runtime})`).join(', ')}.`;
+    return `${target.row.agent.Name} has no VM that can be replaced, and its image runs only ${served.join(', ')}. Accounts on other runtimes are unavailable: ${blocked.map((a) => `${a.name} (${a.runtime})`).join(', ')}.`;
   };
 
   const accountField = () => (

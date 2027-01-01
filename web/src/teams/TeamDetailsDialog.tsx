@@ -67,7 +67,7 @@ export function TeamDetailsDialog(props: { client: HiveClient; team: Team; mayMa
     >
       <void-dialog-title>{title()}</void-dialog-title>
       <Show when={props.mayManage}>
-        <void-dialog-description>Rename the team or change how Sharkfin and Scope show it.</void-dialog-description>
+        <void-dialog-description>Rename the team or change how Chat and WorkFort show it.</void-dialog-description>
       </Show>
       <void-dialog-body>
         <void-stack gap="inside">
@@ -78,11 +78,11 @@ export function TeamDetailsDialog(props: { client: HiveClient; team: Team; mayMa
               label="Display name"
               value={display()}
               placeholder={name().trim()}
-              helper="Shown as the team's section label in Sharkfin and Scope. Empty uses the name."
+              helper="Shown as the team's section label in Chat and WorkFort. Empty uses the name."
               onChange={setDisplay}
             />
             <Text
-              label="Sharkfin handle"
+              label="Chat handle"
               value={handle()}
               placeholder="team-handle"
               helper="Mention handle, without the @. Optional; empty removes it."

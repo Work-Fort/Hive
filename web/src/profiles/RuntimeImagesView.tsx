@@ -112,7 +112,7 @@ export function RuntimeImagesView(props: { client: HiveClient; refresh: number }
         {(i) => (
           <ConfirmDialog
             title={`Remove the image of ${i.runtime} ${i.tool_set}?`}
-            description={`Hive no longer starts ${i.runtime} with the tool set ${i.tool_set} on ${i.image}.`}
+            description={`Teams no longer starts ${i.runtime} with the tool set ${i.tool_set} on ${i.image}.`}
             action="Remove image"
             onConfirm={() => remove(i)}
             onClose={() => setRemoving(undefined)}

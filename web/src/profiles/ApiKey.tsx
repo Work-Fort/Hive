@@ -184,7 +184,7 @@ export function ApiKeyDrawer(props: {
     <void-drawer open size="lg" ref={on('void-drawer', { 'void-close': close })}>
       <void-drawer-title>{title()}</void-drawer-title>
       <void-drawer-description>
-        The key is encrypted in this window for the service that stores it. Hive never sees it.
+        The key is encrypted in this window for the service that stores it. Teams never sees it.
       </void-drawer-description>
       <void-drawer-body>
         <void-stack gap="stack">

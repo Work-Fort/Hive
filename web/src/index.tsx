@@ -16,7 +16,7 @@ export interface ScopeManifest {
 
 export const manifest: ScopeManifest = {
   name: 'hive',
-  label: 'Hive',
+  label: 'Teams',
   route: '/hive',
   display: 'nav',
   setup_mode: false,

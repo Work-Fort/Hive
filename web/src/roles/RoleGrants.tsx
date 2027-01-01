@@ -75,7 +75,7 @@ export function RoleGrants(props: { client: HiveClient; teams: Team[]; roles: Ro
     <void-section aria-label="Role grants">
       <void-section-head>
         <h2>Role grants</h2>
-        <p>Agents never get roles from this, and it gives no rights in Hive: other services read the roles from the team directory.</p>
+        <p>Agents never get roles from this, and it gives no rights in Teams: other services read the roles from the team directory.</p>
       </void-section-head>
       <void-toolbar aria-label="Role holder">
         <Choice

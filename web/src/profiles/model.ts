@@ -287,7 +287,7 @@ export function switchBlocked(row: AgentRow): string | undefined {
   if (!row.agent.NexusVMID) return 'No registered VM';
   if (!row.editable) return 'No permission';
   if (!row.replacements) return 'VM status unknown';
-  if (!row.replacements.available) return 'No Nexus access';
+  if (!row.replacements.available) return 'No Compute access';
   return undefined;
 }
 
@@ -877,7 +877,7 @@ export function parseExtraBody(text: string): { value?: Settings; error?: string
     return { error: 'Enter a JSON object, such as {"top_k": 40}.' };
   }
   const reserved = RESERVED_EXTRA_BODY.filter((k) => k in value);
-  if (reserved.length > 0) return { error: `Hive sets ${reserved.join(', ')}; remove it here.` };
+  if (reserved.length > 0) return { error: `Teams sets ${reserved.join(', ')}; remove it here.` };
   return { value: value as Settings };
 }
 

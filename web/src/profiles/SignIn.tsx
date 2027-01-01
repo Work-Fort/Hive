@@ -150,7 +150,7 @@ export function SignInDrawer(props: {
       <void-drawer-title>{`Sign in: ${account.name}`}</void-drawer-title>
       <void-drawer-description>
         You sign in to ChatGPT in your browser. The WorkFort desktop app sends the result encrypted to the service that keeps you
-        signed in; Hive never sees it.
+        signed in; Teams never sees it.
       </void-drawer-description>
       <void-drawer-body>
         <void-stack gap="stack">

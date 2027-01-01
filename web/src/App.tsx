@@ -662,12 +662,12 @@ export function App(props: HiveAppProps) {
     <div data-hive-app="">
       <style>{HIVE_CSS}</style>
       <void-shell nav="side">
-        <void-sidebar aria-label="Hive">
+        <void-sidebar aria-label="Teams">
           <void-brand>
-            <span>Hive</span>
+            <span>Teams</span>
           </void-brand>
           {/* One list, so that a narrow screen keeps every link on one line that scrolls sideways. */}
-          <void-nav-links aria-label="Hive" ref={(e: HTMLElement) => (navLinks = e)}>
+          <void-nav-links aria-label="Teams" ref={(e: HTMLElement) => (navLinks = e)}>
             <span data-void-type="label" data-void-hide="narrow">
               Fleet
             </span>
@@ -680,10 +680,10 @@ export function App(props: HiveAppProps) {
             </Show>
           </void-nav-links>
           <void-spacer />
-          <void-stack gap="tight" aria-label="Hive status">
+          <void-stack gap="tight" aria-label="Teams status">
             {/* A narrow screen shows the status only when something is wrong. */}
             <void-state color={healthColor(health()?.status)} data-void-hide={!ready() || health()?.status === 'healthy' ? 'narrow' : undefined}>
-              Hive {health()?.status ?? 'unknown'}
+              Teams {health()?.status ?? 'unknown'}
             </void-state>
             <void-button
               variant="outline"

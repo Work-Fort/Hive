@@ -139,6 +139,6 @@ describe('role team and lock', () => {
   });
 
   it('explains a built-in role', () => {
-    expect(whyReadOnly({ ID: 'x', Name: 'x', ParentID: '', builtin: true } as never, { write: true, lock: true }, [])).toContain('ships inside Hive');
+    expect(whyReadOnly({ ID: 'x', Name: 'x', ParentID: '', builtin: true } as never, { write: true, lock: true }, [])).toContain('ships inside Teams');
   });
 });

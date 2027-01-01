@@ -464,7 +464,7 @@ export function AgentInspector(props: {
                     <void-stack gap="inside">
                       <Show when={denied()}>
                         <p data-void-type="caption">
-                          Hive did not return the composed payload (it needs role:read, memory:read and agent:manage); shown is the profile Hive resolved.
+                          Teams did not return the composed payload (it needs role:read, memory:read and agent:manage); shown is the resolved profile.
                         </p>
                       </Show>
                       <SourceCode

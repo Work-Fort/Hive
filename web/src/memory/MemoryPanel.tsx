@@ -199,7 +199,7 @@ export function MemoryPanel(props: {
             <PermissionNotice
               what="the team list"
               capability="team:read"
-              instead={teams().length > 0 ? 'Only the teams Hive lets you see are offered, by ID.' : 'No team can be offered.'}
+              instead={teams().length > 0 ? 'Only the teams you can see are offered, by ID.' : 'No team can be offered.'}
               detail={props.teamsDenied}
             />
           </Show>

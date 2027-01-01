@@ -183,7 +183,7 @@ export function PermissionNotice(props: {
         {props.scope ? ` ${props.scope}` : ''}.
         {props.instead ? ` ${props.instead}` : ''}
         <Show when={props.detail}>
-          <span data-void-type="caption"> Hive said: {props.detail}</span>
+          <span data-void-type="caption"> Teams said: {props.detail}</span>
         </Show>
       </void-alert-description>
     </void-alert>

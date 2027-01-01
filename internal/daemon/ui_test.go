@@ -168,7 +168,7 @@ func assertUIHealthWire(t *testing.T, raw []byte, wantVersion, wantHash string) 
 	if err := json.Unmarshal(raw, &body); err != nil {
 		t.Fatalf("decode manifest: %v (%s)", err, raw)
 	}
-	want := map[string]any{"name": "hive", "label": "Hive", "route": "/hive", "display": "nav", "commands_path": "/v1/commands", "icon": "hexagon"}
+	want := map[string]any{"name": "hive", "label": "Teams", "route": "/hive", "display": "nav", "commands_path": "/v1/commands", "icon": "hexagon"}
 	if wantVersion != "" {
 		want["version"] = wantVersion
 	}
@@ -203,7 +203,7 @@ func assertUIHealthWire(t *testing.T, raw []byte, wantVersion, wantHash string) 
 	if err := wire.Unmarshal(raw, &m); err != nil {
 		t.Fatalf("wire.Unmarshal ServiceManifest: %v", err)
 	}
-	if m.GetName() != "hive" || m.GetLabel() != "Hive" || m.GetRoute() != "/hive" || m.GetDisplay() != "nav" {
+	if m.GetName() != "hive" || m.GetLabel() != "Teams" || m.GetRoute() != "/hive" || m.GetDisplay() != "nav" {
 		t.Errorf("round-trip identity = %q/%q/%q/%q", m.GetName(), m.GetLabel(), m.GetRoute(), m.GetDisplay())
 	}
 	if m.GetSetupMode() || m.GetAdminOnly() {
@@ -240,7 +240,7 @@ func TestUIHealthManifest_OptionalFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := string(raw), `{"name":"hive","label":"Hive","route":"/hive","display":"nav","commands_path":"/v1/commands","capabilities":["workfort.common.v1.delegation","workfort.common.v1.delegation_opt_in","workfort.hive.v1.project_leads"],"entity_prefixes":["doc_","mi_"],"icon":"hexagon"}`; got != want {
+	if got, want := string(raw), `{"name":"hive","label":"Teams","route":"/hive","display":"nav","commands_path":"/v1/commands","capabilities":["workfort.common.v1.delegation","workfort.common.v1.delegation_opt_in","workfort.hive.v1.project_leads"],"entity_prefixes":["doc_","mi_"],"icon":"hexagon"}`; got != want {
 		t.Fatalf("manifest = %s, want %s", got, want)
 	}
 }
