@@ -48,6 +48,7 @@ type Module struct {
 	log        *slog.Logger
 	store      domain.Store
 	oidc       *hiveauth.OIDCProvider // nil without OIDC
+	holds      *flow.HoldClient       // nil without FlowURL
 	policy     *policy.DBProvider
 	metrics    *metrics.Metrics // nil when off
 	handlers   *daemon.Handlers
@@ -171,14 +172,13 @@ func start(ctx context.Context, cfg Config) (_ *Module, err error) {
 	}
 	var rolloutHolds rollout.Holds
 	if cfg.FlowURL != "" {
-		holds, err := flow.NewHoldClient(flow.HoldConfig{URL: cfg.FlowURL, TokenFile: cfg.FlowTokenFile})
-		if err != nil {
+		if m.holds, err = flow.NewHoldClient(flow.HoldConfig{URL: cfg.FlowURL, TokenFile: cfg.FlowTokenFile}); err != nil {
 			return nil, fmt.Errorf("init flow hold client: %w", err)
 		}
-		health.RegisterPeriodicCheck(daemon.FlowHoldsCheckName, daemon.FlowHoldsCheck(holds))
-		rolloutHolds = holds
+		health.RegisterPeriodicCheck(daemon.FlowHoldsCheckName, daemon.FlowHoldsCheck(m.holds))
+		rolloutHolds = m.holds
 		if wake != nil {
-			wake.Holds = holds
+			wake.Holds = m.holds
 		}
 	}
 	rollouts := daemon.NewRollouts(m.store, provisioning.Profiles(), nil, rolloutHolds)
@@ -294,6 +294,7 @@ func (m *Module) Close(ctx context.Context) error {
 			m.workers.Wait()
 			m.policy.Close()
 			m.oidc.Close()
+			m.holds.Close()
 		}()
 		select {
 		case <-done:
@@ -315,6 +316,7 @@ func (m *Module) release() error {
 	m.stop()
 	m.policy.Close()
 	m.oidc.Close()
+	m.holds.Close()
 	if m.store == nil {
 		return nil
 	}

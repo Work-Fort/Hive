@@ -68,6 +68,15 @@ func NewHoldClient(cfg HoldConfig) (*HoldClient, error) {
 	return &HoldClient{*c}, nil
 }
 
+// Close closes idle connections to Flow. It does not interrupt lookups in
+// progress.
+func (c *HoldClient) Close() {
+	if c == nil || c.http == nil {
+		return
+	}
+	c.http.CloseIdleConnections()
+}
+
 func newClient(cfg HoldConfig) (*client, error) {
 	u, err := url.Parse(cfg.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
