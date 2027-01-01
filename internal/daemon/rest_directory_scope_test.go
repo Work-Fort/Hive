@@ -96,7 +96,7 @@ func (e *directoryScopeEnv) want(token string, want ...string) {
 func TestPrincipalDirectory_FullOnlyWithGlobalDirectoryRead(t *testing.T) {
 	forEachTestStore(t, func(t *testing.T, store domain.Store) {
 		e := newDirectoryScopeEnv(t, store)
-		for _, name := range []string{"svc-dir", "svc-star", "svc-reader", "svc-team", "svc-self", "svc-none"} {
+		for _, name := range []string{"svc-dir", "svc-star", "svc-manage", "svc-reader", "svc-team", "svc-self", "svc-none"} {
 			e.service(name, "mtls")
 		}
 		e.service("key-dir", "api_key", "directory:read")
@@ -107,7 +107,8 @@ func TestPrincipalDirectory_FullOnlyWithGlobalDirectoryRead(t *testing.T) {
 		e.want("svc-dir")
 		e.grant("svc-dir", "*", "directory:read")
 		e.grant("svc-star", "*", "*")
-		e.grant("svc-reader", "*", "agent:read", "team:read", "team:manage", "agent:manage", "policy:manage")
+		e.grant("svc-reader", "*", "agent:read", "team:read", "team:manage", "agent:manage", "policy:read")
+		e.grant("svc-manage", "*", "policy:manage")
 		e.grant("svc-team", "team-a", "directory:read", "team:read", "agent:read")
 		e.grant("svc-self", "self", "directory:read")
 		// An agent and a person with rights on their own team only.
@@ -116,7 +117,7 @@ func TestPrincipalDirectory_FullOnlyWithGlobalDirectoryRead(t *testing.T) {
 		e.grant("sub-ann", "team-a", "directory:read", "team:read")
 		e.grant("sub-ann", "*", "agent:read", "team:read")
 
-		for _, tok := range []string{"root-tok", "svc-dir", "svc-star", "key-dir"} {
+		for _, tok := range []string{"root-tok", "svc-dir", "svc-star", "svc-manage", "key-dir"} {
 			e.want(tok, e.all...)
 			d, _ := e.read(tok, "")
 			for _, p := range d.Principals {

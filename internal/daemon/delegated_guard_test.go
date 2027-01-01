@@ -341,8 +341,10 @@ func TestDelegated_Import(t *testing.T) {
 			t.Errorf("replace = %+v", replaced)
 		}
 		e.expect(http.StatusNotFound, http.MethodGet, "/v1/policy/groups/crew", ops, nil)
-		// Applied at once: ops lost team:manage with the old rule.
-		e.expect(http.StatusForbidden, http.MethodPost, "/v1/teams", ops, map[string]any{"name": "nope"})
+		// Applied at once: agents-only lost team:manage with its rule, and
+		// policy:manage alone still gives it to ops.
+		e.expect(http.StatusForbidden, http.MethodPost, "/v1/teams", "agents-tok", map[string]any{"name": "nope"})
+		e.expect(http.StatusCreated, http.MethodPost, "/v1/teams", ops, map[string]any{"name": "yes"})
 	})
 }
 

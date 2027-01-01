@@ -44,8 +44,8 @@ give it with `"*"`):
 
 While a role is locked (its own `locked`, or `inherit` in a team with locked
 roles) every write also needs `role:lock` for that team, and so does changing a
-lock, in either direction. Only holders of `*` have `role:lock` unless a rule
-grants it (to users or agents); an API key needs it in its scopes. A refusal
+lock, in either direction. Only admins (global `policy:manage`, `policy:admin` or `*`) have `role:lock` unless a rule
+grants it (to users or agents); an API key needs it, or an admin scope, in its scopes. A refusal
 names whether `role:write` or the lock is the reason. A role with an owner can
 only be the parent of roles of the same owner; a team that owns roles cannot be
 deleted.
@@ -240,7 +240,7 @@ A 404 means that the document is unknown or that you may not read it.
   (`baseline`). Earlier edits were not kept and cannot be recovered.
 - Versions are never deleted automatically, so the database grows with every edit. To
   free space or remove a secret that was saved by mistake, purge old versions. It
-  needs `history:purge` (no default grant; `*` holders have it). Try with `--dry-run`:
+  needs `history:purge` (no default grant; admins, with global `policy:manage`, `policy:admin` or `*`, have it). Try with `--dry-run`:
 
   ```bash
   hive memory purge --document <doc-id> --keep-last 5 --dry-run
@@ -828,7 +828,7 @@ Shared bundles (`hive policy bundles`) and Hive's central assignments (`hive pol
 - A bundle grant applies to Hive when its service part is `hive` or `*`. `hive:<capability>` and the two-part name are the same capability (`hive:team:memory:write` = `team:memory:write`); rules and API key scopes accept both.
 - An assignment targets `team:<slug>` (the team's effective members), `role:<name>` (agents holding that role) or an agent name.
 - Hive's scope key is `team` (`*`, `self` or `team:<id or slug>`, `*` globs allowed). The assignment scope and the grant scope both apply; a grant with another scope key gives nothing in Hive. `policy:manage`, `policy:admin` and `directory:read` come only from unscoped assignments.
-- A wildcard resource (`*:*:read`, `hive:*:manage`) never covers `policy:admin`, `policy:manage`, `agent:manage`, `agent:wake`, `role:lock`, `profile:resolve`, `history:purge`, `device:use`, `directory:read`, `project:lead:manage`, or `role:write` on unnamed teams: name them. `*:policy:admin` covers `policy:admin`. API key scopes still narrow bundle grants.
+- A wildcard resource (`*:*:read`, `hive:*:manage`) never covers `policy:admin`, `policy:manage`, `agent:manage`, `agent:wake`, `role:lock`, `profile:resolve`, `history:purge`, `device:use`, `directory:read`, `project:lead:manage`, or `role:write` on unnamed teams: name them. `*:policy:admin` covers `policy:admin`. Naming `hive:policy:manage` or `hive:policy:admin` (or `*:` instead of `hive:`) without a scope gives the whole admin tier, see [below](#two-tier-admin-boundary). API key scopes still narrow bundle grants.
 - `hive policy eval` names an allowing assignment as `hive:<assignment id>` with its bundle.
 
 Principals are bare (`alice`, `local-worker-*`), typed, or `group:<name>`. A bare principal matches every auth method, as before. `user:<name>` matches only OIDC callers (humans) and `agent:<name>` only mTLS and API key callers (agents), by subject or username; both allow a trailing `*` in rules (`user:*`, `agent:ops-*`) and can be group members without `*` (`user:alice`). `POST /v1/policy/evaluate` and `hive policy eval` take an optional `auth_method` / `--auth-method` (`oidc`, `mtls`, `api_key`); without it typed principals do not match.
@@ -859,7 +859,9 @@ hive policy setup-grants bulk-revoke --service service-flow --operation provisio
 | `policy:admin` (or `*`) | super-admins (`group:admin`, `--bootstrap-admin`) | Everything above plus super-admin rights: rules, bundles and keys with `policy:admin` or `*`, protected groups, and the keys, teams, roles and agent records of super-admins |
 
 - A super-admin is a bootstrap admin or anyone holding `policy:admin`, through a rule, a group, a token group or a central bundle assignment.
-- `policy:manage` may grant every other capability, also to super-admins, itself and wildcard principals, and also `policy:manage`. `provisioning:delegate` and `agent:worker-enroll` are explicit-only: only a rule that names the capability and the caller (or a group of the caller) gives it, never `*`, a wildcard principal, a bundle or a bootstrap admin.
+- Held globally, by a rule with `team: "*"` or an unscoped bundle grant and assignment, `policy:manage` gives every Hive capability except `policy:admin` and the explicit-only ones, on every team, and `policy:admin` gives every one except the explicit-only ones. That includes capabilities that later Hive versions add, so admin rules need no change after an upgrade and needn't list anything else. On one team (`team: "team-a"`, `self`), `policy:manage` gives nothing but itself.
+- API key scopes work the same way: a key with the scope `policy:manage`, `policy:admin` or `*` may use what that tier includes, as far as its principal holds it. A key with other scopes only has those.
+- `policy:manage` may grant every other capability, also to super-admins, itself and wildcard principals, and also `policy:manage`. `provisioning:delegate` and `agent:worker-enroll` are explicit-only: only a rule that names the capability and the caller (or a group of the caller) gives it, never `*`, `policy:manage`, `policy:admin`, a wildcard principal, a bundle or a bootstrap admin.
 - A protected group is `admin`, any group with `protected: true`, or any group referenced by a rule that grants `policy:admin` or `*` (this covers OIDC-only groups that have no DB row). Groups marked by an older Hive because of another capability keep the flag until a super-admin clears it.
 - Callers without `policy:admin` get `403` when they try to change a protected group or its members, or create, edit, or delete a rule, a bundle or an assignment that grants `policy:admin` or `*`. An import or a bundle rollback is refused as a whole when it would do so.
 - Joining a team or role counts as getting what central assignments give it. Without `policy:admin`, nobody may join, leave, rename or delete a team or role that carries a privileged bundle (roles, team members, an agent's primary team), change the teams and roles of a super-admin, or delete a super-admin's agent record.

@@ -143,11 +143,12 @@ func TestREST_DocumentRevisions(t *testing.T) {
 				t.Errorf("%s: revisions = %v", path, got)
 			}
 		}
+		hidden(org, "reader-tok")
 		e.grant("rita", "*", "policy:manage")
 		for _, id := range gone {
 			visible(id, "reader-tok")
 		}
-		hidden(org, "reader-tok")
+		visible(org, "reader-tok")
 	})
 }
 

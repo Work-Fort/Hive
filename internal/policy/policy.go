@@ -23,8 +23,8 @@ var KnownCapabilities = map[string]struct{}{
 	"role:read":  {},
 	"role:write": {},
 	// role:lock is needed besides role:write to change a locked role or its
-	// documents, and to change a lock (of a role or a team). Only holders
-	// of "*" have it unless a rule grants it.
+	// documents, and to change a lock (of a role or a team). Only admins
+	// (see AdminTierCovers) have it unless a rule grants it.
 	"role:lock":    {},
 	"memory:read":  {},
 	"memory:write": {},
@@ -69,8 +69,8 @@ var KnownCapabilities = map[string]struct{}{
 	// directory:read lets a service (Flow, Nexus, Pylon, Uplink) read the
 	// whole principal directory (GET /v1/directory/principals): everyone and
 	// all their teams. Without it a caller sees itself and those it shares a
-	// team with. Only a global grant (team "*") counts, and no other
-	// capability implies it.
+	// team with. Only a global grant (team "*") counts, and only the admin
+	// tier (see AdminTierCovers) implies it.
 	"directory:read": {},
 	// team:memory:write covers changes to the shared memory of a team;
 	// team:manage implies it.
@@ -85,8 +85,8 @@ var KnownCapabilities = map[string]struct{}{
 	// history:purge lets a caller purge the old versions of documents (their
 	// title and content are removed for good). It is checked against the
 	// team of the target; organization memory, roles and documents whose
-	// owner is gone need a team "*" grant. No default grant; "*" holders
-	// have it.
+	// owner is gone need a team "*" grant. No default grant; admins (see
+	// AdminTierCovers) have it.
 	"history:purge": {},
 	// provisioning:delegate lets a service (Flow) provision projects, roles
 	// and agents of a team for a person, on the /v1/provisioning routes. The
@@ -119,7 +119,8 @@ var PrivilegedCapabilities = map[string]struct{}{
 
 // ExplicitOnlyCapabilities are given only by a rule that names both the
 // capability and the caller (or one of its groups): never by "*", a wildcard
-// principal, a bundle or a bootstrap admin. policy:manage may write such rules.
+// principal, a bundle, the admin tier or a bootstrap admin. policy:manage may
+// write such rules.
 var ExplicitOnlyCapabilities = map[string]struct{}{
 	"provisioning:delegate": {},
 	"agent:worker-enroll":   {},
@@ -146,6 +147,24 @@ var GlobalOnlyCapabilities = map[string]struct{}{
 func IsPrivilegedCapability(capability string) bool {
 	_, ok := PrivilegedCapabilities[CanonicalCapability(capability)]
 	return ok
+}
+
+// AdminTierCovers reports whether granted, held on the whole Fort, includes
+// capability because it is an admin capability: policy:admin includes every
+// known capability and policy:manage every one that isn't privileged, also
+// those added to KnownCapabilities later. Neither includes an explicit-only
+// one. Callers must check that the grant is not limited to a team.
+func AdminTierCovers(granted, capability string) bool {
+	if !IsKnownCapability(capability) || IsExplicitOnlyCapability(capability) {
+		return false
+	}
+	switch CanonicalCapability(granted) {
+	case "policy:admin":
+		return true
+	case "policy:manage":
+		return !IsPrivilegedCapability(capability)
+	}
+	return false
 }
 
 // IsGlobalOnlyCapability reports whether capability (or its "hive:" alias)
@@ -497,6 +516,9 @@ func (p *Policy) effectiveGroups(subject, username string, kind principalKind, t
 //     Callers with no team (callerTeam == "") receive no rights from "self" rules.
 //   - Any other pattern matches targetTeam != "" via path.Match.
 //
+// A team "*" rule with policy:manage or policy:admin also grants what
+// AdminTierCovers says; with any other team pattern it doesn't.
+//
 // Can does not know the caller's auth method, so typed principals ("user:x",
 // "agent:x") never match; use CanWithAuthMethod for authenticated callers.
 func (p *Policy) Can(subject, username string, tokenGroups []string, capability, targetTeam, callerTeam string) bool {
@@ -545,7 +567,7 @@ func (p *Policy) matchRule(subject, username string, tokenGroups []string, kind 
 		if !matchTeam(rule.Team, targetTeam, callerTeam) {
 			continue
 		}
-		if !matchCapability(rule.Capabilities, capability) {
+		if !matchCapability(rule.Capabilities, capability) && !adminRuleCovers(rule, capability) {
 			continue
 		}
 		if matchesPrincipal(rule.Principals, subject, username, kind, groupSet) {
@@ -553,6 +575,14 @@ func (p *Policy) matchRule(subject, username string, tokenGroups []string, kind 
 		}
 	}
 	return -1
+}
+
+// adminRuleCovers reports whether rule makes its principals admins of the
+// whole Fort whose tier includes capability.
+func adminRuleCovers(rule Rule, capability string) bool {
+	return rule.Team == "*" && slices.ContainsFunc(rule.Capabilities, func(c string) bool {
+		return AdminTierCovers(c, capability)
+	})
 }
 
 // explicitRule is rule without its wildcard capabilities and principals.
@@ -578,6 +608,8 @@ func matchTeam(pattern, targetTeam, callerTeam string) bool {
 	}
 }
 
+// matchCapability reports whether caps names want or "*". It knows nothing of
+// the admin tier: Guard uses it to tell super-admins from other admins.
 func matchCapability(caps []string, want string) bool {
 	for _, c := range caps {
 		if c == "*" || SameCapability(c, want) {

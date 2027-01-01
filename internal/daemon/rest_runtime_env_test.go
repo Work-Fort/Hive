@@ -53,12 +53,12 @@ func TestRuntimeSettingAccessVectors(t *testing.T) {
 		}
 		e.expect(want, http.MethodDelete, c.Route+"/adjutant-acp", c.ID, nil)
 	}
-	// policy:admin alone is not enough.
+	// policy:admin includes agent:manage.
 	e.tokens["padm"] = hiveauth.Identity{Subject: "sub-padm", Username: "padm", AuthMethod: hiveauth.AuthMethodOIDC}
 	e.grant("padm", "*", "policy:admin")
-	e.expect(http.StatusForbidden, http.MethodGet, runtimeEnvPath, "padm", nil)
-	e.expect(http.StatusForbidden, http.MethodPut, runtimeEnvPath+"/adjutant-acp", "padm", map[string]any{"env": map[string]string{"MODE": "a"}})
-	e.expect(http.StatusForbidden, http.MethodDelete, runtimeEnvPath+"/adjutant-acp", "padm", nil)
+	e.expect(http.StatusOK, http.MethodGet, runtimeEnvPath, "padm", nil)
+	e.expect(http.StatusOK, http.MethodPut, runtimeEnvPath+"/adjutant-acp", "padm", map[string]any{"env": map[string]string{"MODE": "a"}})
+	e.expect(http.StatusNoContent, http.MethodDelete, runtimeEnvPath+"/adjutant-acp", "padm", nil)
 }
 
 func TestREST_RuntimeEnvNeverRepeatsValues(t *testing.T) {

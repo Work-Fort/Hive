@@ -98,8 +98,8 @@ func TestREST_ListDeletedDocuments(t *testing.T) {
 			t.Errorf("reader sees %v", ids(got))
 		}
 		e.grant("rita", "*", "policy:manage")
-		if got := ids(list("reader-tok", "")); len(got) != 1 || slices.Contains(got, teamDoc) || slices.Contains(got, agentDoc) {
-			t.Errorf("a policy:manage caller sees %v, want only the document whose owner is gone", got)
+		if got := ids(list("reader-tok", "")); len(got) != 5 || !slices.Contains(got, goneDoc) {
+			t.Errorf("a policy:manage caller sees %v, want all five", got)
 		}
 		// Restoring brings it out of the list.
 		e.expect(http.StatusOK, http.MethodPost, "/v1/documents/"+teamDoc+"/revisions/1/restore", "root-tok", nil)
