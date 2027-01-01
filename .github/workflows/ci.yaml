@@ -105,7 +105,7 @@ jobs:
           HIVE_DB: postgres://hive:hive@localhost:5432/hive_test?sslmode=disable
       # The unit test job has no PostgreSQL. These tests drop the public schema,
       # so the packages run one at a time.
-      - name: Test the team creation history, setup grants and pauses on PostgreSQL
-        run: go test -p 1 -race -run 'TestTeamDirectoryGenesis|TestTeamCreationH|TestTeamHistoryCheckpoint|TestSetupGrant|TestAutoSetup|TestDisableAutoSetup|TestTeamMissing|Pause|TestStaleResume' ./internal/infra/postgres ./internal/daemon
+      - name: Test the team creation history, setup grants, device grants and pauses on PostgreSQL
+        run: go test -p 1 -race -run 'TestTeamDirectoryGenesis|TestTeamCreationH|TestTeamHistoryCheckpoint|TestSetupGrant|TestAutoSetup|TestDisableAutoSetup|TestTeamMissing|Pause|TestStaleResume|SessionGrant' ./internal/infra/postgres ./internal/daemon
         env:
           HIVE_TEST_POSTGRES_DSN: postgres://hive:hive@localhost:5432/hive_test?sslmode=disable

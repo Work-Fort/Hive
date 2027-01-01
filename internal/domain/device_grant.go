@@ -12,9 +12,6 @@ import (
 // ErrInvalidDeviceGrant is returned for a device or grant that cannot be stored.
 var ErrInvalidDeviceGrant = errors.New("invalid device grant")
 
-// MaxDeviceGrants caps the allow-list of one device.
-const MaxDeviceGrants = 256
-
 // DeviceRef names a device by its owner and stable identity. Devices live in
 // Nexus; Hive keys them on (owner OIDC subject, kind, serial) because Nexus
 // creates a fresh device ID on every tunnel connect.
@@ -59,12 +56,9 @@ func (d DeviceRef) Validate() error {
 	return nil
 }
 
-// ValidateDeviceGrants checks a full allow-list: one grantee per entry, no
-// duplicates, at most MaxDeviceGrants entries.
+// ValidateDeviceGrants checks a full allow-list: one grantee per entry and
+// no duplicates. The number of entries has no limit.
 func ValidateDeviceGrants(grants []DeviceGrant) error {
-	if len(grants) > MaxDeviceGrants {
-		return fmt.Errorf("%w: at most %d grants per device", ErrInvalidDeviceGrant, MaxDeviceGrants)
-	}
 	seen := map[string]struct{}{}
 	for _, g := range grants {
 		var key string

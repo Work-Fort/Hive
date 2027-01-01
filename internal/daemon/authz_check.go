@@ -38,8 +38,13 @@ const (
 	// ReasonOwnerLend: the principal is eligible for a loan by the owner (it
 	// holds device:use). It says nothing about the owner's consent.
 	ReasonOwnerLend = "owner_lend"
-	// ReasonNotGranted: the owner's allow-list names neither the principal nor
-	// any of its teams.
+	// ReasonSessionAgent: the session grants of the request name the principal.
+	ReasonSessionAgent = "session_agent"
+	// ReasonSessionTeam: the session grants of the request name one of the
+	// principal's teams.
+	ReasonSessionTeam = "session_team"
+	// ReasonNotGranted: the list that was checked (the owner's allow-list, or
+	// the session grants) names neither the principal nor any of its teams.
 	ReasonNotGranted = "not_granted"
 	// ReasonPolicyAllows: the policy grants the capability.
 	ReasonPolicyAllows = "policy_allows"
@@ -65,6 +70,13 @@ type AuthzCheckResource struct {
 	Team string
 }
 
+// SessionDeviceGrants is the whole list of who may use a session-only device.
+// The checking service keeps it; Hive never stores it.
+type SessionDeviceGrants struct {
+	// Canonical IDs, never names.
+	AgentIDs, TeamIDs []string
+}
+
 // AuthzCheckRequest is a request of POST /v1/authz/check.
 type AuthzCheckRequest struct {
 	Capability string
@@ -75,6 +87,10 @@ type AuthzCheckRequest struct {
 	// OwnerLend asks whether the owner of the device may lend it to Principal
 	// for one lease, without a standing grant. For services only.
 	OwnerLend bool
+	// SessionGrants, when not nil, is checked instead of the owner's stored
+	// allow-list: an empty one denies everyone. For services only, and not
+	// together with OwnerLend.
+	SessionGrants *SessionDeviceGrants
 }
 
 // AuthzDecision is the answer of a check.
@@ -108,16 +124,17 @@ func (p *checkPrincipal) member() (domain.MemberKind, string) {
 // when the caller asks for another principal without authz:check, and
 // ErrInvalidAuthzCheck for a malformed request.
 func (a *AuthzService) CheckAuthz(ctx context.Context, req AuthzCheckRequest) (AuthzDecision, error) {
-	if req.Principal != "" || req.OwnerLend {
+	serviceOnly := req.OwnerLend || req.SessionGrants != nil
+	if req.Principal != "" || serviceOnly {
 		if err := a.syncPolicy(ctx); err != nil {
 			return AuthzDecision{}, err
 		}
 	}
-	if req.OwnerLend {
+	if serviceOnly {
 		if err := a.authorizeCheckingService(ctx); err != nil {
 			return AuthzDecision{}, err
 		}
-		if err := validateOwnerLend(ctx, req); err != nil {
+		if err := validateServiceCheck(ctx, req); err != nil {
 			return AuthzDecision{}, err
 		}
 	}
@@ -142,7 +159,7 @@ func (a *AuthzService) CheckAuthz(ctx context.Context, req AuthzCheckRequest) (A
 		if p, err = a.namedPrincipal(ctx, req.Principal); err != nil {
 			return AuthzDecision{}, err
 		}
-		if p == nil || req.OwnerLend && p.unknown {
+		if p == nil || serviceOnly && p.unknown {
 			return AuthzDecision{Reason: ReasonUnknownPrincipal}, nil
 		}
 	}
@@ -155,6 +172,9 @@ func (a *AuthzService) CheckAuthz(ctx context.Context, req AuthzCheckRequest) (A
 	if req.Resource != nil && req.Resource.Type == AuthzResourceDevice {
 		if req.OwnerLend {
 			return a.checkOwnerLend(ctx, p)
+		}
+		if req.SessionGrants != nil {
+			return a.checkSessionGrants(ctx, p, req.SessionGrants)
 		}
 		return a.checkDevice(ctx, p, req.Resource)
 	}
@@ -200,15 +220,28 @@ func (a *AuthzService) authorizeCheckingService(ctx context.Context) error {
 	return a.AuthorizeREST(ctx, CapAuthzCheck, "")
 }
 
-// validateOwnerLend checks what an owner-lend needs beyond a device check.
-func validateOwnerLend(ctx context.Context, req AuthzCheckRequest) error {
+// validateServiceCheck checks what an owner-lend and a session-grant check need
+// beyond a device check.
+func validateServiceCheck(ctx context.Context, req AuthzCheckRequest) error {
+	field := "owner_lend"
+	if req.SessionGrants != nil {
+		if req.OwnerLend {
+			return fmt.Errorf("%w: session_grants and owner_lend exclude each other", ErrInvalidAuthzCheck)
+		}
+		field = "session_grants"
+		for _, id := range slices.Concat(req.SessionGrants.AgentIDs, req.SessionGrants.TeamIDs) {
+			if id == "" || id != strings.TrimSpace(id) {
+				return fmt.Errorf("%w: session_grants has an invalid ID %q", ErrInvalidAuthzCheck, id)
+			}
+		}
+	}
 	if req.Resource == nil || req.Resource.Type != AuthzResourceDevice {
-		return fmt.Errorf("%w: owner_lend needs a device resource", ErrInvalidAuthzCheck)
+		return fmt.Errorf("%w: %s needs a device resource", ErrInvalidAuthzCheck, field)
 	}
 	name := strings.TrimPrefix(strings.TrimPrefix(req.Principal, policy.AgentPrincipalPrefix), policy.UserPrincipalPrefix)
 	id, _ := hiveauth.IdentityFromContext(ctx)
 	if name == "" || name == id.Subject || name == id.CanonicalName() {
-		return fmt.Errorf("%w: owner_lend needs the principal that borrows the device, not the caller", ErrInvalidAuthzCheck)
+		return fmt.Errorf("%w: %s needs the principal that uses the device, not the caller", ErrInvalidAuthzCheck, field)
 	}
 	return nil
 }
@@ -269,23 +302,51 @@ func (a *AuthzService) checkDevice(ctx context.Context, p *checkPrincipal, r *Au
 	if err != nil {
 		return AuthzDecision{}, fmt.Errorf("list device grants: %w", err)
 	}
-	if p.agent != nil && slices.ContainsFunc(grants, func(g domain.DeviceGrant) bool { return g.AgentID == p.agent.ID }) {
-		return AuthzDecision{Allowed: true, Reason: ReasonGrantedAgent}, nil
+	var teamIDs []string
+	for _, g := range grants {
+		if p.agent != nil && g.AgentID == p.agent.ID {
+			return AuthzDecision{Allowed: true, Reason: ReasonGrantedAgent}, nil
+		}
+		if g.TeamID != "" {
+			teamIDs = append(teamIDs, g.TeamID)
+		}
 	}
+	return a.checkTeams(ctx, p, teamIDs, ReasonGrantedTeam)
+}
+
+// checkSessionGrants allows the principals that g names, by agent ID or by one
+// of their teams. Like the owner's allow-list, g is sufficient without a policy
+// rule for device:use. Nothing else allows: neither the stored allow-list nor
+// being the owner. CheckAuthz has already refused unknown principals and
+// disabled agents.
+func (a *AuthzService) checkSessionGrants(ctx context.Context, p *checkPrincipal, g *SessionDeviceGrants) (AuthzDecision, error) {
+	if p.agent != nil && slices.Contains(g.AgentIDs, p.agent.ID) {
+		return AuthzDecision{Allowed: true, Reason: ReasonSessionAgent}, nil
+	}
+	return a.checkTeams(ctx, p, g.TeamIDs, ReasonSessionTeam)
+}
+
+// checkTeams allows p with reason when it is a member of one of teamIDs.
+func (a *AuthzService) checkTeams(ctx context.Context, p *checkPrincipal, teamIDs []string, reason string) (AuthzDecision, error) {
+	denied := AuthzDecision{Reason: ReasonNotGranted}
 	kind, principal := p.member()
-	if principal == "" {
-		return AuthzDecision{Reason: ReasonNotGranted}, nil
+	if principal == "" || len(teamIDs) == 0 {
+		return denied, nil
 	}
-	teams, err := a.store.ListTeamMemberships(ctx, kind, principal)
+	memberships, err := a.store.ListTeamMemberships(ctx, kind, principal)
 	if err != nil {
 		return AuthzDecision{}, fmt.Errorf("list team memberships: %w", err)
 	}
-	for _, g := range grants {
-		if g.TeamID != "" && slices.ContainsFunc(teams, func(m domain.TeamMember) bool { return m.TeamID == g.TeamID }) {
-			return AuthzDecision{Allowed: true, Reason: ReasonGrantedTeam}, nil
+	member := make(map[string]struct{}, len(memberships))
+	for _, m := range memberships {
+		member[m.TeamID] = struct{}{}
+	}
+	for _, id := range teamIDs {
+		if _, ok := member[id]; ok {
+			return AuthzDecision{Allowed: true, Reason: reason}, nil
 		}
 	}
-	return AuthzDecision{Reason: ReasonNotGranted}, nil
+	return denied, nil
 }
 
 // principalHolds evaluates the policy for p. With ownTeam, the capability is

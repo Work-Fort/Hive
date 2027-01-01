@@ -88,6 +88,13 @@ type AuthzResource struct {
 	Team   string `json:"team,omitempty"`  // team ID or name
 }
 
+// SessionDeviceGrants is the whole list of who may use a session-only device, as
+// the checking service has it. Hive doesn't store it.
+type SessionDeviceGrants struct {
+	AgentIDs []string `json:"agent_ids,omitempty"`
+	TeamIDs  []string `json:"team_ids,omitempty"` // never names
+}
+
 // AuthzCheckRequest asks whether a principal may use a capability.
 type AuthzCheckRequest struct {
 	Capability string `json:"capability"`
@@ -104,11 +111,18 @@ type AuthzCheckRequest struct {
 	// "owner_lend": an older Hive ignores the field. Never set it to try again
 	// after a denial.
 	OwnerLend bool `json:"owner_lend,omitempty"`
+	// SessionGrants, when not nil, is checked instead of the stored grants. Always
+	// set it for a session-only device: an empty one denies everyone, nil asks for
+	// the stored grants. It has the same callers and the same needs as OwnerLend,
+	// and can't be combined with it (422). Accept the answer only when Allowed is
+	// true and Reason is "session_agent" or "session_team": an older Hive ignores
+	// the field and answers from the stored grants.
+	SessionGrants *SessionDeviceGrants `json:"session_grants,omitempty"`
 }
 
 // AuthzDecision is the answer of CheckAuthz. Reason is one of owner,
-// granted_agent, granted_team, owner_lend, not_granted, policy_allows,
-// missing_capability and unknown_principal.
+// granted_agent, granted_team, owner_lend, session_agent, session_team,
+// not_granted, policy_allows, missing_capability and unknown_principal.
 type AuthzDecision struct {
 	Allowed bool   `json:"allowed"`
 	Reason  string `json:"reason"`
