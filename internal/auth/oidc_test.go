@@ -267,3 +267,77 @@ func TestOIDCProvider_DynamicMultiRootCACertReload(t *testing.T) {
 		t.Fatalf("refresh after multi-root CA rotation failed: %v", err)
 	}
 }
+
+// connTracker records the state of every connection to a test server.
+type connTracker struct {
+	mu     sync.Mutex
+	states map[net.Conn]http.ConnState
+}
+
+// trackedServer starts a server whose connections the tracker follows.
+func trackedServer(t *testing.T, h http.Handler) (*httptest.Server, *connTracker) {
+	t.Helper()
+	c := &connTracker{states: make(map[net.Conn]http.ConnState)}
+	srv := httptest.NewUnstartedServer(h)
+	srv.Config.ConnState = func(conn net.Conn, s http.ConnState) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.states[conn] = s
+	}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return srv, c
+}
+
+func (c *connTracker) counts() (total, open int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, s := range c.states {
+		if s != http.StateClosed {
+			open++
+		}
+	}
+	return len(c.states), open
+}
+
+// wantOpen fails unless a keep-alive connection is open.
+func (c *connTracker) wantOpen(t *testing.T) {
+	t.Helper()
+	if total, open := c.counts(); open == 0 {
+		t.Fatalf("no connection is open (%d seen), want a keep-alive connection", total)
+	}
+}
+
+// wantClosed fails unless there were connections and all of them close well
+// before the 90s idle timeout.
+func (c *connTracker) wantClosed(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		total, open := c.counts()
+		if total > 0 && open == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d connections are still open", open, total)
+		}
+	}
+}
+
+func TestOIDCProviderCloseClosesIdleConnections(t *testing.T) {
+	srv, conns := trackedServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/jwks" {
+			_, _ = w.Write([]byte(`{"keys":[]}`))
+			return
+		}
+		issuer := "http://" + r.Host
+		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": issuer, "jwks_uri": issuer + "/jwks"})
+	}))
+	prov, err := NewOIDCProvider(t.Context(), OIDCConfig{Issuer: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prov.Close()
+	conns.wantOpen(t)
+	prov.Close()
+	conns.wantClosed(t)
+}

@@ -164,7 +164,8 @@ func CheckHTTPURL(raw string) error {
 	return nil
 }
 
-// Close stops the background JWKS refresh goroutine.
+// Close stops the background JWKS refresh goroutine and closes idle
+// connections to the issuer.
 func (p *OIDCProvider) Close() {
 	if p == nil {
 		return
@@ -172,6 +173,9 @@ func (p *OIDCProvider) Close() {
 	p.closed.Do(func() {
 		close(p.stopCh)
 		<-p.doneCh
+		if p.httpClient != nil {
+			p.httpClient.CloseIdleConnections()
+		}
 	})
 }
 

@@ -17,6 +17,7 @@ import (
 	"io"
 	"log/slog"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -491,4 +492,101 @@ func TestEmbedMTLS(t *testing.T) {
 	if code, err := get(); err == nil {
 		t.Errorf("without a certificate: %d", code)
 	}
+}
+
+// connTracker records the state of every connection to a test server.
+type connTracker struct {
+	mu     sync.Mutex
+	states map[net.Conn]http.ConnState
+}
+
+// trackedServer starts a server whose connections the tracker follows.
+func trackedServer(t *testing.T, h http.Handler) (*httptest.Server, *connTracker) {
+	t.Helper()
+	c := &connTracker{states: make(map[net.Conn]http.ConnState)}
+	srv := httptest.NewUnstartedServer(h)
+	srv.Config.ConnState = func(conn net.Conn, s http.ConnState) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.states[conn] = s
+	}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return srv, c
+}
+
+func (c *connTracker) counts() (total, open int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, s := range c.states {
+		if s != http.StateClosed {
+			open++
+		}
+	}
+	return len(c.states), open
+}
+
+// wantOpen fails unless a keep-alive connection is open.
+func (c *connTracker) wantOpen(t *testing.T) {
+	t.Helper()
+	if total, open := c.counts(); open == 0 {
+		t.Fatalf("no connection is open (%d seen), want a keep-alive connection", total)
+	}
+}
+
+// wantClosed fails unless there were connections and all of them close well
+// before the 90s idle timeout.
+func (c *connTracker) wantClosed(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		total, open := c.counts()
+		if total > 0 && open == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d connections are still open", open, total)
+		}
+	}
+}
+
+// A host that recycles modules would otherwise collect connections.
+func TestEmbedCloseClosesIdleConnections(t *testing.T) {
+	setup := func(t *testing.T) (cfg embed.Config, oidc, flow *connTracker) {
+		oidcSrv, oidc := trackedServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/jwks" {
+				_, _ = io.WriteString(w, `{"keys":[]}`)
+				return
+			}
+			issuer := "http://" + r.Host
+			_ = json.NewEncoder(w).Encode(map[string]string{"issuer": issuer, "jwks_uri": issuer + "/jwks"})
+		}))
+		flowSrv, flow := trackedServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"active":false}`)
+		}))
+		cfg = testConfig(t, migratedDSN(t), "admin")
+		cfg.OIDCIssuer, cfg.FlowURL = oidcSrv.URL, flowSrv.URL
+		return cfg, oidc, flow
+	}
+
+	t.Run("close", func(t *testing.T) {
+		cfg, oidc, flow := setup(t)
+		m := start(t, cfg)
+		oidc.wantOpen(t)
+		flow.wantOpen(t)
+		closeModule(t, m)
+		oidc.wantClosed(t)
+		flow.wantClosed(t)
+		wantNoGoroutines(t)
+	})
+	t.Run("failed start", func(t *testing.T) {
+		cfg, oidc, flow := setup(t)
+		// Fails after both connections were made.
+		cfg.MTLS = &embed.MTLSConfig{CertFile: "none", KeyFile: "none", ClientCAFile: "none"}
+		if m, err := embed.Start(t.Context(), cfg); err == nil {
+			closeModule(t, m)
+			t.Fatal("no error")
+		}
+		oidc.wantClosed(t)
+		flow.wantClosed(t)
+	})
 }
