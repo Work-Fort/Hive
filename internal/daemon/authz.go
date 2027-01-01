@@ -209,11 +209,19 @@ func (a *AuthzService) ReadsFullDirectory(ctx context.Context) (bool, error) {
 	return err == nil, err
 }
 
+// hasScopeOrUnscoped reports whether the scopes of an API key (none: no limit)
+// let it use capability. An admin scope lets it use what its tier includes, and
+// "*" what policy:admin does.
 func hasScopeOrUnscoped(scopes []string, capability string) bool {
 	if len(scopes) == 0 {
 		return true
 	}
-	return slices.ContainsFunc(scopes, func(s string) bool { return policy.SameCapability(s, capability) })
+	return slices.ContainsFunc(scopes, func(s string) bool {
+		if s == "*" {
+			s = "policy:admin"
+		}
+		return policy.SameCapability(s, capability) || policy.AdminTierCovers(s, capability)
+	})
 }
 
 func callerScopes(ctx context.Context) []string {

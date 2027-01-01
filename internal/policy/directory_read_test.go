@@ -53,8 +53,8 @@ func TestDirectoryRead_Bundles(t *testing.T) {
 		{"grant on a team", grant("hive:directory:read", team("team:alpha")), nil, false, false},
 		{"assigned on self", grant("hive:directory:read", nil), team("self"), false, false},
 		{"assigned on a team", grant("hive:directory:read", nil), team("team:alpha"), false, false},
-		{"policy manage", grant("hive:policy:manage", nil), nil, false, false},
-		{"policy admin", grant("hive:policy:admin", nil), nil, false, true},
+		{"policy manage", grant("hive:policy:manage", nil), nil, true, false},
+		{"policy admin", grant("hive:policy:admin", nil), nil, true, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			snap := NewBundleSnapshot(1, []domain.PolicyBundle{{Name: "b", Grants: []domain.BundleGrant{c.grant}}},

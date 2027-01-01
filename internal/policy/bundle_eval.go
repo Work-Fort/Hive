@@ -124,6 +124,8 @@ type BundleSource struct {
 //     capability of wildcardExcluded (nor role:write, unless the grant or the
 //     assignment is limited to a named team); a wildcard service with exact
 //     resource and action ("*:policy:admin") does.
+//   - policy:manage and policy:admin, named by an unscoped grant of an unscoped
+//     assignment, also give what AdminTierCovers says.
 //   - The assignment scope and the grant scope both apply. Hive's only scope
 //     key is "team"; a grant with any other key doesn't apply to Hive.
 //   - Global-only capabilities (GlobalOnlyCapabilities) come only from
@@ -160,7 +162,7 @@ func MatchBundles(snap *BundleSnapshot, caller BundleCaller, capability string, 
 				continue
 			}
 			named := capability == roleWriteCapability && (isNamedTeamScope(a.Scope) || isNamedTeamScope(g.Scope))
-			if !hiveGrantMatches(g.Permission, capability, named) {
+			if !hiveGrantMatches(g.Permission, capability, named) && !adminGrantCovers(a, g, capability) {
 				continue
 			}
 			if !scopeAllows(g.Scope, caller.Team, target) {
@@ -176,6 +178,13 @@ func MatchBundles(snap *BundleSnapshot, caller BundleCaller, capability string, 
 		}
 	}
 	return nil
+}
+
+// adminGrantCovers reports whether grant g of assignment a names an admin
+// capability of Hive for the whole Fort whose tier includes capability.
+func adminGrantCovers(a domain.BundleAssignment, g domain.BundleGrant, capability string) bool {
+	return domain.IsUnscoped(a.Scope) && domain.IsUnscoped(g.Scope) &&
+		AdminTierCovers(strings.TrimPrefix(g.Permission, "*:"), capability)
 }
 
 func callerMatchesTarget(c BundleCaller, target string) bool {
