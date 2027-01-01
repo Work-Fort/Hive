@@ -15,7 +15,7 @@ jobs:
     name: Breaking-change authorization
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Reject unauthorized breaking-change commits
@@ -37,8 +37,8 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: jdx/mise-action@v3
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
       - name: Run lint and unit tests
         shell: bash # fails when mise does, not only when tee does
         run: '{ mise run lint && mise run test; } 2>&1 | tee "$RUNNER_TEMP/ci.log"'
@@ -50,13 +50,13 @@ jobs:
   ui:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
           cache: 'npm'
           cache-dependency-path: web/package-lock.json
-      - uses: jdx/mise-action@v3
+      - uses: jdx/mise-action@v5
       - name: Build and verify micro-UI
         run: |
           cd web
@@ -70,8 +70,8 @@ jobs:
   e2e-sqlite:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: jdx/mise-action@v3
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
       - name: Run e2e tests on SQLite
         shell: bash # fails when mise does, not only when tee does
         run: '{ mise run build:dev && mise run e2e; } 2>&1 | tee "$RUNNER_TEMP/ci.log"'
@@ -84,7 +84,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17
+        image: postgres:19
         env:
           POSTGRES_DB: hive_test
           POSTGRES_USER: hive
@@ -97,8 +97,8 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
-      - uses: actions/checkout@v6
-      - uses: jdx/mise-action@v3
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
       - run: mise run build:dev
       - run: mise run e2e
         env:
