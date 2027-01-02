@@ -47,11 +47,14 @@ var rootCmd = &cobra.Command{
 			return nil
 		}
 
-		if err := config.InitDirs(); err != nil {
-			return err
-		}
 		if err := config.LoadConfig(); err != nil {
 			return err
+		}
+		stateless := daemonCmd.Stateless()
+		if !stateless {
+			if err := config.InitDirs(); err != nil {
+				return err
+			}
 		}
 
 		ll := viper.GetString("log-level")
@@ -60,12 +63,16 @@ var rootCmd = &cobra.Command{
 			return nil
 		}
 
-		logPath := filepath.Join(config.GlobalPaths.StateDir, "debug.log")
-		// The log file is intentionally never closed. The daemon runs until
-		// a signal is received, at which point the OS reclaims the fd.
-		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-		if err != nil {
-			return fmt.Errorf("open log file: %w", err)
+		// A stateless daemon writes no files, so it logs to stderr.
+		f := os.Stderr
+		if !stateless {
+			logPath := filepath.Join(config.GlobalPaths.StateDir, "debug.log")
+			// The log file is intentionally never closed. The daemon runs until
+			// a signal is received, at which point the OS reclaims the fd.
+			var err error
+			if f, err = os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err != nil {
+				return fmt.Errorf("open log file: %w", err)
+			}
 		}
 
 		logger := log.NewWithOptions(f, log.Options{

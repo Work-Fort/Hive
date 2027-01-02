@@ -57,7 +57,7 @@ func NewCmd(version string) *cobra.Command {
 	flags.String("oidc-groups-claim", "groups", "OIDC JWT claim name for groups")
 	flags.String("oidc-agent-claim", "type=agent", "OIDC JWT claim=value that marks an agent token; tokens without it are people and never act as an agent (empty: every OIDC token is a person)")
 	flags.String("oidc-ca-cert", "", "Path to PEM CA bundle for OIDC discovery/JWKS requests")
-	flags.String("jwks-cache-file", "", "Path to disk-cached OIDC discovery & JWKS file")
+	flags.String("jwks-cache-file", "", "Path to disk-cached OIDC discovery & JWKS file (default oidc-cache.json in the state directory; no cache with PostgreSQL outside local mode, or when set to empty)")
 
 	// Policy flags
 	flags.String("policy-file", "", "DEPRECATED: path to HuJSON policy file (transitional; the DB-backed policy is used when unset)")
@@ -118,7 +118,7 @@ func run(version string) error {
 		GroupsClaim: viper.GetString("oidc-groups-claim"),
 		AgentClaim:  viper.GetString("oidc-agent-claim"),
 		CACertPath:  strings.TrimSpace(viper.GetString("oidc-ca-cert")),
-		CacheFile:   strings.TrimSpace(viper.GetString("jwks-cache-file")),
+		CacheFile:   jwksCacheFile(),
 	}
 	policyFile := strings.TrimSpace(viper.GetString("policy-file"))
 	bootstrapAdmins := sortedSet(hiveDaemon.BootstrapAdminSet([]string{viper.GetString("bootstrap-admin")}))

@@ -94,7 +94,7 @@ func InitViper() {
 	viper.SetDefault("oidc-groups-claim", "groups")
 	viper.SetDefault("oidc-agent-claim", "type=agent")
 	viper.SetDefault("oidc-ca-cert", "")
-	viper.SetDefault("jwks-cache-file", filepath.Join(GlobalPaths.StateDir, "oidc-cache.json"))
+	// jwks-cache-file has no default here: see jwksCacheFile in cmd/daemon.
 
 	// HuJSON authorization policy
 	viper.SetDefault("policy-file", "")
