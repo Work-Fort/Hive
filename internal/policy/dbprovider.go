@@ -133,7 +133,9 @@ func (d *DBProvider) watchLoop(ctx context.Context) {
 				continue
 			}
 			if err := d.Refresh(ctx); err != nil {
-				log.Warn("policy refresh failed; keeping previous policy", "err", err)
+				if ctx.Err() == nil {
+					log.Warn("policy refresh failed; keeping previous policy", "err", err)
+				}
 				continue
 			}
 			log.Info("policy reloaded from database", "revision", d.Revision())

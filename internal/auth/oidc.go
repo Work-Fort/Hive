@@ -272,7 +272,7 @@ func (p *OIDCProvider) refreshLoop(ctx context.Context) {
 			return
 		case <-timer.C:
 			rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			if err := p.refresh(rctx); err != nil {
+			if err := p.refresh(rctx); err != nil && ctx.Err() == nil {
 				log.Warn("oidc: background JWKS refresh failed", "issuer", p.cfg.Issuer, "err", err)
 			}
 			cancel()

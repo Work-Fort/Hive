@@ -2,6 +2,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -10,8 +11,11 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/charmbracelet/log"
 )
 
 func claimsFor(iss, aud string) map[string]any {
@@ -153,5 +157,38 @@ func TestParseAPIKey(t *testing.T) {
 		if _, _, err := ParseAPIKey(bad); err == nil || (bad != "" && strings.Contains(err.Error(), bad)) {
 			t.Errorf("ParseAPIKey(%q) err = %v", bad, err)
 		}
+	}
+}
+
+func TestOIDCProvider_ShutdownDuringRefreshIsNoFailure(t *testing.T) {
+	var logs bytes.Buffer
+	previous := log.Default()
+	log.SetDefault(log.New(&logs))
+	t.Cleanup(func() { log.SetDefault(previous) })
+
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	var fetches atomic.Int32
+	keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fetches.Add(1) > 1 {
+			stop()
+			<-r.Context().Done()
+			return
+		}
+		_, _ = w.Write([]byte(`{"keys":[{"kty":"oct","kid":"a","k":"AAAA"}]}`))
+	}))
+	defer keys.Close()
+
+	p, err := NewOIDCProvider(ctx, OIDCConfig{Issuer: keys.URL, JWKSURL: keys.URL, RefreshInterval: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	<-p.doneCh
+	if n := fetches.Load(); n != 2 {
+		t.Errorf("%d fetches, want 2", n)
+	}
+	if logs.Len() != 0 {
+		t.Errorf("log: %s", logs.String())
 	}
 }
