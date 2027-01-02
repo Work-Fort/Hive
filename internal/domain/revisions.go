@@ -62,7 +62,26 @@ type DocumentUpdate struct {
 	// UpdatedBy is the last editor to show on shared memory; empty means the
 	// actor. Imports set it to keep the editor of the imported document.
 	UpdatedBy string
+	// BaseRevision makes the update fail with a DocumentRevisionConflictError
+	// unless it is the document's current revision; nil updates in any case.
+	BaseRevision *int
 }
+
+// DocumentRevisionConflictError is the ErrRevisionConflict of a conditional
+// document write whose base revision is not the current one. Nothing was
+// changed. UpdatedBy and UpdatedAt are from the current revision.
+type DocumentRevisionConflictError struct {
+	Base, Current int
+	UpdatedBy     string
+	UpdatedAt     time.Time
+}
+
+func (e *DocumentRevisionConflictError) Error() string {
+	return fmt.Sprintf("%s: base revision %d is not the current revision %d, changed by %s at %s",
+		ErrRevisionConflict, e.Base, e.Current, e.UpdatedBy, e.UpdatedAt.UTC().Format(time.RFC3339))
+}
+
+func (e *DocumentRevisionConflictError) Is(target error) bool { return target == ErrRevisionConflict }
 
 // DocumentRevision is one version of a document. It outlives the document and
 // the document's owner.

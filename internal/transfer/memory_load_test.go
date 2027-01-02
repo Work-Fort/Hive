@@ -17,7 +17,7 @@ func setLoad(t *testing.T, s domain.Store, id string, load domain.DocumentLoad) 
 	t.Helper()
 	d, err := s.GetDocument(context.Background(), id)
 	must(t, err)
-	must(t, s.UpdateDocument(context.Background(), id, domain.DocumentUpdate{Title: d.Title, Content: d.Content, Load: load}, domain.ActorNamed("test")))
+	must(t, errOf(s.UpdateDocument(context.Background(), id, domain.DocumentUpdate{Title: d.Title, Content: d.Content, Load: load}, domain.ActorNamed("test"))))
 }
 
 // TestMemoryLoad_RoundTrip checks that export and import keep the load of

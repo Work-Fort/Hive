@@ -159,8 +159,9 @@ func documentTeamID(ctx context.Context, store domain.Store, doc *domain.Documen
 }
 
 type restoreInput struct {
-	ID     string `path:"id" doc:"Document ID"`
-	Number int    `path:"number" minimum:"1" doc:"Version number to restore"`
+	ID      string `path:"id" doc:"Document ID"`
+	Number  int    `path:"number" minimum:"1" doc:"Version number to restore"`
+	IfMatch string `header:"If-Match" doc:"Latest revision the document must still have (of a deleted document, its deletion), as sent in ETag (for example \"12\"); 409 otherwise. Omit to restore in any case"`
 }
 
 type purgeTargetBody struct {
@@ -335,12 +336,16 @@ func registerRevisionRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		if err := authorizeRestore(ctx, store, authz, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		doc, err := store.RestoreDocumentRevision(ctx, input.ID, input.Number, callerActor(ctx))
+		base, err := documentBase(input.IfMatch, nil)
+		if err != nil {
+			return nil, err
+		}
+		doc, err := store.RestoreDocumentRevision(ctx, input.ID, input.Number, base, callerActor(ctx))
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
 		auditTeam(ctx, "document.restore", documentTeamID(ctx, store, doc), "", "document_id", doc.ID, "kind", string(doc.Kind), "from_version", input.Number)
-		return &DocumentOutput{Body: docToResponse(doc)}, nil
+		return documentOutput(doc), nil
 	})
 
 	huma.Register(api, huma.Operation{

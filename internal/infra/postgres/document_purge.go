@@ -17,9 +17,16 @@ import (
 
 // RestoreDocumentRevision writes version number of document id as a new
 // version. See domain.DocumentStore.
-func (s *Store) RestoreDocumentRevision(ctx context.Context, id string, number int, actor domain.Actor) (*domain.Document, error) {
+func (s *Store) RestoreDocumentRevision(ctx context.Context, id string, number int, base *int, actor domain.Actor) (*domain.Document, error) {
 	var out *domain.Document
 	err := s.withLiveTeamTx(ctx, "", func(tx *sql.Tx) error {
+		cur, err := lockedDocument(ctx, tx, id, nil, base)
+		if errors.Is(err, domain.ErrNotFound) { // deleted, unless it has no revision either
+			_, err = checkBase(ctx, tx, id, base)
+		}
+		if err != nil {
+			return err
+		}
 		rev, err := getRevision(ctx, tx, id, number)
 		if err != nil {
 			return err
@@ -28,14 +35,11 @@ func (s *Store) RestoreDocumentRevision(ctx context.Context, id string, number i
 			return fmt.Errorf("%w: version %d of document %q was purged", domain.ErrRestoreConflict, number, id)
 		}
 		now := time.Now().UTC()
-		cur, err := scanDocument(tx.QueryRowContext(ctx,
-			policySQL("SELECT "+documentCols+" FROM documents WHERE id = ?"+profileForUpdate), id))
-		promotedFrom, encErr := domain.EncodeMemorySources(rev.PromotedFrom)
-		if encErr != nil {
-			return encErr
+		promotedFrom, err := domain.EncodeMemorySources(rev.PromotedFrom)
+		if err != nil {
+			return err
 		}
-		switch {
-		case err == nil:
+		if cur != nil {
 			updatedBy := cur.UpdatedBy
 			if cur.Kind.IsSharedMemory() {
 				updatedBy = actor.Name()
@@ -45,21 +49,14 @@ func (s *Store) RestoreDocumentRevision(ctx context.Context, id string, number i
 				rev.Title, rev.Content, rev.Load, rev.GivenBy, promotedFrom, updatedBy, now, id); err != nil {
 				return conflictOnUnique(err, "update document", id)
 			}
-		case errors.Is(err, sql.ErrNoRows):
-			if err := restoreDeleted(ctx, tx, rev, promotedFrom, actor, now); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("get document: %w", err)
+		} else if err := restoreDeleted(ctx, tx, rev, promotedFrom, actor, now); err != nil {
+			return err
 		}
 		if err := recordRevisions(ctx, tx, domain.RevisionRestore, actor, now, "d.id = ?", id); err != nil {
 			return err
 		}
-		out, err = scanDocument(tx.QueryRowContext(ctx, policySQL("SELECT "+documentCols+" FROM documents WHERE id = ?"), id))
-		if err != nil {
-			return fmt.Errorf("get document: %w", err)
-		}
-		return nil
+		out, err = writtenDocument(ctx, tx, id)
+		return err
 	})
 	if err != nil {
 		return nil, err

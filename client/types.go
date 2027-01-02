@@ -230,8 +230,11 @@ type Document struct {
 	// PromotedFrom lists the lower-level documents a promoted rule was made
 	// from.
 	PromotedFrom []MemorySource `json:"PromotedFrom,omitempty"`
-	CreatedAt    time.Time      `json:"CreatedAt"`
-	UpdatedAt    time.Time      `json:"UpdatedAt"`
+	// Revision is the number of the document's latest version, for
+	// WithBaseRevision and IfDocumentRevision. Older servers leave it 0.
+	Revision  int       `json:"Revision,omitempty"`
+	CreatedAt time.Time `json:"CreatedAt"`
+	UpdatedAt time.Time `json:"UpdatedAt"`
 }
 
 // MemorySource is a lower-level memory document a promoted rule was made

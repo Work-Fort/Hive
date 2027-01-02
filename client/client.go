@@ -152,7 +152,11 @@ func (c *Client) doWithHeaders(ctx context.Context, method, path string, header 
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, decodeAPIError(resp)
+		ae := decodeAPIError(resp)
+		if ae.conflict != nil {
+			return nil, ae.conflict
+		}
+		return nil, ae
 	}
 
 	if out != nil && resp.StatusCode != http.StatusNoContent {

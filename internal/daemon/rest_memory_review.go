@@ -260,12 +260,13 @@ type memoryMarksBody struct {
 }
 
 type SetMemoryMarksInput struct {
-	ID   string `path:"id" doc:"Memory document ID"`
-	Body memoryMarksBody
+	ID      string `path:"id" doc:"Memory document ID"`
+	IfMatch string `header:"If-Match" doc:"Revision the document must still have, as sent in ETag (for example \"12\"); 409 otherwise. Omit to write in any case"`
+	Body    memoryMarksBody
 }
 
 // setMemoryMarks changes the marks of an authorized memory document.
-func setMemoryMarks(ctx context.Context, store domain.Store, authz *AuthzService, id string, body memoryMarksBody) (*domain.Document, error) {
+func setMemoryMarks(ctx context.Context, store domain.Store, authz *AuthzService, id, ifMatch string, body memoryMarksBody) (*domain.Document, error) {
 	doc, err := findDocument(ctx, store, authz, id, true)
 	if err != nil {
 		return nil, err
@@ -276,7 +277,11 @@ func setMemoryMarks(ctx context.Context, store domain.Store, authz *AuthzService
 	if err := authorizeDocument(ctx, store, authz, doc, true); err != nil {
 		return nil, err
 	}
-	m := domain.DocumentMarks{GivenBy: body.GivenBy}
+	base, err := documentBase(ifMatch, nil)
+	if err != nil {
+		return nil, err
+	}
+	m := domain.DocumentMarks{GivenBy: body.GivenBy, BaseRevision: base}
 	if body.PromotedFrom != nil {
 		srcs := memorySourcesFromBody(*body.PromotedFrom)
 		m.PromotedFrom = &srcs
@@ -327,11 +332,11 @@ func registerMemoryReviewRoutes(api huma.API, store domain.Store, authz *AuthzSe
 			"to the document; a change is recorded as a new version, so a restore brings the marks back.",
 		Tags: []string{"Documents"},
 	}, func(ctx context.Context, input *SetMemoryMarksInput) (*DocumentOutput, error) {
-		doc, err := setMemoryMarks(ctx, store, authz, input.ID, input.Body)
+		doc, err := setMemoryMarks(ctx, store, authz, input.ID, input.IfMatch, input.Body)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return &DocumentOutput{Body: docToResponse(doc)}, nil
+		return documentOutput(doc), nil
 	})
 }
 
@@ -405,7 +410,7 @@ func makeMarkMemory(deps MCPDeps) server.ToolHandlerFunc {
 		if body.GivenBy == nil && body.PromotedFrom == nil {
 			return mcp.NewToolResultError("nothing to change: pass given_by or promoted_from"), nil
 		}
-		doc, err := setMemoryMarks(ctx, deps.Store, deps.Authz, id, body)
+		doc, err := setMemoryMarks(ctx, deps.Store, deps.Authz, id, "", body)
 		if err != nil {
 			return errResult("mark memory failed", err), nil
 		}

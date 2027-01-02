@@ -1,4 +1,4 @@
-import { For, Show, createSignal } from 'solid-js';
+import { For, Show, createMemo, createSignal, untrack } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { toast } from '@voidable/ui';
 import { on } from '../events';
@@ -10,6 +10,9 @@ import { DocumentBody, RowMenu } from '../ui';
 import { DocumentAttachments } from '../attachments/DocumentAttachments';
 import { MarksDrawer, marksText } from './MemoryMarks';
 import { HistoryDrawer } from '../history/HistoryDrawer';
+import { ConflictDialog } from './ConflictDialog';
+import { type SaveProblem, saveProblem } from './conflict';
+import { type Version, merge3 } from './merge';
 
 export type MemoryLevel = MemoryLevelName;
 
@@ -34,7 +37,8 @@ export interface MemoryFocus {
 export interface MemoryOps {
   list: () => Promise<Document[]>;
   create: (body: MemoryInput) => Promise<Document>;
-  update: (docID: string, body: MemoryInput) => Promise<Document>;
+  /** `revision`, if given, must be the current one. */
+  update: (docID: string, body: MemoryInput, revision?: number) => Promise<Document>;
   remove: (docID: string) => Promise<void>;
 }
 
@@ -45,28 +49,28 @@ export function memoryOps(c: HiveClient, scope: MemoryScope): MemoryOps {
       return {
         list: () => c.listOrgMemory(),
         create: (b) => c.createOrgMemory(b),
-        update: (d, b) => c.updateOrgMemory(d, b),
+        update: (d, b, revision) => c.updateOrgMemory(d, b, revision),
         remove: (d) => c.deleteOrgMemory(d),
       };
     case 'team':
       return {
         list: () => c.listTeamMemory(id),
         create: (b) => c.createTeamMemory(id, b),
-        update: (d, b) => c.updateTeamMemory(id, d, b),
+        update: (d, b, revision) => c.updateTeamMemory(id, d, b, revision),
         remove: (d) => c.deleteTeamMemory(id, d),
       };
     case 'project':
       return {
         list: () => c.listProjectMemory(id),
         create: (b) => c.createProjectMemory(id, b),
-        update: (d, b) => c.updateProjectMemory(id, d, b),
+        update: (d, b, revision) => c.updateProjectMemory(id, d, b, revision),
         remove: (d) => c.deleteProjectMemory(id, d),
       };
     case 'agent':
       return {
         list: () => c.listAgentMemory(id),
         create: (b) => c.createAgentMemory(id, b),
-        update: (d, b) => c.updateDocument(d, b),
+        update: (d, b, revision) => c.updateDocument(d, b, revision),
         remove: (d) => c.deleteDocument(d),
       };
   }
@@ -105,6 +109,23 @@ export const MEMORY_READ: Record<MemoryLevel, { capability: string; scope: strin
   agent: { capability: 'memory:read', scope: "on the agent's team" },
 };
 
+/**
+ * Whether the caller may bring back a deleted document of this memory: the
+ * write rules in internal/daemon/authz.go.
+ */
+async function mayWriteMemory(client: HiveClient, level: MemoryLevel, id: string, teamID?: string): Promise<boolean> {
+  switch (level) {
+    case 'org':
+      return client.can('agent:manage');
+    case 'team':
+      return (await client.can('team:memory:write', id)) || client.can('team:manage', id);
+    case 'project':
+      return client.can('agent:manage', teamID);
+    case 'agent':
+      return client.can('memory:write', teamID);
+  }
+}
+
 /** The memory documents of one scope, with create, view, edit and delete. */
 export function MemoryList(props: {
   client: HiveClient;
@@ -132,6 +153,7 @@ export function MemoryList(props: {
       viewIn={props.viewIn}
       onChanged={props.onChanged}
       history={{ client: props.client, teamID: props.teamID }}
+      mayRestore={() => mayWriteMemory(props.client, props.scope.level, props.scope.id, props.teamID)}
       denied={{ what: `${LEVEL_NAMES[props.scope.level].toLowerCase()} memory`, ...MEMORY_READ[props.scope.level] }}
       loads
     />
@@ -163,6 +185,8 @@ export function DocumentList(props: {
   onChanged?: () => void;
   /** Offers each document's history; teamID decides who may purge. */
   history?: { client: HiveClient; teamID?: string };
+  /** Asks whether the caller may bring back a deleted document; whoever may edit here may, when left out. */
+  mayRestore?: () => Promise<boolean>;
 }) {
   const docs = createReload(props.deps, async () => sortDocuments((await props.ops.list()) ?? []), [] as Document[]);
   const [loadFilter, setLoadFilter] = createSignal<LoadFilter>('all');
@@ -396,10 +420,16 @@ export function DocumentList(props: {
           <MemoryEditor
             title={e.doc ? `Edit ${e.doc.Title}` : `Add to ${props.name}`}
             doc={e.doc}
+            client={props.client}
+            mayRestore={props.mayRestore}
             loads={props.loads}
             attachments={e.doc && attachments(e.doc, 'Files are attached and removed right away, without Save.')}
-            save={async (body) => {
-              const saved = e.doc ? await props.ops.update(e.doc.ID, body) : await props.ops.create(body);
+            onRestored={() => {
+              void docs.reload();
+              props.onChanged?.();
+            }}
+            save={async (body, update) => {
+              const saved = update ? await props.ops.update(update.docID, body, update.revision) : await props.ops.create(body);
               toast({ color: 'success', description: `Saved ${saved?.Title ?? body.title}.` });
               void docs.reload();
               props.onChanged?.();
@@ -450,6 +480,10 @@ const LOAD_OPTIONS = [
   { value: 'reference', label: 'Reference: fetched on demand' },
 ];
 
+const loadLabel = (load: MemoryLoad) => LOAD_OPTIONS.find((o) => o.value === load)?.label ?? load;
+
+const versionOf = (doc: Document): Version => ({ title: doc.Title, content: doc.Content, load: documentLoad(doc) });
+
 function MemoryEditor(props: {
   title: string;
   doc?: Document;
@@ -457,57 +491,148 @@ function MemoryEditor(props: {
   loads?: boolean;
   /** The files of an existing document. */
   attachments?: JSX.Element;
-  save: (body: MemoryInput) => Promise<void>;
+  client: HiveClient;
+  mayRestore?: () => Promise<boolean>;
+  /** Updates a document, if `revision` is its current one; creates one without `update`. */
+  save: (body: MemoryInput, update?: { docID: string; revision?: number }) => Promise<void>;
+  /** Called after a deleted document was brought back. */
+  onRestored: () => void;
   onClose: () => void;
 }) {
-  const [title, setTitle] = createSignal(props.doc?.Title ?? '');
-  const [content, setContent] = createSignal(props.doc?.Content ?? '');
-  const [load, setLoad] = createSignal<MemoryLoad>(props.doc ? documentLoad(props.doc) : 'always');
+  // The document as it was opened: what is written here is based on it,
+  // whatever the list reads later.
+  const doc = untrack(() => props.doc);
+  const opened = doc && versionOf(doc);
+  const [title, setTitle] = createSignal(doc?.Title ?? '');
+  const [content, setContent] = createSignal(doc?.Content ?? '');
+  const [load, setLoad] = createSignal<MemoryLoad>(doc ? documentLoad(doc) : 'always');
   const [submitted, setSubmitted] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [failure, setFailure] = createSignal('');
+  const [problem, setProblem] = createSignal<SaveProblem>();
+  const [mayRestore, setMayRestore] = createSignal(false);
   const titleError = () => (submitted() && !title().trim() ? 'Required.' : '');
+  const mine = (): Version => ({ title: title().trim(), content: content(), load: load() });
+  const merge = createMemo(() => {
+    const p = problem();
+    return p?.kind === 'changed' && opened ? merge3(opened, mine(), versionOf(p.theirs), loadLabel) : undefined;
+  });
 
-  const save = async () => {
-    setSubmitted(true);
+  const input = (v: Version, current?: Document): MemoryInput => {
+    const body: MemoryInput = { title: v.title, content: v.content };
+    // Only a changed load is sent: Hive keeps the current one (always for new documents) otherwise.
+    if (props.loads && v.load !== (current ? documentLoad(current) : 'always')) body.load = v.load;
+    return body;
+  };
+
+  /** Runs a write. When the document changed or is gone, asks what to do; the text stays here in any case. */
+  const attempt = async (write: () => Promise<void>, creates = false) => {
     setFailure('');
-    if (!title().trim()) return;
     setBusy(true);
     try {
-      const body: MemoryInput = { title: title().trim(), content: content() };
-      // Only a changed load is sent: Hive keeps the current one (always for new documents) otherwise.
-      if (props.loads && load() !== (props.doc ? documentLoad(props.doc) : 'always')) body.load = load();
-      await props.save(body);
+      await write();
       props.onClose();
     } catch (err) {
-      setFailure(errorText(err));
+      try {
+        const found = doc && !creates ? await saveProblem(props.client, doc.ID, err) : undefined;
+        if (found?.kind === 'deleted') setMayRestore(props.mayRestore ? await props.mayRestore().catch(() => false) : true);
+        if (found) setProblem(found);
+        else setFailure(errorText(err));
+      } catch (e) {
+        setFailure(errorText(e));
+      }
     } finally {
       setBusy(false);
     }
   };
+  const update = (v: Version, current: Document) => props.save(input(v, current), { docID: current.ID, revision: current.Revision });
+
+  const save = () => {
+    setSubmitted(true);
+    setFailure('');
+    if (title().trim()) void attempt(() => (doc ? update(mine(), doc) : props.save(input(mine()))));
+  };
+  /** Saves over the version shown in the window, and no later one. */
+  const saveOver = (v: Version) => {
+    const p = problem();
+    if (p?.kind === 'changed') void attempt(() => update(v, p.theirs));
+  };
+  const restore = async () => {
+    const p = problem();
+    if (p?.kind !== 'deleted' || !doc || !opened) return;
+    let changed: SaveProblem | undefined;
+    setFailure('');
+    setBusy(true);
+    try {
+      const back = await props.client.restoreRevision(doc.ID, p.number, p.number);
+      props.onRestored();
+      const now = versionOf(back);
+      if (now.title !== opened.title || now.content !== opened.content || now.load !== opened.load) {
+        // It was also changed before it was deleted: ask, as for any change.
+        const made = (await props.client.listRevisions(doc.ID, p.number).catch(() => undefined))?.Revisions?.[0];
+        changed = { kind: 'changed', theirs: back, by: made?.Actor ?? p.by, at: made?.CreatedAt ?? p.at };
+      } else {
+        await attempt(() => update(mine(), back));
+        return;
+      }
+    } catch (err) {
+      await attempt(() => Promise.reject(err));
+      return;
+    }
+    setProblem(changed);
+    setBusy(false);
+  };
+  const saveAsNew = () => {
+    // A load that the editor does not offer is kept too.
+    const body = input(mine());
+    if (props.loads && doc?.Load && load() === documentLoad(doc) && doc.Load !== 'always') body.load = doc.Load;
+    void attempt(() => props.save(body), true);
+  };
 
   return (
-    <FormDrawer
-      title={props.title}
-      description="Markdown. Agents read it at their next turn."
-      busy={busy()}
-      submitLabel={props.doc ? 'Save' : 'Add document'}
-      onSubmit={() => void save()}
-      onClose={props.onClose}
-    >
-      <ErrorAlert title="Not saved" message={failure()} />
-      <Text label="Title" required value={title()} error={titleError()} onChange={setTitle} />
-      <Show when={props.loads}>
-        <Choice
-          label="Load"
-          value={load()}
-          groups={[{ options: LOAD_OPTIONS }]}
-          helper="Reference documents stay out of agents' startup memory; agents see how many exist and find them with memory search."
-          onChange={(v) => setLoad(v as MemoryLoad)}
-        />
+    <>
+      <FormDrawer
+        title={props.title}
+        description="Markdown. Agents read it at their next turn."
+        busy={busy()}
+        submitLabel={doc ? 'Save' : 'Add document'}
+        onSubmit={save}
+        onClose={props.onClose}
+      >
+        <ErrorAlert title="Not saved" message={problem() ? '' : failure()} />
+        <Text label="Title" required value={title()} error={titleError()} onChange={setTitle} />
+        <Show when={props.loads}>
+          <Choice
+            label="Load"
+            value={load()}
+            groups={[{ options: LOAD_OPTIONS }]}
+            helper="Reference documents stay out of agents' startup memory; agents see how many exist and find them with memory search."
+            onChange={(v) => setLoad(v as MemoryLoad)}
+          />
+        </Show>
+        <TextArea label="Content" value={content()} helper="Markdown." onChange={setContent} />
+        {props.attachments}
+      </FormDrawer>
+      <Show when={problem()}>
+        {(p) => (
+          <ConflictDialog
+            problem={p()}
+            mine={mine()}
+            merge={merge()}
+            busy={busy()}
+            failure={failure()}
+            mayRestore={mayRestore()}
+            onSaveMine={() => saveOver(mine())}
+            onSaveCombined={saveOver}
+            onRestore={() => void restore()}
+            onSaveAsNew={saveAsNew}
+            onBack={() => {
+              setFailure('');
+              setProblem(undefined);
+            }}
+          />
+        )}
       </Show>
-      <TextArea label="Content" value={content()} helper="Markdown." onChange={setContent} />
-      {props.attachments}
-    </FormDrawer>
+    </>
   );
 }

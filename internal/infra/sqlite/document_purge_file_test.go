@@ -24,7 +24,7 @@ func TestPurgeRemovesTextFromDatabaseFile(t *testing.T) {
 
 	const secret = "zqxjwvkpurgedsecret"
 	mustDo(t, s.CreateDocument(ctx, &domain.Document{ID: "doc", Kind: domain.DocumentKindTeamMemory, TeamID: "t2", Title: "T", Content: "key " + secret + " end"}, ann))
-	mustDo(t, s.UpdateTeamMemory(ctx, "t2", "doc", domain.DocumentUpdate{Title: "T", Content: "clean"}, ann))
+	mustDo(t, errOf(s.UpdateTeamMemory(ctx, "t2", "doc", domain.DocumentUpdate{Title: "T", Content: "clean"}, ann)))
 
 	found := func() (in []string) {
 		for _, suffix := range []string{"", "-wal"} {

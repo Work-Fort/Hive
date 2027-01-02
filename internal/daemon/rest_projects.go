@@ -70,8 +70,9 @@ type ProjectPathInput struct {
 }
 
 type CreateProjectMemoryInput struct {
-	ID   string `path:"id" doc:"Project ID or name"`
-	Body teamMemoryBody
+	ID      string `path:"id" doc:"Project ID or name"`
+	IfMatch string `header:"If-Match" doc:"Refused with 400: a new document has no revision"`
+	Body    teamMemoryBody
 }
 
 // Resolve validates markdown content before the handler runs.
@@ -80,9 +81,10 @@ func (i *CreateProjectMemoryInput) Resolve(_ huma.Context, prefix *huma.PathBuff
 }
 
 type UpdateProjectMemoryInput struct {
-	ID    string `path:"id" doc:"Project ID or name"`
-	DocID string `path:"doc_id" doc:"Document ID"`
-	Body  teamMemoryBody
+	ID      string `path:"id" doc:"Project ID or name"`
+	DocID   string `path:"doc_id" doc:"Document ID"`
+	IfMatch string `header:"If-Match" doc:"Revision the document must still have, as sent in ETag (for example \"12\"); 409 otherwise. Omit to write in any case"`
+	Body    teamMemoryBody
 }
 
 // Resolve validates markdown content before the handler runs.
@@ -91,12 +93,14 @@ func (i *UpdateProjectMemoryInput) Resolve(_ huma.Context, prefix *huma.PathBuff
 }
 
 type ProjectMemoryPathInput struct {
-	ID    string `path:"id" doc:"Project ID or name"`
-	DocID string `path:"doc_id" doc:"Document ID"`
+	ID      string `path:"id" doc:"Project ID or name"`
+	DocID   string `path:"doc_id" doc:"Document ID"`
+	IfMatch string `header:"If-Match" doc:"Revision the document must still have, as sent in ETag (for example \"12\"); 409 otherwise. Omit to write in any case"`
 }
 
 type CreateOrgMemoryInput struct {
-	Body teamMemoryBody
+	IfMatch string `header:"If-Match" doc:"Refused with 400: a new document has no revision"`
+	Body    teamMemoryBody
 }
 
 // Resolve validates markdown content before the handler runs.
@@ -105,8 +109,9 @@ func (i *CreateOrgMemoryInput) Resolve(_ huma.Context, prefix *huma.PathBuffer) 
 }
 
 type UpdateOrgMemoryInput struct {
-	DocID string `path:"doc_id" doc:"Document ID"`
-	Body  teamMemoryBody
+	DocID   string `path:"doc_id" doc:"Document ID"`
+	IfMatch string `header:"If-Match" doc:"Revision the document must still have, as sent in ETag (for example \"12\"); 409 otherwise. Omit to write in any case"`
+	Body    teamMemoryBody
 }
 
 // Resolve validates markdown content before the handler runs.
@@ -115,7 +120,8 @@ func (i *UpdateOrgMemoryInput) Resolve(_ huma.Context, prefix *huma.PathBuffer) 
 }
 
 type OrgMemoryPathInput struct {
-	DocID string `path:"doc_id" doc:"Document ID"`
+	DocID   string `path:"doc_id" doc:"Document ID"`
+	IfMatch string `header:"If-Match" doc:"Revision the document must still have, as sent in ETag (for example \"12\"); 409 otherwise. Omit to write in any case"`
 }
 
 // lookupProject finds a project by ID or, failing that, by name.
@@ -163,11 +169,7 @@ func createSharedMemory(ctx context.Context, store domain.Store, doc *domain.Doc
 		return nil, mapDomainErr(err)
 	}
 	auditTeam(ctx, action, teamID, "", "document_id", doc.ID, "project_id", doc.ProjectID)
-	created, err := store.GetDocument(ctx, doc.ID)
-	if err != nil {
-		return nil, mapDomainErr(err)
-	}
-	return &DocumentOutput{Body: docToResponse(created)}, nil
+	return documentOutput(doc), nil
 }
 
 // getSharedMemory returns document id when it is shared memory of kind owned
@@ -185,25 +187,22 @@ func getSharedMemory(ctx context.Context, store domain.Store, kind domain.Docume
 
 // updateSharedMemory changes an authorized organization or project memory
 // document, recording the caller as its last editor.
-func updateSharedMemory(ctx context.Context, store domain.Store, doc *domain.Document, teamID, title, content, load string) (*DocumentOutput, error) {
-	if _, err := domain.ParseDocumentLoad(load); err != nil {
+func updateSharedMemory(ctx context.Context, store domain.Store, doc *domain.Document, teamID string, u domain.DocumentUpdate) (*DocumentOutput, error) {
+	if _, err := domain.ParseDocumentLoad(string(u.Load)); err != nil {
 		return nil, mapDomainErr(err)
 	}
-	if err := store.UpdateSharedMemory(ctx, doc.Kind, doc.ID, documentUpdate(title, content, load), callerActor(ctx)); err != nil {
-		return nil, mapDomainErr(err)
-	}
-	auditTeam(ctx, string(doc.Kind)+".update", teamID, "", "document_id", doc.ID, "project_id", doc.ProjectID)
-	updated, err := store.GetDocument(ctx, doc.ID)
+	updated, err := store.UpdateSharedMemory(ctx, doc.Kind, doc.ID, u, callerActor(ctx))
 	if err != nil {
 		return nil, mapDomainErr(err)
 	}
-	return &DocumentOutput{Body: docToResponse(updated)}, nil
+	auditTeam(ctx, string(doc.Kind)+".update", teamID, "", "document_id", doc.ID, "project_id", doc.ProjectID)
+	return documentOutput(updated), nil
 }
 
 // deleteSharedMemory deletes an authorized organization or project memory
 // document.
-func deleteSharedMemory(ctx context.Context, store domain.Store, doc *domain.Document, teamID string) error {
-	if err := store.DeleteDocument(ctx, doc.ID, callerActor(ctx)); err != nil {
+func deleteSharedMemory(ctx context.Context, store domain.Store, doc *domain.Document, teamID string, base *int) error {
+	if err := store.DeleteDocument(ctx, doc.ID, base, callerActor(ctx)); err != nil {
 		return mapDomainErr(err)
 	}
 	auditTeam(ctx, string(doc.Kind)+".delete", teamID, "", "document_id", doc.ID, "project_id", doc.ProjectID)
@@ -384,6 +383,9 @@ func registerProjectRoutes(api huma.API, store domain.Store, authz *AuthzService
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
+		if err := refuseCreateBase(input.IfMatch, input.Body.BaseRevision); err != nil {
+			return nil, err
+		}
 		return createSharedMemory(ctx, store, &domain.Document{
 			Kind: domain.DocumentKindProjectMemory, ProjectID: p.ID, Title: input.Body.Title, Content: input.Body.Content,
 			Load: domain.DocumentLoad(input.Body.Load),
@@ -405,7 +407,11 @@ func registerProjectRoutes(api huma.API, store domain.Store, authz *AuthzService
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return updateSharedMemory(ctx, store, doc, p.TeamID, input.Body.Title, input.Body.Content, input.Body.Load)
+		u, err := input.Body.update(input.IfMatch)
+		if err != nil {
+			return nil, err
+		}
+		return updateSharedMemory(ctx, store, doc, p.TeamID, u)
 	})
 
 	huma.Register(api, huma.Operation{
@@ -424,7 +430,11 @@ func registerProjectRoutes(api huma.API, store domain.Store, authz *AuthzService
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return nil, deleteSharedMemory(ctx, store, doc, p.TeamID)
+		base, err := documentBase(input.IfMatch, nil)
+		if err != nil {
+			return nil, err
+		}
+		return nil, deleteSharedMemory(ctx, store, doc, p.TeamID, base)
 	})
 
 	huma.Register(api, huma.Operation{
@@ -457,6 +467,9 @@ func registerProjectRoutes(api huma.API, store domain.Store, authz *AuthzService
 		if err := authz.AuthorizeOrgMemoryWrite(ctx); err != nil {
 			return nil, mapDomainErr(err)
 		}
+		if err := refuseCreateBase(input.IfMatch, input.Body.BaseRevision); err != nil {
+			return nil, err
+		}
 		return createSharedMemory(ctx, store, &domain.Document{
 			Kind: domain.DocumentKindOrgMemory, Title: input.Body.Title, Content: input.Body.Content,
 			Load: domain.DocumentLoad(input.Body.Load),
@@ -477,7 +490,11 @@ func registerProjectRoutes(api huma.API, store domain.Store, authz *AuthzService
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return updateSharedMemory(ctx, store, doc, "", input.Body.Title, input.Body.Content, input.Body.Load)
+		u, err := input.Body.update(input.IfMatch)
+		if err != nil {
+			return nil, err
+		}
+		return updateSharedMemory(ctx, store, doc, "", u)
 	})
 
 	huma.Register(api, huma.Operation{
@@ -495,6 +512,10 @@ func registerProjectRoutes(api huma.API, store domain.Store, authz *AuthzService
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return nil, deleteSharedMemory(ctx, store, doc, "")
+		base, err := documentBase(input.IfMatch, nil)
+		if err != nil {
+			return nil, err
+		}
+		return nil, deleteSharedMemory(ctx, store, doc, "", base)
 	})
 }

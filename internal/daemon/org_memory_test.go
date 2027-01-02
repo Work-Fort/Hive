@@ -769,7 +769,7 @@ func (e *orgEnv) orgDocs() {
 		e.document(&domain.Document{ID: id, Kind: domain.DocumentKindTeamMemory, TeamID: "tm_testers", Title: "Team rule", Content: "A rule."})
 	}
 	for _, id := range []string{"doc_org2", "doc_team2"} {
-		must(e.t, e.store.DeleteDocument(ctx, id, domain.ActorNamed("alice")))
+		must(e.t, e.store.DeleteDocument(ctx, id, nil, domain.ActorNamed("alice")))
 	}
 }
 
@@ -902,7 +902,7 @@ func TestOrgMemory_Purge(t *testing.T) {
 				tool := makePurgeMemoryRevisions(e.mcp())
 				// A deleted document is as unknown as one that never was.
 				e.document(&domain.Document{ID: "doc_old", Kind: domain.DocumentKindOrgMemory, Title: "Old rule", Content: "Secret."})
-				must(e.t, e.store.DeleteDocument(context.Background(), "doc_old", domain.ActorNamed("alice")))
+				must(e.t, e.store.DeleteDocument(context.Background(), "doc_old", nil, domain.ActorNamed("alice")))
 				for _, call := range []string{"GET /v1/documents/%s/revisions", "GET /v1/documents/%s/revisions/1", "POST /v1/documents/%s/revisions/1/restore"} {
 					old := e.expect(http.StatusNotFound, e.who, fmt.Sprintf(call, "doc_old"), nil)
 					if missing := e.expect(http.StatusNotFound, e.who, fmt.Sprintf(call, "doc_xyz"), nil); strings.ReplaceAll(old, "doc_old", "doc_xyz") != missing {
@@ -1059,7 +1059,7 @@ func TestOrgMemory_LoadedDocuments(t *testing.T) {
 					e.document(doc)
 					for n := range d.Number - 1 {
 						content := fmt.Sprint("version ", n+2)
-						must(e.t, e.store.UpdateDocument(ctx, doc.ID, domain.DocumentUpdate{Title: doc.Title, Content: content}, domain.ActorNamed("alice")))
+						must(e.t, errOf(e.store.UpdateDocument(ctx, doc.ID, domain.DocumentUpdate{Title: doc.Title, Content: content}, domain.ActorNamed("alice"))))
 					}
 				}
 				_, err := e.store.RecordLoadedDocuments(ctx, "agt_2", ids, time.Now().Add(-time.Minute))

@@ -91,6 +91,8 @@ export interface Document {
   GivenBy?: string;
   /** Memory: the lower-level documents a promoted rule was made from. */
   PromotedFrom?: MemorySource[];
+  /** The number of its latest version, for a save that must not overwrite a later one. Older servers omit it. */
+  Revision?: number;
   CreatedAt: string;
   UpdatedAt: string;
 }
@@ -1086,12 +1088,21 @@ const withPauses = (p: Partial<FleetPause>): FleetPause => {
   return { revision: p.revision ?? '0', fort: { ...p.fort, paused: !!p.fort?.paused }, teams: scoped(p.teams), agents: scoped(p.agents) };
 };
 
+/** Who changed a document since the revision that a write was based on. */
+export interface RevisionConflict {
+  currentRevision: number;
+  updatedBy: string;
+  updatedAt: string;
+}
+
 export class APIError extends Error {
   constructor(
     public readonly status: number,
     message: string,
     /** Tells apart failures that share a status, where Hive names one. */
     public readonly code?: string,
+    /** Set when a document write was refused because its revision is not current. */
+    public readonly conflict?: RevisionConflict,
   ) {
     super(message);
   }
@@ -1115,8 +1126,10 @@ export class HiveClient {
     this.base = apiBase.replace(/\/+$/, '');
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, revision?: number): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
+    // Only for documents: refuses the write (409) unless this revision is current.
+    if (revision !== undefined) headers['If-Match'] = `"${revision}"`;
     // The browser writes the type of a form itself, with its boundary.
     const form = body instanceof FormData;
     if (body !== undefined && !form) headers['Content-Type'] = 'application/json';
@@ -1129,6 +1142,7 @@ export class HiveClient {
     if (!resp.ok) {
       let detail = `HTTP ${resp.status}`;
       let code: string | undefined;
+      let conflict: RevisionConflict | undefined;
       try {
         const problem = (await resp.json()) as {
           code?: string;
@@ -1137,9 +1151,15 @@ export class HiveClient {
           title?: string;
           /** The text of a workfort.common.v1 ProvisioningError. */
           message?: string;
+          current_revision?: number;
+          updated_by?: string;
+          updated_at?: string;
           errors?: { message?: string; location?: string }[];
         };
         code = problem.code;
+        if (resp.status === 409 && typeof problem.current_revision === 'number') {
+          conflict = { currentRevision: problem.current_revision, updatedBy: problem.updated_by ?? '', updatedAt: problem.updated_at ?? '' };
+        }
         detail = problem.detail ?? problem.error ?? problem.title ?? problem.message ?? detail;
         const causes = (problem.errors ?? [])
           .map((e) => [e.location, e.message].filter(Boolean).join(': '))
@@ -1148,7 +1168,7 @@ export class HiveClient {
       } catch {
         // leave default HTTP status message
       }
-      throw new APIError(resp.status, detail, code);
+      throw new APIError(resp.status, detail, code, conflict);
     }
     if (resp.status === 204) return undefined as T;
     return (await resp.json()) as T;
@@ -1419,9 +1439,9 @@ export class HiveClient {
     return this.get<Revision>(`${documentPath(docID)}/revisions/${number}`);
   }
 
-  /** Writes a version as a new version; a deleted document comes back. */
-  restoreRevision(docID: string, number: number): Promise<Document> {
-    return this.request<Document>('POST', `${documentPath(docID)}/revisions/${number}/restore`);
+  /** Writes a version as a new version; a deleted document comes back. `revision` must be the latest version, if given. */
+  restoreRevision(docID: string, number: number, revision?: number): Promise<Document> {
+    return this.request<Document>('POST', `${documentPath(docID)}/revisions/${number}/restore`, undefined, revision);
   }
 
   purgeRevisions(body: PurgeRequest): Promise<PurgeResult> {
@@ -1443,9 +1463,9 @@ export class HiveClient {
     return this.get<Document>(documentPath(docID));
   }
 
-  /** Updates any document, such as an agent's memory. */
-  updateDocument(docID: string, body: MemoryInput): Promise<Document> {
-    return this.request<Document>('PUT', documentPath(docID), body);
+  /** Updates any document, such as an agent's memory. `revision`, here and below, must be its current one, if given. */
+  updateDocument(docID: string, body: MemoryInput, revision?: number): Promise<Document> {
+    return this.request<Document>('PUT', documentPath(docID), body, revision);
   }
 
   deleteDocument(docID: string): Promise<void> {
@@ -1491,8 +1511,8 @@ export class HiveClient {
     return this.request<Document>('POST', '/v1/org/memory', body);
   }
 
-  updateOrgMemory(docID: string, body: MemoryInput): Promise<Document> {
-    return this.request<Document>('PUT', `/v1/org/memory/${encodeURIComponent(docID)}`, body);
+  updateOrgMemory(docID: string, body: MemoryInput, revision?: number): Promise<Document> {
+    return this.request<Document>('PUT', `/v1/org/memory/${encodeURIComponent(docID)}`, body, revision);
   }
 
   deleteOrgMemory(docID: string): Promise<void> {
@@ -1507,8 +1527,8 @@ export class HiveClient {
     return this.request<Document>('POST', scopedMemoryPath('teams', teamID), body);
   }
 
-  updateTeamMemory(teamID: string, docID: string, body: MemoryInput): Promise<Document> {
-    return this.request<Document>('PUT', scopedMemoryPath('teams', teamID, docID), body);
+  updateTeamMemory(teamID: string, docID: string, body: MemoryInput, revision?: number): Promise<Document> {
+    return this.request<Document>('PUT', scopedMemoryPath('teams', teamID, docID), body, revision);
   }
 
   deleteTeamMemory(teamID: string, docID: string): Promise<void> {
@@ -1523,8 +1543,8 @@ export class HiveClient {
     return this.request<Document>('POST', scopedMemoryPath('projects', projectID), body);
   }
 
-  updateProjectMemory(projectID: string, docID: string, body: MemoryInput): Promise<Document> {
-    return this.request<Document>('PUT', scopedMemoryPath('projects', projectID, docID), body);
+  updateProjectMemory(projectID: string, docID: string, body: MemoryInput, revision?: number): Promise<Document> {
+    return this.request<Document>('PUT', scopedMemoryPath('projects', projectID, docID), body, revision);
   }
 
   deleteProjectMemory(projectID: string, docID: string): Promise<void> {

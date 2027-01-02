@@ -5,6 +5,8 @@ export interface Call {
   method: string;
   url: string;
   body?: unknown;
+  /** The If-Match header, when sent. */
+  ifMatch?: string;
 }
 
 /**
@@ -17,7 +19,8 @@ export function fakeHive(routes: Record<string, unknown>) {
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? 'GET';
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : (init.body ?? undefined);
-    const call = { method, url, body };
+    const ifMatch = (init.headers as Record<string, string> | undefined)?.['If-Match'];
+    const call: Call = ifMatch === undefined ? { method, url, body } : { method, url, body, ifMatch };
     calls.push(call);
     let answer = routes[`${method} ${url}`] ?? (method === 'GET' ? routes[url] : undefined);
     if (typeof answer === 'function') answer = await answer(call);

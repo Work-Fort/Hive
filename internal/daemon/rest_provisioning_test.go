@@ -792,7 +792,7 @@ func TestProvisioning_EmptiedIsStillUsed(t *testing.T) {
 	memory := func(e *provEnv, d *domain.Document) {
 		d.ID, d.Title, d.Content = "doc-1", "t", "c"
 		must(e.t, e.store.CreateDocument(ctx, d, domain.Actor{}))
-		must(e.t, e.store.DeleteDocument(ctx, d.ID, domain.Actor{}))
+		must(e.t, e.store.DeleteDocument(ctx, d.ID, nil, domain.Actor{}))
 	}
 	cases := map[string]struct {
 		use     func(e *provEnv)

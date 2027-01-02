@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, unmount } from '../index';
-import { busy, button, choose, click, closeModal, domain, fakeHive, menu, modals, segment, type } from '../testing';
+import { type Call, busy, button, choose, click, closeModal, domain, fakeHive, menu, modals, segment, type } from '../testing';
 import { sortDocuments } from './MemoryList';
 import type { Document } from '../api';
 
@@ -248,5 +248,250 @@ describe('teams page when the team list is refused', () => {
       expect(page().querySelector('void-alert[aria-label="Permission denied"]')?.getAttribute('data-capability')).toBe('team:read'),
     );
     await vi.waitFor(() => expect(page().querySelector('void-table[aria-label="Team defaults"]')?.textContent).toContain('t1'));
+  });
+});
+
+// The same Web UI runs on its own, in Connected mode, and inside an embedding
+// page with a path before the API. Both must keep a text that cannot be saved.
+describe.each([
+  ['Connected', ''],
+  ['Embedded', '/apps/hive'],
+])('saving a document that changed while writing (%s)', (_, apiBase) => {
+  const START = '# Guide\n\n## Deploy\n\nDeploy by hand.\n\n## Review\n\nAsk anyone.\n\n## End\n\nbye';
+  const DRAFT = START.replace('Deploy by hand.', 'Deploy with the script.');
+  const PUT = `${apiBase}/v1/org/memory/d1`;
+  let el: HTMLElement;
+  let hive: ReturnType<typeof fakeHive>;
+  let routes: Record<string, unknown>;
+  let current: Document | undefined;
+  let revisions: { Number: number; Action: string; Actor: string; CreatedAt: string }[];
+  let allowed: boolean;
+
+  const made = (Action: string, Actor: string) => {
+    const CreatedAt = new Date(Date.now() - 4 * 60_000).toISOString();
+    revisions.unshift({ Number: (revisions[0]?.Number ?? 0) + 1, Action, Actor, CreatedAt });
+    return { Revision: revisions[0].Number, UpdatedBy: Actor, UpdatedAt: CreatedAt };
+  };
+  /** Another worker writes the document. */
+  const edit = (Content: string, by = 'hive-dev') => {
+    current = { ...current!, Content, ...made('update', by) };
+  };
+  const remove = (by = 'hive-dev') => {
+    made('delete', by);
+    current = undefined;
+  };
+  const gone = { $status: 404, detail: 'document not found' };
+  /** Refuses a write as Hive does; undefined when it may go on. */
+  const refusal = (ifMatch?: string) =>
+    ifMatch !== undefined && ifMatch !== `"${revisions[0].Number}"`
+      ? { $status: 409, detail: 'changed', code: 'revision_conflict', current_revision: revisions[0].Number, updated_by: revisions[0].Actor, updated_at: revisions[0].CreatedAt }
+      : undefined;
+
+  beforeEach(async () => {
+    revisions = [];
+    allowed = true;
+    current = doc('d1', 'Guide', '2026-01-02T00:00:00Z', { Content: START, ...made('create', 'kaz') });
+    const write = (body: { title: string; content: string }, action: string) => {
+      current = { ...doc('d1', body.title, ''), Content: body.content, ...made(action, 'kaz') };
+      return current;
+    };
+    const api: Record<string, unknown> = {
+      '/v1/health': { status: 'healthy', checks: [] },
+      '/v1/org/memory': () => (current ? [current] : []),
+      '/v1/documents/d1': () => current ?? gone,
+      '/v1/documents/d1/revisions': () => ({ Revisions: revisions }),
+      '/v1/documents/d1/revisions?limit=1': () => ({ Revisions: revisions.slice(0, 1) }),
+      'POST /v1/authz/check': () => ({ allowed }),
+      'PUT /v1/org/memory/d1': (c: Call) => (current ? (refusal(c.ifMatch) ?? write(c.body as never, 'update')) : gone),
+      'POST /v1/documents/d1/revisions/2/restore': (c: Call) => refusal(c.ifMatch) ?? write({ title: 'Guide', content: START }, 'restore'),
+      'POST /v1/documents/d1/revisions/3/restore': (c: Call) =>
+        refusal(c.ifMatch) ?? write({ title: 'Guide', content: START.replace('bye', 'see you') }, 'restore'),
+    };
+    routes = Object.fromEntries(
+      Object.entries(api).map(([k, a]) => [k.replace('/v1/', `${apiBase}/v1/`), a]),
+    );
+    hive = fakeHive(routes);
+    el = document.createElement('div');
+    document.body.append(el);
+    mount(el, { apiBase, route: '/hive/memory' });
+    await vi.waitFor(() => expect(domain(el, 'memory').textContent).toContain('Guide'));
+  });
+
+  afterEach(() => {
+    unmount(el);
+    el.remove();
+  });
+
+  const puts = () => hive.calls.filter((c) => c.method === 'PUT').map((c) => [c.ifMatch, (c.body as { content: string }).content]);
+  const posts = () => hive.calls.filter((c) => c.method === 'POST' && !c.url.endsWith('/authz/check'));
+  const dialog = (kind: string) => {
+    const d = el.querySelector(`void-dialog[data-conflict="${kind}"]`);
+    if (!d) throw new Error(`no ${kind} window`);
+    return d;
+  };
+  const buttons = (kind: string) => [...dialog(kind).querySelectorAll('void-dialog-actions void-button')].map((b) => b.textContent?.trim());
+  const draft = () => (el.querySelector('void-drawer void-textarea') as HTMLElement & { value?: string }).value ?? el.querySelector('void-drawer void-textarea')!.getAttribute('value');
+  /** Opens the document and writes a draft; `between` happens before the save. */
+  const saveAfter = async (between: () => void, kind: string) => {
+    menu(domain(el, 'memory'), 'More actions for Guide', 'edit');
+    type(el.querySelector('void-drawer')!, 'Content', DRAFT);
+    between();
+    click(button('Save', el.querySelector('void-drawer')!));
+    await vi.waitFor(() => dialog(kind));
+  };
+  const closed = () => vi.waitFor(() => expect(modals(el)).toHaveLength(0));
+  const press = (kind: string, name: string) => click(button(name, dialog(kind)));
+
+  it('sends the revision it was opened at', async () => {
+    menu(domain(el, 'memory'), 'More actions for Guide', 'edit');
+    type(el.querySelector('void-drawer')!, 'Content', DRAFT);
+    click(button('Save', el.querySelector('void-drawer')!));
+    await closed();
+    expect(puts()).toEqual([['"1"', DRAFT]]);
+  });
+
+  it('asks about a part that both changed and saves both together', async () => {
+    const theirs = START.replace('Deploy by hand.', 'Deploy on Mondays.').replace('bye', 'see you');
+    await saveAfter(() => edit(theirs), 'changed');
+    const text = dialog('changed').textContent!;
+    expect(text).toContain('This document changed while you were writing');
+    expect(text).toContain('Nothing is lost. Your text is still here, and the other version stays in History.');
+    expect(text).toContain('hive-dev changed it');
+    expect(text).toContain('4 minutes ago, 2 changes');
+    expect(dialog('changed').querySelector('void-radio-group')!.getAttribute('label')).toBe('You both changed "Deploy". Which one do you want?');
+    expect(text).toContain('The other change fits together with yours.');
+    expect(buttons('changed')).toEqual(['Back to writing', 'Save only mine', 'Save combined']);
+    expect(current!.Content).toBe(theirs);
+
+    press('changed', 'Save combined');
+    await closed();
+    expect(puts()[1]).toEqual(['"2"', DRAFT.replace('bye', 'see you')]);
+  });
+
+  it('saves the other side of a part when it is picked', async () => {
+    await saveAfter(() => edit(START.replace('Deploy by hand.', 'Deploy on Mondays.')), 'changed');
+    const group = dialog('changed').querySelector('void-radio-group')!;
+    group.dispatchEvent(new CustomEvent('void-change', { detail: { value: 'theirs' } }));
+    await vi.waitFor(() => expect(group.querySelector('[data-conflict-side="theirs"]')!.hasAttribute('data-picked')).toBe(true));
+    press('changed', 'Save combined');
+    await closed();
+    expect(puts()[1]).toEqual(['"2"', START.replace('Deploy by hand.', 'Deploy on Mondays.')]);
+  });
+
+  it('asks nothing when the changes fit together', async () => {
+    await saveAfter(() => edit(START.replace('bye', 'see you')), 'changed');
+    expect(dialog('changed').querySelector('void-radio-group')).toBeNull();
+    expect(buttons('changed')).toEqual(['Back to writing', 'Save only mine', 'Save combined']);
+    click(button('Show them', dialog('changed')));
+    expect(dialog('changed').textContent).toContain('+ see you');
+    press('changed', 'Save combined');
+    await closed();
+    expect(current!.Content).toBe(DRAFT.replace('bye', 'see you'));
+  });
+
+  it('checks again when another change arrives while the window is open', async () => {
+    await saveAfter(() => edit(START.replace('bye', 'see you')), 'changed');
+    const newest = START.replace('Deploy by hand.', 'Never deploy.');
+    edit(newest, 'flow-bot');
+    press('changed', 'Save only mine');
+    await vi.waitFor(() => expect(dialog('changed').textContent).toContain('flow-bot changed it'));
+    expect(current!.Content).toBe(newest);
+    expect(dialog('changed').textContent).toContain('Never deploy.');
+    press('changed', 'Save only mine');
+    await closed();
+    expect(puts()).toEqual([['"1"', DRAFT], ['"2"', DRAFT], ['"3"', DRAFT]]);
+  });
+
+  it('names who made a change that arrives between the refusal and the read', async () => {
+    const read = routes[`${apiBase}/v1/documents/d1`] as () => unknown;
+    routes[`${apiBase}/v1/documents/d1`] = () => {
+      if (revisions.length === 2) edit(START.replace('bye', 'later'), 'flow-bot');
+      return read();
+    };
+    await saveAfter(() => edit(START.replace('bye', 'see you')), 'changed');
+    expect(dialog('changed').textContent).toContain('flow-bot changed it');
+    press('changed', 'Save combined');
+    await closed();
+    expect(puts()[1]).toEqual(['"3"', DRAFT.replace('bye', 'later')]);
+  });
+
+  it('goes back to writing with the text, and never saves over the other version', async () => {
+    await saveAfter(() => edit('other'), 'changed');
+    press('changed', 'Back to writing');
+    await vi.waitFor(() => expect(modals(el)).toHaveLength(1));
+    expect(draft()).toBe(DRAFT);
+    click(button('Save', el.querySelector('void-drawer')!));
+    await vi.waitFor(() => dialog('changed'));
+    expect(puts().map(([m]) => m)).toEqual(['"1"', '"1"']);
+    expect(current!.Content).toBe('other');
+  });
+
+  it('keeps the window and the text when a retry fails', async () => {
+    await saveAfter(() => edit(START.replace('bye', 'see you')), 'changed');
+    routes[`PUT ${PUT}`] = { $status: 500, detail: 'disk full' };
+    press('changed', 'Save combined');
+    await vi.waitFor(() => expect(dialog('changed').textContent).toContain('disk full'));
+    expect(draft()).toBe(DRAFT);
+  });
+
+  it('brings a deleted document back with the draft', async () => {
+    await saveAfter(remove, 'deleted');
+    const text = dialog('deleted').textContent!;
+    expect(text).toContain('This document was deleted while you were writing');
+    expect(text).toContain('Nothing is lost. Your text is still here.');
+    expect(text).toContain('hive-dev deleted it');
+    expect(buttons('deleted')).toEqual(['Back to writing', 'Restore with my changes', 'Save as new document']);
+    press('deleted', 'Restore with my changes');
+    await closed();
+    expect(posts().map((c) => [c.url, c.ifMatch])).toEqual([[`${apiBase}/v1/documents/d1/revisions/2/restore`, '"2"']]);
+    expect(puts()[1]).toEqual(['"3"', DRAFT]);
+  });
+
+  it('asks first when the deleted document had also been changed', async () => {
+    await saveAfter(() => {
+      edit(START.replace('bye', 'see you'));
+      remove();
+    }, 'deleted');
+    press('deleted', 'Restore with my changes');
+    await vi.waitFor(() => dialog('changed'));
+    expect(puts()).toHaveLength(1);
+    press('changed', 'Save combined');
+    await closed();
+    expect(puts()[1]).toEqual(['"4"', DRAFT.replace('bye', 'see you')]);
+  });
+
+  it('does not overwrite a document that someone else restored first', async () => {
+    await saveAfter(remove, 'deleted');
+    current = { ...doc('d1', 'Guide', ''), Content: START.replace('bye', 'back again'), ...made('restore', 'flow-bot') };
+    press('deleted', 'Restore with my changes');
+    await vi.waitFor(() => dialog('changed'));
+    expect(puts()).toHaveLength(1);
+    expect(dialog('changed').textContent).toContain('flow-bot changed it');
+  });
+
+  it('offers no restore to a caller who may not, and saves the draft as a new document', async () => {
+    allowed = false;
+    await saveAfter(remove, 'deleted');
+    expect(buttons('deleted')).toEqual(['Back to writing', 'Save as new document']);
+    press('deleted', 'Save as new document');
+    await closed();
+    expect(posts().map((c) => [c.url, c.body, c.ifMatch])).toEqual([[`${apiBase}/v1/org/memory`, { title: 'Guide', content: DRAFT }, undefined]]);
+  });
+
+  it('does not say who deleted a document that it may no longer see', async () => {
+    routes[`${apiBase}/v1/documents/d1/revisions`] = gone;
+    await saveAfter(remove, 'unavailable');
+    const text = dialog('unavailable').textContent!;
+    expect(text).toContain('This document is no longer available');
+    expect(text).toContain('It was deleted, or you can no longer open it. Your text is still here.');
+    expect(text).not.toContain('hive-dev');
+    expect(buttons('unavailable')).toEqual(['Back to writing', 'Save as new document']);
+
+    // The draft stays when the new document is refused too.
+    routes[`POST ${apiBase}/v1/org/memory`] = { $status: 404, detail: 'no such owner' };
+    press('unavailable', 'Save as new document');
+    await vi.waitFor(() => expect(dialog('unavailable').textContent).toContain('no such owner'));
+    press('unavailable', 'Back to writing');
+    expect(draft()).toBe(DRAFT);
   });
 });

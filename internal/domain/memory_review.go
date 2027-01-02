@@ -34,6 +34,9 @@ type DocumentMarks struct {
 	// PromotedFrom replaces the documents a promoted rule was made from;
 	// empty clears it.
 	PromotedFrom *[]MemorySource
+	// BaseRevision, unless nil, must be the current revision, as in
+	// DocumentUpdate.
+	BaseRevision *int
 }
 
 // ValidateDocumentMarks checks marks for a document of kind.

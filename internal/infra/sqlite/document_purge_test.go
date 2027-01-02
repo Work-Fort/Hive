@@ -21,7 +21,7 @@ func versioned(t *testing.T, s *Store, id, teamID string, n int) {
 	ann := domain.ActorNamed("ann")
 	mustDo(t, s.CreateDocument(ctx, &domain.Document{ID: id, Kind: domain.DocumentKindTeamMemory, TeamID: teamID, Title: "T", Content: "v1"}, ann))
 	for i := 2; i <= n; i++ {
-		mustDo(t, s.UpdateTeamMemory(ctx, teamID, id, domain.DocumentUpdate{Title: "T", Content: "v" + string(rune('0'+i))}, ann))
+		mustDo(t, errOf(s.UpdateTeamMemory(ctx, teamID, id, domain.DocumentUpdate{Title: "T", Content: "v" + string(rune('0'+i))}, ann)))
 	}
 }
 
@@ -56,10 +56,10 @@ func TestRestoreDocumentRevision(t *testing.T) {
 	seedRevisionOwners(t, s)
 	ann, bob := domain.ActorNamed("ann"), domain.ActorNamed("bob")
 	versioned(t, s, "doc", "t2", 3)
-	mustDo(t, s.UpdateTeamMemory(ctx, "t2", "doc", domain.DocumentUpdate{Title: "T3", Content: "v4", Load: domain.DocumentLoadReference}, ann))
+	mustDo(t, errOf(s.UpdateTeamMemory(ctx, "t2", "doc", domain.DocumentUpdate{Title: "T3", Content: "v4", Load: domain.DocumentLoadReference}, ann)))
 
 	// Restoring writes a new version and keeps the history.
-	d, err := s.RestoreDocumentRevision(ctx, "doc", 2, bob)
+	d, err := s.RestoreDocumentRevision(ctx, "doc", 2, nil, bob)
 	mustDo(t, err)
 	if d.Title != "T" || d.Content != "v2" || d.Load != domain.DocumentLoadAlways || d.UpdatedBy != "bob" {
 		t.Errorf("restored = %+v", d)
@@ -68,8 +68,8 @@ func TestRestoreDocumentRevision(t *testing.T) {
 		"4 update ann T3/v4/reference", "5 restore bob T/v2/always")
 
 	// A deleted document comes back under its ID, with the next number.
-	mustDo(t, s.DeleteDocument(ctx, "doc", ann))
-	d, err = s.RestoreDocumentRevision(ctx, "doc", 4, bob)
+	mustDo(t, s.DeleteDocument(ctx, "doc", nil, ann))
+	d, err = s.RestoreDocumentRevision(ctx, "doc", 4, nil, bob)
 	mustDo(t, err)
 	if d.ID != "doc" || d.TeamID != "t2" || d.Title != "T3" || d.Content != "v4" || d.Load != domain.DocumentLoadReference {
 		t.Errorf("recreated = %+v", d)
@@ -81,17 +81,17 @@ func TestRestoreDocumentRevision(t *testing.T) {
 		"4 update ann T3/v4/reference", "5 restore bob T/v2/always", "6 delete ann T/v2/always", "7 restore bob T3/v4/reference")
 
 	// Unknown version and document.
-	if _, err := s.RestoreDocumentRevision(ctx, "doc", 99, bob); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := s.RestoreDocumentRevision(ctx, "doc", 99, nil, bob); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("unknown version: %v", err)
 	}
-	if _, err := s.RestoreDocumentRevision(ctx, "nope", 1, bob); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := s.RestoreDocumentRevision(ctx, "nope", 1, nil, bob); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("unknown document: %v", err)
 	}
 
 	// A purged version cannot be restored.
 	_, err = s.PurgeDocumentRevisions(ctx, domain.PurgeTarget{Kind: domain.PurgeDocument, ID: "doc"}, domain.PurgeRule{Revisions: []int{1}}, bob, false)
 	mustDo(t, err)
-	if _, err := s.RestoreDocumentRevision(ctx, "doc", 1, bob); !errors.Is(err, domain.ErrRestoreConflict) {
+	if _, err := s.RestoreDocumentRevision(ctx, "doc", 1, nil, bob); !errors.Is(err, domain.ErrRestoreConflict) {
 		t.Errorf("purged: %v", err)
 	}
 }
@@ -107,23 +107,23 @@ func TestRestoreDocumentRevision_OwnerGone(t *testing.T) {
 		{ID: "org", Kind: domain.DocumentKindOrgMemory, Title: "T", Content: "x"},
 		{ID: "role", Kind: domain.DocumentKindRole, RoleID: "r1", Title: "T", Content: "x"},
 	} {
-		mustDo(t, s.CreateDocument(ctx, d, ann), s.DeleteDocument(ctx, d.ID, ann))
+		mustDo(t, s.CreateDocument(ctx, d, ann), s.DeleteDocument(ctx, d.ID, nil, ann))
 	}
 	// Owners that still exist: the documents come back.
 	for _, id := range []string{"mem", "proj", "org", "role"} {
-		if _, err := s.RestoreDocumentRevision(ctx, id, 1, ann); err != nil {
+		if _, err := s.RestoreDocumentRevision(ctx, id, 1, nil, ann); err != nil {
 			t.Errorf("restore %s: %v", id, err)
 		}
-		mustDo(t, s.DeleteDocument(ctx, id, ann))
+		mustDo(t, s.DeleteDocument(ctx, id, nil, ann))
 	}
 	// Owners that are gone: conflict. The agent and role are deleted here;
 	// the document history stays.
 	mustDo(t, s.DeleteAgent(ctx, "a1", ann))
-	if _, err := s.RestoreDocumentRevision(ctx, "mem", 1, ann); !errors.Is(err, domain.ErrRestoreConflict) {
+	if _, err := s.RestoreDocumentRevision(ctx, "mem", 1, nil, ann); !errors.Is(err, domain.ErrRestoreConflict) {
 		t.Errorf("agent gone: %v", err)
 	}
 	mustDo(t, s.DeleteRole(ctx, "r1", ann))
-	if _, err := s.RestoreDocumentRevision(ctx, "role", 1, ann); !errors.Is(err, domain.ErrRestoreConflict) {
+	if _, err := s.RestoreDocumentRevision(ctx, "role", 1, nil, ann); !errors.Is(err, domain.ErrRestoreConflict) {
 		t.Errorf("role gone: %v", err)
 	}
 	if _, err := s.GetDocument(ctx, "mem"); !errors.Is(err, domain.ErrNotFound) {
@@ -240,15 +240,15 @@ func TestPurgeDocumentRevisions_Targets(t *testing.T) {
 		u := domain.DocumentUpdate{Title: "T", Content: "v2"}
 		switch d.Kind {
 		case domain.DocumentKindTeamMemory:
-			mustDo(t, s.UpdateTeamMemory(ctx, d.TeamID, d.ID, u, ann))
+			mustDo(t, errOf(s.UpdateTeamMemory(ctx, d.TeamID, d.ID, u, ann)))
 		case domain.DocumentKindOrgMemory, domain.DocumentKindProjectMemory:
-			mustDo(t, s.UpdateSharedMemory(ctx, d.Kind, d.ID, u, ann))
+			mustDo(t, errOf(s.UpdateSharedMemory(ctx, d.Kind, d.ID, u, ann)))
 		default:
-			mustDo(t, s.UpdateDocument(ctx, d.ID, u, ann))
+			mustDo(t, errOf(s.UpdateDocument(ctx, d.ID, u, ann)))
 		}
 	}
 	// A deleted document is purged entirely, also its last version.
-	mustDo(t, s.DeleteDocument(ctx, "proj2", ann))
+	mustDo(t, s.DeleteDocument(ctx, "proj2", nil, ann))
 	one := domain.PurgeRule{KeepLast: 1}
 
 	for _, c := range []struct {

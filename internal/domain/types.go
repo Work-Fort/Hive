@@ -252,8 +252,11 @@ type Document struct {
 	// PromotedFrom lists the lower-level memory documents a promoted rule was
 	// made from, so later reviews do not move it back down.
 	PromotedFrom []MemorySource `json:"PromotedFrom,omitempty"`
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// Revision is the number of the document's latest version. Zero when the
+	// document was read without it, such as a search hit.
+	Revision  int `json:"Revision,omitempty"`
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // MemorySearch is a full-text search over memory documents.

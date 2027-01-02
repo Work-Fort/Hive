@@ -159,39 +159,39 @@ func (s memorySwitchStore) CreateDocument(ctx context.Context, d *domain.Documen
 	return s.Store.CreateDocument(ctx, d, actor)
 }
 
-func (s memorySwitchStore) UpdateDocument(ctx context.Context, id string, u domain.DocumentUpdate, actor domain.Actor) error {
+func (s memorySwitchStore) UpdateDocument(ctx context.Context, id string, u domain.DocumentUpdate, actor domain.Actor) (*domain.Document, error) {
 	if err := s.checkID(ctx, id); err != nil {
-		return err
+		return nil, err
 	}
 	return s.Store.UpdateDocument(ctx, id, u, actor)
 }
 
-func (s memorySwitchStore) UpdateTeamMemory(ctx context.Context, teamID, id string, u domain.DocumentUpdate, actor domain.Actor) error {
+func (s memorySwitchStore) UpdateTeamMemory(ctx context.Context, teamID, id string, u domain.DocumentUpdate, actor domain.Actor) (*domain.Document, error) {
 	if err := s.checkID(ctx, id); err != nil {
-		return err
+		return nil, err
 	}
 	return s.Store.UpdateTeamMemory(ctx, teamID, id, u, actor)
 }
 
-func (s memorySwitchStore) UpdateSharedMemory(ctx context.Context, kind domain.DocumentKind, id string, u domain.DocumentUpdate, actor domain.Actor) error {
+func (s memorySwitchStore) UpdateSharedMemory(ctx context.Context, kind domain.DocumentKind, id string, u domain.DocumentUpdate, actor domain.Actor) (*domain.Document, error) {
 	if err := s.checkID(ctx, id); err != nil {
-		return err
+		return nil, err
 	}
 	return s.Store.UpdateSharedMemory(ctx, kind, id, u, actor)
 }
 
-func (s memorySwitchStore) DeleteDocument(ctx context.Context, id string, actor domain.Actor) error {
+func (s memorySwitchStore) DeleteDocument(ctx context.Context, id string, base *int, actor domain.Actor) error {
 	if err := s.checkID(ctx, id); err != nil {
 		return err
 	}
-	return s.Store.DeleteDocument(ctx, id, actor)
+	return s.Store.DeleteDocument(ctx, id, base, actor)
 }
 
-func (s memorySwitchStore) RestoreDocumentRevision(ctx context.Context, documentID string, number int, actor domain.Actor) (*domain.Document, error) {
+func (s memorySwitchStore) RestoreDocumentRevision(ctx context.Context, documentID string, number int, base *int, actor domain.Actor) (*domain.Document, error) {
 	if err := s.checkID(ctx, documentID); err != nil {
 		return nil, err
 	}
-	return s.Store.RestoreDocumentRevision(ctx, documentID, number, actor)
+	return s.Store.RestoreDocumentRevision(ctx, documentID, number, base, actor)
 }
 
 func (s memorySwitchStore) CreateDocumentAttachment(ctx context.Context, a *domain.DocumentAttachmentData) error {

@@ -140,13 +140,13 @@ func TestOrgAndProjectMemoryStore(t *testing.T) {
 	docs, err = s.ListProjectMemory(ctx, "p2")
 	check("other project", docs, err)
 
-	mustDo(t, s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "org_memory-old", domain.DocumentUpdate{Title: "renamed", Content: "body"}, domain.ActorNamed("bob")))
+	mustDo(t, errOf(s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "org_memory-old", domain.DocumentUpdate{Title: "renamed", Content: "body"}, domain.ActorNamed("bob"))))
 	docs, err = s.ListOrgMemory(ctx)
 	check("org after update", docs, err, "org_memory-old", "org_memory-new")
 	if d := docs[0]; d.Title != "renamed" || d.Content != "body" || d.AuthorID != "alice" || d.UpdatedBy != "bob" {
 		t.Errorf("updated = %+v", d)
 	}
-	if err := s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "project_memory-old", domain.DocumentUpdate{Title: "x", Content: "x"}, domain.ActorNamed("eve")); !errors.Is(err, domain.ErrNotFound) {
+	if err := errOf(s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "project_memory-old", domain.DocumentUpdate{Title: "x", Content: "x"}, domain.ActorNamed("eve"))); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("update project memory as org memory = %v", err)
 	}
 

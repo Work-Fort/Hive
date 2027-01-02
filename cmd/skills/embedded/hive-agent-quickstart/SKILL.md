@@ -38,6 +38,7 @@ hive memory get <doc-id>
 hive memory create --title "Workspace Notes" --content "Short note"
 cat notes.md | hive memory create --title "Runbook" --content-file -
 hive memory update <doc-id> --content-file ./updated.md
+hive memory update <doc-id> --content-file ./updated.md --base-revision 12  # refused if the document changed since "Revision: 12" in hive memory get
 hive memory delete <doc-id>
 ```
 

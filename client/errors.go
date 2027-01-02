@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 // Sentinel errors for common HTTP status codes. Use errors.Is to check.
@@ -49,6 +50,7 @@ var (
 type APIError struct {
 	StatusCode int
 	Message    string
+	conflict   *DocumentConflictError
 	// sentinel wraps one of the package-level sentinel errors when the status
 	// code matches a known value.
 	sentinel error
@@ -64,6 +66,22 @@ func (e *APIError) Error() string {
 // Unwrap allows errors.Is to match sentinel errors.
 func (e *APIError) Unwrap() error { return e.sentinel }
 
+// DocumentConflictError is the ErrConflict of a conditional document write
+// (WithBaseRevision, IfDocumentRevision) whose revision is no longer current.
+// Nothing was changed. errors.As also finds its *APIError.
+type DocumentConflictError struct {
+	// CurrentRevision is the document's current revision, and UpdatedBy and
+	// UpdatedAt are who made it and when.
+	CurrentRevision int
+	UpdatedBy       string
+	UpdatedAt       time.Time
+	api             *APIError
+}
+
+func (e *DocumentConflictError) Error() string { return e.api.Error() }
+
+func (e *DocumentConflictError) Unwrap() error { return e.api }
+
 // decodeAPIError reads the response body and returns an *APIError. It maps
 // known status codes to sentinel errors via Unwrap.
 //
@@ -77,6 +95,10 @@ func decodeAPIError(resp *http.Response) *APIError {
 		Detail  string `json:"detail"`  // Huma / RFC 9457 format
 		Message string `json:"message"` // ProvisioningError
 		Code    string `json:"code"`
+		// Of a document conflict.
+		CurrentRevision *int      `json:"current_revision"`
+		UpdatedBy       string    `json:"updated_by"`
+		UpdatedAt       time.Time `json:"updated_at"`
 	}
 	// Best-effort decode; ignore errors (body may be empty or non-JSON).
 	json.NewDecoder(resp.Body).Decode(&body) //nolint:errcheck
@@ -103,6 +125,9 @@ func decodeAPIError(resp *http.Response) *APIError {
 		ae.sentinel = ErrNotFound
 	case http.StatusConflict:
 		ae.sentinel = ErrConflict
+		if body.CurrentRevision != nil {
+			ae.conflict = &DocumentConflictError{CurrentRevision: *body.CurrentRevision, UpdatedBy: body.UpdatedBy, UpdatedAt: body.UpdatedAt, api: ae}
+		}
 	case http.StatusPreconditionFailed:
 		ae.sentinel = ErrPreconditionFailed
 	case http.StatusRequestEntityTooLarge:

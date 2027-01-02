@@ -33,7 +33,7 @@ func setDocumentLoad(ctx context.Context, s *Store, id string, load domain.Docum
 	if err != nil {
 		return err
 	}
-	return s.UpdateDocument(ctx, id, domain.DocumentUpdate{Title: d.Title, Content: d.Content, Load: load}, domain.ActorNamed("test"))
+	return errOf(s.UpdateDocument(ctx, id, domain.DocumentUpdate{Title: d.Title, Content: d.Content, Load: load}, domain.ActorNamed("test")))
 }
 
 func TestDocumentLoad(t *testing.T) {
@@ -78,7 +78,7 @@ func TestDocumentLoad(t *testing.T) {
 		t.Errorf("ref after set = %s", d.Load)
 	}
 	// Content updates keep the load.
-	mustDo(t, s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "plain", domain.DocumentUpdate{Title: "Plain 2", Content: "body"}, domain.ActorNamed("bob")))
+	mustDo(t, errOf(s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "plain", domain.DocumentUpdate{Title: "Plain 2", Content: "body"}, domain.ActorNamed("bob"))))
 	if d, _ := s.GetDocument(ctx, "plain"); d.Load != domain.DocumentLoadReference {
 		t.Errorf("plain after update = %s", d.Load)
 	}
@@ -159,14 +159,14 @@ func TestSearchMemory(t *testing.T) {
 	}
 
 	// The index follows updates and deletes, including cascades.
-	mustDo(t, s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "deploy", domain.DocumentUpdate{Title: "Rollout steps", Content: "Ship it carefully."}, domain.ActorNamed("bob")))
+	mustDo(t, errOf(s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "deploy", domain.DocumentUpdate{Title: "Rollout steps", Content: "Ship it carefully."}, domain.ActorNamed("bob"))))
 	if got := searchIDs(t, s, domain.MemorySearch{Query: "checklist"}); len(got) != 0 {
 		t.Errorf("old title still found: %v", got)
 	}
 	if got := searchIDs(t, s, domain.MemorySearch{Query: "carefully rollout"}); !slices.Equal(got, []string{"deploy"}) {
 		t.Errorf("new content = %v", got)
 	}
-	mustDo(t, s.DeleteDocument(ctx, "notes", domain.ActorNamed("test")), s.DeleteTeam(ctx, "t2", domain.ActorNamed("test")), s.DeleteProject(ctx, "p1", domain.ActorNamed("test")))
+	mustDo(t, s.DeleteDocument(ctx, "notes", nil, domain.ActorNamed("test")), s.DeleteTeam(ctx, "t2", domain.ActorNamed("test")), s.DeleteProject(ctx, "p1", domain.ActorNamed("test")))
 	if got := searchIDs(t, s, domain.MemorySearch{Query: "bible"}); len(got) != 0 {
 		t.Errorf("after deletes, bible = %v", got)
 	}

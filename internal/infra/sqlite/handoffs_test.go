@@ -294,13 +294,13 @@ func TestAgentHandoffRevocation(t *testing.T) {
 		{"project memory disabled", onlyA1, func(s *Store) error { _, err := s.SetProjectMemory(ctx, "prj_1", domain.MemoryDisabled); return err }},
 		{"project moved to a team", both, func(s *Store) error { _, err := s.UpdateProject(ctx, "prj_1", "", "tm_2"); return err }},
 		{"org memory changed", both, func(s *Store) error {
-			return s.UpdateDocument(ctx, "doc-org", domain.DocumentUpdate{Title: "t", Content: text}, actor)
+			return errOf(s.UpdateDocument(ctx, "doc-org", domain.DocumentUpdate{Title: "t", Content: text}, actor))
 		}},
-		{"org memory deleted", both, func(s *Store) error { return s.DeleteDocument(ctx, "doc-org", actor) }},
-		{"team memory deleted", both, func(s *Store) error { return s.DeleteDocument(ctx, "doc-team", actor) }},
-		{"project memory deleted", both, func(s *Store) error { return s.DeleteDocument(ctx, "doc-project", actor) }},
-		{"role document deleted", both, func(s *Store) error { return s.DeleteDocument(ctx, "doc-role", actor) }},
-		{"own memory deleted", onlyA1, func(s *Store) error { return s.DeleteDocument(ctx, "doc-own", actor) }},
+		{"org memory deleted", both, func(s *Store) error { return s.DeleteDocument(ctx, "doc-org", nil, actor) }},
+		{"team memory deleted", both, func(s *Store) error { return s.DeleteDocument(ctx, "doc-team", nil, actor) }},
+		{"project memory deleted", both, func(s *Store) error { return s.DeleteDocument(ctx, "doc-project", nil, actor) }},
+		{"role document deleted", both, func(s *Store) error { return s.DeleteDocument(ctx, "doc-role", nil, actor) }},
+		{"own memory deleted", onlyA1, func(s *Store) error { return s.DeleteDocument(ctx, "doc-own", nil, actor) }},
 		{"api key revoked", onlyA1, func(s *Store) error { return s.RevokeAPIKey(ctx, "ak-a1", time.Now()) }},
 		{"api key scopes changed", onlyA1, func(s *Store) error {
 			_, err := s.db.Exec(`UPDATE api_keys SET scopes = '["task:read"]' WHERE id = 'ak-a1'`)
@@ -332,7 +332,7 @@ func TestAgentHandoffRevocation(t *testing.T) {
 		}},
 		{"api key used", none, func(s *Store) error { return s.TouchAPIKeyLastUsed(ctx, "ak-a1", time.Now()) }},
 		{"own memory changed", none, func(s *Store) error {
-			return s.UpdateDocument(ctx, "doc-own", domain.DocumentUpdate{Title: "t", Content: text}, actor)
+			return errOf(s.UpdateDocument(ctx, "doc-own", domain.DocumentUpdate{Title: "t", Content: text}, actor))
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -415,7 +415,7 @@ func TestAgentHandoffRevocationRolledBack(t *testing.T) {
 func TestAgentHandoffPutRevokeRace(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	revoke := func(s *Store) error { return s.DeleteDocument(ctx, "doc-org", domain.ActorNamed("test")) }
+	revoke := func(s *Store) error { return s.DeleteDocument(ctx, "doc-org", nil, domain.ActorNamed("test")) }
 
 	t.Run("put commits first", func(t *testing.T) {
 		s := handoffFixture(t)

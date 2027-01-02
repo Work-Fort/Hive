@@ -184,6 +184,7 @@ func registerTools(s *server.MCPServer, deps MCPDeps) {
 			mcp.WithString("title", mcp.Description("New title (omit to keep current)")),
 			mcp.WithString("content", mcp.Description("New content (omit to keep current)")),
 			mcp.WithString("load", mcp.Description("New load (omit to keep current): always (in your provisioning at every start, the default) reference (left out of provisioning, only counted; find it with search_memory) or scaffold (examples and procedures: reference for frontier models, loaded for standard and basic ones within their memory budget)"), mcp.Enum("always", "reference", "scaffold")),
+			mcp.WithNumber("base_revision", mcp.Description("Revision your change is based on, as get_memory returned it. The update is refused, naming who changed the document and when, if someone changed it since. Omit to overwrite in any case")),
 		),
 		makeUpdateMemory(deps),
 	)

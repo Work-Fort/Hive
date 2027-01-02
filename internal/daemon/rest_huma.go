@@ -28,6 +28,9 @@ func mapDomainErr(err error) error {
 	if status, ok := errors.AsType[huma.StatusError](err); ok {
 		return status
 	}
+	if c, ok := errors.AsType[*domain.DocumentRevisionConflictError](err); ok {
+		return mapDocumentConflict(c)
+	}
 	switch {
 	case errors.Is(err, domain.ErrPermissionDenied):
 		return huma.NewError(http.StatusForbidden, err.Error())
@@ -103,7 +106,7 @@ func docToResponse(d *domain.Document) documentResponse {
 		ID: d.ID, Kind: string(d.Kind), Title: d.Title, Content: d.Content,
 		RoleID: d.RoleID, AgentID: d.AgentID, TeamID: d.TeamID, ProjectID: d.ProjectID, AuthorID: d.AuthorID, UpdatedBy: d.UpdatedBy,
 		Load: string(documentLoad(d)), GivenBy: d.GivenBy, PromotedFrom: memorySourcesToBody(d.PromotedFrom),
-		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
+		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Revision: d.Revision,
 	}
 }
 
@@ -472,6 +475,9 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		if err := refuseBuiltinRole(ctx, store, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
+		if err := refuseCreateBase(input.IfMatch, input.Body.BaseRevision); err != nil {
+			return nil, err
+		}
 		doc := &domain.Document{
 			ID: NewID("doc"), Kind: domain.DocumentKindRole,
 			Title: input.Body.Title, Content: input.Body.Content, RoleID: input.ID,
@@ -479,11 +485,7 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		if err := store.CreateDocument(ctx, doc, callerActor(ctx)); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		created, err := store.GetDocument(ctx, doc.ID)
-		if err != nil {
-			return nil, mapDomainErr(err)
-		}
-		return &DocumentOutput{Body: docToResponse(created)}, nil
+		return documentOutput(doc), nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -497,7 +499,7 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return &DocumentOutput{Body: docToResponse(doc)}, nil
+		return documentOutput(doc), nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -514,7 +516,7 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		if doc.Kind == domain.DocumentKindRole {
 			return nil, huma.Error404NotFound("document is not a memory document")
 		}
-		return &DocumentOutput{Body: docToResponse(doc)}, nil
+		return documentOutput(doc), nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -531,25 +533,27 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		if err := refuseBuiltinDocument(ctx, store, doc); err != nil {
 			return nil, mapDomainErr(err)
 		}
+		base, err := documentBase(input.IfMatch, input.Body.BaseRevision)
+		if err != nil {
+			return nil, err
+		}
+		u := documentUpdate(input.Body.Title, input.Body.Content, input.Body.Load, base)
 		if doc.Kind == domain.DocumentKindTeamMemory {
-			return updateTeamMemory(ctx, store, doc.TeamID, input.ID, input.Body.Title, input.Body.Content, input.Body.Load)
+			return updateTeamMemory(ctx, store, doc.TeamID, input.ID, u)
 		}
 		if doc.Kind.IsSharedMemory() {
-			return updateSharedMemory(ctx, store, doc, documentTeam(ctx, store, doc), input.Body.Title, input.Body.Content, input.Body.Load)
+			return updateSharedMemory(ctx, store, doc, documentTeam(ctx, store, doc), u)
 		}
 		if l, err := domain.ParseDocumentLoad(input.Body.Load); err != nil {
 			return nil, mapDomainErr(err)
 		} else if err := domain.ValidateDocumentLoad(doc.Kind, l); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := store.UpdateDocument(ctx, input.ID, documentUpdate(input.Body.Title, input.Body.Content, input.Body.Load), callerActor(ctx)); err != nil {
-			return nil, mapDomainErr(err)
-		}
-		updated, err := store.GetDocument(ctx, input.ID)
+		updated, err := store.UpdateDocument(ctx, input.ID, u, callerActor(ctx))
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return &DocumentOutput{Body: docToResponse(updated)}, nil
+		return documentOutput(updated), nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -559,7 +563,7 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		Summary:       "Delete a document",
 		DefaultStatus: http.StatusNoContent,
 		Tags:          []string{"Documents"},
-	}, func(ctx context.Context, input *IDPathInput) (*struct{}, error) {
+	}, func(ctx context.Context, input *DeleteDocumentInput) (*struct{}, error) {
 		doc, err := authorized(ctx, input.ID, true)
 		if err != nil {
 			return nil, mapDomainErr(err)
@@ -567,13 +571,17 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		if err := refuseBuiltinDocument(ctx, store, doc); err != nil {
 			return nil, mapDomainErr(err)
 		}
+		base, err := documentBase(input.IfMatch, nil)
+		if err != nil {
+			return nil, err
+		}
 		if doc.Kind == domain.DocumentKindTeamMemory {
-			return nil, deleteTeamMemory(ctx, store, doc.TeamID, input.ID)
+			return nil, deleteTeamMemory(ctx, store, doc.TeamID, input.ID, base)
 		}
 		if doc.Kind.IsSharedMemory() {
-			return nil, deleteSharedMemory(ctx, store, doc, documentTeam(ctx, store, doc))
+			return nil, deleteSharedMemory(ctx, store, doc, documentTeam(ctx, store, doc), base)
 		}
-		return nil, mapDomainErr(store.DeleteDocument(ctx, input.ID, callerActor(ctx)))
+		return nil, mapDomainErr(store.DeleteDocument(ctx, input.ID, base, callerActor(ctx)))
 	})
 
 	huma.Register(api, huma.Operation{
@@ -626,6 +634,9 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		if err := authz.AuthorizeREST(ctx, "memory:write", agent.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
+		if err := refuseCreateBase(input.IfMatch, input.Body.BaseRevision); err != nil {
+			return nil, err
+		}
 		doc := &domain.Document{
 			ID: NewID("doc"), Kind: domain.DocumentKindMemory,
 			Title: input.Body.Title, Content: input.Body.Content, AgentID: input.ID,
@@ -634,11 +645,7 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		if err := store.CreateDocument(ctx, doc, callerActor(ctx)); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		created, err := store.GetDocument(ctx, doc.ID)
-		if err != nil {
-			return nil, mapDomainErr(err)
-		}
-		return &DocumentOutput{Body: docToResponse(created)}, nil
+		return documentOutput(doc), nil
 	})
 }
 
