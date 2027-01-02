@@ -80,7 +80,7 @@ func NewCmd(version string) *cobra.Command {
 	flags.String("metrics-listen-addr", "", "Listen address of the unauthenticated Prometheus metrics listener, e.g. 127.0.0.1:9464 (default off)")
 	flags.String("default-keeper", "", "Deprecated: imported into the database once, then ignored; use hive settings keepers set. Principal that keeps the sign-in of new openai-chatgpt accounts that name no keeper")
 
-	flags.String("default-login-keeper", "", "Deprecated: imported into the database once, then ignored; use hive settings keepers set. Principal the app offers as keeper of claude-acp, agy-acp and github-copilot accounts (env HIVE_DEFAULT_LOGIN_KEEPER); never filled in by Hive")
+	flags.String("default-login-keeper", "", "Deprecated: imported into the database once, then ignored; use hive settings keepers set. Principal the app offers as keeper of claude-acp, agy-acp, github-copilot and grok-acp accounts (env HIVE_DEFAULT_LOGIN_KEEPER); never filled in by Hive")
 
 	flags.String("public-url", "", "Address at which a person opens Hive's pages in the browser, including any path in front of them (env HIVE_PUBLIC_URL); the link of a model issue")
 

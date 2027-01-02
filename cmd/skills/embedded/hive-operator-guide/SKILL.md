@@ -311,14 +311,14 @@ explicit `--keeper` and `--credential-ref` values win, but a credential name tha
 inventory already has is refused (409). Without a default keeper the page says sign-in isn't available.
 The last step sets a model on the account as the default profile of the chosen teams; until a team or agent selects the
 account, nothing runs on it.
-`anthropic-api`, `google-api` and `openai-compatible` accounts can use the same sign-in to take an API key through the
+`anthropic-api`, `google-api`, `xai-api` and `openai-compatible` accounts can use the same sign-in to take an API key through the
 keeper, but only when you set `--keeper` (the default keeper is never applied to them). Without a keeper they keep
 reading the key from the agents' secrets directory. With one, the credential is a folder in the auth share named by
 `--credential-ref` (default: the account name; 409 when taken).
-`claude-acp`, `agy-acp` and `github-copilot` accounts with a `--keeper` sign in with their own program, run by the
+`claude-acp`, `agy-acp`, `github-copilot` and `grok-acp` accounts with a `--keeper` sign in with their own program, run by the
 keeper: the user's click calls `POST /v1/catalog/accounts/{account}/sign-in/start` (global `agent:manage`), the keeper
 sees `start_id` in `GET /v1/catalog/sign-ins` and answers with `PUT .../sign-in/request` carrying `start_id` and the
-link `url`. A start expires after 5 minutes. Setting a keeper on an existing `claude-acp` or `agy-acp` account keeps its `credential_ref`
+link `url`. A start expires after 5 minutes. Setting a keeper on an existing `claude-acp`, `agy-acp` or `grok-acp` account keeps its `credential_ref`
 (its login folder is already in the inventory); `github-copilot` gets the full 409 check. The suggested login keeper (`hive settings keepers set --default-login-keeper <name>`) is only shown
 to the app (`default_login_keeper`); Hive never fills it in. Without a keeper nothing changes, and a keeper may still
 report and read the account's models.
@@ -330,10 +330,20 @@ Changing the keeper or the kind signs the account out. A scoped API key for the 
 `--credential-ref` is optional: name a secret holding a PAT (`/run/secrets/<ref>`), name a shared
 device-flow login (`/run/workfort-auth/<ref>`, used as `COPILOT_HOME`), or leave it empty.
 
+Grok has two kinds, and neither falls back to the other:
+
+- `grok-acp` is a Grok subscription. It runs the Grok Build CLI over ACP (`adjutant-acp`/`grok`/`xai`).
+  `--credential-ref` names a shared login (`/run/workfort-auth/<ref>`) and is optional. It never uses an API key.
+- `xai-api` is a pay-as-you-go key from the xAI Console (`adjutant-native`/`responses-loop`/`xai`).
+  `--credential-ref` is required. It refuses a base URL, so the key only goes to xAI; use `openai-compatible` for another
+  host. Its profiles take `reasoning_effort` (`low`, `medium`, `high` or `max`, as the model allows).
+
 ```bash
 hive catalog accounts create claude-work --kind claude-acp --credential-ref claude-work
 hive catalog accounts create copilot --kind github-copilot --credential-ref copilot-token   # PAT secret
 hive catalog accounts create copilot-shared --kind github-copilot --credential-ref copilot-login  # shared login
+hive catalog accounts create grok --kind grok-acp --keeper <keeper>   # subscription, sign in from the page
+hive catalog accounts create xai --kind xai-api --credential-ref xai-api-key --tier overflow   # API key secret
 hive catalog accounts create local --kind openai-compatible --base-url http://127.0.0.1:8000/v1
 hive catalog accounts create chatgpt --kind openai-chatgpt   # default keeper and credential name
 hive catalog presets create kimi --provider openai-compatible --model '*kimi*' --settings '{"echo_reasoning_content":true}'

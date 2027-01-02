@@ -468,6 +468,53 @@ func TestGitHubCopilotAccount_REST(t *testing.T) {
 	}
 }
 
+func TestGrokAndXAIAccounts_REST(t *testing.T) {
+	e := newDBPolicyEnv(t, []string{"root-admin"})
+	const root, accounts = "root-tok", "/v1/catalog/accounts"
+	if err := e.store.CreateAgent(context.Background(), &domain.Agent{ID: "hive-dev", Name: "hive-dev", TeamID: e.teamA.ID}); err != nil {
+		t.Fatal(err)
+	}
+	e.tokens["dev-tok"] = hiveauth.Identity{Subject: "hive-dev", Username: "hive-dev", AuthMethod: "mtls"}
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/policy/rules", root,
+		map[string]any{"team": "self", "principals": []string{"hive-dev"}, "capabilities": []string{"role:read", "memory:read"}})
+
+	e.expect(http.StatusCreated, http.MethodPost, accounts, root, map[string]any{"name": "grok", "kind": "grok-acp", "credential_ref": "grok"})
+	e.expect(http.StatusCreated, http.MethodPost, accounts, root, map[string]any{"name": "xai", "kind": "xai-api", "credential_ref": "xai-key"})
+
+	for _, tc := range []struct{ account, kind, runtime, harness, credential, allot string }{
+		{"grok", "grok-acp", "adjutant-acp", "grok", "grok", "grok"},
+		{"xai", "xai-api", "adjutant-native", "responses-loop", "xai-key", "xai-api"},
+	} {
+		e.expect(http.StatusOK, http.MethodPut, "/v1/agents/hive-dev/profile", root,
+			map[string]any{"account": tc.account, "model": "grok-5-beta", "settings": map[string]any{"reasoning_effort": "max"}})
+		got := decodeJSON[struct {
+			Profile map[string]any `json:"profile"`
+		}](t, e.expect(http.StatusOK, http.MethodGet, "/v1/agents/me/provisioning", "dev-tok", nil)).Profile
+		for field, want := range map[string]string{"account_kind": tc.kind, "runtime": tc.runtime, "harness": tc.harness,
+			"provider": "xai", "credential_ref": tc.credential, "allot_provider": tc.allot} {
+			if got[field] != want {
+				t.Errorf("%s: %s = %v, want %q", tc.account, field, got[field], want)
+			}
+		}
+		if _, ok := got["base_url"]; ok {
+			t.Errorf("%s: base_url = %v", tc.account, got["base_url"])
+		}
+	}
+
+	// The key never goes to another host: not on creation, on an update, or
+	// with an address left over from another kind.
+	gateway := "https://gateway.example.com/v1"
+	e.expect(http.StatusUnprocessableEntity, http.MethodPost, accounts, root,
+		map[string]any{"name": "bad", "kind": "xai-api", "credential_ref": "xai-key", "base_url": gateway})
+	e.expect(http.StatusUnprocessableEntity, http.MethodPost, accounts, root,
+		map[string]any{"name": "bad", "kind": "xai-api", "credential_ref": "xai-key", "provider": "openai-compatible"})
+	e.expect(http.StatusUnprocessableEntity, http.MethodPatch, accounts+"/xai", root, map[string]any{"base_url": gateway})
+	e.expect(http.StatusCreated, http.MethodPost, accounts, root,
+		map[string]any{"name": "compat", "kind": "openai-compatible", "credential_ref": "compat-key", "base_url": gateway})
+	e.expect(http.StatusUnprocessableEntity, http.MethodPatch, accounts+"/compat", root, map[string]any{"kind": "xai-api"})
+	e.expect(http.StatusOK, http.MethodPatch, accounts+"/compat", root, map[string]any{"kind": "xai-api", "base_url": ""})
+}
+
 func TestProfiles_ListAgentProfiles(t *testing.T) {
 	e := newDBPolicyEnv(t, []string{"root-admin"})
 	ctx := context.Background()

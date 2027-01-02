@@ -13,6 +13,7 @@ import (
 var apiKeyKinds = []struct{ kind, baseURL string }{
 	{domain.AccountKindAnthropicAPI, ""},
 	{domain.AccountKindGoogleAPI, ""},
+	{domain.AccountKindXAIAPI, ""},
 	{domain.AccountKindOpenAICompatible, "https://llm.example.test/v1"},
 }
 

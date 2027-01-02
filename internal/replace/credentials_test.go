@@ -68,6 +68,7 @@ func TestCredentialSourceOfKind(t *testing.T) {
 		domain.AccountKindOpenAIChatGPT: domain.CredentialSourceAuthShare, domain.AccountKindAnthropicAPI: domain.CredentialSourceSecret,
 		domain.AccountKindGoogleAPI: domain.CredentialSourceSecret, domain.AccountKindOpenAICompatible: domain.CredentialSourceSecret,
 		domain.AccountKindCopilotToken: domain.CredentialSourceSecret, "github-copilot": "",
+		domain.AccountKindGrokACP: domain.CredentialSourceAuthShare, domain.AccountKindXAIAPI: domain.CredentialSourceSecret,
 	} {
 		if got := domain.CredentialSourceOfKind(kind); got != want {
 			t.Errorf("%s: source = %q, want %q", kind, got, want)

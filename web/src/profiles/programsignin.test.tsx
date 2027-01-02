@@ -27,6 +27,7 @@ const ANSWER = 'ab12-secret-code';
 describe.each([
   { kind: 'claude-acp', name: 'claude', provider: 'Claude' },
   { kind: 'agy-acp', name: 'antigravity', provider: 'Antigravity' },
+  { kind: 'grok-acp', name: 'grok', provider: 'Grok' },
 ])('signing in to $provider from the page', ({ kind, name, provider }) => {
   const h = harness();
 
@@ -516,7 +517,7 @@ function harness() {
       await new Promise((r) => setTimeout(r, 0));
     },
     async open(opts: { loginKeeper?: string }) {
-      const names = ['claude', 'antigravity', 'old', 'work', 'plain', 'copilot', 'api'];
+      const names = ['claude', 'antigravity', 'grok', 'old', 'work', 'plain', 'copilot', 'api'];
       h.hive = fakeHive({
         '/v1/health': { status: 'healthy', checks: [] },
         '/v1/catalog/credentials': { credentials: [] },

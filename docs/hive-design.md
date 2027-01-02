@@ -978,26 +978,31 @@ Enforced in two places:
   and never calls providers. `kind` is open-ended; well-known kinds map to provisioning:
   `claude-acp` → `adjutant-acp`/`claude-agent-acp`/`anthropic`, `agy-acp` → `adjutant-acp`/`agy`/`google`,
   `github-copilot` → `adjutant-acp`/`copilot`/`github-copilot` (optional `credential_ref`: a PAT secret or a shared login),
+  `grok-acp` (a Grok subscription) → `adjutant-acp`/`grok`/`xai` (optional `credential_ref`: a shared login),
   `anthropic-api` → `adjutant-native`/`anthropic-loop`/`anthropic`, `google-api` →
-  `adjutant-native`/`openai-loop`/`google`, `openai-compatible` → `adjutant-native`/`openai-loop`/`openai-compatible`,
+  `adjutant-native`/`openai-loop`/`google`, `xai-api` (an xAI Console API key) →
+  `adjutant-native`/`responses-loop`/`xai`, `openai-compatible` → `adjutant-native`/`openai-loop`/`openai-compatible`,
   `openai-chatgpt` (a ChatGPT subscription) → `adjutant-native`/`responses-loop`/`openai-chatgpt`.
   `adjutant-native` is the newer name of `adjutant-openai`; accounts that still name `adjutant-openai` keep it,
   and the two are aliases both ways.
   Custom kinds supply `runtime`, `harness` and `provider`. `base_url` is any http(s) URL (no allowlist,
   no embedded credentials); required for `openai-compatible`.
+  `xai-api` refuses `base_url` and any `provider` but `xai` (422), so that the key only goes to xAI's own endpoint; use
+  `openai-compatible` for another host. `grok-acp` and `xai-api` never stand in for each other: the subscription's
+  credential is always in the `auth_share` (the runtime ignores `XAI_API_KEY` for it), and the API account takes only a key.
   `openai-chatgpt` refuses `base_url`, `runtime`, `harness` and `provider` (422). On creation, or when an account changes
   to this kind, an empty `credential_ref` becomes the account name and an empty `keeper` becomes the
   [default keeper](#default-keepers-migration-068).
   A new `credential_ref`, generated or explicit, is refused (409) when another account uses it or the `auth_share`
   inventory lists it, because the keeper stores each sign-in in a folder of that name next to other logins.
   Other updates fill in nothing, so existing accounts keep their values.
-- **Sign-in** (`/v1/catalog/accounts/{account}/sign-in`, kinds `openai-chatgpt`, and `anthropic-api`, `google-api` and `openai-compatible` that name a `keeper`): the keeper (Adjutant)
+- **Sign-in** (`/v1/catalog/accounts/{account}/sign-in`, kinds `openai-chatgpt`, and `anthropic-api`, `google-api`, `xai-api` and `openai-compatible` that name a `keeper`): the keeper (Adjutant)
   creates the request and key pair and stores and renews the sign-in; the WorkFort desktop app signs the user
   in and encrypts the result to the request's `age` key; Hive passes the encrypted data on and never sees a
   token. The optional account field `keeper` (set with global `agent:manage`) names the one principal whose
   canonical name may make the keeper calls; no policy grant is needed and it gives no other access, and a
   scoped API key needs `account:keep`. Changing `keeper` or the kind deletes the sign-in.
-  The three API key kinds are opt-in: the default keeper is never filled in for them, on creation or on a kind change,
+  The four API key kinds are opt-in: the default keeper is never filled in for them, on creation or on a kind change,
   and an account without a keeper behaves as before (the key is a file in the agents' secrets directory, credential
   source `secret`). With a keeper the same encrypted delivery carries an API key
   (`{"version":1,"kind":"api-key","request_id","account_id","host_id","api_key"}`; Hive never checks the content), the
@@ -1005,7 +1010,7 @@ Enforced in two places:
   `credential_ref` gets the same 409 check as ChatGPT. `GET /v1/catalog/sign-ins` lists these accounts too and adds
   `base_url` (omitted when empty) so the keeper can try a key before storing it. `domain.KindHasSignIn` and
   `ProviderAccount.HasSignIn` are the one place that says which accounts have a sign-in.
-  **Program kinds** (migration 044): `claude-acp`, `agy-acp` and `github-copilot` with a `keeper` sign in with their
+  **Program kinds** (migration 044): `claude-acp`, `agy-acp`, `github-copilot` and `grok-acp` with a `keeper` sign in with their
   own program, run by the keeper. The link exists only while it runs, so the user's click starts it:
   `POST .../sign-in/start` (global `agent:manage`; 422 for other kinds and without a keeper;
   `domain.KindSignInStartedByUser`) stores a random `start_id` and `start_requested_at`, drops an open request and an
@@ -1022,9 +1027,9 @@ Enforced in two places:
   failed before it printed a link, or closes the request that answered it; 409 with nothing changed when the user has
   started again or the start has expired, 422 for other kinds. A report with neither `start_id` nor `request_id`, such
   as a failed renewal, only updates the state and leaves a pending start and an open request alone. A keeper set
-  on an existing `claude-acp` or `agy-acp` account without changing its `credential_ref` skips the `auth_share` inventory
+  on an existing `claude-acp`, `agy-acp` or `grok-acp` account without changing its `credential_ref` skips the `auth_share` inventory
   check (its login folder is there); `github-copilot` gets the full check (without a keeper its `credential_ref` names a
-  secret file). Another account's use of the name is 409 for all three.
+  secret file). Another account's use of the name is 409 for all four.
   The suggested login keeper is returned as `default_login_keeper` in `GET /v1/catalog/sign-in-settings`; Hive never
   fills it in. The keeper of a program account may also report and read its models.
   One principal may keep many accounts: `GET /v1/catalog/sign-ins` returns the caller's, and no others, as
@@ -1065,7 +1070,7 @@ Enforced in two places:
   `context_window`, `default_settings` or `features` keeps the stored value (Adjutant's Claude reports carry
   only `id` and `display_name`). One invalid entry rejects the whole request (422).
   **Reporters.** An account has one reporter: an identity with `agent:configure` (cluster) or the account's
-  `keeper` (single host; set explicitly, kinds `openai-chatgpt`, `anthropic-api`, `google-api`, `openai-compatible` and `claude-acp`, `agy-acp`, `github-copilot`). The keeper of a program account
+  `keeper` (single host; set explicitly, kinds `openai-chatgpt`, `anthropic-api`, `google-api`, `xai-api`, `openai-compatible` and `claude-acp`, `agy-acp`, `github-copilot`, `grok-acp`). The keeper of a program account
   may report and read that account's models; with a keeper those accounts also have the sign-in described above (before
   that, no sign-in route accepted them). The default keeper still applies to `openai-chatgpt`
   alone. Ordinary agents do not report. The keeper (or any reader) may `GET` the models of its own account; the
@@ -1125,7 +1130,7 @@ Enforced in two places:
   - Accounts carry `tier` (`subscription`, the default, or `overflow`; input `api` is an alias of `overflow`),
     `routable` (default `true`; `false` excludes the account from dynamic routing, while profiles that pin it
     still work), `allot_provider` (default derived from the kind: `claude-acp` → `claude`, `agy-acp` → `agy`,
-    otherwise the kind without a trailing `-acp`) and `allot_account` (default: the account name). Responses
+    `grok-acp` → `grok`, otherwise the kind without a trailing `-acp`) and `allot_account` (default: the account name). Responses
     show the effective values.
   - Discovered models carry `canonical_model` (the logical model a native ID serves; empty means the native ID
     is canonical, and responses show the effective value) and `allot_group` (Allot quota group, e.g. `3p`,
@@ -1195,7 +1200,7 @@ Enforced in two places:
   `failed` allow another try, closing the drawer calls the bridge's `cancel()`, and `connected` leads on to the
   model and teams. When the keeper reports `failed` with a reason and no request, only the reason is shown and nothing
   starts by itself.
-  **Claude and Antigravity** (`claude-acp`, `agy-acp`; one constant, `SIGN_IN_PROGRAMS` in `web/src/profiles/model.ts`, lists
+  **Claude, Antigravity and Grok** (`claude-acp`, `agy-acp`, `grok-acp`; one constant, `SIGN_IN_PROGRAMS` in `web/src/profiles/model.ts`, lists
   the offered kinds, so Copilot is added with one line once the keeper supports it) sign in from the account page with
   their provider's own program, run by the keeper. Adding one: when `GET /v1/catalog/sign-in-settings` returns a
   `default_login_keeper`, the form offers "Sign in here" (creates the account with `keeper: <default_login_keeper>` and no
@@ -1459,7 +1464,7 @@ Models → Runtime environment**.
 #### Default keepers (migration 068)
 
 `keeper_settings` holds `default_keeper`, the keeper of new `openai-chatgpt` accounts that name none, and
-`default_login_keeper`, which apps suggest for `claude-acp`, `agy-acp` and `github-copilot` accounts and Hive never
+`default_login_keeper`, which apps suggest for `claude-acp`, `agy-acp`, `github-copilot` and `grok-acp` accounts and Hive never
 fills in. Accounts and the sign-in settings read them each time, so a change needs no restart. Accounts that have a
 keeper keep it.
 

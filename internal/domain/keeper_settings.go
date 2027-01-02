@@ -12,8 +12,8 @@ type KeeperSettings struct {
 	// DefaultKeeper keeps new openai-chatgpt accounts that name no keeper
 	// ("" = none).
 	DefaultKeeper string
-	// DefaultLoginKeeper is only suggested by apps for claude-acp, agy-acp and
-	// github-copilot accounts ("" = none). Hive never fills it in.
+	// DefaultLoginKeeper is only suggested by apps for claude-acp, agy-acp,
+	// github-copilot and grok-acp accounts ("" = none). Hive never fills it in.
 	DefaultLoginKeeper string
 }
 
