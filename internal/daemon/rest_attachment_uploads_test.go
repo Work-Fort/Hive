@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -96,6 +97,45 @@ func (q *testQuota) state() [2]int64 {
 	}
 	return [2]int64{q.used, reserved}
 }
+
+// refundCall is a call of Delete, which has no id, or DeleteObject.
+type refundCall struct {
+	id    string
+	bytes int64
+}
+
+// plainQuota records the calls of Delete.
+type plainQuota struct {
+	*testQuota
+	calls []refundCall
+}
+
+func (q *plainQuota) Delete(ctx context.Context, n int64) error {
+	q.calls = append(q.calls, refundCall{bytes: n})
+	return q.testQuota.Delete(ctx, n)
+}
+
+// keyedQuota is an AttachmentQuotaDeleter that gives bytes back once per ID.
+type keyedQuota struct {
+	plainQuota
+	refunded map[string]bool
+}
+
+func (q *keyedQuota) DeleteObject(ctx context.Context, id string, n int64) error {
+	q.calls = append(q.calls, refundCall{id, n})
+	if q.refunded[id] {
+		return nil
+	}
+	q.refunded[id] = true
+	return q.testQuota.Delete(ctx, n)
+}
+
+// crashStore fails to finish deletions, as if Hive had stopped before that.
+type crashStore struct{ domain.Store }
+
+var errCrash = errors.New("crash")
+
+func (crashStore) FinishObjectDeletion(context.Context, string) error { return errCrash }
 
 // uploadEnv is a server that keeps attachments in an object storage.
 type uploadEnv struct {
@@ -569,6 +609,48 @@ func TestDirectObjectUploadContract(t *testing.T) {
 		e.sweep(time.Hour)
 		e.wantKeys()
 		e.wantQuota(0, 0)
+	})
+
+	// refundAfterCrash deletes an attachment of 5 bytes and sweeps with quota,
+	// first with a crash between the refund and the end of the deletion.
+	refundAfterCrash := func(t *testing.T, e *uploadEnv, quota domain.AttachmentQuota) (deletionID string) {
+		t.Helper()
+		ctx := context.Background()
+		e.objects = NewAttachmentObjects(e.objects.storage, quota)
+		e.attach("kept.txt", "", "kept")
+		a := e.attach("a.txt", "", "hello")
+		e.wantQuota(9, 0)
+		// The quota never counted this one.
+		if err := e.store.QueueObjectDeletion(ctx, &domain.ObjectDeletion{ID: "odel_att_uncounted", StorageKey: "fort-a/hive/blobs/att_uncounted"}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		e.sweep(time.Second)
+		e.expect(http.StatusNoContent, http.MethodDelete, e.path("/"+a.GetId()), "root-tok", nil)
+		if err := e.objects.Sweep(ctx, crashStore{e.store}, time.Now().Add(time.Second)); !errors.Is(err, errCrash) {
+			t.Fatalf("sweep with a crash = %v", err)
+		}
+		e.wantQuota(4, 0)
+		e.sweep(time.Hour)
+		e.sweep(2 * time.Hour) // nothing is left to do
+		return "odel_" + a.GetId()
+	}
+
+	run("quota with deletion IDs", func(t *testing.T, e *uploadEnv) {
+		q := &keyedQuota{plainQuota: plainQuota{testQuota: e.quota}, refunded: map[string]bool{}}
+		id := refundAfterCrash(t, e, q)
+		if want := []refundCall{{id, 5}, {id, 5}}; !slices.Equal(q.calls, want) {
+			t.Errorf("calls = %v, want %v", q.calls, want)
+		}
+		e.wantQuota(4, 0)
+	})
+
+	run("quota without deletion IDs", func(t *testing.T, e *uploadEnv) {
+		q := &plainQuota{testQuota: e.quota}
+		refundAfterCrash(t, e, q)
+		if want := []refundCall{{"", 5}, {"", 5}}; !slices.Equal(q.calls, want) {
+			t.Errorf("calls = %v, want %v", q.calls, want)
+		}
+		e.wantQuota(-1, 0) // Delete can't tell the retry
 	})
 
 	run("denials", func(t *testing.T, e *uploadEnv) {
