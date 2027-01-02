@@ -7,6 +7,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"time"
 
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
@@ -29,8 +30,11 @@ type Store struct {
 	paused *wake.Notifier
 }
 
-// pragmas is the connection setup every store uses.
-const pragmas = "?_pragma=journal_mode(wal)&_pragma=foreign_keys(on)&_pragma=secure_delete(1)"
+// pragmas is the connection setup every store uses. busy_timeout makes a
+// connection wait for the locks of others, such as CLI commands or a store that
+// is closing, instead of failing at once with SQLITE_BUSY. The driver sets it
+// before the other pragmas, which may need a lock themselves.
+const pragmas = "?_pragma=busy_timeout(5000)&_pragma=journal_mode(wal)&_pragma=foreign_keys(on)&_pragma=secure_delete(1)"
 
 // Open creates a new SQLite store, running migrations.
 func Open(dsn string) (*Store, error) {
@@ -79,7 +83,19 @@ func (s *Store) Ping(ctx context.Context) error {
 	return s.pool.PingContext(ctx)
 }
 
-// Close closes the database connection.
+// closeWait bounds how long Close waits for the connection.
+const closeWait = 2 * time.Second
+
+// Close closes the database connection. It first waits for a query or rollback
+// in progress: database/sql rolls canceled transactions back in the background,
+// and sql.DB.Close returns without waiting for connections in use, which would
+// leave the file open and locked. After closeWait it closes the pool anyway.
 func (s *Store) Close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
+	defer cancel()
+	// The pool has one connection, so getting it means nobody else uses it.
+	if c, err := s.pool.Conn(ctx); err == nil {
+		_ = c.Close()
+	}
 	return s.pool.Close()
 }
