@@ -634,9 +634,7 @@ export function App(props: HiveAppProps) {
             <void-alert-title>{e.title}</void-alert-title>
             <void-alert-description>{e.message}</void-alert-description>
             <void-alert-close>
-              <button type="button" aria-label="Dismiss">
-                &times;
-              </button>
+              <button type="button" aria-label="Dismiss" />
             </void-alert-close>
           </void-alert>
         )}

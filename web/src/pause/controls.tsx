@@ -20,7 +20,7 @@ export function PauseBar(props: { pauses: PauseStore; teams: Team[]; agents: Age
   return (
     <Show when={summary()}>
       {(s) => (
-        <void-alert color={s().stop ? 'error' : 'default'} data-fleet-pause={s().stop ? 'stop' : 'pause'}>
+        <void-alert color={s().stop ? 'error' : 'default'} hide-icon data-fleet-pause={s().stop ? 'stop' : 'pause'}>
           <void-alert-title>
             <FleetIcon name={s().stop ? 'stop' : 'pause'} size={24} />
             {s().title}
