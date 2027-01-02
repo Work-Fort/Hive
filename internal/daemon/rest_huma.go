@@ -31,6 +31,9 @@ func mapDomainErr(err error) error {
 	if c, ok := errors.AsType[*domain.DocumentRevisionConflictError](err); ok {
 		return mapDocumentConflict(c)
 	}
+	if c, ok := errors.AsType[*domain.BasePromptRevisionConflictError](err); ok {
+		return mapBasePromptConflict(c)
+	}
 	switch {
 	case errors.Is(err, domain.ErrPermissionDenied):
 		return huma.NewError(http.StatusForbidden, err.Error())
@@ -475,7 +478,7 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		if err := refuseBuiltinRole(ctx, store, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := refuseCreateBase(input.IfMatch, input.Body.BaseRevision); err != nil {
+		if err := refuseCreateBase("document", input.IfMatch, input.Body.BaseRevision); err != nil {
 			return nil, err
 		}
 		doc := &domain.Document{
@@ -634,7 +637,7 @@ func registerDocumentRoutes(api huma.API, store domain.Store, authz *AuthzServic
 		if err := authz.AuthorizeREST(ctx, "memory:write", agent.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := refuseCreateBase(input.IfMatch, input.Body.BaseRevision); err != nil {
+		if err := refuseCreateBase("document", input.IfMatch, input.Body.BaseRevision); err != nil {
 			return nil, err
 		}
 		doc := &domain.Document{

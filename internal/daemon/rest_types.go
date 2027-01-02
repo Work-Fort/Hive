@@ -562,7 +562,8 @@ type CreateAPIKeyOutput struct {
 // --- base prompts ---
 
 type CreateBasePromptInput struct {
-	Body struct {
+	IfMatch string `header:"If-Match" doc:"Refused with 400: a new base prompt has no revision"`
+	Body    struct {
 		Name            string `json:"name" doc:"Unique profile name" minLength:"1"`
 		ProviderPattern string `json:"provider_pattern,omitempty" doc:"Case-insensitive glob(s) on the inferred provider (anthropic, google, openai); '|' separates alternatives; empty matches all"`
 		RuntimePattern  string `json:"runtime_pattern,omitempty" doc:"Case-insensitive glob(s) on the agent runtime; empty matches all"`
@@ -571,12 +572,14 @@ type CreateBasePromptInput struct {
 		Enabled         *bool  `json:"enabled,omitempty" doc:"Whether the profile is active (default true)"`
 		Content         string `json:"content" doc:"Markdown prompt content" minLength:"1"`
 		TeamID          string `json:"team_id,omitempty" doc:"Limit the profile to members of this team; empty = system-level"`
+		BaseRevision    *int   `json:"base_revision,omitempty" doc:"Refused with 400: a new base prompt has no revision"`
 	}
 }
 
 type UpdateBasePromptInput struct {
-	ID   string `path:"id" doc:"Base prompt ID"`
-	Body struct {
+	ID      string `path:"id" doc:"Base prompt ID"`
+	IfMatch string `header:"If-Match" doc:"Revision the base prompt must still have, as sent in ETag (for example \"12\"); 409 otherwise. Omit to write in any case"`
+	Body    struct {
 		Name            *string `json:"name,omitempty" doc:"Unique profile name" minLength:"1"`
 		ProviderPattern *string `json:"provider_pattern,omitempty" doc:"Provider glob(s)"`
 		RuntimePattern  *string `json:"runtime_pattern,omitempty" doc:"Runtime glob(s)"`
@@ -585,7 +588,14 @@ type UpdateBasePromptInput struct {
 		Enabled         *bool   `json:"enabled,omitempty" doc:"Whether the profile is active"`
 		Content         *string `json:"content,omitempty" doc:"Markdown prompt content" minLength:"1"`
 		TeamID          *string `json:"team_id,omitempty" doc:"Move the profile to this team; empty string makes it system-level"`
+		// BaseRevision is nil when omitted; 0 is not.
+		BaseRevision *int `json:"base_revision,omitempty" doc:"Revision the change is based on, with the same meaning as If-Match; 409 when it is not current, 400 when the two differ"`
 	}
+}
+
+type DeleteBasePromptInput struct {
+	ID      string `path:"id" doc:"Base prompt ID"`
+	IfMatch string `header:"If-Match" doc:"Revision the base prompt must still have, as sent in ETag (for example \"12\"); 409 otherwise. Omit to delete in any case"`
 }
 
 type ListBasePromptsInput struct {
@@ -593,7 +603,9 @@ type ListBasePromptsInput struct {
 }
 
 type BasePromptOutput struct {
-	Body basePromptResponse
+	ETag     string `header:"ETag" doc:"Revision of the base prompt, for If-Match"`
+	Revision int    `header:"X-Base-Prompt-Revision" doc:"Revision of the base prompt"`
+	Body     basePromptResponse
 }
 
 type BasePromptListOutput struct {
@@ -612,4 +624,6 @@ type basePromptResponse struct {
 	TeamID          string    `json:"team_id,omitempty" doc:"Owning team ID (absent for system-level profiles)"`
 	CreatedAt       time.Time `json:"created_at" doc:"Creation timestamp"`
 	UpdatedAt       time.Time `json:"updated_at" doc:"Last update timestamp"`
+	Revision        int       `json:"revision" doc:"Starts at 1 and goes up with every change"`
+	UpdatedBy       string    `json:"updated_by" doc:"Who created it or last changed it; empty when that was before Hive kept it"`
 }

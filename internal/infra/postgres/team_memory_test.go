@@ -100,9 +100,10 @@ func TestBasePromptTeamAndMemberships(t *testing.T) {
 
 	b := &domain.BasePrompt{ID: "bp1", Name: "p1", Content: "c", TeamID: "t1", Enabled: true}
 	mustDo(t, s.CreateBasePrompt(ctx, b))
+	from := "t1"
 	for _, team := range []string{"t2", "", "t1"} {
-		b.TeamID = team
-		mustDo(t, s.UpdateBasePrompt(ctx, b))
+		mustDo(t, errOf(s.UpdateBasePrompt(ctx, "bp1", from, domain.BasePromptUpdate{TeamID: &team}, domain.ActorNamed("test"))))
+		from = team
 		got, err := s.GetBasePrompt(ctx, "bp1")
 		mustDo(t, err)
 		if got.TeamID != team || got.Content != "c" {

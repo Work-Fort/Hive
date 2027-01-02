@@ -6,6 +6,9 @@ import { createReload, fieldSetter } from '../reactive';
 import { Choice, ConfirmDialog, ErrorAlert, FormDrawer, Text, TextArea } from '../profiles/shared';
 import { errorText } from '../profiles/store';
 import { DocumentBody, RowMenu } from '../ui';
+import { ConflictDialog } from '../memory/ConflictDialog';
+import { type Version, merge3 } from '../memory/merge';
+import { type PromptProblem, promptProblem, promptValues, promptVersion, valuesOf } from './conflict';
 
 /** Delivered to every agent, so it cannot belong to a team. */
 export const SHUTDOWN_HANDOFF_PROMPT_ID = 'bp_shutdown_handoff';
@@ -298,6 +301,21 @@ function BasePromptEditor(props: {
   const [submitted, setSubmitted] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [failure, setFailure] = createSignal('');
+  const [problem, setProblem] = createSignal<PromptProblem>();
+
+  const input = () => ({
+    ...form,
+    name: form.name.trim(),
+    priority: form.priority ?? 100,
+    team_id: system ? '' : form.team_id,
+  });
+  const mine = () => promptVersion(input(), props.teams);
+  const merge = createMemo(() => {
+    const p = problem();
+    return p?.kind === 'changed' && prompt
+      ? merge3(promptVersion(valuesOf(prompt), props.teams), mine(), promptVersion(valuesOf(p.theirs.prompt), props.teams))
+      : undefined;
+  });
 
   const errors = () => {
     if (!submitted()) return {} as Record<string, string>;
@@ -307,76 +325,112 @@ function BasePromptEditor(props: {
     return e;
   };
 
-  const save = async () => {
-    setSubmitted(true);
+  /** Saves over `current`, if it did not change since, or a new prompt. The text stays here when that fails. */
+  const write = async (body: CreateBasePromptInput, current?: BasePrompt) => {
     setFailure('');
-    if (!form.name.trim() || !form.content.trim()) return;
-    const input: CreateBasePromptInput = {
-      ...form,
-      name: form.name.trim(),
-      priority: form.priority ?? 100,
-      team_id: system ? '' : form.team_id,
-    };
     setBusy(true);
     try {
-      if (prompt) await props.client.updateBasePrompt(prompt.id, input);
-      else await props.client.createBasePrompt(input);
-      toast({ color: 'success', description: `Base prompt ${input.name} saved.` });
+      // Older servers have no revision: no condition.
+      if (current) await props.client.updateBasePrompt(current.id, body, current.revision || undefined);
+      else await props.client.createBasePrompt(body);
+      toast({ color: 'success', description: `Base prompt ${body.name} saved.` });
       props.onSaved();
       props.onClose();
     } catch (err) {
-      setFailure(errorText(err));
+      try {
+        const found = current && (await promptProblem(props.client, current.id, err));
+        if (found) setProblem(found);
+        else setFailure(errorText(err));
+      } catch (e) {
+        setFailure(errorText(e));
+      }
     } finally {
       setBusy(false);
     }
   };
 
+  const save = () => {
+    setSubmitted(true);
+    setFailure('');
+    if (form.name.trim() && form.content.trim()) void write(input(), prompt);
+  };
+  /** Saves over the version shown in the window, and no later one. */
+  const saveOver = (v: Version) => {
+    const p = problem();
+    if (p?.kind === 'changed') void write(promptValues(v), p.theirs.prompt);
+  };
+
   return (
-    <FormDrawer
-      title={prompt ? `Edit ${prompt.name}` : 'Add base prompt'}
-      description="Patterns are case-insensitive globs; separate alternatives with |. Empty matches everything."
-      busy={busy()}
-      submitLabel={prompt ? 'Save' : 'Add base prompt'}
-      onSubmit={() => void save()}
-      onClose={props.onClose}
-    >
-      <ErrorAlert title="Not saved" message={failure()} />
-      <Text label="Name" required value={form.name} error={errors().name} onChange={(v) => setField('name', v)} />
-      <Choice
-        label="Scope"
-        value={system ? '' : form.team_id}
-        helper={
-          system
-            ? 'The shutdown handoff prompt reaches every agent, so it stays global.'
-            : 'Global prompts reach every team; a team prompt only that team\'s agents.'
-        }
-        groups={[
-          { options: [{ value: '', label: 'Global' }] },
-          { label: 'Teams', options: system ? [] : props.teams.map((t) => ({ value: t.ID, label: t.Name })) },
-        ]}
-        onChange={(v) => setField('team_id', v)}
-      />
-      <void-split>
-        <Text label="Provider pattern" value={form.provider_pattern} placeholder="anthropic|google" onChange={(v) => setField('provider_pattern', v)} />
-        <Text label="Runtime pattern" value={form.runtime_pattern} placeholder="claude*" onChange={(v) => setField('runtime_pattern', v)} />
-      </void-split>
-      <Text label="Model pattern" value={form.model_pattern} placeholder="*opus*" onChange={(v) => setField('model_pattern', v)} />
-      <void-field label="Priority">
-        <void-number-input
-          value={form.priority}
-          precision={0}
-          controls="right"
-          ref={on('void-number-input', {
-            'void-input': (ev) => setField('priority', ev.detail.value),
-            'void-change': (ev) => setField('priority', ev.detail.value),
-          })}
+    <>
+      <FormDrawer
+        title={prompt ? `Edit ${prompt.name}` : 'Add base prompt'}
+        description="Patterns are case-insensitive globs; separate alternatives with |. Empty matches everything."
+        busy={busy()}
+        submitLabel={prompt ? 'Save' : 'Add base prompt'}
+        onSubmit={save}
+        onClose={props.onClose}
+      >
+        <ErrorAlert title="Not saved" message={problem() ? '' : failure()} />
+        <Text label="Name" required value={form.name} error={errors().name} onChange={(v) => setField('name', v)} />
+        <Choice
+          label="Scope"
+          value={system ? '' : form.team_id}
+          helper={
+            system
+              ? 'The shutdown handoff prompt reaches every agent, so it stays global.'
+              : 'Global prompts reach every team; a team prompt only that team\'s agents.'
+          }
+          groups={[
+            { options: [{ value: '', label: 'Global' }] },
+            { label: 'Teams', options: system ? [] : props.teams.map((t) => ({ value: t.ID, label: t.Name })) },
+          ]}
+          onChange={(v) => setField('team_id', v)}
         />
-        <void-field-helper>Lower numbers come first.</void-field-helper>
-      </void-field>
-      <void-checkbox checked={form.enabled} ref={on('void-checkbox', { 'void-change': (ev) => setField('enabled', ev.detail.checked) })}>
-        Enabled
-      </void-checkbox>
-      <TextArea label="Content" required value={form.content} error={errors().content} helper="Markdown." onChange={(v) => setField('content', v)} />
-    </FormDrawer>
+        <void-split>
+          <Text label="Provider pattern" value={form.provider_pattern} placeholder="anthropic|google" onChange={(v) => setField('provider_pattern', v)} />
+          <Text label="Runtime pattern" value={form.runtime_pattern} placeholder="claude*" onChange={(v) => setField('runtime_pattern', v)} />
+        </void-split>
+        <Text label="Model pattern" value={form.model_pattern} placeholder="*opus*" onChange={(v) => setField('model_pattern', v)} />
+        <void-field label="Priority">
+          <void-number-input
+            value={form.priority}
+            precision={0}
+            controls="right"
+            ref={on('void-number-input', {
+              'void-input': (ev) => setField('priority', ev.detail.value),
+              'void-change': (ev) => setField('priority', ev.detail.value),
+            })}
+          />
+          <void-field-helper>Lower numbers come first.</void-field-helper>
+        </void-field>
+        <void-checkbox checked={form.enabled} ref={on('void-checkbox', { 'void-change': (ev) => setField('enabled', ev.detail.checked) })}>
+          Enabled
+        </void-checkbox>
+        <TextArea label="Content" required value={form.content} error={errors().content} helper="Markdown." onChange={(v) => setField('content', v)} />
+      </FormDrawer>
+      <Show when={problem()}>
+        {(p) => (
+          <ConflictDialog
+            noun="prompt"
+            problem={p()}
+            mine={mine()}
+            merge={merge()}
+            busy={busy()}
+            failure={failure()}
+            mayRestore={false}
+            noHistory
+            onSaveMine={() => saveOver(mine())}
+            onSaveCombined={saveOver}
+            onRestore={() => undefined}
+            // A copy of the shutdown prompt would be an ordinary one, which agents get at their start.
+            onSaveAsNew={system ? undefined : () => void write(input())}
+            onBack={() => {
+              setFailure('');
+              setProblem(undefined);
+            }}
+          />
+        )}
+      </Show>
+    </>
   );
 }

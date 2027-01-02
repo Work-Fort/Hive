@@ -60,10 +60,8 @@ func TestBasePrompts_CRUD(t *testing.T) {
 		t.Fatalf("get = %+v", got)
 	}
 
-	got.Enabled = false
-	got.Priority = 7
-	got.Content = "updated"
-	if err := store.UpdateBasePrompt(ctx, got); err != nil {
+	off, priority, content, actor := false, 7, "updated", domain.ActorNamed("test")
+	if _, err := store.UpdateBasePrompt(ctx, "bp_test", "", domain.BasePromptUpdate{Enabled: &off, Priority: &priority, Content: &content}, actor); err != nil {
 		t.Fatalf("update: %v", err)
 	}
 	again, _ := store.GetBasePrompt(ctx, "bp_test")
@@ -71,16 +69,16 @@ func TestBasePrompts_CRUD(t *testing.T) {
 		t.Fatalf("after update = %+v", again)
 	}
 
-	if err := store.UpdateBasePrompt(ctx, &domain.BasePrompt{ID: "missing", Name: "x", Content: "x"}); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := store.UpdateBasePrompt(ctx, "missing", "", domain.BasePromptUpdate{Content: &content}, actor); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("update missing err = %v", err)
 	}
-	if err := store.DeleteBasePrompt(ctx, "bp_test"); err != nil {
+	if err := store.DeleteBasePrompt(ctx, "bp_test", "", nil); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if _, err := store.GetBasePrompt(ctx, "bp_test"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("get after delete err = %v", err)
 	}
-	if err := store.DeleteBasePrompt(ctx, "bp_test"); !errors.Is(err, domain.ErrNotFound) {
+	if err := store.DeleteBasePrompt(ctx, "bp_test", "", nil); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("delete missing err = %v", err)
 	}
 }

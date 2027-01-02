@@ -19,11 +19,16 @@ func basePromptToResponse(b *domain.BasePrompt) basePromptResponse {
 		ID: b.ID, Name: b.Name,
 		ProviderPattern: b.ProviderPattern, RuntimePattern: b.RuntimePattern, ModelPattern: b.ModelPattern,
 		Priority: b.Priority, Enabled: b.Enabled, Content: b.Content, TeamID: b.TeamID,
-		CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt,
+		CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt, Revision: b.Revision, UpdatedBy: b.UpdatedBy,
 	}
 }
 
-func validateBasePromptPatterns(b *domain.BasePrompt) error {
+// basePromptOutput is the answer with b, whose revision is also in the headers.
+func basePromptOutput(b *domain.BasePrompt) *BasePromptOutput {
+	return &BasePromptOutput{ETag: documentETag(b.Revision), Revision: b.Revision, Body: basePromptToResponse(b)}
+}
+
+func validateBasePromptPatterns(b domain.BasePrompt) error {
 	for field, p := range map[string]string{
 		"provider_pattern": b.ProviderPattern,
 		"runtime_pattern":  b.RuntimePattern,
@@ -58,8 +63,8 @@ func authorizeBasePromptRead(ctx context.Context, authz *AuthzService, teamID st
 
 // validateBasePromptTeam keeps the shutdown handoff prompt system-level: it is
 // delivered to every agent, whatever its team.
-func validateBasePromptTeam(b *domain.BasePrompt) error {
-	if b.TeamID != "" && b.ID == domain.ShutdownHandoffPromptID {
+func validateBasePromptTeam(id, teamID string) error {
+	if teamID != "" && id == domain.ShutdownHandoffPromptID {
 		return huma.Error422UnprocessableEntity("the shutdown handoff prompt cannot belong to a team")
 	}
 	return nil
@@ -121,6 +126,9 @@ func registerBasePromptRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		if err := authorizeBasePromptWrite(ctx, authz, input.Body.TeamID); err != nil {
 			return nil, mapDomainErr(err)
 		}
+		if err := refuseCreateBase("base prompt", input.IfMatch, input.Body.BaseRevision); err != nil {
+			return nil, err
+		}
 		b := &domain.BasePrompt{
 			ID:              NewID("bp"),
 			Name:            input.Body.Name,
@@ -131,6 +139,7 @@ func registerBasePromptRoutes(api huma.API, store domain.Store, authz *AuthzServ
 			Enabled:         true,
 			Content:         input.Body.Content,
 			TeamID:          input.Body.TeamID,
+			UpdatedBy:       callerActor(ctx).Name(),
 		}
 		if input.Body.Priority != nil {
 			b.Priority = *input.Body.Priority
@@ -138,17 +147,13 @@ func registerBasePromptRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		if input.Body.Enabled != nil {
 			b.Enabled = *input.Body.Enabled
 		}
-		if err := validateBasePromptPatterns(b); err != nil {
+		if err := validateBasePromptPatterns(*b); err != nil {
 			return nil, err
 		}
 		if err := store.CreateBasePrompt(ctx, b); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		created, err := store.GetBasePrompt(ctx, b.ID)
-		if err != nil {
-			return nil, mapDomainErr(err)
-		}
-		return &BasePromptOutput{Body: basePromptToResponse(created)}, nil
+		return basePromptOutput(b), nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -162,7 +167,7 @@ func registerBasePromptRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return &BasePromptOutput{Body: basePromptToResponse(b)}, nil
+		return basePromptOutput(b), nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -170,7 +175,7 @@ func registerBasePromptRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		Method:      http.MethodPatch,
 		Path:        "/v1/base-prompts/{id}",
 		Summary:     "Update a base prompt profile",
-		Description: "Partially updates a profile; omitted fields are unchanged. Set enabled=false to disable a profile without deleting it.",
+		Description: "Partially updates a profile; omitted fields are unchanged. If-Match or base_revision refuses the change (409) when the profile has another revision. Set enabled=false to disable a profile without deleting it.",
 		Tags:        tags,
 	}, func(ctx context.Context, input *UpdateBasePromptInput) (*BasePromptOutput, error) {
 		b, err := authorized(ctx, input.ID, authorizeBasePromptWrite)
@@ -178,47 +183,30 @@ func registerBasePromptRoutes(api huma.API, store domain.Store, authz *AuthzServ
 			return nil, mapDomainErr(err)
 		}
 		in := input.Body
-		if in.Name != nil {
-			b.Name = *in.Name
-		}
-		if in.ProviderPattern != nil {
-			b.ProviderPattern = *in.ProviderPattern
-		}
-		if in.RuntimePattern != nil {
-			b.RuntimePattern = *in.RuntimePattern
-		}
-		if in.ModelPattern != nil {
-			b.ModelPattern = *in.ModelPattern
-		}
-		if in.Priority != nil {
-			b.Priority = *in.Priority
-		}
-		if in.Enabled != nil {
-			b.Enabled = *in.Enabled
-		}
-		if in.Content != nil {
-			b.Content = *in.Content
-		}
 		if in.TeamID != nil && *in.TeamID != b.TeamID {
 			if err := authorizeBasePromptWrite(ctx, authz, *in.TeamID); err != nil {
 				return nil, mapDomainErr(err)
 			}
-			b.TeamID = *in.TeamID
-			if err := validateBasePromptTeam(b); err != nil {
+			if err := validateBasePromptTeam(b.ID, *in.TeamID); err != nil {
 				return nil, err
 			}
 		}
-		if err := validateBasePromptPatterns(b); err != nil {
+		base, err := documentBase(input.IfMatch, in.BaseRevision)
+		if err != nil {
 			return nil, err
 		}
-		if err := store.UpdateBasePrompt(ctx, b); err != nil {
-			return nil, mapDomainErr(err)
+		u := domain.BasePromptUpdate{
+			Name: in.Name, ProviderPattern: in.ProviderPattern, RuntimePattern: in.RuntimePattern, ModelPattern: in.ModelPattern,
+			Priority: in.Priority, Enabled: in.Enabled, Content: in.Content, TeamID: in.TeamID, BaseRevision: base,
 		}
-		updated, err := store.GetBasePrompt(ctx, b.ID)
+		if err := validateBasePromptPatterns(u.Apply(*b)); err != nil {
+			return nil, err
+		}
+		updated, err := store.UpdateBasePrompt(ctx, b.ID, b.TeamID, u, callerActor(ctx))
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return &BasePromptOutput{Body: basePromptToResponse(updated)}, nil
+		return basePromptOutput(updated), nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -228,13 +216,15 @@ func registerBasePromptRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		Summary:       "Delete a base prompt profile",
 		DefaultStatus: http.StatusNoContent,
 		Tags:          tags,
-	}, func(ctx context.Context, input *IDPathInput) (*struct{}, error) {
-		if _, err := authorized(ctx, input.ID, authorizeBasePromptWrite); err != nil {
+	}, func(ctx context.Context, input *DeleteBasePromptInput) (*struct{}, error) {
+		b, err := authorized(ctx, input.ID, authorizeBasePromptWrite)
+		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := store.DeleteBasePrompt(ctx, input.ID); err != nil {
-			return nil, mapDomainErr(err)
+		base, err := documentBase(input.IfMatch, nil)
+		if err != nil {
+			return nil, err
 		}
-		return nil, nil
+		return nil, mapDomainErr(store.DeleteBasePrompt(ctx, b.ID, b.TeamID, base))
 	})
 }

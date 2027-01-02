@@ -63,3 +63,29 @@ func TestDocumentConditions(t *testing.T) {
 		t.Errorf("other conflict = %#v", err)
 	}
 }
+
+func TestBasePromptConditions(t *testing.T) {
+	var got string
+	status, answer := http.StatusOK, `{"id":"b1","revision":4,"updated_by":"ann"}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = r.Method + " " + r.URL.Path + " " + r.Header.Get("If-Match") + " " + string(b)
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, answer)
+	}))
+	defer srv.Close()
+	c, ctx := New(srv.URL, ""), context.Background()
+	base, text := 0, "x"
+	p, err := c.UpdateBasePrompt(ctx, "b1", UpdateBasePromptRequest{Content: &text, BaseRevision: &base})
+	if want := `PATCH /v1/base-prompts/b1  {"content":"x","base_revision":0}`; err != nil || got != want || p.Revision != 4 || p.UpdatedBy != "ann" {
+		t.Errorf("sent %q, want %q; %+v, %v", got, want, p, err)
+	}
+	if err := c.DeleteBasePrompt(ctx, "b1"); err != nil || got != "DELETE /v1/base-prompts/b1  " {
+		t.Errorf("sent %q, %v", got, err)
+	}
+	status, answer = http.StatusConflict, `{"status":409,"detail":"stale","current_revision":5,"updated_by":"ann","updated_at":"2027-01-02T03:04:05Z"}`
+	var conflict *DocumentConflictError
+	if err := c.DeleteBasePrompt(ctx, "b1", IfDocumentRevision(3)); !errors.As(err, &conflict) || conflict.CurrentRevision != 5 || got != `DELETE /v1/base-prompts/b1 "3" ` {
+		t.Errorf("sent %q, %v", got, err)
+	}
+}

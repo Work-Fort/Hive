@@ -204,6 +204,10 @@ export interface BasePrompt {
   team_id?: string;
   created_at: string;
   updated_at: string;
+  /** Goes up with every change, for a save that must not overwrite a later one. Older servers omit it. */
+  revision?: number;
+  /** Who created it or last changed it. */
+  updated_by?: string;
 }
 
 export interface CreateBasePromptInput {
@@ -1088,7 +1092,7 @@ const withPauses = (p: Partial<FleetPause>): FleetPause => {
   return { revision: p.revision ?? '0', fort: { ...p.fort, paused: !!p.fort?.paused }, teams: scoped(p.teams), agents: scoped(p.agents) };
 };
 
-/** Who changed a document since the revision that a write was based on. */
+/** Who changed a document or base prompt since the revision that a write was based on. */
 export interface RevisionConflict {
   currentRevision: number;
   updatedBy: string;
@@ -1101,7 +1105,7 @@ export class APIError extends Error {
     message: string,
     /** Tells apart failures that share a status, where Hive names one. */
     public readonly code?: string,
-    /** Set when a document write was refused because its revision is not current. */
+    /** Set when a document or base prompt write was refused because its revision is not current. */
     public readonly conflict?: RevisionConflict,
   ) {
     super(message);
@@ -1128,7 +1132,7 @@ export class HiveClient {
 
   private async request<T>(method: string, path: string, body?: unknown, revision?: number): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
-    // Only for documents: refuses the write (409) unless this revision is current.
+    // Only for documents and base prompts: refuses the write (409) unless this revision is current.
     if (revision !== undefined) headers['If-Match'] = `"${revision}"`;
     // The browser writes the type of a form itself, with its boundary.
     const form = body instanceof FormData;
@@ -1589,8 +1593,13 @@ export class HiveClient {
     return this.request<BasePrompt>('POST', '/v1/base-prompts', input);
   }
 
-  updateBasePrompt(id: string, input: UpdateBasePromptInput): Promise<BasePrompt> {
-    return this.request<BasePrompt>('PATCH', `/v1/base-prompts/${encodeURIComponent(id)}`, input);
+  getBasePrompt(id: string): Promise<BasePrompt> {
+    return this.get<BasePrompt>(`/v1/base-prompts/${encodeURIComponent(id)}`);
+  }
+
+  /** `revision` must be its current one, if given. */
+  updateBasePrompt(id: string, input: UpdateBasePromptInput, revision?: number): Promise<BasePrompt> {
+    return this.request<BasePrompt>('PATCH', `/v1/base-prompts/${encodeURIComponent(id)}`, input, revision);
   }
 
   deleteBasePrompt(id: string): Promise<void> {

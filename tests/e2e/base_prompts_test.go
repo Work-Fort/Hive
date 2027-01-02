@@ -111,6 +111,20 @@ func TestBasePrompts_CRUDAndProvisioning(t *testing.T) {
 		t.Fatalf("opus base prompts after disable = %v", got)
 	}
 
+	// A write based on an old revision changes nothing.
+	old, late := created.Revision, "late"
+	var conflict *client.DocumentConflictError
+	if _, err := c.UpdateBasePrompt(ctx(), created.ID, client.UpdateBasePromptRequest{Content: &late, BaseRevision: &old}); !errors.As(err, &conflict) ||
+		old != 1 || upd.Revision != 2 || conflict.CurrentRevision != 2 || conflict.UpdatedBy == "" || conflict.UpdatedBy != upd.UpdatedBy {
+		t.Errorf("update of revision %d = %v, current %+v", old, err, upd)
+	}
+	if err := c.DeleteBasePrompt(ctx(), created.ID, client.IfDocumentRevision(old)); !errors.As(err, &conflict) {
+		t.Errorf("delete of revision %d = %v", old, err)
+	}
+	if got, err := c.GetBasePrompt(ctx(), created.ID); err != nil || *got != *upd {
+		t.Errorf("after refused writes = %+v, %v, want %+v", got, err, upd)
+	}
+
 	if err := c.DeleteBasePrompt(ctx(), created.ID); err != nil {
 		t.Fatalf("DeleteBasePrompt: %v", err)
 	}

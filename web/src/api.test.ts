@@ -94,6 +94,7 @@ describe('HiveClient', () => {
     ['listBasePrompts', (c) => c.listBasePrompts(), 'GET', '/v1/base-prompts'],
     ['listBasePrompts by team', (c) => c.listBasePrompts('t'), 'GET', '/v1/base-prompts?team_id=t'],
     ['createBasePrompt', (c) => c.createBasePrompt({ name: 'n', content: 'c' }), 'POST', '/v1/base-prompts', { name: 'n', content: 'c' }],
+    ['getBasePrompt', (c) => c.getBasePrompt('bp_1'), 'GET', '/v1/base-prompts/bp_1'],
     ['updateBasePrompt', (c) => c.updateBasePrompt('bp_1', { enabled: false }), 'PATCH', '/v1/base-prompts/bp_1', { enabled: false }],
     ['deleteBasePrompt', (c) => c.deleteBasePrompt('bp_1'), 'DELETE', '/v1/base-prompts/bp_1'],
     ['listOrgMemory', (c) => c.listOrgMemory(), 'GET', '/v1/org/memory'],

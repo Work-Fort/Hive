@@ -66,11 +66,12 @@ func (e *APIError) Error() string {
 // Unwrap allows errors.Is to match sentinel errors.
 func (e *APIError) Unwrap() error { return e.sentinel }
 
-// DocumentConflictError is the ErrConflict of a conditional document write
-// (WithBaseRevision, IfDocumentRevision) whose revision is no longer current.
+// DocumentConflictError is the ErrConflict of a conditional document or base
+// prompt write (WithBaseRevision, IfDocumentRevision,
+// UpdateBasePromptRequest.BaseRevision) whose revision is no longer current.
 // Nothing was changed. errors.As also finds its *APIError.
 type DocumentConflictError struct {
-	// CurrentRevision is the document's current revision, and UpdatedBy and
+	// CurrentRevision is the current revision, and UpdatedBy and
 	// UpdatedAt are who made it and when.
 	CurrentRevision int
 	UpdatedBy       string
@@ -95,7 +96,7 @@ func decodeAPIError(resp *http.Response) *APIError {
 		Detail  string `json:"detail"`  // Huma / RFC 9457 format
 		Message string `json:"message"` // ProvisioningError
 		Code    string `json:"code"`
-		// Of a document conflict.
+		// Of a document or base prompt conflict.
 		CurrentRevision *int      `json:"current_revision"`
 		UpdatedBy       string    `json:"updated_by"`
 		UpdatedAt       time.Time `json:"updated_at"`

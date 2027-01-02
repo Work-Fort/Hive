@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flush } from 'solid-js';
 import { mount, unmount } from '../index';
 import { rolesViewFromRoute, sectionFromRoute } from '../App';
-import { busy, button, choose, click, closeModal, domain, fakeHive, fieldAttr, fieldHelper, menu, modals, type } from '../testing';
+import { busy, button, choose, click, closeModal, domain, fakeHive, fieldAttr, fieldHelper, menu, modals, type, type Call } from '../testing';
 import { filterPrompts, loadPrompts, matchers, preview, sortPrompts } from './BasePromptsPanel';
 import { APIError, type BasePrompt, type HiveClient, type Team } from '../api';
 
@@ -188,6 +188,170 @@ describe('base prompts panel', () => {
       'DELETE /v1/base-prompts/bp_b',
       'DELETE /v1/base-prompts/bp_a',
     ]);
+  });
+});
+
+describe('saving a base prompt that changed in the meantime', () => {
+  const DRAFT = '# Rules\n\nmy rule\n\n# End\n\nbye';
+  const START = DRAFT.replace('my rule', 'rule');
+  const missing = { $status: 404, detail: 'not found' };
+  let el: HTMLElement;
+  let hive: ReturnType<typeof fakeHive>;
+  let current: BasePrompt | undefined;
+  /** What a missing prompt answers. */
+  let gone: unknown;
+
+  const opened = async (id = 'bp_a', given: { revision?: number } = { revision: 3 }) => {
+    gone = missing;
+    current = prompt(id, 'alpha', 10, { content: START, updated_by: 'kaz', ...given });
+    hive = fakeHive({
+      '/v1/health': { status: 'healthy', checks: [] },
+      '/v1/teams': [{ ID: 't1', Name: 'Team One' }],
+      '/v1/base-prompts': () => (current ? [current] : []),
+      [`/v1/base-prompts/${id}`]: () => current ?? gone,
+      [`PATCH /v1/base-prompts/${id}`]: (c: Call) => {
+        if (!current) return gone;
+        if (c.ifMatch !== undefined && c.ifMatch !== `"${current.revision}"`)
+          return { $status: 409, detail: 'changed', current_revision: current.revision, updated_by: current.updated_by, updated_at: current.updated_at };
+        return (current = { ...current, ...(c.body as Partial<BasePrompt>), revision: (current.revision ?? 0) + 1, updated_by: 'kaz' });
+      },
+    });
+    el = document.createElement('div');
+    document.body.append(el);
+    mount(el, { apiBase: '', route: '/hive/base-prompts' });
+    await vi.waitFor(() => expect(el.querySelector('void-table[aria-label="Base prompts"] tbody strong')).not.toBeNull());
+    menu(el, 'More actions for alpha', 'edit');
+    type(modals(el)[0], 'Content', DRAFT);
+  };
+  /** Another worker writes the prompt. */
+  const edit = (change: Partial<BasePrompt>) => {
+    current = { ...current!, ...change, revision: current!.revision! + 1, updated_by: 'hive-dev', updated_at: new Date().toISOString() };
+  };
+  const dialog = (kind: string) => {
+    const d = el.querySelector(`void-dialog[data-conflict="${kind}"]`);
+    if (!d) throw new Error(`no ${kind} window`);
+    return d;
+  };
+  const save = async (kind: string) => {
+    click(button('Save', el.querySelector('void-drawer')!));
+    await vi.waitFor(() => dialog(kind));
+  };
+  const press = (kind: string, name: string) => click(button(name, dialog(kind)));
+  const buttons = (kind: string) => [...dialog(kind).querySelectorAll('void-dialog-actions void-button')].map((b) => b.textContent?.trim());
+  const closed = () => vi.waitFor(() => expect(modals(el)).toHaveLength(0));
+  const patches = () => hive.calls.filter((c) => c.method === 'PATCH');
+
+  afterEach(() => {
+    unmount(el);
+    el.remove();
+  });
+
+  it('sends the revision it was opened at', async () => {
+    await opened();
+    click(button('Save', el.querySelector('void-drawer')!));
+    await closed();
+    expect(patches().map((c) => c.ifMatch)).toEqual(['"3"']);
+    expect(current!.content).toBe(DRAFT);
+  });
+
+  it('sends no condition to a server without revisions', async () => {
+    await opened('bp_a', {});
+    click(button('Save', el.querySelector('void-drawer')!));
+    await closed();
+    expect(patches().map((c) => c.ifMatch)).toEqual([undefined]);
+  });
+
+  it('combines both changes, also of the other fields', async () => {
+    await opened();
+    type(modals(el)[0], 'Model pattern', '*opus*');
+    edit({ content: START.replace('bye', 'see you'), priority: 20, team_id: 't1' });
+    await save('changed');
+    const text = dialog('changed').textContent!;
+    expect(text).toContain('This prompt changed while you were writing');
+    expect(text).toContain('Your text is still here. The other version is not kept.');
+    expect(text).not.toContain('History');
+    expect(text).toContain('hive-dev changed it');
+    expect(text).not.toContain('Nothing is lost');
+    expect(buttons('changed')).toEqual(['Back to writing', 'Save only mine', 'Save combined']);
+    click(button('Show them', dialog('changed')));
+    expect(dialog('changed').textContent).toContain('Scope: Team One');
+    expect(dialog('changed').textContent).toContain('Priority: 20');
+    press('changed', 'Save combined');
+    await closed();
+    expect(patches()[1].ifMatch).toBe('"4"');
+    expect(patches()[1].body).toEqual({
+      name: 'alpha', provider_pattern: '', runtime_pattern: '', model_pattern: '*opus*',
+      priority: 20, enabled: true, content: DRAFT.replace('bye', 'see you'), team_id: 't1',
+    });
+  });
+
+  it('asks about a field that both changed', async () => {
+    await opened();
+    type(modals(el)[0], 'Model pattern', '*opus*');
+    edit({ model_pattern: '*sonnet*' });
+    await save('changed');
+    const group = dialog('changed').querySelector('void-radio-group')!;
+    expect(group.getAttribute('label')).toBe('You both changed "Model pattern". Which one do you want?');
+    group.dispatchEvent(new CustomEvent('void-change', { detail: { value: 'theirs' } }));
+    flush();
+    press('changed', 'Save combined');
+    await closed();
+    expect(current).toMatchObject({ model_pattern: '*sonnet*', content: DRAFT });
+  });
+
+  it('asks once about a name that both changed', async () => {
+    await opened();
+    type(modals(el)[0], 'Name', 'mine');
+    edit({ name: 'theirs' });
+    await save('changed');
+    expect(dialog('changed').textContent).toContain('1 change');
+    expect([...dialog('changed').querySelectorAll('void-radio-group')].map((g) => g.getAttribute('label'))).toEqual([
+      'You both changed "Name". Which one do you want?',
+    ]);
+    press('changed', 'Save combined');
+    await closed();
+    expect(current).toMatchObject({ name: 'mine', content: DRAFT });
+  });
+
+  it('saves only mine over the version shown, and no later one', async () => {
+    await opened();
+    edit({ content: 'theirs', priority: 20 });
+    await save('changed');
+    edit({ content: 'theirs again' });
+    press('changed', 'Save only mine');
+    await vi.waitFor(() => expect(patches()).toHaveLength(2));
+    await vi.waitFor(() => expect(dialog('changed').textContent).toContain('theirs again'));
+    expect(current!.content).toBe('theirs again');
+    press('changed', 'Save only mine');
+    await closed();
+    expect(patches().map((c) => c.ifMatch)).toEqual(['"3"', '"4"', '"5"']);
+    expect(current).toMatchObject({ content: DRAFT, priority: 10 });
+  });
+
+  // A caller who only manages a team gets 403 for a missing prompt.
+  it.each([404, 403])('keeps the text of a prompt that is gone (%i) and saves it as a new one', async (status) => {
+    await opened();
+    gone = { $status: status, detail: 'no' };
+    current = undefined;
+    await save('unavailable');
+    const text = dialog('unavailable').textContent!;
+    expect(text).toContain('This prompt is no longer available');
+    expect(text).toContain('It was deleted, or you can no longer open it. Your text is still here.');
+    expect(text).not.toContain('not kept');
+    expect(buttons('unavailable')).toEqual(['Back to writing', 'Save as new prompt']);
+    press('unavailable', 'Back to writing');
+    expect(modals(el)).toHaveLength(1);
+    await save('unavailable');
+    press('unavailable', 'Save as new prompt');
+    await closed();
+    expect(hive.writes().at(-1)).toMatchObject({ method: 'POST', url: '/v1/base-prompts', body: { name: 'alpha', content: DRAFT } });
+  });
+
+  it('does not offer to save the shutdown prompt as a new one', async () => {
+    await opened('bp_shutdown_handoff');
+    current = undefined;
+    await save('unavailable');
+    expect(buttons('unavailable')).toEqual(['Back to writing']);
   });
 });
 

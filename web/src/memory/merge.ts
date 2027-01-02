@@ -6,6 +6,15 @@ export interface Version {
   title: string;
   content: string;
   load: MemoryLoad;
+  /** Further fields, the same ones in each version; shown instead of the title. */
+  fields?: Field[];
+}
+
+export interface Field {
+  name: string;
+  value: string;
+  /** The value in words, when it is shown as something else. */
+  text?: string;
 }
 
 export type Side = 'mine' | 'theirs';
@@ -103,8 +112,15 @@ export function merge3(base: Version, mine: Version, theirs: Version, loadLabel:
     const at = conflicts.push({ name, mine: show(m), theirs: show(t) }) - 1;
     return (picks: Side[]) => (picks[at] === 'theirs' ? t : m);
   };
-  const title = field('Title', base.title, mine.title, theirs.title);
+  // With fields, the name is one of them.
+  const title = mine.fields ? () => mine.title : field('Title', base.title, mine.title, theirs.title);
   const load = field('Load', base.load, mine.load, theirs.load, loadLabel);
+
+  const fields = mine.fields?.map((m, i) => {
+    const t = theirs.fields?.[i] ?? m;
+    const pick = field(m.name, base.fields?.[i]?.value ?? m.value, m.value, t.value, (v) => (v === t.value ? t : m).text ?? v);
+    return (picks: Side[]) => (pick(picks) === t.value ? t : m);
+  });
 
   const lines = base.content.split('\n');
   const all = [
@@ -154,7 +170,7 @@ export function merge3(base: Version, mine: Version, theirs: Version, loadLabel:
     combine: (picks) => {
       let choice = firstText;
       const text = parts.flatMap((p) => ('lines' in p ? p.lines : picks[choice++] === 'theirs' ? p.theirs : p.mine));
-      return { title: title(picks), content: text.join('\n'), load: load(picks) };
+      return { title: title(picks), content: text.join('\n'), load: load(picks), ...(fields && { fields: fields.map((f) => f(picks)) }) };
     },
   };
 }
@@ -165,19 +181,33 @@ export interface Word {
   changed: boolean;
 }
 
+/** So few unchanged words between two changed ones are marked with them: one piece reads easier than three. */
+const MAX_BRIDGED = 2;
+
 /** The words of `text`, with those marked that `other` does not have. */
 export function changedWords(text: string, other: string): Word[] {
   const split = (s: string) => s.split(/(\s+)/).filter(Boolean);
   const words = diffLines(split(other), split(text))
     .filter((w) => w.kind !== 'del')
     .map((w) => ({ text: w.text, changed: w.kind === 'add' }));
+  let last = -1; // the changed word before
+  let between = 0; // unchanged words since then
+  words.forEach((w, i) => {
+    if (!w.text.trim()) return;
+    if (!w.changed) between++;
+    else {
+      if (last >= 0 && between <= MAX_BRIDGED) for (let j = last + 1; j < i; j++) words[j].changed = true;
+      last = i;
+      between = 0;
+    }
+  });
   const out: Word[] = [];
   words.forEach((w, i) => {
     // A space between two changed words belongs to them.
     const space = !w.text.trim();
     const mark = space ? !!words[i - 1]?.changed && !!words[i + 1]?.changed : w.changed;
-    const last = out[out.length - 1];
-    if (last && last.changed === mark) last.text += w.text;
+    const piece = out[out.length - 1];
+    if (piece && piece.changed === mark) piece.text += w.text;
     else out.push({ text: w.text, changed: mark });
   });
   return out;

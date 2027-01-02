@@ -289,14 +289,21 @@ type APIKeyStore interface {
 
 // BasePromptStore persists base_prompts profiles.
 type BasePromptStore interface {
+	// CreateBasePrompt stores b at revision 1, and sets b to what was stored.
 	CreateBasePrompt(ctx context.Context, b *BasePrompt) error
 	GetBasePrompt(ctx context.Context, id string) (*BasePrompt, error)
 	// ListBasePrompts returns all profiles (enabled and disabled) ordered
 	// by priority, then name.
 	ListBasePrompts(ctx context.Context) ([]*BasePrompt, error)
-	// UpdateBasePrompt replaces every mutable field of the profile with ID b.ID.
-	UpdateBasePrompt(ctx context.Context, b *BasePrompt) error
-	DeleteBasePrompt(ctx context.Context, id string) error
+	// UpdateBasePrompt applies u to the current profile and returns it as
+	// committed. An update that changes nothing makes no revision. teamID is
+	// the team that the caller was authorized for: a profile that is not
+	// there any more fails with ErrRevisionConflict. An old u.BaseRevision
+	// fails with a BasePromptRevisionConflictError.
+	UpdateBasePrompt(ctx context.Context, id, teamID string, u BasePromptUpdate, actor Actor) (*BasePrompt, error)
+	// DeleteBasePrompt deletes the profile, with teamID and base as for
+	// UpdateBasePrompt; a nil base deletes in any case.
+	DeleteBasePrompt(ctx context.Context, id, teamID string, base *int) error
 }
 
 // HandoffStore persists the single-slot agent handoffs.
