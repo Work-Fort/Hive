@@ -383,7 +383,7 @@ func registerProjectRoutes(api huma.API, store domain.Store, authz *AuthzService
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := refuseCreateBase(input.IfMatch, input.Body.BaseRevision); err != nil {
+		if err := refuseCreateBase("document", input.IfMatch, input.Body.BaseRevision); err != nil {
 			return nil, err
 		}
 		return createSharedMemory(ctx, store, &domain.Document{
@@ -467,7 +467,7 @@ func registerProjectRoutes(api huma.API, store domain.Store, authz *AuthzService
 		if err := authz.AuthorizeOrgMemoryWrite(ctx); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := refuseCreateBase(input.IfMatch, input.Body.BaseRevision); err != nil {
+		if err := refuseCreateBase("document", input.IfMatch, input.Body.BaseRevision); err != nil {
 			return nil, err
 		}
 		return createSharedMemory(ctx, store, &domain.Document{

@@ -72,7 +72,10 @@ function OtherChanges(props: { merge: Merge; mine: Version }) {
   const [shown, setShown] = createSignal(false);
   const lines = () => {
     const put = props.merge.combine([]);
-    const all = (v: Version) => [...(put.load === props.mine.load ? [] : [`Load: ${v.load}`]), ...versionLines(v.title, v.content)];
+    const all = (v: Version) =>
+      v.fields
+        ? [...v.fields.map((f) => `${f.name}: ${f.text ?? f.value}`), ...v.content.split('\n')]
+        : [...(put.load === props.mine.load ? [] : [`Load: ${v.load}`]), ...versionLines(v.title, v.content)];
     return diffLines(all(props.mine), all(put));
   };
   const text = () => {
@@ -112,7 +115,7 @@ const TEXTS: Record<SaveProblem['kind'], string> = {
  * was changed or deleted since it was opened. Closing it saves nothing.
  */
 export function ConflictDialog(props: {
-  problem: SaveProblem;
+  problem: SaveProblem<{ Title: string; Content: string }>;
   mine: Version;
   /** Both changes put together; undefined when the text the person started from is unknown. */
   merge?: Merge;
@@ -121,10 +124,13 @@ export function ConflictDialog(props: {
   failure: string;
   /** Offers to bring a deleted document back. */
   mayRestore: boolean;
+  /** Nothing keeps the version that a save replaces. */
+  noHistory?: boolean;
   onSaveMine: () => void;
   onSaveCombined: (combined: Version) => void;
   onRestore: () => void;
-  onSaveAsNew: () => void;
+  /** Left out when it cannot be saved as a new one. */
+  onSaveAsNew?: () => void;
   onBack: () => void;
 }) {
   const changed = createMemo(() => (props.problem.kind === 'changed' ? props.problem : undefined));
@@ -146,7 +152,7 @@ export function ConflictDialog(props: {
       ref={on('void-dialog', { 'void-close': (ev) => (props.busy ? ev.preventDefault() : props.onBack()) })}
     >
       <void-dialog-title>{TITLES[props.problem.kind]}</void-dialog-title>
-      <void-dialog-description>{TEXTS[props.problem.kind]}</void-dialog-description>
+      <void-dialog-description>{props.noHistory && changed() ? TEXTS.deleted : TEXTS[props.problem.kind]}</void-dialog-description>
       <void-dialog-body>
         <void-stack gap="stack">
           <ErrorAlert title="Not saved" message={props.failure} />
@@ -186,6 +192,9 @@ export function ConflictDialog(props: {
               </>
             )}
           </Show>
+          <Show when={props.noHistory && changed()}>
+            <p>The other version is not kept.</p>
+          </Show>
         </void-stack>
       </void-dialog-body>
       <void-dialog-actions>
@@ -193,7 +202,7 @@ export function ConflictDialog(props: {
         <Show when={changed()}>{action('Save only mine', () => props.onSaveMine(), !props.merge)}</Show>
         <Show when={changed() && props.merge}>{(merge) => action('Save combined', () => props.onSaveCombined(merge().combine(picks())), true)}</Show>
         <Show when={deleted() && props.mayRestore}>{action('Restore with my changes', () => props.onRestore())}</Show>
-        <Show when={!changed()}>{action('Save as new document', () => props.onSaveAsNew(), true)}</Show>
+        <Show when={!changed() && props.onSaveAsNew}>{action('Save as new document', () => props.onSaveAsNew?.(), true)}</Show>
       </void-dialog-actions>
     </void-dialog>
   );

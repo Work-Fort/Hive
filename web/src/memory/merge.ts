@@ -6,6 +6,15 @@ export interface Version {
   title: string;
   content: string;
   load: MemoryLoad;
+  /** Further fields, the same ones in each version; shown instead of the title. */
+  fields?: Field[];
+}
+
+export interface Field {
+  name: string;
+  value: string;
+  /** The value in words, when it is shown as something else. */
+  text?: string;
 }
 
 export type Side = 'mine' | 'theirs';
@@ -103,8 +112,15 @@ export function merge3(base: Version, mine: Version, theirs: Version, loadLabel:
     const at = conflicts.push({ name, mine: show(m), theirs: show(t) }) - 1;
     return (picks: Side[]) => (picks[at] === 'theirs' ? t : m);
   };
-  const title = field('Title', base.title, mine.title, theirs.title);
+  // With fields, the name is one of them.
+  const title = mine.fields ? () => mine.title : field('Title', base.title, mine.title, theirs.title);
   const load = field('Load', base.load, mine.load, theirs.load, loadLabel);
+
+  const fields = mine.fields?.map((m, i) => {
+    const t = theirs.fields?.[i] ?? m;
+    const pick = field(m.name, base.fields?.[i]?.value ?? m.value, m.value, t.value, (v) => (v === t.value ? t : m).text ?? v);
+    return (picks: Side[]) => (pick(picks) === t.value ? t : m);
+  });
 
   const lines = base.content.split('\n');
   const all = [
@@ -154,7 +170,7 @@ export function merge3(base: Version, mine: Version, theirs: Version, loadLabel:
     combine: (picks) => {
       let choice = firstText;
       const text = parts.flatMap((p) => ('lines' in p ? p.lines : picks[choice++] === 'theirs' ? p.theirs : p.mine));
-      return { title: title(picks), content: text.join('\n'), load: load(picks) };
+      return { title: title(picks), content: text.join('\n'), load: load(picks), ...(fields && { fields: fields.map((f) => f(picks)) }) };
     },
   };
 }

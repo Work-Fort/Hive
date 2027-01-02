@@ -23,6 +23,11 @@ type BasePrompt struct {
 	TeamID          string    `json:"team_id,omitempty"` // empty for system-level prompts
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
+	// Revision starts at 1 and goes up with every change, for
+	// UpdateBasePromptRequest.BaseRevision and IfDocumentRevision. Older
+	// servers leave it 0. UpdatedBy made the last change.
+	Revision  int    `json:"revision,omitempty"`
+	UpdatedBy string `json:"updated_by,omitempty"`
 }
 
 // CreateBasePromptRequest is the body for CreateBasePrompt. Nil Priority
@@ -49,6 +54,9 @@ type UpdateBasePromptRequest struct {
 	Enabled         *bool   `json:"enabled,omitempty"`
 	Content         *string `json:"content,omitempty"`
 	TeamID          *string `json:"team_id,omitempty"` // "" makes the prompt system-level
+	// BaseRevision makes the update fail with a DocumentConflictError, saving
+	// nothing, unless it is still the profile's current revision.
+	BaseRevision *int `json:"base_revision,omitempty"`
 }
 
 // ListBasePrompts returns every base prompt profile (enabled or not),
@@ -82,7 +90,8 @@ func (c *Client) UpdateBasePrompt(ctx context.Context, id string, req UpdateBase
 	return &out, c.do(ctx, http.MethodPatch, "/v1/base-prompts/"+url.PathEscape(id), req, &out)
 }
 
-// DeleteBasePrompt deletes the profile with the given ID.
-func (c *Client) DeleteBasePrompt(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodDelete, "/v1/base-prompts/"+url.PathEscape(id), nil, nil)
+// DeleteBasePrompt deletes the profile with the given ID. IfDocumentRevision
+// takes the profile's revision here.
+func (c *Client) DeleteBasePrompt(ctx context.Context, id string, opts ...DocumentWriteOption) error {
+	return c.doWithHeader(ctx, http.MethodDelete, "/v1/base-prompts/"+url.PathEscape(id), documentWriteHeader(opts), nil, nil)
 }

@@ -1,9 +1,9 @@
 import { APIError, type Document, type HiveClient } from '../api';
 
 /** Why a save of an open document was refused, for the window that asks what to do. */
-export type SaveProblem =
+export type SaveProblem<T = Document> =
   /** Someone else changed it: `theirs` is the current document, and who made it and when. */
-  | { kind: 'changed'; theirs: Document; by: string; at: string }
+  | { kind: 'changed'; theirs: T; by: string; at: string }
   /** Someone deleted it, in version `number`. */
   | { kind: 'deleted'; number: number; by: string; at: string }
   /** It was deleted or may no longer be read; Hive does not tell which. */

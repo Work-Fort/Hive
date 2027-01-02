@@ -486,9 +486,12 @@ base_prompts (
   id, name UNIQUE, provider_pattern, runtime_pattern, model_pattern,
   priority, enabled, content,
   team_id NULLABLE REFERENCES teams,  -- migration 016
-  created_at, updated_at
+  created_at, updated_at,
+  revision, updated_by                -- migration 075
 )
 ```
+
+`revision` starts at 1 and goes up with every change, which `updated_by` made. Old versions are not kept.
 
 Guardrails for every agent whose provider, runtime and model match. A prompt with
 no `team_id` is system-level; one with a `team_id` applies only to effective
@@ -2170,6 +2173,13 @@ Every change is audit logged; `/v1/documents/:id` follows the same rules.
 
 Reading needs `role:read` and changing needs global `role:write`. `team:manage` on a team is enough to read and
 change that team's prompts; moving a prompt needs access to both its old and new scope.
+
+`GET` of one prompt, `POST` and `PATCH` answer with its revision in `ETag: "<rev>"` and `X-Base-Prompt-Revision`.
+`PATCH` and `DELETE` take an optional `If-Match: "<rev>"`, and `PATCH` also `base_revision` in the body; without
+either they write in any case. When the prompt has another revision, nothing is changed and the answer is `409` with
+the current revision in both headers and `current_revision`, `updated_by` and `updated_at` in the body. Callers are
+authorized first, so `403` and `404` say nothing about the revision. `400`: a malformed or negative revision, two
+that differ, or either of them on `POST`.
 
 ### Handoff
 

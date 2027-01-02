@@ -140,7 +140,7 @@ func registerTeamMemoryRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		if err := authz.AuthorizeTeamMemoryWrite(ctx, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := refuseCreateBase(input.IfMatch, input.Body.BaseRevision); err != nil {
+		if err := refuseCreateBase("document", input.IfMatch, input.Body.BaseRevision); err != nil {
 			return nil, err
 		}
 		caller := callerName(ctx)

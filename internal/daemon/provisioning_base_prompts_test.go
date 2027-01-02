@@ -89,12 +89,8 @@ func TestResolve_BasePrompts_DisabledAndCustomProfiles(t *testing.T) {
 	if err := store.CreateAgent(ctx, &domain.Agent{ID: "a1", Name: "a1", TeamID: team, Model: "claude-opus-5-5", Runtime: "claude-cli"}); err != nil {
 		t.Fatal(err)
 	}
-	g, err := store.GetBasePrompt(ctx, "bp_global_bounded")
-	if err != nil {
-		t.Fatal(err)
-	}
-	g.Enabled = false
-	if err := store.UpdateBasePrompt(ctx, g); err != nil {
+	off := false
+	if _, err := store.UpdateBasePrompt(ctx, "bp_global_bounded", "", domain.BasePromptUpdate{Enabled: &off}, domain.ActorNamed("test")); err != nil {
 		t.Fatal(err)
 	}
 	for _, b := range []*domain.BasePrompt{

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package daemon
 
-// Conditional document writes: the revision of a document is its ETag, and a
-// write may name the revision it is based on.
+// Conditional writes of documents and base prompts: the revision is the ETag,
+// and a write may name the revision it is based on.
 
 import (
 	"fmt"
@@ -72,7 +72,7 @@ func parseDocumentIfMatch(h string) (*int, error) {
 	}
 	rev, err := strconv.ParseUint(tag, 10, 31)
 	if err != nil {
-		return nil, badIfMatch(h, `must be one document revision as sent in ETag (for example "12")`)
+		return nil, badIfMatch(h, `must be one revision as sent in ETag (for example "12")`)
 	}
 	n := int(rev)
 	return &n, nil
@@ -83,20 +83,20 @@ func badIfMatch(h, why string) error {
 	return huma.NewError(http.StatusBadRequest, msg, &huma.ErrorDetail{Message: msg, Location: ifMatchLocation, Value: h})
 }
 
-// refuseCreateBase is the 400 of a create that names a base revision: a new
-// document has none.
-func refuseCreateBase(ifMatch string, body *int) error {
+// refuseCreateBase is the 400 of a create that names a base revision: what is
+// new, such as a document, has none.
+func refuseCreateBase(what, ifMatch string, body *int) error {
 	if body != nil {
-		return badBaseRevision(*body, "a new document has no base revision")
+		return badBaseRevision(*body, "a new %s has no base revision", what)
 	}
 	if ifMatch != "" {
-		return badIfMatch(ifMatch, "is not for creating: a new document has no revision")
+		return badIfMatch(ifMatch, "is not for creating: a new "+what+" has no revision")
 	}
 	return nil
 }
 
 // documentConflict is the body of a 409 for a base revision that is not
-// current.
+// current, of a document or a base prompt.
 type documentConflict struct {
 	*huma.ErrorModel
 	CurrentRevision int       `json:"current_revision"`
@@ -108,11 +108,20 @@ type documentConflict struct {
 // mapDocumentConflict also sends the current revision in the headers, as a
 // read of the document would.
 func mapDocumentConflict(c *domain.DocumentRevisionConflictError) error {
+	return conflictAnswer(c, "X-Document-Revision")
+}
+
+// mapBasePromptConflict is mapDocumentConflict for a base prompt.
+func mapBasePromptConflict(c *domain.BasePromptRevisionConflictError) error {
+	return conflictAnswer((*domain.DocumentRevisionConflictError)(c), "X-Base-Prompt-Revision")
+}
+
+func conflictAnswer(c *domain.DocumentRevisionConflictError, revisionHeader string) error {
 	return huma.ErrorWithHeaders(&documentConflict{
 		ErrorModel:      &huma.ErrorModel{Status: http.StatusConflict, Title: http.StatusText(http.StatusConflict), Detail: c.Error()},
 		CurrentRevision: c.Current, UpdatedBy: c.UpdatedBy, Actor: c.UpdatedBy, UpdatedAt: c.UpdatedAt.UTC(),
 	}, http.Header{
-		"Etag":                {documentETag(c.Current)},
-		"X-Document-Revision": {strconv.Itoa(c.Current)},
+		"Etag":         {documentETag(c.Current)},
+		revisionHeader: {strconv.Itoa(c.Current)},
 	})
 }

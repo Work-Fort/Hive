@@ -2,6 +2,7 @@
 package domain
 
 import (
+	"fmt"
 	"path"
 	"slices"
 	"sort"
@@ -33,7 +34,75 @@ type BasePrompt struct {
 	TeamID    string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// Revision starts at 1 and goes up with every change. UpdatedBy made the
+	// last one; empty for prompts last changed before migration 075.
+	Revision  int
+	UpdatedBy string
 }
+
+// BasePromptUpdate changes a base prompt; nil fields stay as they are.
+type BasePromptUpdate struct {
+	Name            *string
+	ProviderPattern *string
+	RuntimePattern  *string
+	ModelPattern    *string
+	Priority        *int
+	Enabled         *bool
+	Content         *string
+	TeamID          *string // empty makes it system-level
+	// BaseRevision makes the update fail with a
+	// BasePromptRevisionConflictError unless it is the prompt's current
+	// revision; nil updates in any case.
+	BaseRevision *int
+}
+
+// Apply returns b with the changes of u.
+func (u BasePromptUpdate) Apply(b BasePrompt) BasePrompt {
+	set(&b.Name, u.Name)
+	set(&b.ProviderPattern, u.ProviderPattern)
+	set(&b.RuntimePattern, u.RuntimePattern)
+	set(&b.ModelPattern, u.ModelPattern)
+	set(&b.Priority, u.Priority)
+	set(&b.Enabled, u.Enabled)
+	set(&b.Content, u.Content)
+	set(&b.TeamID, u.TeamID)
+	return b
+}
+
+func set[T any](field, value *T) {
+	if value != nil {
+		*field = *value
+	}
+}
+
+// CheckWrite decides, with the row of b locked, whether a write may go ahead
+// that was authorized for a prompt of teamID and is based on revision base (nil
+// for any). A prompt that moved to another team in the meantime is refused
+// without a word about its revision: the caller may have no access there.
+func (b *BasePrompt) CheckWrite(teamID string, base *int) error {
+	if b.TeamID != teamID {
+		return fmt.Errorf("%w: base prompt %q was moved to another scope in the meantime", ErrRevisionConflict, b.ID)
+	}
+	if base != nil && *base != b.Revision {
+		return &BasePromptRevisionConflictError{Base: *base, Current: b.Revision, UpdatedBy: b.UpdatedBy, UpdatedAt: b.UpdatedAt}
+	}
+	return nil
+}
+
+// BasePromptRevisionConflictError is the ErrRevisionConflict of a conditional
+// base prompt write whose base revision is not the current one. Nothing was
+// changed. UpdatedBy and UpdatedAt are from the current revision.
+type BasePromptRevisionConflictError struct {
+	Base, Current int
+	UpdatedBy     string
+	UpdatedAt     time.Time
+}
+
+func (e *BasePromptRevisionConflictError) Error() string {
+	return (*DocumentRevisionConflictError)(e).Error()
+}
+
+func (e *BasePromptRevisionConflictError) Is(target error) bool { return target == ErrRevisionConflict }
 
 // Matches reports whether the profile is enabled and every pattern
 // matches the corresponding agent attribute. A runtime also matches the
