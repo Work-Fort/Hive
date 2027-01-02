@@ -26,6 +26,9 @@ type MCPDeps struct {
 	RuntimeEnv *replace.RuntimeEnvCatalog
 	// MaxAttachmentBytes limits uploaded files as in ServerConfig.
 	MaxAttachmentBytes int64
+	// DirectUploadOnly is set when attachments are in an object storage: files
+	// then never pass through Hive, and so not through a tool either.
+	DirectUploadOnly bool
 }
 
 // permissionMap defines which permissions each tool requires (AND logic).

@@ -30,6 +30,7 @@ import (
 	"github.com/Work-Fort/Hive/internal/infra"
 	"github.com/Work-Fort/Hive/internal/infra/flow"
 	"github.com/Work-Fort/Hive/internal/infra/flowruntime"
+	"github.com/Work-Fort/Hive/internal/infra/s3"
 	"github.com/Work-Fort/Hive/internal/localseed"
 	"github.com/Work-Fort/Hive/internal/metrics"
 	"github.com/Work-Fort/Hive/internal/policy"
@@ -49,6 +50,7 @@ type Module struct {
 	store      domain.Store
 	oidc       *hiveauth.OIDCProvider // nil without OIDC
 	holds      *flow.HoldClient       // nil without FlowURL
+	objects    *s3.Storage            // nil without AttachmentStorage
 	policy     *policy.DBProvider
 	metrics    *metrics.Metrics // nil when off
 	handlers   *daemon.Handlers
@@ -189,6 +191,18 @@ func start(ctx context.Context, cfg Config) (_ *Module, err error) {
 	}
 	enrollment := daemon.NewEnrollmentService(m.store, enrollOpts)
 
+	var attachments *daemon.AttachmentObjects
+	if st := cfg.AttachmentStorage; st != nil {
+		if m.objects, err = s3.New(s3.Config{
+			Endpoint: st.Endpoint, Region: st.Region, Bucket: st.Bucket,
+			AccessKeyID: st.AccessKeyID, SecretAccessKey: st.SecretAccessKey, SessionToken: st.SessionToken,
+			Prefix: st.FortPrefix, PresignTTL: st.PresignTTL, IfNoneMatch: st.IfNoneMatch,
+		}); err != nil {
+			return nil, fmt.Errorf("AttachmentStorage: %w", err)
+		}
+		attachments = daemon.NewAttachmentObjects(m.objects, cfg.AttachmentQuota)
+	}
+
 	var assets fs.FS
 	if !cfg.DisableUI {
 		if assets = cfg.UIAssets; assets == nil {
@@ -225,6 +239,8 @@ func start(ctx context.Context, cfg Config) (_ *Module, err error) {
 		PublicURL:       cfg.PublicURL,
 		OIDCIssuer:      oidcCfg.Issuer,
 		Enrollment:      enrollment,
+
+		AttachmentObjects: attachments,
 	})
 	if err != nil {
 		return nil, err
@@ -238,6 +254,7 @@ func start(ctx context.Context, cfg Config) (_ *Module, err error) {
 	sweeper.SetMetrics(m.metrics)
 	m.workers.Go(func() { health.StartPeriodic(runCtx, healthInterval) })
 	m.workers.Go(func() { sweeper.Start(runCtx, cfg.SweeperInterval) })
+	m.workers.Go(func() { attachments.Run(runCtx, m.store, cfg.SweeperInterval) })
 	m.workers.Go(func() { enrollment.Run(runCtx) })
 	m.workers.Go(func() { rollouts.Run(runCtx) })
 	m.log.Info("Hive started", "version", cfg.Version)
@@ -295,6 +312,7 @@ func (m *Module) Close(ctx context.Context) error {
 			m.policy.Close()
 			m.oidc.Close()
 			m.holds.Close()
+			m.objects.Close()
 		}()
 		select {
 		case <-done:
@@ -317,6 +335,7 @@ func (m *Module) release() error {
 	m.policy.Close()
 	m.oidc.Close()
 	m.holds.Close()
+	m.objects.Close()
 	if m.store == nil {
 		return nil
 	}

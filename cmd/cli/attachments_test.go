@@ -24,6 +24,8 @@ func attachmentServer(t *testing.T, filename string) (url string, last func() st
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got = r.Method + " " + r.URL.RequestURI()
 		switch {
+		case strings.HasSuffix(r.URL.Path, "/attachments/uploads"): // no object storage
+			w.WriteHeader(http.StatusMethodNotAllowed)
 		case r.Method == http.MethodPost:
 			f, _, err := r.FormFile("file")
 			if err != nil {

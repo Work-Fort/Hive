@@ -119,10 +119,20 @@ export interface DocumentAttachment {
   content_type: string;
   /** ProtoJSON writes an int64 as a string. */
   size_bytes: string;
-  sha256: string;
+  /** Left out when nobody verified it, such as for a file in an object storage. */
+  sha256?: string;
   /** Left out when unknown. */
   created_by?: string;
   created_at: string;
+}
+
+/** Where to send the bytes of a file: a workfort.hive.v1 InitDocumentAttachmentUploadResponse. */
+interface AttachmentUploadTarget {
+  upload_id: string;
+  /** A secret while it works: never log or keep it. */
+  upload_url: string;
+  method: string;
+  headers?: Record<string, string>;
 }
 
 /** When agents get a memory document. */
@@ -1482,7 +1492,45 @@ export class HiveClient {
     return (await this.get<{ attachments?: DocumentAttachment[] }>(attachmentPath(docID))).attachments ?? [];
   }
 
-  uploadDocumentAttachment(docID: string, file: File): Promise<DocumentAttachment> {
+  /**
+   * Sends the file directly to Hive's object storage, or to Hive itself when it
+   * has none or is older than direct uploads.
+   */
+  async uploadDocumentAttachment(docID: string, file: File): Promise<DocumentAttachment> {
+    const uploads = `${attachmentPath(docID)}/uploads`;
+    let target: AttachmentUploadTarget;
+    try {
+      target = await this.request<AttachmentUploadTarget>('POST', uploads, {
+        filename: file.name,
+        content_type: file.type,
+        size_bytes: String(file.size),
+      });
+    } catch (err) {
+      if (err instanceof APIError && (err.status === 405 || err.status === 404)) return this.uploadAttachmentForm(docID, file);
+      throw err;
+    }
+    // The browser sets Content-Length itself, to the size of the file.
+    const headers = Object.fromEntries(Object.entries(target.headers ?? {}).filter(([k]) => k.toLowerCase() !== 'content-length'));
+    const sent = await fetch(target.upload_url, {
+      method: target.method,
+      headers,
+      body: file,
+      credentials: 'omit',
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer',
+    });
+    if (!sent.ok) throw new APIError(sent.status, `HTTP ${sent.status}`);
+    const commit = () => this.request<DocumentAttachment>('POST', `${uploads}/${encodeURIComponent(target.upload_id)}/commit`, {});
+    try {
+      return await commit();
+    } catch (err) {
+      // Sent again after a lost answer or a temporary failure, it gives the same attachment.
+      if (err instanceof APIError && err.status < 500) throw err;
+      return commit();
+    }
+  }
+
+  private uploadAttachmentForm(docID: string, file: File): Promise<DocumentAttachment> {
     const form = new FormData();
     // The file part's own name gets escaped by browsers; the field is exact.
     form.append('filename', file.name);

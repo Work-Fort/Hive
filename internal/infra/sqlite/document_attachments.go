@@ -14,10 +14,10 @@ import (
 // This file is shared verbatim (modulo package clause) between the sqlite and
 // postgres stores.
 
-const attachmentCols = "id, document_id, filename, content_type, size_bytes, sha256, created_by, created_at"
+const attachmentCols = "id, document_id, filename, content_type, size_bytes, sha256, created_by, created_at, COALESCE(storage_key, '')"
 
 func attachmentDest(a *domain.DocumentAttachment) []any {
-	return []any{&a.ID, &a.DocumentID, &a.Filename, &a.ContentType, &a.SizeBytes, &a.SHA256, &a.CreatedBy, &a.CreatedAt}
+	return []any{&a.ID, &a.DocumentID, &a.Filename, &a.ContentType, &a.SizeBytes, &a.SHA256, &a.CreatedBy, &a.CreatedAt, &a.StorageKey}
 }
 
 func (s *Store) CreateDocumentAttachment(ctx context.Context, a *domain.DocumentAttachmentData) error {
@@ -30,32 +30,48 @@ func (s *Store) CreateDocumentAttachment(ctx context.Context, a *domain.Document
 	// PostgreSQL keeps microseconds; a must equal what is read back.
 	a.CreatedAt = a.CreatedAt.UTC().Truncate(time.Microsecond)
 	return s.withLiveTeamTx(ctx, "", func(tx *sql.Tx) error {
-		// The lock on the document makes concurrent uploads count each other.
-		var id string
-		err := tx.QueryRowContext(ctx, policySQL("SELECT id FROM documents WHERE id = ?"+policyForUpdate), a.DocumentID).Scan(&id)
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("%w: document %q", domain.ErrNotFound, a.DocumentID)
-		}
-		if err != nil {
-			return fmt.Errorf("lock document: %w", err)
-		}
-		var count int
-		var total int64
-		if err := tx.QueryRowContext(ctx,
-			policySQL("SELECT COUNT(*), CAST(COALESCE(SUM(size_bytes), 0) AS BIGINT) FROM document_attachments WHERE document_id = ?"),
-			a.DocumentID).Scan(&count, &total); err != nil {
-			return fmt.Errorf("count attachments: %w", err)
-		}
-		if err := domain.CheckAttachmentRoom(count, total, a.SizeBytes); err != nil {
+		if err := reserveAttachmentRoom(ctx, tx, a.DocumentID, a.SizeBytes); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,
-			policySQL("INSERT INTO document_attachments ("+attachmentCols+", data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+			policySQL("INSERT INTO document_attachments (id, document_id, filename, content_type, size_bytes, sha256, created_by, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
 			a.ID, a.DocumentID, a.Filename, a.ContentType, a.SizeBytes, a.SHA256, a.CreatedBy, a.CreatedAt, a.Data); err != nil {
 			return fmt.Errorf("insert attachment: %w", err)
 		}
 		return nil
 	})
+}
+
+// lockAttachmentDocument locks a document, so that concurrent uploads to it
+// count each other. ErrNotFound when it doesn't exist.
+func lockAttachmentDocument(ctx context.Context, tx *sql.Tx, documentID string) error {
+	var id string
+	err := tx.QueryRowContext(ctx, policySQL("SELECT id FROM documents WHERE id = ?"+policyForUpdate), documentID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: document %q", domain.ErrNotFound, documentID)
+	}
+	if err != nil {
+		return fmt.Errorf("lock document: %w", err)
+	}
+	return nil
+}
+
+// reserveAttachmentRoom locks a document and checks that it has room for a
+// file of size bytes, next to its attachments and the uploads in progress.
+func reserveAttachmentRoom(ctx context.Context, tx *sql.Tx, documentID string, size int64) error {
+	if err := lockAttachmentDocument(ctx, tx, documentID); err != nil {
+		return err
+	}
+	var count int
+	var total int64
+	if err := tx.QueryRowContext(ctx, policySQL(`SELECT COUNT(*), CAST(COALESCE(SUM(size_bytes), 0) AS BIGINT) FROM (
+			SELECT size_bytes FROM document_attachments WHERE document_id = ?
+			UNION ALL
+			SELECT size_bytes FROM pending_document_attachment_uploads WHERE document_id = ? AND state = 'pending' AND expires_at > ?
+		) AS files`), documentID, documentID, profileTS(uploadTime(time.Now()))).Scan(&count, &total); err != nil {
+		return fmt.Errorf("count attachments: %w", err)
+	}
+	return domain.CheckAttachmentRoom(count, total, size)
 }
 
 func (s *Store) ListDocumentAttachments(ctx context.Context, documentID string) ([]*domain.DocumentAttachment, error) {
