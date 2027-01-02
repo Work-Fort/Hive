@@ -44,13 +44,13 @@ func TestTeamMemoryStore(t *testing.T) {
 	}
 	order("frac", "a", "b", "old")
 
-	mustDo(t, s.UpdateTeamMemory(ctx, "t1", "old", domain.DocumentUpdate{Title: "new title", Content: "body"}, domain.ActorNamed("bob")))
+	mustDo(t, errOf(s.UpdateTeamMemory(ctx, "t1", "old", domain.DocumentUpdate{Title: "new title", Content: "body"}, domain.ActorNamed("bob"))))
 	got := order("old", "frac", "a", "b")[0]
 	if got.Title != "new title" || got.Content != "body" || got.AuthorID != "alice" || got.UpdatedBy != "bob" ||
 		got.TeamID != "t1" || got.Kind != domain.DocumentKindTeamMemory {
 		t.Errorf("updated = %+v", got)
 	}
-	if err := s.UpdateTeamMemory(ctx, "t2", "old", domain.DocumentUpdate{Title: "x", Content: "x"}, domain.ActorNamed("eve")); !errors.Is(err, domain.ErrNotFound) {
+	if err := errOf(s.UpdateTeamMemory(ctx, "t2", "old", domain.DocumentUpdate{Title: "x", Content: "x"}, domain.ActorNamed("eve"))); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("update through another team = %v", err)
 	}
 

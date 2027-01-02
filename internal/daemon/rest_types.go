@@ -74,28 +74,37 @@ type RoleDocPathInput struct {
 }
 
 type CreateRoleDocumentInput struct {
-	ID   string `path:"id" doc:"Role ID"`
-	Body struct {
+	ID      string `path:"id" doc:"Role ID"`
+	IfMatch string `header:"If-Match" doc:"Refused with 400: a new document has no revision"`
+	Body    struct {
 		Title   string `json:"title" doc:"Document title" minLength:"1"`
 		Content string `json:"content" doc:"Markdown content"`
+		// BaseRevision is nil when omitted; 0 is not.
+		BaseRevision *int `json:"base_revision,omitempty" doc:"Updates only: revision the change is based on, with the same meaning as If-Match; 409 when it is not current, 400 when the two differ or on create"`
 	}
 }
 
 type CreateAgentMemoryInput struct {
-	ID   string `path:"id" doc:"Agent ID"`
-	Body struct {
+	ID      string `path:"id" doc:"Agent ID"`
+	IfMatch string `header:"If-Match" doc:"Refused with 400: a new document has no revision"`
+	Body    struct {
 		Title   string `json:"title" doc:"Document title" minLength:"1"`
 		Content string `json:"content" doc:"Markdown content"`
 		Load    string `json:"load,omitempty" enum:"always,reference,scaffold" doc:"When agents get the document: always (in every provisioning response, the default) reference (left out of provisioning, only counted; fetched on demand, such as through memory search) or scaffold (worked examples and procedures: reference for frontier models, loaded at start for standard and basic ones within their memory budget). Omit on update to keep the current load."`
+		// BaseRevision is nil when omitted; 0 is not.
+		BaseRevision *int `json:"base_revision,omitempty" doc:"Updates only: revision the change is based on, with the same meaning as If-Match; 409 when it is not current, 400 when the two differ or on create"`
 	}
 }
 
 type UpdateDocumentInput struct {
-	ID   string `path:"id" doc:"Document ID"`
-	Body struct {
+	ID      string `path:"id" doc:"Document ID"`
+	IfMatch string `header:"If-Match" doc:"Revision the document must still have, as sent in ETag (for example \"12\"); 409 otherwise. Omit to write in any case"`
+	Body    struct {
 		Title   string `json:"title" doc:"Document title" minLength:"1"`
 		Content string `json:"content" doc:"Markdown content"`
 		Load    string `json:"load,omitempty" enum:"always,reference,scaffold" doc:"Memory documents only. When agents get the document: always (in every provisioning response, the default) reference (left out of provisioning, only counted; fetched on demand, such as through memory search) or scaffold (worked examples and procedures: reference for frontier models, loaded at start for standard and basic ones within their memory budget). Omit on update to keep the current load."`
+		// BaseRevision is nil when omitted; 0 is not.
+		BaseRevision *int `json:"base_revision,omitempty" doc:"Updates only: revision the change is based on, with the same meaning as If-Match; 409 when it is not current, 400 when the two differ or on create"`
 	}
 }
 
@@ -149,7 +158,9 @@ type AgentMemoryPathInput struct {
 }
 
 type DocumentOutput struct {
-	Body documentResponse
+	ETag     string `header:"ETag" doc:"Revision of the document, for If-Match"`
+	Revision int    `header:"X-Document-Revision" doc:"Revision of the document"`
+	Body     documentResponse
 }
 
 type DocumentListOutput struct {
@@ -173,6 +184,7 @@ type documentResponse struct {
 	PromotedFrom []memorySourceBody `json:"PromotedFrom,omitempty" doc:"Lower-level memory documents this promoted rule was made from"`
 	CreatedAt    time.Time          `json:"CreatedAt" doc:"Creation timestamp"`
 	UpdatedAt    time.Time          `json:"UpdatedAt" doc:"Last update timestamp"`
+	Revision     int                `json:"Revision" doc:"Number of the latest version: send it as If-Match or base_revision to change the document only if nobody else did"`
 }
 
 // --- agents ---

@@ -31,7 +31,20 @@ export const HIVE_CSS = `
 [data-hive-app] [data-stop-warning] { display: flex; align-items: flex-start; gap: var(--void-space-3); }
 [data-hive-app] [data-stop-warning] > svg { flex: none; color: var(--void-color-warning); }
 [data-hive-app] [data-stop-warning] > p { margin: 0; }
+/* The window for a document that changed while someone was writing. */
+[data-hive-app] [data-conflict-others] { display: flex; align-items: center; justify-content: space-between; gap: var(--void-space-4); }
+[data-hive-app] [data-conflict-others] > p { margin: 0; }
+[data-hive-app] :is([data-conflict-choice] .void-radio-group-options, [data-conflict-texts]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--void-space-4); }
+[data-hive-app] [data-conflict-choice] + void-stack { border-top: 1px solid var(--void-color-border); padding-top: var(--void-space-4); }
+[data-hive-app] [data-conflict-side] void-radio { font-weight: 600; }
+[data-hive-app] [data-conflict-side] { display: flex; flex-direction: column; border: 1px solid var(--void-color-border); border-radius: var(--void-radius-lg); padding: var(--void-space-4); }
+[data-hive-app] [data-conflict-choice] [data-conflict-side] { cursor: pointer; }
+[data-hive-app] [data-conflict-side][data-picked] { border-color: var(--void-color-accent); box-shadow: inset 0 0 0 1px var(--void-color-accent); }
+[data-hive-app] [data-conflict-text] { margin: var(--void-space-2) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow-y: auto; }
+[data-hive-app] [data-conflict-text] mark { background: var(--void-color-success-subtle); color: inherit; border-radius: var(--void-radius-sm); }
 @media (max-width: 48rem) {
+  [data-hive-app] :is([data-conflict-choice] .void-radio-group-options, [data-conflict-texts]) { grid-template-columns: minmax(0, 1fr); }
+  [data-hive-app] void-dialog[data-conflict] > void-dialog-actions { display: flex; flex-direction: column-reverse; align-items: stretch; }
   [data-hive-app] void-actions[data-fleet-actions] { display: flex; flex-wrap: nowrap; grid-column: 1 / -1; grid-row: auto; margin-top: var(--void-gap-inside); }
   [data-hive-app] void-actions[data-fleet-actions] > void-button { flex: 1 1 0; --void-button-height: 2.75rem; --void-button-padding: var(--void-space-2); }
   [data-hive-app] void-alert[data-fleet-pause] { grid-template-columns: minmax(0, 1fr); padding-inline-start: var(--void-container-padding); }

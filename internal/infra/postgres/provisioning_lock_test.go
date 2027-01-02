@@ -154,7 +154,7 @@ var referrers = map[string]func(ctx context.Context, s *Store, id string, n int)
 		if err != nil {
 			return err
 		}
-		_, err = s.RestoreDocumentRevision(ctx, doc, 1, domain.ActorNamed("test"))
+		_, err = s.RestoreDocumentRevision(ctx, doc, 1, nil, domain.ActorNamed("test"))
 		return err
 	},
 	"replacement": func(ctx context.Context, s *Store, id string, n int) error {

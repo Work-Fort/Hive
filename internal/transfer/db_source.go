@@ -130,7 +130,8 @@ func (d *dbDataSource) CreateDocument(ctx context.Context, doc *domain.Document)
 }
 
 func (d *dbDataSource) UpdateDocument(ctx context.Context, id string, u domain.DocumentUpdate) error {
-	return d.store.UpdateDocument(ctx, id, u, domain.ImportActor)
+	_, err := d.store.UpdateDocument(ctx, id, u, domain.ImportActor)
+	return err
 }
 
 func (d *dbDataSource) LookupDocumentByOwnerAndTitle(ctx context.Context, ownerID, title string) (*domain.Document, error) {
@@ -179,7 +180,9 @@ func (d *dbDataSource) ListSharedMemory(ctx context.Context, kind domain.Documen
 
 func (d *dbDataSource) UpdateSharedMemory(ctx context.Context, kind domain.DocumentKind, ownerID, id string, u domain.DocumentUpdate) error {
 	if kind == domain.DocumentKindTeamMemory {
-		return d.store.UpdateTeamMemory(ctx, ownerID, id, u, domain.ImportActor)
+		_, err := d.store.UpdateTeamMemory(ctx, ownerID, id, u, domain.ImportActor)
+		return err
 	}
-	return d.store.UpdateSharedMemory(ctx, kind, id, u, domain.ImportActor)
+	_, err := d.store.UpdateSharedMemory(ctx, kind, id, u, domain.ImportActor)
+	return err
 }

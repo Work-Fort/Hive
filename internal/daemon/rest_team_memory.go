@@ -16,6 +16,8 @@ type teamMemoryBody struct {
 	Title   string `json:"title" doc:"Document title" minLength:"1"`
 	Content string `json:"content" doc:"Markdown content"`
 	Load    string `json:"load,omitempty" enum:"always,reference,scaffold" doc:"When agents get the document: always (in every provisioning response, the default) reference (left out of provisioning, only counted; fetched on demand, such as through memory search) or scaffold (worked examples and procedures: reference for frontier models, loaded at start for standard and basic ones within their memory budget). Omit on update to keep the current load."`
+	// BaseRevision is nil when omitted; 0 is not.
+	BaseRevision *int `json:"base_revision,omitempty" doc:"Updates only: revision the change is based on, with the same meaning as If-Match; 409 when it is not current, 400 when the two differ or on create"`
 }
 
 func (b teamMemoryBody) validate(prefix *huma.PathBuffer) []error {
@@ -29,8 +31,9 @@ func (b teamMemoryBody) validate(prefix *huma.PathBuffer) []error {
 }
 
 type CreateTeamMemoryInput struct {
-	ID   string `path:"id" doc:"Team ID"`
-	Body teamMemoryBody
+	ID      string `path:"id" doc:"Team ID"`
+	IfMatch string `header:"If-Match" doc:"Refused with 400: a new document has no revision"`
+	Body    teamMemoryBody
 }
 
 // Resolve validates markdown content before the handler runs.
@@ -39,9 +42,10 @@ func (i *CreateTeamMemoryInput) Resolve(_ huma.Context, prefix *huma.PathBuffer)
 }
 
 type UpdateTeamMemoryInput struct {
-	ID    string `path:"id" doc:"Team ID"`
-	DocID string `path:"doc_id" doc:"Document ID"`
-	Body  teamMemoryBody
+	ID      string `path:"id" doc:"Team ID"`
+	DocID   string `path:"doc_id" doc:"Document ID"`
+	IfMatch string `header:"If-Match" doc:"Revision the document must still have, as sent in ETag (for example \"12\"); 409 otherwise. Omit to write in any case"`
+	Body    teamMemoryBody
 }
 
 // Resolve validates markdown content before the handler runs.
@@ -50,41 +54,45 @@ func (i *UpdateTeamMemoryInput) Resolve(_ huma.Context, prefix *huma.PathBuffer)
 }
 
 type TeamMemoryPathInput struct {
-	ID    string `path:"id" doc:"Team ID"`
-	DocID string `path:"doc_id" doc:"Document ID"`
+	ID      string `path:"id" doc:"Team ID"`
+	DocID   string `path:"doc_id" doc:"Document ID"`
+	IfMatch string `header:"If-Match" doc:"Revision the document must still have, as sent in ETag (for example \"12\"); 409 otherwise. Omit to write in any case"`
 }
 
 // updateTeamMemory changes an authorized team memory document, recording the
 // caller as its last editor.
-func updateTeamMemory(ctx context.Context, store domain.Store, teamID, docID, title, content, load string) (*DocumentOutput, error) {
-	if _, err := domain.ParseDocumentLoad(load); err != nil {
+func updateTeamMemory(ctx context.Context, store domain.Store, teamID, docID string, u domain.DocumentUpdate) (*DocumentOutput, error) {
+	if _, err := domain.ParseDocumentLoad(string(u.Load)); err != nil {
 		return nil, mapDomainErr(err)
 	}
-	if err := store.UpdateTeamMemory(ctx, teamID, docID, documentUpdate(title, content, load), callerActor(ctx)); err != nil {
-		return nil, mapDomainErr(err)
-	}
-	auditTeam(ctx, "team.memory.update", teamID, "", "document_id", docID)
-	updated, err := store.GetDocument(ctx, docID)
+	updated, err := store.UpdateTeamMemory(ctx, teamID, docID, u, callerActor(ctx))
 	if err != nil {
 		return nil, mapDomainErr(err)
 	}
-	return &DocumentOutput{Body: docToResponse(updated)}, nil
+	auditTeam(ctx, "team.memory.update", teamID, "", "document_id", docID)
+	return documentOutput(updated), nil
 }
 
 // documentUpdate is the store update for a request body; an empty load keeps
 // the current load.
-func documentUpdate(title, content, load string) domain.DocumentUpdate {
-	return domain.DocumentUpdate{Title: title, Content: content, Load: domain.DocumentLoad(load)}
+func documentUpdate(title, content, load string, base *int) domain.DocumentUpdate {
+	return domain.DocumentUpdate{Title: title, Content: content, Load: domain.DocumentLoad(load), BaseRevision: base}
+}
+
+// update is the store update for an authorized request with b and If-Match.
+func (b teamMemoryBody) update(ifMatch string) (domain.DocumentUpdate, error) {
+	base, err := documentBase(ifMatch, b.BaseRevision)
+	return documentUpdate(b.Title, b.Content, b.Load, base), err
 }
 
 // deleteTeamMemory deletes an authorized team memory document.
-func deleteTeamMemory(ctx context.Context, store domain.Store, teamID, docID string) error {
+func deleteTeamMemory(ctx context.Context, store domain.Store, teamID, docID string, base *int) error {
 	doc, err := store.GetDocument(ctx, docID)
 	if err == nil && doc.TeamID != teamID {
 		err = fmt.Errorf("%w: document %q", domain.ErrNotFound, docID)
 	}
 	if err == nil {
-		err = store.DeleteDocument(ctx, docID, callerActor(ctx))
+		err = store.DeleteDocument(ctx, docID, base, callerActor(ctx))
 	}
 	if err != nil {
 		return mapDomainErr(err)
@@ -132,6 +140,9 @@ func registerTeamMemoryRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		if err := authz.AuthorizeTeamMemoryWrite(ctx, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
+		if err := refuseCreateBase(input.IfMatch, input.Body.BaseRevision); err != nil {
+			return nil, err
+		}
 		caller := callerName(ctx)
 		doc := &domain.Document{
 			ID: NewID("doc"), Kind: domain.DocumentKindTeamMemory, TeamID: input.ID,
@@ -142,11 +153,7 @@ func registerTeamMemoryRoutes(api huma.API, store domain.Store, authz *AuthzServ
 			return nil, mapDomainErr(err)
 		}
 		auditTeam(ctx, "team.memory.create", input.ID, "", "document_id", doc.ID)
-		created, err := store.GetDocument(ctx, doc.ID)
-		if err != nil {
-			return nil, mapDomainErr(err)
-		}
-		return &DocumentOutput{Body: docToResponse(created)}, nil
+		return documentOutput(doc), nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -159,7 +166,11 @@ func registerTeamMemoryRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		if err := authz.AuthorizeTeamMemoryWrite(ctx, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return updateTeamMemory(ctx, store, input.ID, input.DocID, input.Body.Title, input.Body.Content, input.Body.Load)
+		u, err := input.Body.update(input.IfMatch)
+		if err != nil {
+			return nil, err
+		}
+		return updateTeamMemory(ctx, store, input.ID, input.DocID, u)
 	})
 
 	huma.Register(api, huma.Operation{
@@ -173,6 +184,10 @@ func registerTeamMemoryRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		if err := authz.AuthorizeTeamMemoryWrite(ctx, input.ID); err != nil {
 			return nil, mapDomainErr(err)
 		}
-		return nil, deleteTeamMemory(ctx, store, input.ID, input.DocID)
+		base, err := documentBase(input.IfMatch, nil)
+		if err != nil {
+			return nil, err
+		}
+		return nil, deleteTeamMemory(ctx, store, input.ID, input.DocID, base)
 	})
 }

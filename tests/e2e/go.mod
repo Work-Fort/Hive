@@ -8,7 +8,7 @@ replace github.com/Work-Fort/Hive/client => ../../client
 
 require (
 	github.com/Work-Fort/Hive/client v0.0.0-00010101000000-000000000000
-	github.com/Work-Fort/Proto v0.203.0
+	github.com/Work-Fort/Proto v0.207.0
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/lestrrat-go/jwx/v4 v4.10.0
 	google.golang.org/protobuf v1.36.12

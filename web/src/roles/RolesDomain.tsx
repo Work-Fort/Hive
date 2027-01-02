@@ -20,7 +20,7 @@ export function roleDocOps(client: HiveClient, roleID: string): MemoryOps {
   return {
     list: () => client.listRoleDocuments(roleID),
     create: (b) => client.createRoleDocument(roleID, b),
-    update: (d, b) => client.updateDocument(d, b),
+    update: (d, b, revision) => client.updateDocument(d, b, revision),
     remove: (d) => client.deleteDocument(d),
   };
 }

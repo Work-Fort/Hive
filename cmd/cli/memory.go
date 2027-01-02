@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -126,6 +127,9 @@ func newMemoryCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), d)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "# %s (%s)\n\n", d.Title, d.ID)
+			if d.Revision > 0 {
+				fmt.Fprintf(cmd.OutOrStdout(), "Revision: %d\n\n", d.Revision)
+			}
 			printMemoryMarks(cmd, d.GivenBy, d.PromotedFrom)
 			fmt.Fprintf(cmd.OutOrStdout(), "%s\n", d.Content)
 			printAttachmentSummary(cmd, c, d.ID)
@@ -215,6 +219,7 @@ func newMemoryCmd() *cobra.Command {
 
 	var updateTeam, updateProject, updateTitle, updateContent, updateFile, updateLoad string
 	var updateOrg bool
+	var updateBase int
 	updateCmd := &cobra.Command{
 		Use:   "update <doc-id>",
 		Short: "Update a memory document",
@@ -235,7 +240,13 @@ func newMemoryCmd() *cobra.Command {
 			if err := checkLoad(updateLoad); err != nil {
 				return err
 			}
-			withLoad := client.WithLoad(updateLoad)
+			options := []client.MemoryOption{client.WithLoad(updateLoad)}
+			if cmd.Flags().Changed("base-revision") {
+				if updateBase < 0 {
+					return fmt.Errorf("invalid --base-revision %d: use the revision from 'hive memory get'", updateBase)
+				}
+				options = append(options, client.WithBaseRevision(updateBase))
+			}
 			c, err := newClient(cmd, &opts)
 			if err != nil {
 				return err
@@ -255,30 +266,30 @@ func newMemoryCmd() *cobra.Command {
 			}
 			var d *client.Document
 			if updateOrg {
-				d, err = c.UpdateOrgMemory(cmd.Context(), args[0], title, content, withLoad)
+				d, err = c.UpdateOrgMemory(cmd.Context(), args[0], title, content, options...)
 				if err != nil {
-					return err
+					return updateConflict(err, args[0])
 				}
 			} else if updateProject != "" {
 				project, err := resolveProject(cmd.Context(), c, updateProject)
 				if err != nil {
 					return err
 				}
-				d, err = c.UpdateProjectMemory(cmd.Context(), project, args[0], title, content, withLoad)
+				d, err = c.UpdateProjectMemory(cmd.Context(), project, args[0], title, content, options...)
 				if err != nil {
-					return err
+					return updateConflict(err, args[0])
 				}
 			} else if team != "" {
 				teamID, err := resolveTeam(cmd.Context(), c, team)
 				if err != nil {
 					return err
 				}
-				d, err = c.UpdateTeamMemory(cmd.Context(), teamID, args[0], title, content, withLoad)
+				d, err = c.UpdateTeamMemory(cmd.Context(), teamID, args[0], title, content, options...)
 				if err != nil {
-					return err
+					return updateConflict(err, args[0])
 				}
-			} else if d, err = c.UpdateDocument(cmd.Context(), args[0], title, content, withLoad); err != nil {
-				return err
+			} else if d, err = c.UpdateDocument(cmd.Context(), args[0], title, content, options...); err != nil {
+				return updateConflict(err, args[0])
 			}
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), d)
@@ -293,6 +304,7 @@ func newMemoryCmd() *cobra.Command {
 	updateCmd.Flags().StringVar(&updateContent, "content", "", "New Markdown content")
 	updateCmd.Flags().StringVar(&updateFile, "content-file", "", "Read new content from file path (or - for stdin)")
 	updateCmd.Flags().StringVar(&updateLoad, "load", "", "New load: always, reference or scaffold (default: keep the current load)")
+	updateCmd.Flags().IntVar(&updateBase, "base-revision", 0, "Save only if this is still the document's current revision, as 'hive memory get' shows it (default: save in any case)")
 
 	var deleteTeam, deleteProject string
 	var deleteOrg bool
@@ -393,14 +405,29 @@ func newMemoryCmd() *cobra.Command {
 	return cmd
 }
 
-// printMemoryLine prints a document's ID and title, marking reference
-// documents.
+// printMemoryLine prints a document's ID and title, its load unless always,
+// and its revision.
 func printMemoryLine(cmd *cobra.Command, d *client.Document) {
+	line := d.ID + "\t" + d.Title
 	if d.Load == client.LoadReference || d.Load == client.LoadScaffold {
-		fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t(%s)\n", d.ID, d.Title, d.Load)
-		return
+		line += "\t(" + d.Load + ")"
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", d.ID, d.Title)
+	if d.Revision > 0 {
+		line += fmt.Sprintf("\trevision %d", d.Revision)
+	}
+	fmt.Fprintln(cmd.OutOrStdout(), line)
+}
+
+// updateConflict explains a refused --base-revision; other errors stay as
+// they are.
+func updateConflict(err error, id string) error {
+	var c *client.DocumentConflictError
+	if !errors.As(err, &c) {
+		return err
+	}
+	return fmt.Errorf("nothing was saved: %s changed the document at %s. Read it with 'hive memory get %s', "+
+		"put your change into the current text, and save with --base-revision %d: %w",
+		c.UpdatedBy, c.UpdatedAt.UTC().Format(time.RFC3339), id, c.CurrentRevision, err)
 }
 
 // checkLoad validates a --load value; empty is allowed.

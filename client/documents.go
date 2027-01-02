@@ -3,6 +3,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -23,6 +24,35 @@ func WithLoad(load string) MemoryOption {
 	}
 }
 
+// baseRevisionKey holds the base revision in a MemoryOption's body until
+// memoryBody makes it a number.
+const baseRevisionKey = "base_revision"
+
+// WithBaseRevision makes an update fail with a DocumentConflictError, saving
+// nothing, unless rev is still the document's current revision
+// (Document.Revision). Creates refuse it.
+func WithBaseRevision(rev int) MemoryOption {
+	return func(body map[string]string) { body[baseRevisionKey] = strconv.Itoa(rev) }
+}
+
+// DocumentWriteOption changes a delete, restore or marks write of a document.
+type DocumentWriteOption func(http.Header)
+
+// IfDocumentRevision makes the write fail with a DocumentConflictError,
+// changing nothing, unless rev is still the document's current revision
+// (Document.Revision). For a deleted document, that is its deletion.
+func IfDocumentRevision(rev int) DocumentWriteOption {
+	return func(h http.Header) { h.Set("If-Match", `"`+strconv.Itoa(rev)+`"`) }
+}
+
+func documentWriteHeader(opts []DocumentWriteOption) http.Header {
+	h := http.Header{}
+	for _, o := range opts {
+		o(h)
+	}
+	return h
+}
+
 // Memory document loads.
 const (
 	LoadAlways    = "always"
@@ -32,10 +62,17 @@ const (
 	LoadScaffold = "scaffold"
 )
 
-func memoryBody(title, content string, opts []MemoryOption) map[string]string {
-	body := map[string]string{"title": title, "content": content}
+func memoryBody(title, content string, opts []MemoryOption) map[string]any {
+	fields := map[string]string{"title": title, "content": content}
 	for _, o := range opts {
-		o(body)
+		o(fields)
+	}
+	body := make(map[string]any, len(fields))
+	for k, v := range fields {
+		body[k] = v
+	}
+	if rev, ok := fields[baseRevisionKey]; ok {
+		body[baseRevisionKey] = json.Number(rev)
 	}
 	return body
 }
@@ -90,9 +127,9 @@ type MemoryMarks struct {
 }
 
 // SetMemoryMarks changes the review marks of memory document id.
-func (c *Client) SetMemoryMarks(ctx context.Context, id string, m MemoryMarks) (*Document, error) {
+func (c *Client) SetMemoryMarks(ctx context.Context, id string, m MemoryMarks, opts ...DocumentWriteOption) (*Document, error) {
 	var out Document
-	return &out, c.do(ctx, http.MethodPatch, "/v1/memory/"+url.PathEscape(id)+"/marks", m, &out)
+	return &out, c.doWithHeader(ctx, http.MethodPatch, "/v1/memory/"+url.PathEscape(id)+"/marks", documentWriteHeader(opts), m, &out)
 }
 
 // ListRoleDocuments returns all documents attached to the given role.
@@ -122,8 +159,8 @@ func (c *Client) UpdateDocument(ctx context.Context, id, title, content string, 
 }
 
 // DeleteDocument deletes the document with the given ID.
-func (c *Client) DeleteDocument(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodDelete, "/v1/documents/"+id, nil, nil)
+func (c *Client) DeleteDocument(ctx context.Context, id string, opts ...DocumentWriteOption) error {
+	return c.doWithHeader(ctx, http.MethodDelete, "/v1/documents/"+id, documentWriteHeader(opts), nil, nil)
 }
 
 // RevisionListOptions selects a page of ListDocumentRevisions. Zero values mean
@@ -190,9 +227,9 @@ func (c *Client) GetDocumentRevision(ctx context.Context, id string, number int)
 // RestoreDocumentRevision writes a version of a document as a new version and
 // returns the document. A deleted document comes back under its ID. Purged
 // versions cannot be restored (a conflict error).
-func (c *Client) RestoreDocumentRevision(ctx context.Context, id string, number int) (*Document, error) {
+func (c *Client) RestoreDocumentRevision(ctx context.Context, id string, number int, opts ...DocumentWriteOption) (*Document, error) {
 	var out Document
-	return &out, c.do(ctx, http.MethodPost, "/v1/documents/"+url.PathEscape(id)+"/revisions/"+strconv.Itoa(number)+"/restore", nil, &out)
+	return &out, c.doWithHeader(ctx, http.MethodPost, "/v1/documents/"+url.PathEscape(id)+"/revisions/"+strconv.Itoa(number)+"/restore", documentWriteHeader(opts), nil, &out)
 }
 
 // PurgeDocumentRevisions removes the title and content of old versions for
@@ -247,8 +284,8 @@ func (c *Client) UpdateTeamMemory(ctx context.Context, teamID, id, title, conten
 }
 
 // DeleteTeamMemory deletes a team memory document.
-func (c *Client) DeleteTeamMemory(ctx context.Context, teamID, id string) error {
-	return c.do(ctx, http.MethodDelete, teamMemoryPath(teamID)+"/"+url.PathEscape(id), nil, nil)
+func (c *Client) DeleteTeamMemory(ctx context.Context, teamID, id string, opts ...DocumentWriteOption) error {
+	return c.doWithHeader(ctx, http.MethodDelete, teamMemoryPath(teamID)+"/"+url.PathEscape(id), documentWriteHeader(opts), nil, nil)
 }
 
 const orgMemoryPath = "/v1/org/memory"
@@ -276,8 +313,8 @@ func (c *Client) UpdateOrgMemory(ctx context.Context, id, title, content string,
 }
 
 // DeleteOrgMemory deletes an organization memory document.
-func (c *Client) DeleteOrgMemory(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodDelete, orgMemoryPath+"/"+url.PathEscape(id), nil, nil)
+func (c *Client) DeleteOrgMemory(ctx context.Context, id string, opts ...DocumentWriteOption) error {
+	return c.doWithHeader(ctx, http.MethodDelete, orgMemoryPath+"/"+url.PathEscape(id), documentWriteHeader(opts), nil, nil)
 }
 
 func projectMemoryPath(project string) string {
@@ -307,8 +344,8 @@ func (c *Client) UpdateProjectMemory(ctx context.Context, project, id, title, co
 }
 
 // DeleteProjectMemory deletes a project memory document.
-func (c *Client) DeleteProjectMemory(ctx context.Context, project, id string) error {
-	return c.do(ctx, http.MethodDelete, projectMemoryPath(project)+"/"+url.PathEscape(id), nil, nil)
+func (c *Client) DeleteProjectMemory(ctx context.Context, project, id string, opts ...DocumentWriteOption) error {
+	return c.doWithHeader(ctx, http.MethodDelete, projectMemoryPath(project)+"/"+url.PathEscape(id), documentWriteHeader(opts), nil, nil)
 }
 
 // GetLoadedDocuments returns the document versions provisioning served to an

@@ -19,12 +19,18 @@ import (
 
 const documentCols = "id, kind, title, content, role_id, agent_id, team_id, project_id, author_id, updated_by, load_mode, created_at, updated_at, given_by, promoted_from"
 
+// revisionCol is the number of a document's latest version.
+const revisionCol = "COALESCE((SELECT MAX(r.number) FROM document_revisions r WHERE r.document_id = documents.id), 0)"
+
+// selectDocuments reads what scanDocument scans.
+const selectDocuments = "SELECT " + documentCols + ", " + revisionCol + " FROM documents"
+
 func scanDocument(row interface{ Scan(dest ...any) error }) (*domain.Document, error) {
 	var d domain.Document
 	var roleID, agentID, teamID, projectID sql.NullString
 	var promotedFrom string
 	if err := row.Scan(&d.ID, &d.Kind, &d.Title, &d.Content, &roleID, &agentID, &teamID, &projectID,
-		&d.AuthorID, &d.UpdatedBy, &d.Load, &d.CreatedAt, &d.UpdatedAt, &d.GivenBy, &promotedFrom); err != nil {
+		&d.AuthorID, &d.UpdatedBy, &d.Load, &d.CreatedAt, &d.UpdatedAt, &d.GivenBy, &promotedFrom, &d.Revision); err != nil {
 		return nil, err
 	}
 	d.RoleID, d.AgentID, d.TeamID, d.ProjectID = roleID.String, agentID.String, teamID.String, projectID.String
@@ -60,7 +66,8 @@ func (s *Store) CreateDocument(ctx context.Context, d *domain.Document, actor do
 	if err != nil {
 		return err
 	}
-	return s.withLiveTeamTx(ctx, d.TeamID, func(tx *sql.Tx) error {
+	var created *domain.Document
+	err = s.withLiveTeamTx(ctx, d.TeamID, func(tx *sql.Tx) error {
 		if d.AgentID != "" {
 			if err := lockReferredAgent(ctx, tx, d.AgentID); err != nil {
 				return err
@@ -76,13 +83,22 @@ func (s *Store) CreateDocument(ctx context.Context, d *domain.Document, actor do
 			}
 			return fmt.Errorf("insert document: %w", err)
 		}
-		return recordRevisions(ctx, tx, actor.Action(domain.RevisionCreate), actor, now, "d.id = ?", d.ID)
+		if err := recordRevisions(ctx, tx, actor.Action(domain.RevisionCreate), actor, now, "d.id = ?", d.ID); err != nil {
+			return err
+		}
+		created, err = writtenDocument(ctx, tx, d.ID)
+		return err
 	})
+	if err != nil {
+		return err
+	}
+	*d = *created
+	return nil
 }
 
 func (s *Store) GetDocument(ctx context.Context, id string) (*domain.Document, error) {
 	d, err := scanDocument(s.db.QueryRowContext(ctx,
-		policySQL("SELECT "+documentCols+" FROM documents WHERE id = ?"), id))
+		policySQL(selectDocuments+" WHERE id = ?"), id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: document %q", domain.ErrNotFound, id)
 	}
@@ -93,7 +109,7 @@ func (s *Store) GetDocument(ctx context.Context, id string) (*domain.Document, e
 }
 
 // documentMetaCols are the document columns without the content body.
-const documentMetaCols = "id, kind, title, role_id, agent_id, team_id, project_id, author_id, updated_by, load_mode, created_at, updated_at"
+const documentMetaCols = "id, kind, title, role_id, agent_id, team_id, project_id, author_id, updated_by, load_mode, created_at, updated_at, " + revisionCol
 
 // GetDocumentsMetaByIDs returns the documents among ids in a single query,
 // without their content. Unknown ids are skipped; the order is unspecified.
@@ -134,7 +150,7 @@ func (s *Store) queryDocumentsMeta(ctx context.Context, query string, args ...an
 		var d domain.Document
 		var roleID, agentID, teamID, projectID sql.NullString
 		if err := rows.Scan(&d.ID, &d.Kind, &d.Title, &roleID, &agentID, &teamID, &projectID,
-			&d.AuthorID, &d.UpdatedBy, &d.Load, &d.CreatedAt, &d.UpdatedAt); err != nil {
+			&d.AuthorID, &d.UpdatedBy, &d.Load, &d.CreatedAt, &d.UpdatedAt, &d.Revision); err != nil {
 			return nil, fmt.Errorf("scan document: %w", err)
 		}
 		d.RoleID, d.AgentID, d.TeamID, d.ProjectID = roleID.String, agentID.String, teamID.String, projectID.String
@@ -144,16 +160,13 @@ func (s *Store) queryDocumentsMeta(ctx context.Context, query string, args ...an
 }
 
 // updateDocument applies u to document id if owned accepts it, and records a
-// revision when that changes it.
-func (s *Store) updateDocument(ctx context.Context, id string, u domain.DocumentUpdate, actor domain.Actor, owned func(*domain.Document) bool) error {
-	return s.withLiveTeamTx(ctx, "", func(tx *sql.Tx) error {
-		cur, err := scanDocument(tx.QueryRowContext(ctx,
-			policySQL("SELECT "+documentCols+" FROM documents WHERE id = ?"+profileForUpdate), id))
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && !owned(cur)) {
-			return fmt.Errorf("%w: document %q", domain.ErrNotFound, id)
-		}
+// revision when that changes it. Returns the document as committed.
+func (s *Store) updateDocument(ctx context.Context, id string, u domain.DocumentUpdate, actor domain.Actor, owned func(*domain.Document) bool) (*domain.Document, error) {
+	var out *domain.Document
+	err := s.withLiveTeamTx(ctx, "", func(tx *sql.Tx) error {
+		cur, err := lockedDocument(ctx, tx, id, owned, u.BaseRevision)
 		if err != nil {
-			return fmt.Errorf("get document: %w", err)
+			return err
 		}
 		load := cur.Load
 		if u.Load != "" {
@@ -165,6 +178,10 @@ func (s *Store) updateDocument(ctx context.Context, id string, u domain.Document
 				return err
 			}
 		}
+		if u.Title == cur.Title && u.Content == cur.Content && load == cur.Load {
+			out = cur
+			return nil
+		}
 		updatedBy := cur.UpdatedBy
 		if cur.Kind.IsSharedMemory() {
 			updatedBy = cmp.Or(u.UpdatedBy, actor.Name())
@@ -175,27 +192,37 @@ func (s *Store) updateDocument(ctx context.Context, id string, u domain.Document
 			u.Title, u.Content, load, updatedBy, now, id); err != nil {
 			return fmt.Errorf("update document: %w", err)
 		}
-		if u.Title == cur.Title && u.Content == cur.Content && load == cur.Load {
-			return nil
+		if err := recordRevisions(ctx, tx, actor.Action(domain.RevisionUpdate), actor, now, "d.id = ?", id); err != nil {
+			return err
 		}
-		return recordRevisions(ctx, tx, actor.Action(domain.RevisionUpdate), actor, now, "d.id = ?", id)
+		out, err = writtenDocument(ctx, tx, id)
+		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
-func (s *Store) UpdateDocument(ctx context.Context, id string, u domain.DocumentUpdate, actor domain.Actor) error {
+func (s *Store) UpdateDocument(ctx context.Context, id string, u domain.DocumentUpdate, actor domain.Actor) (*domain.Document, error) {
 	return s.updateDocument(ctx, id, u, actor, func(*domain.Document) bool { return true })
 }
 
-func (s *Store) UpdateTeamMemory(ctx context.Context, teamID, id string, u domain.DocumentUpdate, actor domain.Actor) error {
+func (s *Store) UpdateTeamMemory(ctx context.Context, teamID, id string, u domain.DocumentUpdate, actor domain.Actor) (*domain.Document, error) {
 	return s.updateDocument(ctx, id, u, actor, func(d *domain.Document) bool { return d.TeamID == teamID })
 }
 
-func (s *Store) UpdateSharedMemory(ctx context.Context, kind domain.DocumentKind, id string, u domain.DocumentUpdate, actor domain.Actor) error {
+func (s *Store) UpdateSharedMemory(ctx context.Context, kind domain.DocumentKind, id string, u domain.DocumentUpdate, actor domain.Actor) (*domain.Document, error) {
 	return s.updateDocument(ctx, id, u, actor, func(d *domain.Document) bool { return d.Kind == kind })
 }
 
-func (s *Store) DeleteDocument(ctx context.Context, id string, actor domain.Actor) error {
+func (s *Store) DeleteDocument(ctx context.Context, id string, base *int, actor domain.Actor) error {
 	return s.withLiveTeamTx(ctx, "", func(tx *sql.Tx) error {
+		if base != nil {
+			if _, err := lockedDocument(ctx, tx, id, nil, base); err != nil {
+				return err
+			}
+		}
 		n, err := deleteDocuments(ctx, tx, actor, "d.id = ?", id)
 		if err == nil && n == 0 {
 			err = fmt.Errorf("%w: document %q", domain.ErrNotFound, id)
@@ -209,13 +236,9 @@ func (s *Store) DeleteDocument(ctx context.Context, id string, actor domain.Acto
 func (s *Store) SetDocumentMarks(ctx context.Context, id string, m domain.DocumentMarks, actor domain.Actor) (*domain.Document, error) {
 	var out *domain.Document
 	err := s.withLiveTeamTx(ctx, "", func(tx *sql.Tx) error {
-		cur, err := scanDocument(tx.QueryRowContext(ctx,
-			policySQL("SELECT "+documentCols+" FROM documents WHERE id = ?"+profileForUpdate), id))
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("%w: document %q", domain.ErrNotFound, id)
-		}
+		cur, err := lockedDocument(ctx, tx, id, nil, m.BaseRevision)
 		if err != nil {
-			return fmt.Errorf("get document: %w", err)
+			return err
 		}
 		if err := domain.ValidateDocumentMarks(cur.Kind, m); err != nil {
 			return err
@@ -252,11 +275,8 @@ func (s *Store) SetDocumentMarks(ctx context.Context, id string, m domain.Docume
 		if err := recordRevisions(ctx, tx, actor.Action(domain.RevisionUpdate), actor, now, "d.id = ?", id); err != nil {
 			return err
 		}
-		out, err = scanDocument(tx.QueryRowContext(ctx, policySQL("SELECT "+documentCols+" FROM documents WHERE id = ?"), id))
-		if err != nil {
-			return fmt.Errorf("get document: %w", err)
-		}
-		return nil
+		out, err = writtenDocument(ctx, tx, id)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -290,7 +310,7 @@ func (s *Store) ListMemoryOf(ctx context.Context, kind domain.DocumentKind, owne
 	if ownerIDs != nil && (col == "" || len(ownerIDs) == 0) {
 		return nil, nil
 	}
-	query, args := "SELECT "+documentCols+" FROM documents WHERE kind = ?", []any{kind}
+	query, args := selectDocuments+" WHERE kind = ?", []any{kind}
 	if ownerIDs != nil {
 		query += " AND " + col + " IN (" + strings.TrimSuffix(strings.Repeat("?, ", len(ownerIDs)), ", ") + ")"
 		for _, id := range ownerIDs {
@@ -349,7 +369,7 @@ func (s *Store) listNewestFirst(docs []*domain.Document, err error) ([]*domain.D
 // listDocuments returns the documents whose column col is value, by title.
 func (s *Store) listDocuments(ctx context.Context, col, value string) ([]*domain.Document, error) {
 	rows, err := s.db.QueryContext(ctx,
-		policySQL("SELECT "+documentCols+" FROM documents WHERE "+col+" = ? ORDER BY title"), value)
+		policySQL(selectDocuments+" WHERE "+col+" = ? ORDER BY title"), value)
 	if err != nil {
 		return nil, fmt.Errorf("list documents: %w", err)
 	}
@@ -368,7 +388,7 @@ func (s *Store) listDocuments(ctx context.Context, col, value string) ([]*domain
 
 func (s *Store) LookupDocumentByOwnerAndTitle(ctx context.Context, ownerID, title string) (*domain.Document, error) {
 	d, err := scanDocument(s.db.QueryRowContext(ctx,
-		policySQL("SELECT "+documentCols+" FROM documents WHERE (role_id = ? OR agent_id = ?) AND title = ?"),
+		policySQL(selectDocuments+" WHERE (role_id = ? OR agent_id = ?) AND title = ?"),
 		ownerID, ownerID, title))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: document titled %q for owner %q", domain.ErrNotFound, title, ownerID)

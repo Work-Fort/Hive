@@ -126,7 +126,7 @@ func makeRestoreMemoryRevision(deps MCPDeps) server.ToolHandlerFunc {
 		if err := authorizeRestore(ctx, deps.Store, deps.Authz, id); err != nil {
 			return errResult("restore failed", err), nil
 		}
-		doc, err := deps.Store.RestoreDocumentRevision(ctx, id, number, domain.ActorNamed(mcpCallerName(ctx, agent)))
+		doc, err := deps.Store.RestoreDocumentRevision(ctx, id, number, nil, domain.ActorNamed(mcpCallerName(ctx, agent)))
 		if err != nil {
 			return errResult("restore failed", err), nil
 		}

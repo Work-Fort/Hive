@@ -109,7 +109,7 @@ func TestDocumentAttachments_Cascade(t *testing.T) {
 	}
 	want := len(revisionDocs())
 	for _, id := range []string{"mem", "team", "proj", "org"} {
-		mustDo(t, s.DeleteDocument(ctx, id, ann))
+		mustDo(t, s.DeleteDocument(ctx, id, nil, ann))
 		if want--; rows() != want {
 			t.Errorf("attachments after deleting %s = %d, want %d", id, rows(), want)
 		}

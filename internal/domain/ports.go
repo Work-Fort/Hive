@@ -125,6 +125,7 @@ type AgentStore interface {
 // change of a document, also its deletion with its owner, records a revision in
 // the same transaction.
 type DocumentStore interface {
+	// CreateDocument stores d and sets it to the document as committed.
 	CreateDocument(ctx context.Context, d *Document, actor Actor) error
 	GetDocument(ctx context.Context, id string) (*Document, error)
 	// GetDocumentsMetaByIDs returns the existing documents among ids in one
@@ -133,10 +134,16 @@ type DocumentStore interface {
 	// ListDocumentsMeta returns all documents of kind (every kind when kind
 	// is empty) without content, ordered by updated_at DESC, then id ASC.
 	ListDocumentsMeta(ctx context.Context, kind DocumentKind) ([]*Document, error)
-	// UpdateDocument changes document id. A save that changes neither title,
-	// content nor load records no revision.
-	UpdateDocument(ctx context.Context, id string, u DocumentUpdate, actor Actor) error
-	DeleteDocument(ctx context.Context, id string, actor Actor) error
+	// UpdateDocument changes document id and returns it as committed. A save
+	// that changes neither title, content nor load changes nothing and
+	// records no revision. This and the other conditional writes check their
+	// base revision under the document's write lock, before anything else
+	// changes: DocumentRevisionConflictError when it is not current, also for
+	// a save that would change nothing.
+	UpdateDocument(ctx context.Context, id string, u DocumentUpdate, actor Actor) (*Document, error)
+	// DeleteDocument deletes document id, if base is nil or its current
+	// revision.
+	DeleteDocument(ctx context.Context, id string, base *int, actor Actor) error
 	// SetDocumentMarks changes the review marks of memory document id and
 	// records a version when that changes them.
 	SetDocumentMarks(ctx context.Context, id string, m DocumentMarks, actor Actor) (*Document, error)
@@ -158,8 +165,9 @@ type DocumentStore interface {
 	// as a new version, never rewriting history. A deleted document comes
 	// back under its ID. ErrNotFound for an unknown version and
 	// ErrRestoreConflict for a purged one, or when the owner of a deleted
-	// document is gone or its title is taken.
-	RestoreDocumentRevision(ctx context.Context, documentID string, number int, actor Actor) (*Document, error)
+	// document is gone or its title is taken. base, unless nil, must be the
+	// document's latest revision; of a deleted document, the deletion.
+	RestoreDocumentRevision(ctx context.Context, documentID string, number int, base *int, actor Actor) (*Document, error)
 	// PurgeDocumentRevisions removes the title and content of the versions
 	// the rule picks, keeping their rows, and says who purged them and when.
 	// The current version of an existing document is never purged; with
@@ -181,7 +189,7 @@ type DocumentStore interface {
 	ListTeamMemory(ctx context.Context, teamID string) ([]*Document, error)
 	// UpdateTeamMemory is UpdateDocument for a document of teamID. ErrNotFound
 	// when the team does not own it.
-	UpdateTeamMemory(ctx context.Context, teamID, id string, u DocumentUpdate, actor Actor) error
+	UpdateTeamMemory(ctx context.Context, teamID, id string, u DocumentUpdate, actor Actor) (*Document, error)
 	// ListOrgMemory returns the organization memory documents, most recently
 	// updated first, then by ID.
 	ListOrgMemory(ctx context.Context) ([]*Document, error)
@@ -190,7 +198,7 @@ type DocumentStore interface {
 	ListProjectMemory(ctx context.Context, projectID string) ([]*Document, error)
 	// UpdateSharedMemory is UpdateDocument for a shared memory document of
 	// kind. ErrNotFound when id is not a document of that kind.
-	UpdateSharedMemory(ctx context.Context, kind DocumentKind, id string, u DocumentUpdate, actor Actor) error
+	UpdateSharedMemory(ctx context.Context, kind DocumentKind, id string, u DocumentUpdate, actor Actor) (*Document, error)
 	LookupDocumentByOwnerAndTitle(ctx context.Context, ownerID, title string) (*Document, error)
 	// CreateDocumentAttachment stores a file on document a.DocumentID, after
 	// a.Prepare. ErrNotFound for an unknown document, ErrAttachmentLimit when

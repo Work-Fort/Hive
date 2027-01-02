@@ -31,6 +31,48 @@ func recordRevisions(ctx context.Context, tx *sql.Tx, action domain.RevisionActi
 	return nil
 }
 
+// lockedDocument returns document id with its row locked for the rest of the
+// transaction. base, unless nil, must be its current revision. ErrNotFound for
+// an unknown document and for one that owned, unless nil, refuses.
+func lockedDocument(ctx context.Context, tx *sql.Tx, id string, owned func(*domain.Document) bool, base *int) (*domain.Document, error) {
+	d, err := scanDocument(tx.QueryRowContext(ctx, policySQL(selectDocuments+" WHERE id = ?"+profileForUpdate), id))
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && owned != nil && !owned(d)) {
+		return nil, fmt.Errorf("%w: document %q", domain.ErrNotFound, id)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get document: %w", err)
+	}
+	// The locking read may have waited for another write, and then its
+	// revision is from before that write: read it again under the lock.
+	d.Revision, err = checkBase(ctx, tx, id, base)
+	return d, err
+}
+
+// checkBase returns the latest revision of document id, whose row the caller
+// holds, and a DocumentRevisionConflictError if base is set and differs.
+func checkBase(ctx context.Context, tx *sql.Tx, id string, base *int) (int, error) {
+	c := domain.DocumentRevisionConflictError{}
+	err := tx.QueryRowContext(ctx, policySQL("SELECT number, actor, created_at FROM document_revisions WHERE document_id = ? ORDER BY number DESC LIMIT 1"), id).
+		Scan(&c.Current, &c.UpdatedBy, &c.UpdatedAt)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("get current revision: %w", err)
+	}
+	if base != nil && *base != c.Current {
+		c.Base = *base
+		return 0, &c
+	}
+	return c.Current, nil
+}
+
+// writtenDocument reads document id back in the transaction that wrote it.
+func writtenDocument(ctx context.Context, tx *sql.Tx, id string) (*domain.Document, error) {
+	d, err := scanDocument(tx.QueryRowContext(ctx, policySQL(selectDocuments+" WHERE id = ?"), id))
+	if err != nil {
+		return nil, fmt.Errorf("get document: %w", err)
+	}
+	return d, nil
+}
+
 // lockDocuments makes concurrent changes of the documents matching where wait
 // for the end of the transaction. Locked in ID order to avoid deadlocks.
 func lockDocuments(ctx context.Context, tx *sql.Tx, where string, args ...any) error {

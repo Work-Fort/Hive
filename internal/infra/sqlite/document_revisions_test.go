@@ -75,11 +75,11 @@ func TestDocumentRevisions_WritePaths(t *testing.T) {
 	update := func(d *domain.Document, u domain.DocumentUpdate, actor domain.Actor) error {
 		switch d.Kind {
 		case domain.DocumentKindTeamMemory:
-			return s.UpdateTeamMemory(ctx, d.TeamID, d.ID, u, actor)
+			return errOf(s.UpdateTeamMemory(ctx, d.TeamID, d.ID, u, actor))
 		case domain.DocumentKindOrgMemory, domain.DocumentKindProjectMemory:
-			return s.UpdateSharedMemory(ctx, d.Kind, d.ID, u, actor)
+			return errOf(s.UpdateSharedMemory(ctx, d.Kind, d.ID, u, actor))
 		}
-		return s.UpdateDocument(ctx, d.ID, u, actor)
+		return errOf(s.UpdateDocument(ctx, d.ID, u, actor))
 	}
 	for _, d := range revisionDocs() {
 		v2 := domain.DocumentUpdate{Title: "T", Content: "v2"}
@@ -94,7 +94,7 @@ func TestDocumentRevisions_WritePaths(t *testing.T) {
 			load = "reference"
 			want = append(want, "4 update ann T2/v2/reference")
 		}
-		mustDo(t, s.DeleteDocument(ctx, d.ID, bob))
+		mustDo(t, s.DeleteDocument(ctx, d.ID, nil, bob))
 		wantHistory(t, s, d.ID, append(want, fmt.Sprintf("%d delete bob T2/v2/%s", len(want)+1, load))...)
 
 		r, err := s.GetDocumentRevision(ctx, d.ID, 1)
@@ -106,12 +106,12 @@ func TestDocumentRevisions_WritePaths(t *testing.T) {
 
 	imported := &domain.Document{ID: "imp", Kind: domain.DocumentKindOrgMemory, Title: "T", CreatedAt: time.Unix(0, 0), UpdatedAt: time.Unix(0, 0)}
 	mustDo(t, s.CreateDocument(ctx, imported, domain.ImportActor),
-		s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "imp", domain.DocumentUpdate{Title: "U", UpdatedBy: "zoe"}, domain.ImportActor),
-		s.UpdateDocument(ctx, "imp", domain.DocumentUpdate{Title: "V"}, domain.ActorNamed("")))
+		errOf(s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "imp", domain.DocumentUpdate{Title: "U", UpdatedBy: "zoe"}, domain.ImportActor)),
+		errOf(s.UpdateDocument(ctx, "imp", domain.DocumentUpdate{Title: "V"}, domain.ActorNamed(""))))
 	wantHistory(t, s, "imp", "1 import import T//always", "2 import import U//always", "3 update unknown V//always")
 
 	// A document created again under its ID continues the numbering.
-	mustDo(t, s.DeleteDocument(ctx, "imp", bob), s.CreateDocument(ctx, imported, ann))
+	mustDo(t, s.DeleteDocument(ctx, "imp", nil, bob), s.CreateDocument(ctx, imported, ann))
 	if h := history(t, s, "imp"); len(h) != 5 || h[4] != "5 create ann T//always" {
 		t.Errorf("recreated = %v", h)
 	}
@@ -132,12 +132,12 @@ func TestDocumentRevisions_FailedWrites(t *testing.T) {
 	for name, err := range map[string]error{
 		"duplicate create":   s.CreateDocument(ctx, &domain.Document{ID: "org", Kind: domain.DocumentKindOrgMemory, Title: "x"}, ann),
 		"unknown owner":      s.CreateDocument(ctx, &domain.Document{ID: "new", Kind: domain.DocumentKindMemory, AgentID: "nope", Title: "x"}, ann),
-		"unknown document":   s.UpdateDocument(ctx, "new", u, ann),
-		"delete unknown":     s.DeleteDocument(ctx, "new", ann),
-		"other team":         s.UpdateTeamMemory(ctx, "t1", "team", u, ann),
-		"other kind":         s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "proj", u, ann),
-		"bad load":           s.UpdateDocument(ctx, "mem", domain.DocumentUpdate{Title: "x", Load: "never"}, ann),
-		"role as reference":  s.UpdateDocument(ctx, "role", domain.DocumentUpdate{Title: "x", Load: domain.DocumentLoadReference}, ann),
+		"unknown document":   errOf(s.UpdateDocument(ctx, "new", u, ann)),
+		"delete unknown":     s.DeleteDocument(ctx, "new", nil, ann),
+		"other team":         errOf(s.UpdateTeamMemory(ctx, "t1", "team", u, ann)),
+		"other kind":         errOf(s.UpdateSharedMemory(ctx, domain.DocumentKindOrgMemory, "proj", u, ann)),
+		"bad load":           errOf(s.UpdateDocument(ctx, "mem", domain.DocumentUpdate{Title: "x", Load: "never"}, ann)),
+		"role as reference":  errOf(s.UpdateDocument(ctx, "role", domain.DocumentUpdate{Title: "x", Load: domain.DocumentLoadReference}, ann)),
 		"agent with tasks":   s.DeleteAgent(ctx, "a1", ann),
 		"role with children": s.DeleteRole(ctx, "r1", ann),
 		"team with tasks":    s.DeleteTeam(ctx, "t2", ann),
@@ -158,8 +158,8 @@ func TestDocumentRevisions_FailedWrites(t *testing.T) {
 	mustDo(t, err)
 	mustDo(t, s.DeleteTask(ctx, "k1"))
 	for name, err := range map[string]error{
-		"update":       s.UpdateDocument(ctx, "mem", u, ann),
-		"delete":       s.DeleteDocument(ctx, "mem", ann),
+		"update":       errOf(s.UpdateDocument(ctx, "mem", u, ann)),
+		"delete":       s.DeleteDocument(ctx, "mem", nil, ann),
 		"delete agent": s.DeleteAgent(ctx, "a1", ann),
 		"create":       s.CreateDocument(ctx, &domain.Document{ID: "new", Kind: domain.DocumentKindOrgMemory, Title: "x"}, ann),
 	} {
@@ -167,7 +167,10 @@ func TestDocumentRevisions_FailedWrites(t *testing.T) {
 			t.Errorf("%s without its revision accepted", name)
 		}
 	}
-	if d, err := s.GetDocument(ctx, "mem"); err != nil || d.Content != "v1" {
+	// Reads give the revision too, so they need the table back.
+	_, err = s.db.Exec("ALTER TABLE gone RENAME TO document_revisions")
+	mustDo(t, err)
+	if d, err := s.GetDocument(ctx, "mem"); err != nil || d.Content != "v1" || d.Revision != 1 {
 		t.Errorf("document after failed writes = %+v, %v", d, err)
 	}
 	if _, err := s.GetDocument(ctx, "new"); !errors.Is(err, domain.ErrNotFound) {
@@ -200,7 +203,7 @@ func TestDocumentRevisions_Paging(t *testing.T) {
 	ctx := context.Background()
 	mustDo(t, s.CreateDocument(ctx, &domain.Document{ID: "org", Kind: domain.DocumentKindOrgMemory, Title: "1"}, domain.ActorNamed("ann")))
 	for i := 2; i <= 12; i++ {
-		mustDo(t, s.UpdateDocument(ctx, "org", domain.DocumentUpdate{Title: fmt.Sprint(i)}, domain.ActorNamed("ann")))
+		mustDo(t, errOf(s.UpdateDocument(ctx, "org", domain.DocumentUpdate{Title: fmt.Sprint(i)}, domain.ActorNamed("ann"))))
 	}
 	for _, tc := range []struct {
 		before, limit int
@@ -236,7 +239,7 @@ func TestDocumentRevisions_Concurrent(t *testing.T) {
 		wg.Go(func() {
 			for e := range edits {
 				text := fmt.Sprintf("%d-%d", w, e)
-				if err := s.UpdateDocument(ctx, "mem", domain.DocumentUpdate{Title: "T", Content: text}, domain.ActorNamed(text)); err != nil {
+				if err := errOf(s.UpdateDocument(ctx, "mem", domain.DocumentUpdate{Title: "T", Content: text}, domain.ActorNamed(text))); err != nil {
 					t.Errorf("update: %v", err)
 				}
 			}
@@ -264,7 +267,7 @@ func TestDocumentRevisions_Concurrent(t *testing.T) {
 			for e := range edits {
 				id := fmt.Sprintf("new-%d-%d", w, e)
 				_ = s.CreateDocument(ctx, &domain.Document{ID: id, Kind: domain.DocumentKindMemory, AgentID: "a1", Title: "T"}, domain.ActorNamed("ann"))
-				_ = s.UpdateDocument(ctx, "mem", domain.DocumentUpdate{Title: id}, domain.ActorNamed("ann"))
+				_ = errOf(s.UpdateDocument(ctx, "mem", domain.DocumentUpdate{Title: id}, domain.ActorNamed("ann")))
 			}
 		})
 	}
@@ -328,7 +331,7 @@ func TestDocumentRevisionsMigration(t *testing.T) {
 			t.Errorf("baseline of %s = %+v, document %+v", id, r, d)
 		}
 	}
-	mustDo(t, s.UpdateDocument(ctx, "mem", domain.DocumentUpdate{Title: "T", Content: "v2"}, domain.ActorNamed("bob")))
+	mustDo(t, errOf(s.UpdateDocument(ctx, "mem", domain.DocumentUpdate{Title: "T", Content: "v2"}, domain.ActorNamed("bob"))))
 	if revs, err := s.ListDocumentRevisions(ctx, "mem", 0, 10); err != nil || len(revs) != 2 || revs[0].Number != 2 || revs[0].Actor != "bob" {
 		t.Errorf("after migration = %+v, %v", revs, err)
 	}

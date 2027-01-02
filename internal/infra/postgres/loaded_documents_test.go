@@ -46,7 +46,7 @@ func TestLoadedDocuments(t *testing.T) {
 		t.Fatal("same set recorded again")
 	}
 	// A new version of a document is a different set.
-	mustDo(t, s.UpdateTeamMemory(ctx, "t2", "doc-a", domain.DocumentUpdate{Title: "T", Content: "v3"}, domain.ActorNamed("ann")))
+	mustDo(t, errOf(s.UpdateTeamMemory(ctx, "t2", "doc-a", domain.DocumentUpdate{Title: "T", Content: "v3"}, domain.ActorNamed("ann"))))
 	if !rec(t0.Add(2*time.Minute), "doc-a", "doc-b") {
 		t.Fatal("changed set not recorded")
 	}
@@ -108,7 +108,7 @@ func TestLoadedDocuments(t *testing.T) {
 	}
 
 	// The records survive the deletion of the document.
-	mustDo(t, s.DeleteDocument(ctx, "doc-b", domain.ActorNamed("ann")))
+	mustDo(t, s.DeleteDocument(ctx, "doc-b", nil, domain.ActorNamed("ann")))
 	set, err = s.GetLoadedDocuments(ctx, "ag", t0.Add(210*time.Second))
 	mustDo(t, err)
 	if len(set.Documents) != 1 || set.Documents[0].DocumentID != "doc-b" || set.Documents[0].Title != "T" {

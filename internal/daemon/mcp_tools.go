@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -64,15 +65,17 @@ func makeGetProvisioning(deps MCPDeps) server.ToolHandlerFunc {
 // --- Memory tools ---
 
 type memoryDocResponse struct {
-	ID        string    `json:"id"`
-	Kind      string    `json:"kind,omitempty"`
-	Title     string    `json:"title"`
-	Content   string    `json:"content,omitempty"`
-	TeamID    string    `json:"team_id,omitempty"`
-	ProjectID string    `json:"project_id,omitempty"`
-	AuthorID  string    `json:"author_id,omitempty"`
-	UpdatedBy string    `json:"updated_by,omitempty"`
-	Load      string    `json:"load"`
+	ID        string `json:"id"`
+	Kind      string `json:"kind,omitempty"`
+	Title     string `json:"title"`
+	Content   string `json:"content,omitempty"`
+	TeamID    string `json:"team_id,omitempty"`
+	ProjectID string `json:"project_id,omitempty"`
+	AuthorID  string `json:"author_id,omitempty"`
+	UpdatedBy string `json:"updated_by,omitempty"`
+	Load      string `json:"load"`
+	// Revision is what update_memory takes as base_revision.
+	Revision  int       `json:"revision"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	// Attachments is set by get_memory only.
@@ -90,6 +93,7 @@ func toMemoryDocResponse(d *domain.Document) memoryDocResponse {
 		AuthorID:  d.AuthorID,
 		UpdatedBy: d.UpdatedBy,
 		Load:      string(documentLoad(d)),
+		Revision:  d.Revision,
 		CreatedAt: d.CreatedAt,
 		UpdatedAt: d.UpdatedAt,
 	}
@@ -258,10 +262,12 @@ func makeListMemory(deps MCPDeps) server.ToolHandlerFunc {
 			ID    string `json:"id"`
 			Title string `json:"title"`
 			Load  string `json:"load"`
+			// Revision is what update_memory takes as base_revision.
+			Revision int `json:"revision"`
 		}
 		items := make([]listItem, len(docs))
 		for i, d := range docs {
-			items[i] = listItem{ID: d.ID, Title: d.Title, Load: string(documentLoad(d))}
+			items[i] = listItem{ID: d.ID, Title: d.Title, Load: string(documentLoad(d)), Revision: d.Revision}
 		}
 		return jsonResult(items)
 	}
@@ -344,12 +350,23 @@ func makeCreateMemory(deps MCPDeps) server.ToolHandlerFunc {
 		if target.kind != domain.DocumentKindMemory {
 			auditTeam(ctx, "mcp."+string(doc.Kind)+".create", auditTeamID, "", "document_id", doc.ID, "project_id", doc.ProjectID)
 		}
-		created, err := deps.Store.GetDocument(ctx, doc.ID)
-		if err != nil {
-			return errResult("re-fetch memory failed", err), nil
-		}
-		return jsonResult(toMemoryDocResponse(created))
+		return jsonResult(toMemoryDocResponse(doc))
 	}
+}
+
+// baseRevisionArg reads the optional base_revision argument; nil when it is
+// not set.
+func baseRevisionArg(request mcp.CallToolRequest) (*int, error) {
+	v, ok := request.GetArguments()["base_revision"]
+	if !ok || v == nil {
+		return nil, nil
+	}
+	f, ok := v.(float64)
+	if !ok || f < 0 || f > math.MaxInt32 || f != math.Trunc(f) {
+		return nil, fmt.Errorf("invalid base_revision %v: must be the revision number from get_memory", v)
+	}
+	n := int(f)
+	return &n, nil
 }
 
 func makeUpdateMemory(deps MCPDeps) server.ToolHandlerFunc {
@@ -378,24 +395,30 @@ func makeUpdateMemory(deps MCPDeps) server.ToolHandlerFunc {
 		if _, err := domain.ParseDocumentLoad(load); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		update, actor := documentUpdate(title, content, load), domain.ActorNamed(mcpCallerName(ctx, agent))
+		base, err := baseRevisionArg(request)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		update, actor := documentUpdate(title, content, load, base), domain.ActorNamed(mcpCallerName(ctx, agent))
+		var updated *domain.Document
 		switch existing.Kind {
 		case domain.DocumentKindMemory:
-			err = deps.Store.UpdateDocument(ctx, id, update, actor)
+			updated, err = deps.Store.UpdateDocument(ctx, id, update, actor)
 		case domain.DocumentKindTeamMemory:
-			err = deps.Store.UpdateTeamMemory(ctx, existing.TeamID, id, update, actor)
+			updated, err = deps.Store.UpdateTeamMemory(ctx, existing.TeamID, id, update, actor)
 		default:
-			err = deps.Store.UpdateSharedMemory(ctx, existing.Kind, id, update, actor)
+			updated, err = deps.Store.UpdateSharedMemory(ctx, existing.Kind, id, update, actor)
+		}
+		if c, ok := errors.AsType[*domain.DocumentRevisionConflictError](err); ok {
+			return mcp.NewToolResultError(fmt.Sprintf("conflict: nothing was saved. %s changed the document at %s: "+
+				"its current revision is %d, not your base_revision %d. Read it with get_memory, put your change into the current text, "+
+				"and update it with base_revision %d.", c.UpdatedBy, c.UpdatedAt.UTC().Format(time.RFC3339), c.Current, c.Base, c.Current)), nil
 		}
 		if err != nil {
 			return errResult("update memory failed", err), nil
 		}
 		if existing.Kind != domain.DocumentKindMemory {
 			auditTeam(ctx, "mcp."+string(existing.Kind)+".update", documentTeamOf(ctx, deps.Store, existing), "", "document_id", id, "project_id", existing.ProjectID)
-		}
-		updated, err := deps.Store.GetDocument(ctx, id)
-		if err != nil {
-			return errResult("re-fetch memory failed", err), nil
 		}
 		return jsonResult(toMemoryDocResponse(updated))
 	}
@@ -465,7 +488,7 @@ func makeDeleteMemory(deps MCPDeps) server.ToolHandlerFunc {
 		if errRes != nil {
 			return errRes, nil
 		}
-		if err := deps.Store.DeleteDocument(ctx, id, domain.ActorNamed(mcpCallerName(ctx, agent))); err != nil {
+		if err := deps.Store.DeleteDocument(ctx, id, nil, domain.ActorNamed(mcpCallerName(ctx, agent))); err != nil {
 			return errResult("delete memory failed", err), nil
 		}
 		if existing.Kind != domain.DocumentKindMemory {
