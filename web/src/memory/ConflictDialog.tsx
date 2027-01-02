@@ -15,16 +15,6 @@ const initials = (name: string) =>
     .map((w) => w[0].toUpperCase())
     .join('') || '?';
 
-/**
- * The number of the avatar colour for a name, 1 to 8. The same rule as
- * color="auto" of Voidable 0.95, so that a name keeps its colour there.
- */
-export function avatarColor(name: string): string {
-  let hash = 0x811c9dc5;
-  for (const byte of new TextEncoder().encode(name.trim().normalize('NFC').toLowerCase())) hash = Math.imul(hash ^ byte, 0x01000193);
-  return String(((hash >>> 0) % 8) + 1);
-}
-
 /** Who did it and when. */
 function Who(props: { name: string; did: string; at: string; note?: string }) {
   return (
@@ -33,9 +23,7 @@ function Who(props: { name: string; did: string; at: string; note?: string }) {
         initials={initials(props.name)}
         alt={props.name}
         aria-hidden="true"
-        // Voidable 0.95 picks the colour itself with this, which the types of 0.82 do not know.
-        {...({ color: 'auto' } as object)}
-        data-void-color={avatarColor(props.name)}
+        color="auto"
       />
       <void-row-text>
         <span>

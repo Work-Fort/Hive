@@ -43,16 +43,6 @@ export const HIVE_CSS = `
 [data-hive-app] [data-conflict-side][data-picked] { border-color: var(--void-color-accent); box-shadow: inset 0 0 0 1px var(--void-color-accent); }
 [data-hive-app] [data-conflict-text] { margin: var(--void-space-2) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow-y: auto; }
 [data-hive-app] [data-conflict-text] mark { background: color-mix(in srgb, var(--void-color-accent) 24%, transparent); color: inherit; border-radius: var(--void-radius-sm); }
-/* The eight avatar colours of Voidable 0.95, for a theme that does not have them yet. */
-[data-hive-app] void-avatar[data-void-color] { color: var(--void-color-text-on-avatar, var(--void-white)); }
-[data-hive-app] void-avatar[data-void-color="1"] { background: var(--void-color-avatar-1, #aa1c1c); }
-[data-hive-app] void-avatar[data-void-color="2"] { background: var(--void-color-avatar-2, var(--void-orange-700)); }
-[data-hive-app] void-avatar[data-void-color="3"] { background: var(--void-color-avatar-3, #a16207); }
-[data-hive-app] void-avatar[data-void-color="4"] { background: var(--void-color-avatar-4, var(--void-green-700)); }
-[data-hive-app] void-avatar[data-void-color="5"] { background: var(--void-color-avatar-5, #0f766e); }
-[data-hive-app] void-avatar[data-void-color="6"] { background: var(--void-color-avatar-6, var(--void-blue-700)); }
-[data-hive-app] void-avatar[data-void-color="7"] { background: var(--void-color-avatar-7, var(--void-purple-700)); }
-[data-hive-app] void-avatar[data-void-color="8"] { background: var(--void-color-avatar-8, var(--void-pink-600)); }
 @media (max-width: 48rem) {
   [data-hive-app] :is([data-conflict-choice] .void-radio-group-options, [data-conflict-texts]) { grid-template-columns: minmax(0, 1fr); }
   [data-hive-app] void-dialog[data-conflict] > void-dialog-actions { display: flex; flex-direction: column-reverse; align-items: stretch; }
