@@ -8,6 +8,7 @@ import { FleetIcon } from '../icons';
 import { FortActions, StopDialog } from '../pause/controls';
 import { type StopRequest, isStop, ownPause, pauseCaption, stopAgents, stopAll } from '../pause/model';
 import type { PauseStore } from '../pause/store';
+import { formatMoment } from '../time';
 import { MenuItem, RowMenu, plural } from '../ui';
 import {
   AUTO_SWITCH_FILTERS,
@@ -1011,7 +1012,7 @@ function AgentTableRow(props: {
         <td>
           <span data-void-type="code">{agent().NexusVMID ?? '—'}</span>
           <Show when={agent().LeaseExpiresAt && isLeased(props.row)}>
-            <div data-void-type="caption">until {new Date(agent().LeaseExpiresAt!).toLocaleTimeString()}</div>
+            <div data-void-type="caption">until {formatMoment(agent().LeaseExpiresAt!, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}</div>
           </Show>
         </td>
       </Show>

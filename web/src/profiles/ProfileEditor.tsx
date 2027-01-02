@@ -2,6 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, createStore, flush }
 import { toast } from '@voidable/ui';
 import { on } from '../events';
 import type { AgentProfile, DiscoveredModel, ProfileSpec, Settings } from '../api';
+import { formatMoment } from '../time';
 import {
   AgentRow,
   BULK_MODES,
@@ -743,8 +744,8 @@ export function ModelPicker(props: {
   };
 
   const refreshed = () => {
-    const at = props.refreshedAt ? new Date(props.refreshedAt) : undefined;
-    return at && !Number.isNaN(at.getTime()) ? ` Models refreshed ${at.toLocaleString()}.` : '';
+    const at = props.refreshedAt ? formatMoment(props.refreshedAt) : '';
+    return at && ` Models refreshed ${at}.`;
   };
 
   return (

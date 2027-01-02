@@ -7,7 +7,7 @@ import { AgentRow, offListAccounts } from './model';
 import { plural } from '../ui';
 import { ROLLOUT_STATE_VIEW, ROLLOUT_STATUS_VIEW } from './rollout';
 import { AutoSwitchForm, AutoRolloutOfAgent, MAX_AUTO_SWITCH_ACCOUNTS, autoSwitchToForm, lastAutoRollout, moveEntry, sameAutoSwitch } from './autoswitchform';
-import { FieldHelper } from './shared';
+import { FieldHelper, formatTime } from './shared';
 import { ProfilesStore, errorText } from './store';
 
 const SAME_MODEL = '';
@@ -356,7 +356,7 @@ function LastAutoRollout(props: { last?: AutoRolloutOfAgent; loading: boolean; e
               {(l) => (
                 <>
                   To {l().rollout.account}
-                  {l().agent.to_model ? ` (${l().agent.to_model})` : ''} · {new Date(l().rollout.created_at).toLocaleString()}
+                  {l().agent.to_model ? ` (${l().agent.to_model})` : ''} · {formatTime(l().rollout.created_at)}
                   {l().agent.reason ? ` · ${l().agent.reason}` : ''}
                 </>
               )}

@@ -3,7 +3,7 @@ import { toast } from '@voidable/ui';
 import { on } from '../events';
 import { useBusy } from '../busy';
 import { AgentRow, isSwitching, switchBlocked, switchView } from './model';
-import { ErrorAlert } from './shared';
+import { ErrorAlert, formatTime } from './shared';
 import { ProfilesStore, errorText } from './store';
 
 /** Takes the agent offline and back, with its progress. */
@@ -70,7 +70,7 @@ export function AgentSwitchCell(props: {
           <Show when={sw().step === 'off' && sw().changed_at}>
             <div>
               {sw().changed_by ? `By ${sw().changed_by}, ` : ''}
-              {new Date(sw().changed_at!).toLocaleString()}
+              {formatTime(sw().changed_at)}
             </div>
           </Show>
           <Show when={blocked()}>
