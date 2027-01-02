@@ -153,50 +153,52 @@ export function ConflictDialog(props: {
     >
       <void-dialog-title>{TITLES[props.problem.kind]}</void-dialog-title>
       <void-dialog-description>{props.noHistory && changed() ? TEXTS.deleted : TEXTS[props.problem.kind]}</void-dialog-description>
-      <void-dialog-body>
-        <void-stack gap="stack">
-          <ErrorAlert title="Not saved" message={props.failure} />
-          <Show when={deleted()}>{(d) => <Who name={d().by} did="deleted it" at={d().at} />}</Show>
-          <Show when={changed()}>
-            {(c) => (
-              <>
-                <Who name={c().by} did="changed it" at={c().at} note={props.merge?.changes ? plural(props.merge.changes, 'change') : undefined} />
-                <Show
-                  when={props.merge}
-                  fallback={
-                    <div data-conflict-texts="">
-                      <div data-conflict-side="mine">
-                        <strong>Yours</strong>
-                        <p data-conflict-text="">{versionText(props.mine.title, props.mine.content)}</p>
+      <Show when={props.problem.kind !== 'unavailable' || props.failure}>
+        <void-dialog-body>
+          <void-stack gap="stack">
+            <ErrorAlert title="Not saved" message={props.failure} />
+            <Show when={deleted()}>{(d) => <Who name={d().by} did="deleted it" at={d().at} />}</Show>
+            <Show when={changed()}>
+              {(c) => (
+                <>
+                  <Who name={c().by} did="changed it" at={c().at} note={props.merge?.changes ? plural(props.merge.changes, 'change') : undefined} />
+                  <Show
+                    when={props.merge}
+                    fallback={
+                      <div data-conflict-texts="">
+                        <div data-conflict-side="mine">
+                          <strong>Yours</strong>
+                          <p data-conflict-text="">{versionText(props.mine.title, props.mine.content)}</p>
+                        </div>
+                        <div data-conflict-side="theirs">
+                          <strong>{c().by}</strong>
+                          <p data-conflict-text="">{versionText(c().theirs.Title, c().theirs.Content)}</p>
+                        </div>
                       </div>
-                      <div data-conflict-side="theirs">
-                        <strong>{c().by}</strong>
-                        <p data-conflict-text="">{versionText(c().theirs.Title, c().theirs.Content)}</p>
-                      </div>
-                    </div>
-                  }
-                >
-                  {(merge) => (
-                    <>
-                      <For each={merge().conflicts}>
-                        {(conflict, i) => (
-                          <ConflictChoice conflict={conflict} by={c().by} picked={picks()[i()] ?? 'mine'} disabled={props.busy} onPick={(side) => pick(i(), side)} />
-                        )}
-                      </For>
-                      <Show when={merge().others > 0}>
-                        <OtherChanges merge={merge()} mine={props.mine} />
-                      </Show>
-                    </>
-                  )}
-                </Show>
-              </>
-            )}
-          </Show>
-          <Show when={props.noHistory && changed()}>
-            <p>The other version is not kept.</p>
-          </Show>
-        </void-stack>
-      </void-dialog-body>
+                    }
+                  >
+                    {(merge) => (
+                      <>
+                        <For each={merge().conflicts}>
+                          {(conflict, i) => (
+                            <ConflictChoice conflict={conflict} by={c().by} picked={picks()[i()] ?? 'mine'} disabled={props.busy} onPick={(side) => pick(i(), side)} />
+                          )}
+                        </For>
+                        <Show when={merge().others > 0}>
+                          <OtherChanges merge={merge()} mine={props.mine} />
+                        </Show>
+                      </>
+                    )}
+                  </Show>
+                </>
+              )}
+            </Show>
+            <Show when={props.noHistory && changed()}>
+              <p>The other version is not kept.</p>
+            </Show>
+          </void-stack>
+        </void-dialog-body>
+      </Show>
       <void-dialog-actions>
         {action('Back to writing', () => props.onBack())}
         <Show when={changed()}>{action('Save only mine', () => props.onSaveMine(), !props.merge)}</Show>

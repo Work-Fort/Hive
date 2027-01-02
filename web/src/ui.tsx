@@ -31,7 +31,8 @@ export const HIVE_CSS = `
 [data-hive-app] [data-stop-warning] { display: flex; align-items: flex-start; gap: var(--void-space-3); }
 [data-hive-app] [data-stop-warning] > svg { flex: none; color: var(--void-color-warning); }
 [data-hive-app] [data-stop-warning] > p { margin: 0; }
-/* The window for a document that changed while someone was writing. */
+/* The window for a document that changed while someone was writing. Its text scrolls behind the buttons. */
+[data-hive-app] void-dialog[data-conflict="changed"] > void-dialog-actions { border-top: var(--void-rule-head); padding-top: var(--void-space-4); }
 [data-hive-app] [data-conflict-others] { display: flex; align-items: center; justify-content: space-between; gap: var(--void-space-4); }
 [data-hive-app] [data-conflict-others] > p { margin: 0; }
 [data-hive-app] :is([data-conflict-choice] .void-radio-group-options, [data-conflict-texts]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--void-space-4); }

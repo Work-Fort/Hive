@@ -486,6 +486,7 @@ describe.each([
     expect(text).toContain('It was deleted, or you can no longer open it. Your text is still here.');
     expect(text).not.toContain('hive-dev');
     expect(buttons('unavailable')).toEqual(['Back to writing', 'Save as new document']);
+    expect(dialog('unavailable').querySelector('void-dialog-body')).toBeNull();
 
     // The draft stays when the new document is refused too.
     routes[`POST ${apiBase}/v1/org/memory`] = { $status: 404, detail: 'no such owner' };
