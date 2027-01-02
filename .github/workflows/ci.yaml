@@ -105,7 +105,7 @@ jobs:
           HIVE_DB: postgres://hive:hive@localhost:5432/hive_test?sslmode=disable
       # The unit test job has no PostgreSQL. These tests drop the public schema,
       # so the packages run one at a time.
-      - name: Test the team creation history, setup grants, device grants, pauses, document and base prompt conflicts, direct attachment uploads, and that cloud mode writes nothing to the disk, on PostgreSQL
-        run: go test -p 1 -race -run 'TestTeamDirectoryGenesis|TestTeamCreationH|TestTeamHistoryCheckpoint|TestSetupGrant|TestAutoSetup|TestDisableAutoSetup|TestTeamMissing|Pause|TestStaleResume|SessionGrant|TestDocumentIfMatchAndBaseRevisionConflict|TestBasePromptConditionalPatch|TestDirectObjectUploadContract|TestAttachmentUploads|TestObjectDeletions|TestMigration076|TestDocumentAttachments|TestCloudMode' ./internal/infra/postgres ./internal/daemon ./pkg/embed
+      - name: Test the team creation history, setup grants, device grants, pauses, document and base prompt conflicts, attachment backends and direct uploads, and that cloud mode writes nothing to the disk, on PostgreSQL
+        run: go test -p 1 -race -run 'TestTeamDirectoryGenesis|TestTeamCreationH|TestTeamHistoryCheckpoint|TestSetupGrant|TestAutoSetup|TestDisableAutoSetup|TestTeamMissing|Pause|TestStaleResume|SessionGrant|TestDocumentIfMatchAndBaseRevisionConflict|TestBasePromptConditionalPatch|TestDirectObjectUploadContract|TestAttachmentUploads|TestObjectDeletions|TestMigration076|TestDocumentAttachments|TestAttachmentBackends|TestCloudMode' ./internal/infra/postgres ./internal/daemon ./pkg/embed
         env:
           HIVE_TEST_POSTGRES_DSN: postgres://hive:hive@localhost:5432/hive_test?sslmode=disable

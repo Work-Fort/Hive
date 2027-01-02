@@ -106,16 +106,21 @@ type uploadEnv struct {
 	doc     string // org memory
 }
 
-func newUploadEnv(t *testing.T, store domain.Store) *uploadEnv {
+func newUploadEnvStorage(t *testing.T, endpoint string) *s3.Storage {
 	t.Helper()
-	e := &uploadEnv{dbPolicyEnv: newDBPolicyEnvOn(t, store, []string{"root-admin"}), s3: s3test.New(t),
-		quota: &testQuota{limit: 1 << 30, reserved: map[string]int64{}, done: map[string]bool{}}}
-	storage, err := s3.New(s3.Config{Endpoint: e.s3.URL, Bucket: s3test.Bucket, AccessKeyID: s3test.AccessKey, SecretAccessKey: s3test.SecretKey, Prefix: "fort-a"})
+	storage, err := s3.New(s3.Config{Endpoint: endpoint, Bucket: s3test.Bucket, AccessKeyID: s3test.AccessKey, SecretAccessKey: s3test.SecretKey, Prefix: "fort-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(storage.Close)
-	e.objects = NewAttachmentObjects(storage, e.quota)
+	return storage
+}
+
+func newUploadEnv(t *testing.T, store domain.Store) *uploadEnv {
+	t.Helper()
+	e := &uploadEnv{dbPolicyEnv: newDBPolicyEnvOn(t, store, []string{"root-admin"}), s3: s3test.New(t),
+		quota: &testQuota{limit: 1 << 30, reserved: map[string]int64{}, done: map[string]bool{}}}
+	e.objects = NewAttachmentObjects(newUploadEnvStorage(t, e.s3.URL), e.quota)
 	e.srv = NewServer(ServerConfig{OIDCValidator: e.tokens, Policy: e.prov, BootstrapAdmins: []string{"root-admin"},
 		Health: NewHealthService(), Store: store, AttachmentObjects: e.objects})
 	e.doc = attachmentDocs(t, e.dbPolicyEnv)[domain.DocumentKindOrgMemory]
@@ -634,7 +639,7 @@ func TestDirectObjectUploadContract(t *testing.T) {
 			t.Errorf("multipart upload = %d %s", code, out)
 		}
 		a := e.attach("a.txt", "", "hello")
-		deps := MCPDeps{Store: guardMemoryWrites(e.store), DirectUploadOnly: true}
+		deps := MCPDeps{Store: guardMemoryWrites(e.store), AttachmentObjects: e.objects}
 		doc, err := e.store.GetDocument(context.Background(), e.doc)
 		if err != nil {
 			t.Fatal(err)

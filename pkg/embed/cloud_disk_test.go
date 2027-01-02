@@ -343,6 +343,10 @@ func TestNoLocalDiskRefusesDiskSettings(t *testing.T) {
 		"LocalMode":     func(c *embed.Config) { c.LocalMode = true },
 		"DatabaseDSN":   func(c *embed.Config) { c.DatabaseDSN = filepath.Join(t.TempDir(), secret+".db") },
 		"postgres://":   func(c *embed.Config) { c.DatabaseDSN = "" },
+		"AttachmentBackend": func(c *embed.Config) {
+			c.AttachmentBackend, c.AttachmentDir = embed.AttachmentsInFS, t.TempDir()
+		},
+		"AttachmentDir": func(c *embed.Config) { c.AttachmentDir = t.TempDir() },
 	} {
 		t.Run(name, func(t *testing.T) {
 			// Port 1 refuses connections, should the check not come first.

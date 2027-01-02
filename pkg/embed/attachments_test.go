@@ -207,12 +207,103 @@ func TestEmbedAttachmentConfig(t *testing.T) {
 		"no prefix": func(c *embed.Config) {
 			c.AttachmentStorage = &embed.AttachmentStorageConfig{Endpoint: "https://storage.example.com", Bucket: "b", AccessKeyID: "a", SecretAccessKey: "s"}
 		},
+		"unknown backend":    func(c *embed.Config) { c.AttachmentBackend = "disk" },
+		"s3 without storage": func(c *embed.Config) { c.AttachmentBackend = embed.AttachmentsInS3 },
+		"fs with storage": func(c *embed.Config) {
+			c.AttachmentBackend, c.AttachmentStorage = embed.AttachmentsInFS, &embed.AttachmentStorageConfig{}
+		},
+		"fs with quota": func(c *embed.Config) {
+			c.AttachmentBackend, c.AttachmentQuota = embed.AttachmentsInFS, &fortQuota{}
+		},
+		"directory without fs": func(c *embed.Config) { c.AttachmentDir = t.TempDir() },
+		"fs without directory": func(c *embed.Config) { c.AttachmentBackend, c.DataDir = embed.AttachmentsInFS, "" },
+		// Port 1 refuses connections: an error of the directory must come first.
+		"fs in the DataDir that PostgreSQL ignores": func(c *embed.Config) {
+			c.AttachmentBackend, c.DatabaseDSN = embed.AttachmentsInFS, "postgres://hive@127.0.0.1:1/hive"
+		},
 	} {
 		cfg := testConfig(t, migratedDSN(t), "admin")
 		change(&cfg)
 		if m, err := embed.Start(t.Context(), cfg); err == nil {
 			closeModule(t, m)
 			t.Errorf("%s: no error", what)
+		} else if strings.Contains(err.Error(), "database") {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+}
+
+// TestAttachmentBackendsFilesystem keeps files in DataDir, or with PostgreSQL
+// in a directory of its own.
+func TestAttachmentBackendsFilesystem(t *testing.T) {
+	t.Run("sqlite", func(t *testing.T) {
+		cfg := testConfig(t, migratedDSN(t), "admin")
+		testFilesystem(t, cfg, filepath.Join(cfg.DataDir, "attachments"))
+	})
+	t.Run("postgres", func(t *testing.T) {
+		cfg := testConfig(t, postgresDSNs(t)[0], "admin")
+		cfg.AttachmentDir = filepath.Join(t.TempDir(), "files of hive")
+		testFilesystem(t, cfg, cfg.AttachmentDir)
+		if entries, err := os.ReadDir(cfg.DataDir); err != nil || len(entries) != 0 {
+			t.Errorf("DataDir = %v, %v", entries, err)
+		}
+	})
+}
+
+func testFilesystem(t *testing.T, cfg embed.Config, dir string) {
+	cfg.AttachmentBackend = embed.AttachmentsInFS
+	m := start(t, cfg)
+	key := issueKey(t, cfg.DatabaseDSN, "admin")
+	serve := func(m *embed.Module) *client.Client {
+		srv := httptest.NewServer(m.Handler())
+		t.Cleanup(srv.Close)
+		return client.New(srv.URL, key)
+	}
+	files := func() []string {
+		names, err := filepath.Glob(filepath.Join(dir, "*", "*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return names
+	}
+	ctx := t.Context()
+	c := serve(m)
+	role, err := c.CreateRole(ctx, "dev", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := c.CreateRoleDocument(ctx, role.ID, "Guide", "text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := bytes.Repeat([]byte("attachment"), 1<<20) // the largest file allowed
+	a, err := c.UploadDocumentAttachment(ctx, doc.ID, client.AttachmentUpload{Filename: "Größe.txt", Data: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files()) != 1 {
+		t.Errorf("files = %v", files())
+	}
+
+	// The files survive a restart.
+	closeModule(t, m)
+	m = start(t, cfg)
+	c = serve(m)
+	got, err := c.DownloadDocumentAttachment(ctx, doc.ID, a.GetId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got.Data, data) || got.Filename != "Größe.txt" || got.SHA256 != a.GetSha256() || got.SHA256 == "" {
+		t.Errorf("download = %d bytes, %q, %q", len(got.Data), got.Filename, got.SHA256)
+	}
+
+	// The module's own sweeper deletes the file.
+	if err := c.DeleteRole(ctx, role.ID); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(15 * time.Second); len(files()) > 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("after deleting the owner: %v", files())
 		}
 	}
 }

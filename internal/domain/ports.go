@@ -202,7 +202,10 @@ type DocumentStore interface {
 	LookupDocumentByOwnerAndTitle(ctx context.Context, ownerID, title string) (*Document, error)
 	// CreateDocumentAttachment stores a file on document a.DocumentID, after
 	// a.Prepare. ErrNotFound for an unknown document, ErrAttachmentLimit when
-	// the document has no room for it.
+	// the document has no room for it. With a.StorageKey, a.Data is already in
+	// the BlobStorage: it is not stored again, and the deletion
+	// PromotionDeletionID(a.ID) is dropped in the same transaction.
+	// ErrUploadExpired when that has started.
 	CreateDocumentAttachment(ctx context.Context, a *DocumentAttachmentData) error
 	// ListDocumentAttachments returns the attachments of a document, oldest
 	// first, without reading their bytes.

@@ -51,8 +51,8 @@ type DocumentAttachment struct {
 	SHA256      string // lowercase hex; empty when nobody verified it
 	CreatedBy   string
 	CreatedAt   time.Time
-	// StorageKey is the key of the file in the object storage; empty when the
-	// file is in the database.
+	// StorageKey is the key of the file in the BlobStorage; empty when the file
+	// is in the database.
 	StorageKey string
 }
 

@@ -76,3 +76,58 @@ func TestDirectObjectUploadContract(t *testing.T) {
 		}
 	}
 }
+
+// TestAttachmentBackendFilesystem has the standalone daemon keep attachments
+// in files, on the database of HIVE_DB.
+func TestAttachmentBackendFilesystem(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "attachments")
+	h := newHarnessWithOpts(t, harnessOptions{ExtraArgs: []string{"--attachment-storage", "fs", "--attachment-dir", dir}})
+	c := h.Client
+	files := func() []string {
+		names, err := filepath.Glob(filepath.Join(dir, "*", "*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return names
+	}
+	role, err := c.CreateRole(ctx(), "attachment-role", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := c.CreateRoleDocument(ctx(), role.ID, "Guide", "text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := []byte(strings.Repeat("0123456789", 1<<20))
+	var ids []string
+	for range 2 {
+		a, err := c.UploadDocumentAttachment(ctx(), doc.ID, client.AttachmentUpload{Filename: "notes.md", Data: data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, a.GetId())
+	}
+	got, err := c.DownloadDocumentAttachment(ctx(), doc.ID, ids[0])
+	if err != nil || !bytes.Equal(got.Data, data) || got.Filename != "notes.md" || got.SHA256 == "" {
+		t.Fatalf("download = %v", err)
+	}
+	if n := len(files()); n != 2 {
+		t.Errorf("files = %v", files())
+	}
+	wait := func(n int) {
+		t.Helper()
+		for deadline := time.Now().Add(15 * time.Second); len(files()) != n; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("files = %v, want %d", files(), n)
+			}
+		}
+	}
+	if err := c.DeleteDocumentAttachment(ctx(), doc.ID, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	wait(1)
+	if err := c.DeleteRole(ctx(), role.ID); err != nil {
+		t.Fatal(err)
+	}
+	wait(0)
+}

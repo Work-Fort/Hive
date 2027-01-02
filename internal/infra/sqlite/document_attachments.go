@@ -33,9 +33,16 @@ func (s *Store) CreateDocumentAttachment(ctx context.Context, a *domain.Document
 		if err := reserveAttachmentRoom(ctx, tx, a.DocumentID, a.SizeBytes); err != nil {
 			return err
 		}
+		place, file := "data", any(a.Data)
+		if a.StorageKey != "" {
+			place, file = "storage_key", a.StorageKey
+			if err := changeOne(ctx, tx, "DELETE FROM object_deletions WHERE id = ? AND attempts = 0", domain.PromotionDeletionID(a.ID)); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx,
-			policySQL("INSERT INTO document_attachments (id, document_id, filename, content_type, size_bytes, sha256, created_by, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
-			a.ID, a.DocumentID, a.Filename, a.ContentType, a.SizeBytes, a.SHA256, a.CreatedBy, a.CreatedAt, a.Data); err != nil {
+			policySQL("INSERT INTO document_attachments (id, document_id, filename, content_type, size_bytes, sha256, created_by, created_at, "+place+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+			a.ID, a.DocumentID, a.Filename, a.ContentType, a.SizeBytes, a.SHA256, a.CreatedBy, a.CreatedAt, file); err != nil {
 			return fmt.Errorf("insert attachment: %w", err)
 		}
 		return nil
