@@ -119,6 +119,8 @@ func start(ctx context.Context, cfg Config) (_ *Module, err error) {
 		AgentClaim:  cfg.OIDCAgentClaim,
 		CACertPath:  cfg.OIDCCACert,
 		CacheFile:   cfg.JWKSCacheFile,
+
+		RefreshInterval: cfg.jwksRefresh,
 	}
 	// The seeded user's sub stays reserved without LocalMode, because the rule
 	// that names it stays in the policy.

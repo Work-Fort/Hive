@@ -2432,7 +2432,7 @@ on self-service provisioning and task management.
 
 ### Main Listener (OIDC Bearer JWT)
 
-Human operators and OIDC clients present `Authorization: Bearer <jwt>` validated via `coreos/go-oidc/v3` against `--oidc-issuer`, with disk-cached discovery and JWKS (`--jwks-cache-file`) so Hive stays operational during IdP outages. Claims prefer `preferred_username`, then `sub`, and read coarse groups from `--oidc-groups-claim` (default `"groups"`).
+Human operators and OIDC clients present `Authorization: Bearer <jwt>` validated via `coreos/go-oidc/v3` against `--oidc-issuer`, with disk-cached discovery and JWKS (`--jwks-cache-file`; off by default with PostgreSQL outside local mode) so Hive stays operational during IdP outages. Claims prefer `preferred_username`, then `sub`, and read coarse groups from `--oidc-groups-claim` (default `"groups"`).
 
 **People and agents.** An OIDC token is a person (`auth_method` `oidc`) unless it carries the agent claim set by `--oidc-agent-claim` as `claim=value` (default `type=agent`, as in Sharkfin; a list claim must contain the value; empty turns OIDC agents off). A token with the claim is an agent (`auth_method` `oidc_agent`): it resolves to the agent record named by its username, `agent:` policy principals match it and `user:` principals do not, like mTLS and API key callers. A person never acts as an agent, even one named like them:
 
@@ -2664,6 +2664,10 @@ Systemd user service:
 - Config: `~/.config/hive/config.yaml`
 - Logs: `$XDG_STATE_HOME/hive/debug.log`
 
+With PostgreSQL (`--db postgres://...`) and without `--local-mode`, the daemon
+is stateless: it creates no directories, logs to stderr instead of `debug.log`,
+and keeps the OIDC signing keys only in memory unless `--jwks-cache-file` is set.
+
 ## Embedding
 
 `pkg/embed` runs Hive inside another Go program, for the single-binary Fort:
@@ -2675,6 +2679,11 @@ mux.Handle(m.Prefix()+"/", http.StripPrefix(m.Prefix(), m.Handler()))
 // ...
 err = m.Close(shutdownCtx) // before or while the http.Server shuts down
 ```
+
+With PostgreSQL and without `LocalMode`, the module ignores `DataDir` and writes
+nothing to the local disk unless `JWKSCacheFile` is set. `NoLocalDisk: true`
+makes `Start` refuse every setting that could write there.
+`TestCloudModeZeroHostDisk` checks this with read-only directories.
 
 - It opens no listeners, handles no signals and reads no flags, environment
   variables or config files. Several modules can run in one process, each with a

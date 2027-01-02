@@ -12,6 +12,7 @@ import (
 
 	"github.com/Work-Fort/Hive/internal/daemon"
 	"github.com/Work-Fort/Hive/internal/domain"
+	"github.com/Work-Fort/Hive/internal/infra"
 	"github.com/Work-Fort/Hive/internal/policy"
 )
 
@@ -33,7 +34,12 @@ type Config struct {
 	// DataDir is Hive's own state directory, created if needed. It holds the
 	// default database and JWKS cache, and in local mode agents' keys and
 	// Flow's runtime settings. Required in local mode or without DatabaseDSN.
+	// With PostgreSQL outside local mode it is ignored and never created.
 	DataDir string
+	// NoLocalDisk makes Start fail for every setting that could write to the
+	// local disk: DataDir, JWKSCacheFile, LocalMode and a SQLite file. Set it
+	// where Hive must not touch the host's disk.
+	NoLocalDisk bool
 	// FortID identifies the fort in the module's log lines.
 	FortID string
 	// PublicURL is the address at which a person opens Hive's pages, including
@@ -55,8 +61,12 @@ type Config struct {
 	// OIDCCACert is the path of a PEM CA bundle for the issuer.
 	OIDCCACert string
 	// JWKSCacheFile keeps the signing keys across restarts. Empty:
-	// oidc-cache.json in DataDir, or no cache without DataDir.
+	// oidc-cache.json in DataDir, or no cache without DataDir or with
+	// PostgreSQL outside local mode.
 	JWKSCacheFile string
+	// jwksRefresh is how often to fetch the signing keys; zero is the default.
+	// Only tests set it.
+	jwksRefresh time.Duration
 
 	// BootstrapAdmins are immutable super-admin principals.
 	BootstrapAdmins []string
@@ -178,8 +188,33 @@ type MTLSConfig struct {
 	SANSuffix string
 }
 
+// checkNoLocalDisk refuses the settings that need the local disk. The errors
+// don't contain the DSN, which may have a password.
+func (cfg *Config) checkNoLocalDisk() error {
+	switch {
+	case cfg.LocalMode:
+		return errors.New("NoLocalDisk cannot be combined with LocalMode")
+	case cfg.DataDir != "":
+		return errors.New("NoLocalDisk cannot be combined with DataDir")
+	case cfg.JWKSCacheFile != "":
+		return errors.New("NoLocalDisk cannot be combined with JWKSCacheFile")
+	case cfg.DatabaseDSN != ":memory:" && !infra.IsPostgres(cfg.DatabaseDSN):
+		return errors.New("NoLocalDisk requires a postgres:// DatabaseDSN")
+	}
+	return nil
+}
+
 // normalize checks cfg and fills in the defaults.
 func (cfg *Config) normalize() error {
+	if cfg.NoLocalDisk {
+		if err := cfg.checkNoLocalDisk(); err != nil {
+			return err
+		}
+	}
+	// With PostgreSQL only local mode keeps files.
+	if infra.IsPostgres(cfg.DatabaseDSN) && !cfg.LocalMode {
+		cfg.DataDir = ""
+	}
 	if cfg.DatabaseDSN == "" {
 		if cfg.DataDir == "" {
 			return errors.New("DatabaseDSN or DataDir is required")

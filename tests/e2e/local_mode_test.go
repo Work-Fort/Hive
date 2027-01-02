@@ -93,13 +93,20 @@ func startLocalDaemon(t *testing.T, dsn string, args ...string) *localDaemon {
 // outlive the daemon.
 func startLocalDaemonIn(t *testing.T, stateDir, dsn string, args ...string) *localDaemon {
 	t.Helper()
+	return startLocalDaemonEnv(t, stateDir, dsn, []string{"XDG_CONFIG_HOME=" + t.TempDir()}, args...)
+}
+
+// startLocalDaemonEnv is startLocalDaemonIn with more environment variables and
+// without a config directory of its own.
+func startLocalDaemonEnv(t *testing.T, stateDir, dsn string, env []string, args ...string) *localDaemon {
+	t.Helper()
 	port, err := freePort()
 	if err != nil {
 		t.Fatal(err)
 	}
 	d := &localDaemon{t: t, url: fmt.Sprintf("http://127.0.0.1:%d", port), stateDir: stateDir}
 	d.cmd = exec.Command(hiveBin, append([]string{"daemon", "--port", fmt.Sprint(port), "--db", dsn}, args...)...)
-	d.cmd.Env = append(os.Environ(), "XDG_STATE_HOME="+d.stateDir, "XDG_CONFIG_HOME="+t.TempDir())
+	d.cmd.Env = append(append(os.Environ(), "XDG_STATE_HOME="+d.stateDir), env...)
 	d.cmd.Stdout, d.cmd.Stderr = &d.out, &d.out
 	d.cmd.WaitDelay = 10 * time.Second
 	if err := d.cmd.Start(); err != nil {

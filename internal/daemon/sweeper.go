@@ -84,16 +84,17 @@ var errNothingToSweep = errors.New("nothing to sweep")
 
 // Start runs SweepOnce and SweepSignInDeliveries on `interval` until ctx is cancelled. Errors from
 // individual sweeps are logged but do not stop the loop — the sweeper
-// must survive transient DB issues.
+// must survive transient DB issues. A sweep that the end of ctx interrupts is
+// no failure.
 func (s *SweeperService) Start(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = 30 * time.Second
 	}
 	// Run once immediately so a freshly-started daemon cleans stragglers.
-	if _, err := s.SweepOnce(ctx); err != nil {
+	if _, err := s.SweepOnce(ctx); err != nil && ctx.Err() == nil {
 		log.Warn("sweeper: initial sweep failed", "err", err)
 	}
-	if _, err := s.SweepSignInDeliveries(ctx); err != nil {
+	if _, err := s.SweepSignInDeliveries(ctx); err != nil && ctx.Err() == nil {
 		log.Warn("sweeper: initial sign-in sweep failed", "err", err)
 	}
 	t := time.NewTicker(interval)
@@ -104,10 +105,10 @@ func (s *SweeperService) Start(ctx context.Context, interval time.Duration) {
 			log.Debug("sweeper: shutting down")
 			return
 		case <-t.C:
-			if _, err := s.SweepOnce(ctx); err != nil {
+			if _, err := s.SweepOnce(ctx); err != nil && ctx.Err() == nil {
 				log.Warn("sweeper: sweep failed", "err", err)
 			}
-			if _, err := s.SweepSignInDeliveries(ctx); err != nil {
+			if _, err := s.SweepSignInDeliveries(ctx); err != nil && ctx.Err() == nil {
 				log.Warn("sweeper: sign-in sweep failed", "err", err)
 			}
 		}
