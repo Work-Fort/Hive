@@ -1,5 +1,9 @@
-github.com/Work-Fort/Proto v0.208.0 h1:f6yfpmlHw6C0mwGfmSYSCN5RQuriJcprhi6UcNBRVSs=
-github.com/Work-Fort/Proto v0.208.0/go.mod h1:1wTnVnVo1B7hNASQFwBfsbFXd09rQsmNz7JbuD/opz4=
+github.com/Work-Fort/Proto v0.218.0 h1:w0VvxS+x0++jUh8kf+gcyxOXqaLdW8mIx0bBo9YPRG0=
+github.com/Work-Fort/Proto v0.218.0/go.mod h1:1wTnVnVo1B7hNASQFwBfsbFXd09rQsmNz7JbuD/opz4=
+github.com/aws/aws-sdk-go-v2 v1.51.5 h1:Zq8QcM2sF9Jh6HxGigq+JOuWZUDrHPQRBhgN23/eZGE=
+github.com/aws/aws-sdk-go-v2 v1.51.5/go.mod h1:2gmK0xucibOai5nN6h1dtS9iQdD+c2qRDehFyBzDab0=
+github.com/aws/smithy-go v1.33.1 h1:7t53nRpRjJkUFvniULucl3/lo8y4YzUtge8NNShFFy0=
+github.com/aws/smithy-go v1.33.1/go.mod h1:ETKfyR6YQKD5kMM7NCLBFaL1TuQ+X9hLTHdy8IM7JTg=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
 github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
@@ -23,8 +27,8 @@ github.com/stretchr/testify v1.3.0/go.mod h1:M5WIy9Dh21IEIfnGCwXGc5bZfKNJtfHm1UV
 github.com/stretchr/testify v1.7.0/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/h/Wwjteg=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
-go.yaml.in/yaml/v3 v3.0.5 h1:N6y/pJk8buWs9NY5ERU2HSMfm+IuD/OtfdAnq6kESPw=
-go.yaml.in/yaml/v3 v3.0.5/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
+go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
+go.yaml.in/yaml/v3 v3.0.6/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
 golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=
 golang.org/x/sync v0.25.0/go.mod h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=
 golang.org/x/text v0.45.0 h1:cld7bVBlRl50y3P0xk8sJHwwJGrV9w1Nl2dBJV9SHvs=

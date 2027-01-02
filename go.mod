@@ -4,7 +4,8 @@ go 1.27.0
 
 require (
 	github.com/Work-Fort/Hive/client v0.0.0-00010101000000-000000000000
-	github.com/Work-Fort/Proto v0.208.0
+	github.com/Work-Fort/Proto v0.218.0
+	github.com/aws/aws-sdk-go-v2 v1.51.5
 	github.com/charmbracelet/log v1.0.1
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/danielgtaylor/huma/v2 v2.41.0
@@ -27,6 +28,7 @@ require (
 )
 
 require (
+	github.com/aws/smithy-go v1.33.1 // indirect
 	github.com/aymanbagabas/go-osc52/v2 v2.0.1 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect

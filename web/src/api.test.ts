@@ -54,17 +54,69 @@ describe('HiveClient', () => {
     let fetch = respond(200, {});
     expect(await hive.listDocumentAttachments('d/1')).toEqual([]);
     expect(fetch.mock.calls[0][0]).toBe('/api/hive/v1/documents/d%2F1/attachments');
+    // Without an object storage, the file goes to Hive.
     fetch = respond(201, { id: 'a' });
+    fetch.mockImplementationOnce(async () => new Response('{}', { status: 405 }));
     await hive.uploadDocumentAttachment('d', new File(['x'], 'x.txt'));
-    expect(fetch.mock.calls[0][1]).toMatchObject({ method: 'POST', credentials: 'include' });
+    expect(fetch.mock.calls.map((c) => c[0])).toEqual(['/uploads', ''].map((p) => `/api/hive/v1/documents/d/attachments${p}`));
+    expect(fetch.mock.calls[1][1]).toMatchObject({ method: 'POST', credentials: 'include' });
     // The browser adds the type, with the boundary.
-    expect(fetch.mock.calls[0][1].headers).toEqual({ Accept: 'application/json' });
-    expect(fetch.mock.calls[0][1].body).toBeInstanceOf(FormData);
+    expect(fetch.mock.calls[1][1].headers).toEqual({ Accept: 'application/json' });
+    expect(fetch.mock.calls[1][1].body).toBeInstanceOf(FormData);
     fetch = respond(204);
     await hive.deleteDocumentAttachment('d', 'a/b');
     expect(fetch.mock.calls[0]).toMatchObject(['/api/hive/v1/documents/d/attachments/a%2Fb', { method: 'DELETE' }]);
     expect(hive.documentAttachmentUrl('d', 'a/b')).toBe('/api/hive/v1/documents/d/attachments/a%2Fb');
     expect(hive.documentAttachmentUrl('d', 'a', { inline: true })).toBe('/api/hive/v1/documents/d/attachments/a?inline=1');
+  });
+
+  describe('direct attachment uploads', () => {
+    const target = {
+      upload_id: 'upl_1', upload_url: 'https://storage.example.com/k?X-Amz-Signature=s', method: 'PUT',
+      headers: { 'Content-Length': '1', 'Content-Type': 'application/octet-stream', 'If-None-Match': '*' },
+    };
+    /** Answers the calls in turn; an Error is a lost answer. */
+    const answers = (...list: (Response | Error)[]) => {
+      const fetch = vi.fn(async (_url: string, _init: RequestInit = {}) => {
+        const next = list.shift()!;
+        if (next instanceof Error) throw next;
+        return next;
+      });
+      vi.stubGlobal('fetch', fetch);
+      return fetch;
+    };
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    const file = new File(['x'], 'x.png', { type: 'image/png' });
+    const base = '/v1/documents/d/attachments/uploads';
+
+    it('sends the file to the storage without credentials, then commits', async () => {
+      const fetch = answers(json(target, 201), new Response(), json({ id: 'a' }));
+      expect(await new HiveClient('').uploadDocumentAttachment('d', file)).toEqual({ id: 'a' });
+      expect(fetch.mock.calls.map((c) => c[0])).toEqual([base, target.upload_url, `${base}/upl_1/commit`]);
+      expect(JSON.parse(fetch.mock.calls[0][1]!.body as string)).toEqual({ filename: 'x.png', content_type: 'image/png', size_bytes: '1' });
+      const put = fetch.mock.calls[1][1]!;
+      expect(put).toMatchObject({ method: 'PUT', credentials: 'omit', referrerPolicy: 'no-referrer', body: file });
+      // Scripts can't set Content-Length, and nothing else of the page goes along.
+      expect(put.headers).toEqual({ 'Content-Type': 'application/octet-stream', 'If-None-Match': '*' });
+    });
+
+    it('sends the commit again after a lost answer', async () => {
+      const fetch = answers(json(target), new Response(), new TypeError('network'), json({ id: 'a' }));
+      expect(await new HiveClient('').uploadDocumentAttachment('d', file)).toEqual({ id: 'a' });
+      expect(fetch.mock.calls[3][0]).toBe(fetch.mock.calls[2][0]);
+    });
+
+    it('does not fall back or commit after a refusal', async () => {
+      for (const [list, status, calls] of [
+        [[json({ detail: 'no room' }, 409)], 409, 1],
+        [[json(target), new Response('', { status: 403 })], 403, 2],
+        [[json(target), new Response(), json({ detail: 'expired' }, 410)], 410, 3],
+      ] as const) {
+        const fetch = answers(...list);
+        await expect(new HiveClient('').uploadDocumentAttachment('d', file)).rejects.toMatchObject({ status });
+        expect(fetch).toHaveBeenCalledTimes(calls);
+      }
+    });
   });
 
   it('treats only a refusal as missing permission', async () => {

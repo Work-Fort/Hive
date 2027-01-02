@@ -201,6 +201,20 @@ func (s memorySwitchStore) CreateDocumentAttachment(ctx context.Context, a *doma
 	return s.Store.CreateDocumentAttachment(ctx, a)
 }
 
+func (s memorySwitchStore) CreateAttachmentUpload(ctx context.Context, u *domain.AttachmentUpload) error {
+	if err := s.checkID(ctx, u.DocumentID); err != nil {
+		return err
+	}
+	return s.Store.CreateAttachmentUpload(ctx, u)
+}
+
+func (s memorySwitchStore) CommitAttachmentUpload(ctx context.Context, id string, a *domain.DocumentAttachment) error {
+	if err := s.checkID(ctx, a.DocumentID); err != nil {
+		return err
+	}
+	return s.Store.CommitAttachmentUpload(ctx, id, a)
+}
+
 func (s memorySwitchStore) DeleteDocumentAttachment(ctx context.Context, documentID, id string) error {
 	if err := s.checkID(ctx, documentID); err != nil {
 		return err

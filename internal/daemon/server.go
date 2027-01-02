@@ -79,6 +79,9 @@ type ServerConfig struct {
 	// MaxAttachmentBytes is the size limit of a file attached to a document;
 	// zero means domain.DefaultMaxAttachmentBytes.
 	MaxAttachmentBytes int64
+	// AttachmentObjects keeps attachments in an object storage. Nil: in the
+	// database.
+	AttachmentObjects *AttachmentObjects
 	// OIDCIssuer is the issuer of the people Hive knows. Delegated calls for
 	// another issuer's subject are refused; without one all of them are.
 	OIDCIssuer string
@@ -147,7 +150,8 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 	registerRoleGrantRoutes(api, cfg.Store, authz)
 	registerBasePromptRoutes(api, cfg.Store, authz)
 	registerDocumentRoutes(api, cfg.Store, authz)
-	registerAttachmentRoutes(api, cfg.Store, authz, maxAttachmentBytes(cfg.MaxAttachmentBytes))
+	registerAttachmentRoutes(api, cfg.Store, authz, cfg.AttachmentObjects, maxAttachmentBytes(cfg.MaxAttachmentBytes))
+	registerAttachmentUploadRoutes(api, cfg.Store, authz, cfg.AttachmentObjects, maxAttachmentBytes(cfg.MaxAttachmentBytes))
 	registerRevisionRoutes(api, cfg.Store, authz)
 	registerDeletedDocumentRoutes(api, cfg.Store, authz)
 	registerRefRoutes(api, cfg.Store, authz)
@@ -228,6 +232,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 		RuntimeEnv:    runtimeEnv,
 
 		MaxAttachmentBytes: cfg.MaxAttachmentBytes,
+		DirectUploadOnly:   cfg.AttachmentObjects != nil,
 	})
 	mux.Handle("/mcp", mcpHandler)
 

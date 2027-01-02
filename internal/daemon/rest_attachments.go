@@ -15,6 +15,7 @@ import (
 
 	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
 	"github.com/Work-Fort/Proto/wire"
+	"github.com/charmbracelet/log"
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -32,12 +33,6 @@ const (
 	// which are meant for small JSON bodies, while a file is transferred.
 	attachmentTransferTime = 5 * time.Minute
 )
-
-// inlineAttachmentTypes are the only types a browser may show in place. Types
-// that can carry scripts (SVG, HTML, XML, PDF) must never be added.
-var inlineAttachmentTypes = map[string]bool{
-	"image/png": true, "image/jpeg": true, "image/webp": true, "image/gif": true,
-}
 
 // attachmentBody is a workfort.hive.v1 DocumentAttachment.
 type attachmentBody struct {
@@ -75,6 +70,43 @@ func (i *AttachmentUploadInput) Resolve(ctx huma.Context) []error {
 	return nil
 }
 
+// initUploadBody is a workfort.hive.v1 InitDocumentAttachmentUploadRequest.
+type initUploadBody struct {
+	protoBody[hivev1.InitDocumentAttachmentUploadRequest, *hivev1.InitDocumentAttachmentUploadRequest]
+}
+
+func (b initUploadBody) Schema(r huma.Registry) *huma.Schema {
+	return requireProps(b.protoBody.Schema(r), "filename", "size_bytes")
+}
+
+// commitUploadBody is a workfort.hive.v1 CommitDocumentAttachmentUploadRequest.
+type commitUploadBody struct {
+	protoBody[hivev1.CommitDocumentAttachmentUploadRequest, *hivev1.CommitDocumentAttachmentUploadRequest]
+}
+
+// initUploadAnswer is a workfort.hive.v1 InitDocumentAttachmentUploadResponse.
+type initUploadAnswer struct {
+	protoBody[hivev1.InitDocumentAttachmentUploadResponse, *hivev1.InitDocumentAttachmentUploadResponse]
+}
+
+func (b initUploadAnswer) MarshalJSON() ([]byte, error) { return wire.Marshal(b.Message()) }
+
+type InitUploadInput struct {
+	ID   string `path:"id" doc:"Document ID"`
+	Body initUploadBody
+}
+
+type InitUploadOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         initUploadAnswer
+}
+
+type CommitUploadInput struct {
+	ID       string `path:"id" doc:"Document ID"`
+	UploadID string `path:"upload_id" doc:"Upload ID"`
+	Body     *commitUploadBody
+}
+
 type AttachmentPathInput struct {
 	ID           string `path:"id" doc:"Document ID"`
 	AttachmentID string `path:"att_id" doc:"Attachment ID"`
@@ -101,6 +133,8 @@ type AttachmentDownloadOutput struct {
 	ContentTypeOptions string `header:"X-Content-Type-Options"`
 	ETag               string `header:"ETag"`
 	CacheControl       string `header:"Cache-Control"`
+	Location           string `header:"Location"`
+	ReferrerPolicy     string `header:"Referrer-Policy"`
 	Body               []byte
 }
 
@@ -164,9 +198,13 @@ func createAttachment(ctx context.Context, store domain.Store, doc *domain.Docum
 	if err := store.CreateDocumentAttachment(ctx, a); err != nil {
 		return err
 	}
+	auditAttachmentCreate(ctx, store, doc, &a.DocumentAttachment)
+	return nil
+}
+
+func auditAttachmentCreate(ctx context.Context, store domain.Store, doc *domain.Document, a *domain.DocumentAttachment) {
 	auditAttachment(ctx, store, "document.attachment.create", doc, a.ID,
 		"filename", a.Filename, "content_type", a.ContentType, "size_bytes", a.SizeBytes, "sha256", a.SHA256)
-	return nil
 }
 
 // deleteAttachment deletes attachment id of doc and audits it. The caller
@@ -187,6 +225,16 @@ func auditAttachment(ctx context.Context, store domain.Store, action string, doc
 	auditTeam(ctx, action, teamID, "", append([]any{
 		"document_id", doc.ID, "kind", string(doc.Kind), "attachment_id", id,
 	}, extra...)...)
+}
+
+// dispositionOf is the Content-Disposition of a download of a. Only images are
+// ever shown in place.
+func dispositionOf(a *domain.DocumentAttachment, inline string) string {
+	kind := "attachment"
+	if show, _ := strconv.ParseBool(inline); show && domain.IsInlineImageType(a.ContentType) {
+		kind = "inline"
+	}
+	return attachmentDisposition(kind, a.Filename)
 }
 
 // attachmentDisposition is the Content-Disposition of a file: an ASCII name
@@ -290,12 +338,106 @@ func attachmentErr(err error) error {
 	if errors.As(err, &status) {
 		return err
 	}
+	switch {
+	case errors.Is(err, domain.ErrObjectStorage), errors.Is(err, domain.ErrObjectNotFound):
+		// The cause names parts of the storage.
+		log.Warn("attachment storage", "err", err)
+		return huma.Error503ServiceUnavailable(domain.ErrObjectStorage.Error() + ": try again later")
+	case errors.Is(err, domain.ErrUploadNotReceived), errors.Is(err, domain.ErrUploadChanged),
+		errors.Is(err, domain.ErrAttachmentQuota), errors.Is(err, errDirectUploadOnly):
+		return huma.Error409Conflict(err.Error())
+	case errors.Is(err, domain.ErrUploadExpired):
+		return huma.Error410Gone(err.Error())
+	case errors.Is(err, errUploadRate):
+		return huma.Error429TooManyRequests(err.Error())
+	}
 	return mapDomainErr(err)
 }
 
+// writableDocument returns document id if the caller may change its
+// attachments.
+func writableDocument(ctx context.Context, store domain.Store, authz *AuthzService, id string) (*domain.Document, error) {
+	doc, err := authorizedDocument(ctx, store, authz, id, true)
+	if err != nil {
+		return nil, err
+	}
+	return doc, checkAttachmentWrite(ctx, store, doc)
+}
+
+// registerAttachmentUploadRoutes exposes direct uploads. Without objects they
+// answer 405, as a Hive that doesn't have these routes does: clients then send
+// the file to Hive.
+func registerAttachmentUploadRoutes(api huma.API, store domain.Store, authz *AuthzService, objects *AttachmentObjects, limit int64) {
+	tags := []string{"Documents"}
+	unsupported := huma.NewError(http.StatusMethodNotAllowed,
+		"this server keeps attachments in its database: send the file to POST /v1/documents/{id}/attachments")
+
+	huma.Register(api, huma.Operation{
+		OperationID: "init-document-attachment-upload",
+		Method:      http.MethodPost,
+		Path:        "/v1/documents/{id}/attachments/uploads",
+		Summary:     "Start a direct upload of a file to a document",
+		Description: fmt.Sprintf("Send the file to upload_url with exactly the given headers and without credentials, then commit the upload. "+
+			"The file may have at most %d bytes (413). A document may have at most %d attachments and uploads in progress with %d bytes in total (409). "+
+			"405: the server has no object storage; send the file to POST /v1/documents/{id}/attachments.",
+			limit, domain.MaxDocumentAttachments, domain.MaxDocumentAttachmentBytes),
+		DefaultStatus: http.StatusCreated,
+		Tags:          tags,
+	}, func(ctx context.Context, input *InitUploadInput) (*InitUploadOutput, error) {
+		doc, err := writableDocument(ctx, store, authz, input.ID)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if objects == nil {
+			return nil, unsupported
+		}
+		in := input.Body.Message()
+		u := &domain.AttachmentUpload{Filename: in.GetFilename(), ContentType: in.GetContentType(), SizeBytes: in.GetSizeBytes(), SHA256: in.GetSha256()}
+		put, err := objects.start(ctx, store, doc, u, limit)
+		if err != nil {
+			return nil, attachmentErr(err)
+		}
+		out := &InitUploadOutput{CacheControl: "no-store"}
+		out.Body.Msg = &hivev1.InitDocumentAttachmentUploadResponse{
+			UploadId: u.ID, UploadUrl: put.URL, Method: put.Method, Headers: put.Headers, ExpiresAt: timestamppb.New(put.ExpiresAt),
+		}
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "commit-document-attachment-upload",
+		Method:      http.MethodPost,
+		Path:        "/v1/documents/{id}/attachments/uploads/{upload_id}/commit",
+		Summary:     "Attach a directly uploaded file to its document",
+		Description: "Only for the caller who started the upload. Sent again, it answers with the same attachment. " +
+			"409: the file isn't uploaded yet, or changed during the commit. 410: the upload expired. " +
+			"503: the storage can't be reached; the upload stays, so send the commit again.",
+		Tags: tags,
+	}, func(ctx context.Context, input *CommitUploadInput) (*AttachmentOutput, error) {
+		doc, err := writableDocument(ctx, store, authz, input.ID)
+		if err != nil {
+			return nil, mapDomainErr(err)
+		}
+		if objects == nil {
+			return nil, unsupported
+		}
+		a, created, err := objects.commit(ctx, store, doc, input.UploadID)
+		if err != nil {
+			return nil, attachmentErr(err)
+		}
+		if created {
+			auditAttachmentCreate(ctx, store, doc, a)
+		}
+		out := &AttachmentOutput{}
+		out.Body.Msg = attachmentToProto(a)
+		return out, nil
+	})
+}
+
 // registerAttachmentRoutes exposes the files attached to documents. Reading
-// and changing them needs the rights to read and change the document.
-func registerAttachmentRoutes(api huma.API, store domain.Store, authz *AuthzService, limit int64) {
+// and changing them needs the rights to read and change the document. With
+// objects, files never pass through Hive.
+func registerAttachmentRoutes(api huma.API, store domain.Store, authz *AuthzService, objects *AttachmentObjects, limit int64) {
 	tags := []string{"Documents"}
 
 	huma.Register(api, huma.Operation{
@@ -329,12 +471,12 @@ func registerAttachmentRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		DefaultStatus: http.StatusCreated,
 		Tags:          tags,
 	}, func(ctx context.Context, input *AttachmentUploadInput) (*AttachmentOutput, error) {
-		doc, err := authorizedDocument(ctx, store, authz, input.ID, true)
+		doc, err := writableDocument(ctx, store, authz, input.ID)
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if err := checkAttachmentWrite(ctx, store, doc); err != nil {
-			return nil, mapDomainErr(err)
+		if objects != nil {
+			return nil, attachmentErr(errDirectUploadOnly)
 		}
 		a, err := readAttachmentForm(input.w, input.r, limit)
 		if err != nil {
@@ -368,8 +510,9 @@ func registerAttachmentRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		Method:      http.MethodGet,
 		Path:        "/v1/documents/{id}/attachments/{att_id}",
 		Summary:     "Download a file attached to a document",
-		Description: "The bytes of the file. The ETag is its SHA-256 digest; send it in If-None-Match to get 304.",
-		Tags:        tags,
+		Description: "The bytes of the file. The ETag is its SHA-256 digest; send it in If-None-Match to get 304. " +
+			"For a file in an object storage, 307 to a short-lived URL: request it without credentials, and never keep it.",
+		Tags: tags,
 		Responses: map[string]*huma.Response{"200": {
 			Description: "The file, with its own content type",
 			Content: map[string]*huma.MediaType{"application/octet-stream": {
@@ -385,6 +528,18 @@ func registerAttachmentRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
+		if info.StorageKey != "" {
+			if objects == nil {
+				return nil, attachmentErr(fmt.Errorf("%w: attachment %s is in an object storage, but none is configured", domain.ErrObjectStorage, info.ID))
+			}
+			location, err := objects.storage.PresignGet(ctx, info.StorageKey, info.ContentType, dispositionOf(info, input.Inline))
+			if err != nil {
+				return nil, attachmentErr(err)
+			}
+			return &AttachmentDownloadOutput{
+				Status: http.StatusTemporaryRedirect, Location: location, CacheControl: "no-store", ReferrerPolicy: "no-referrer",
+			}, nil
+		}
 		out := &AttachmentDownloadOutput{
 			Status: http.StatusOK, ETag: `"` + info.SHA256 + `"`,
 			CacheControl: "private, max-age=3600", ContentTypeOptions: "nosniff",
@@ -397,14 +552,8 @@ func registerAttachmentRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		disposition := "attachment"
-		if inline, _ := strconv.ParseBool(input.Inline); inline {
-			if base, _, err := mime.ParseMediaType(a.ContentType); err == nil && inlineAttachmentTypes[base] {
-				disposition = "inline"
-			}
-		}
 		out.ContentType, out.ContentLength = a.ContentType, strconv.Itoa(len(a.Data))
-		out.ContentDisposition = attachmentDisposition(disposition, a.Filename)
+		out.ContentDisposition = dispositionOf(info, input.Inline)
 		out.Body = a.Data
 		_ = http.NewResponseController(input.w).SetWriteDeadline(time.Now().Add(attachmentTransferTime))
 		return out, nil
@@ -418,11 +567,8 @@ func registerAttachmentRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		DefaultStatus: http.StatusNoContent,
 		Tags:          tags,
 	}, func(ctx context.Context, input *AttachmentPathInput) (*struct{}, error) {
-		doc, err := authorizedDocument(ctx, store, authz, input.ID, true)
+		doc, err := writableDocument(ctx, store, authz, input.ID)
 		if err != nil {
-			return nil, mapDomainErr(err)
-		}
-		if err := checkAttachmentWrite(ctx, store, doc); err != nil {
 			return nil, mapDomainErr(err)
 		}
 		return nil, mapDomainErr(deleteAttachment(ctx, store, doc, input.AttachmentID))

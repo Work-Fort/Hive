@@ -548,6 +548,7 @@ type Store interface {
 	AgentStore
 	UsageStore
 	DocumentStore
+	AttachmentUploadStore
 	ProjectStore
 	TaskStore
 	PermissionStore

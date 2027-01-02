@@ -2,6 +2,7 @@
 package embed
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Hive/internal/daemon"
+	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/policy"
 )
 
@@ -104,8 +106,65 @@ type Config struct {
 	// FlowTokenFile is the path of a file with Hive's bearer token for FlowURL.
 	FlowTokenFile string
 
+	// AttachmentStorage keeps the files attached to documents in an
+	// S3-compatible object storage, such as Cloudflare R2. Clients transfer them
+	// directly: their bytes pass neither through the module nor to DataDir. Nil
+	// keeps them in the database.
+	AttachmentStorage *AttachmentStorageConfig
+	// AttachmentQuota limits the bytes in AttachmentStorage, which it requires.
+	// Nil: no limit but those of each document.
+	AttachmentQuota AttachmentQuota
+
 	// MTLS enables MTLSHandler.
 	MTLS *MTLSConfig
+}
+
+// AttachmentStorageConfig is an S3-compatible object storage. Browsers also need
+// a CORS rule of the bucket, which allows PUT with the headers Content-Type and
+// If-None-Match, and GET, from the origin of the Fort.
+type AttachmentStorageConfig struct {
+	// Endpoint is the base URL of the storage, without the bucket. Clients must
+	// reach it too.
+	Endpoint string
+	// Region is the signing region; empty is "auto", that of R2.
+	Region string
+	Bucket string
+
+	AccessKeyID     string
+	SecretAccessKey string
+	// SessionToken is that of temporary credentials.
+	SessionToken string
+
+	// FortPrefix is the start of every key and must differ between Forts that
+	// share a bucket. Hive's keys are <FortPrefix>/hive/pending/<upload ID> and
+	// <FortPrefix>/hive/blobs/<attachment ID>.
+	FortPrefix string
+	// PresignTTL is how long the URLs for clients work; zero is 15 minutes.
+	PresignTTL time.Duration
+	// IfNoneMatch has the storage refuse a second upload to the same URL. It
+	// must support "If-None-Match: *" for PUT, as R2 does.
+	IfNoneMatch bool
+}
+
+// ErrAttachmentQuota is what AttachmentQuota.Reserve returns, possibly
+// wrapped, when there is no room.
+var ErrAttachmentQuota = domain.ErrAttachmentQuota
+
+// AttachmentQuota reserves and counts the bytes in AttachmentStorage. Its
+// methods are called concurrently, and again after a failure or a crash:
+// Reserve, Commit and Release must have no further effect when repeated for
+// the same upload, and Release must accept an upload that was never reserved.
+type AttachmentQuota interface {
+	// Reserve atomically sets bytes aside for an upload, or returns
+	// ErrAttachmentQuota. Any other error is a temporary failure.
+	Reserve(ctx context.Context, uploadID string, bytes int64) error
+	// Commit turns the reservation of an upload into used bytes.
+	Commit(ctx context.Context, uploadID string, bytes int64) error
+	// Release gives back the reservation of an upload that was abandoned.
+	Release(ctx context.Context, uploadID string) error
+	// Delete gives back the used bytes of an attachment, after its object was
+	// deleted.
+	Delete(ctx context.Context, bytes int64) error
 }
 
 // MTLSConfig configures the handler for agents and services that authenticate
@@ -132,6 +191,8 @@ func (cfg *Config) normalize() error {
 		return errors.New("LocalMode requires DataDir")
 	case cfg.LocalMode && len(daemon.BootstrapAdminSet(cfg.BootstrapAdmins)) > 0:
 		return errors.New("LocalMode cannot be combined with BootstrapAdmins, which would override the seeded policy")
+	case cfg.AttachmentQuota != nil && cfg.AttachmentStorage == nil:
+		return errors.New("AttachmentQuota requires AttachmentStorage")
 	case !cfg.LocalMode && cfg.SeedFile != "":
 		return errors.New("SeedFile requires LocalMode")
 	}

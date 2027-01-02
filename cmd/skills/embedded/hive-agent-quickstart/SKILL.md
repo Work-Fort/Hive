@@ -90,7 +90,7 @@ hive memory attachments get <doc-id> <att-id> -o -          # to stdout
 hive memory attachments rm <doc-id> <att-id>
 ```
 
-You may attach files where you may change the document. A file may have at most 10 MiB, and a document 50 files with 50 MiB in total. Attach no secrets. Over MCP: `list_document_attachments`, `get_document_attachment` (up to 2 MiB; use the CLI for larger files), `upload_document_attachment` and `delete_document_attachment`.
+You may attach files where you may change the document. A file may have at most 10 MiB, and a document 50 files with 50 MiB in total. Attach no secrets. Over MCP: `list_document_attachments`, `get_document_attachment` (up to 2 MiB; use the CLI for larger files), `upload_document_attachment` and `delete_document_attachment`. Where files are in an object storage, the MCP tools can't transfer them: use the CLI.
 
 ## 4. Restart Handoff
 

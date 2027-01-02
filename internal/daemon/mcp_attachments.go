@@ -31,7 +31,7 @@ type attachmentInfoResponse struct {
 	Filename    string    `json:"filename"`
 	ContentType string    `json:"content_type"`
 	SizeBytes   int64     `json:"size_bytes"`
-	SHA256      string    `json:"sha256"`
+	SHA256      string    `json:"sha256"` // empty when nobody verified it
 	CreatedBy   string    `json:"created_by,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
 }
@@ -159,11 +159,15 @@ func getAttachmentTool(ctx context.Context, deps MCPDeps, doc *domain.Document, 
 	if err != nil {
 		return errResult("get attachment failed", err), nil
 	}
+	noun := "memory"
+	if doc.Kind == domain.DocumentKindRole {
+		noun = "docs"
+	}
+	if info.StorageKey != "" {
+		return mcp.NewToolResultError(fmt.Sprintf("%s is in an object storage, which this tool can't read: download it with 'hive %s attachments get %s %s'",
+			info.Filename, noun, doc.ID, info.ID)), nil
+	}
 	if info.SizeBytes > maxToolAttachmentBytes {
-		noun := "memory"
-		if doc.Kind == domain.DocumentKindRole {
-			noun = "docs"
-		}
 		return mcp.NewToolResultError(fmt.Sprintf("%s has %d bytes, more than the %d this tool returns: download it with 'hive %s attachments get %s %s'",
 			info.Filename, info.SizeBytes, maxToolAttachmentBytes, noun, doc.ID, info.ID)), nil
 	}
@@ -179,6 +183,9 @@ func getAttachmentTool(ctx context.Context, deps MCPDeps, doc *domain.Document, 
 }
 
 func uploadAttachmentTool(ctx context.Context, deps MCPDeps, doc *domain.Document, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	if deps.DirectUploadOnly {
+		return errResult("upload attachment failed", errDirectUploadOnly), nil
+	}
 	filename, err := request.RequireString("filename")
 	if err != nil {
 		return mcp.NewToolResultError("missing required parameter: filename"), nil

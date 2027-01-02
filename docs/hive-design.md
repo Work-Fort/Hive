@@ -48,7 +48,7 @@ Config hierarchy: CLI flags > env vars (`HIVE_*`) > workspace walk-up (`.hive/co
 /v1/memory/{id}/marks         PATCH: review marks of a memory document (given_by, promoted_from)
 /v1/documents/{id}/revisions  Every version of a memory or role document (also /{number}, with its content;
                               POST /{number}/restore writes a version as a new one)
-/v1/documents/{id}/attachments  Files attached to a document (GET list, POST multipart upload; GET and DELETE /{att_id})
+/v1/documents/{id}/attachments  Files attached to a document (GET list, POST multipart upload; GET and DELETE /{att_id}; POST /uploads and /uploads/{upload_id}/commit: direct upload)
 /v1/document-revisions/purge  POST: remove the title and content of old versions (history:purge)
 /v1/documents/deleted         Deleted documents the caller could read while they existed (?level=&owner=&cursor=&limit=), newest deletion first
 /v1/me/preferences            The caller's own namespaced preferences (GET all; GET/PATCH/PUT/DELETE /{namespace})
@@ -291,15 +291,16 @@ documents (
   triggers on `documents`); PostgreSQL a generated, GIN-indexed `search_vector`
   (`english`, title weighted above content)
 
-### Document attachments (migration 060)
+### Document attachments (migrations 060, 076)
 
 ```sql
 document_attachments (id TEXT PRIMARY KEY, document_id REFERENCES documents ON DELETE CASCADE,
                       filename, content_type, size_bytes, sha256, created_by, created_at,
-                      data BLOB|BYTEA)   -- index (document_id, created_at, id)
+                      storage_key, data BLOB|BYTEA)   -- index (document_id, created_at, id); either of the two
 ```
 
-Files of any type attached to a document of any kind, stored in the database. `data` is
+Files of any type attached to a document of any kind, stored in the database or, when one
+is configured, in an object storage (see "Attachments in an object storage"). `data` is
 the last column: SQLite then reads the others without walking the pages of the file.
 
 - **API**: `GET /v1/documents/{id}/attachments` lists them oldest first (Proto
@@ -334,6 +335,62 @@ the last column: SQLite then reads the others without walking the pages of the f
 - **Web UI**: `web/src/attachments`, shown in the document viewer and editor of Memory and
   Roles. It previews the four inline types only, and refuses files over 10 MiB itself; a
   server with a lower `MaxAttachmentBytes` answers 413, which the UI shows
+
+### Attachments in an object storage (migration 076)
+
+With an S3-compatible object storage, such as Cloudflare R2, clients transfer the files
+themselves with presigned URLs (Proto `document_api.proto`, "Direct uploads"). Their bytes
+pass neither through Hive nor to its disk. Without one nothing changes: files are in the
+database.
+
+| `embed.Config.AttachmentStorage` | Flag / environment | Meaning |
+|---|---|---|
+| `Endpoint` | `--attachment-s3-endpoint` / `HIVE_ATTACHMENT_S3_ENDPOINT` | Base URL without the bucket, which clients must reach too. Empty: files are in the database |
+| `Region`, `Bucket` | `--attachment-s3-region` (default `auto`), `--attachment-s3-bucket` | |
+| `FortPrefix` | `--attachment-s3-prefix` | Start of every key. Required, and different for each Hive that shares the bucket |
+| `AccessKeyID`, `SecretAccessKey`, `SessionToken` | `--attachment-s3-access-key-id`, `--attachment-s3-secret-key-file` | The daemon reads the secret from a file |
+| `PresignTTL` | `--attachment-s3-presign-ttl` | Lifetime of the URLs, 15 minutes by default |
+| `IfNoneMatch` | `--attachment-s3-if-none-match` | Signs `If-None-Match: *`, so that a URL takes one upload only. R2 supports it |
+
+```sql
+pending_document_attachment_uploads (upload_id PRIMARY KEY, document_id, owner_actor, filename, declared_content_type,
+                                     size_bytes, sha256, staging_key, committed_attachment_id, state, expires_at, created_at)
+object_deletions (id PRIMARY KEY, storage_key, size_bytes, created_at, attempts, last_error, next_attempt_at)
+```
+
+- **Init** (`POST .../attachments/uploads`): the rights and limits of an upload, where
+  pending uploads count for the document too; at most 120 a minute per caller (429). It
+  stores the upload, reserves the quota and answers with a `PUT` URL for
+  `<prefix>/hive/pending/<upload_id>` that signs the exact `Content-Length` and a neutral
+  `Content-Type`. Without an object storage it answers 405, as an older Hive does, and
+  clients send the file to `POST .../attachments`; with one, that route refuses (409)
+- **Commit** (`POST .../uploads/{upload_id}/commit`): only for the caller who started it,
+  whose rights are checked again. Hive checks existence and size (`HEAD`), reads at most
+  4 KiB of files declared as PNG, JPEG, WebP or GIF to check that they are (otherwise they
+  become `application/octet-stream`), has the storage copy the object to
+  `<prefix>/hive/blobs/<att_id>` if its ETag still is the checked one, and stores the
+  attachment. No URL ever allows a write to `blobs/`. Sent again, a commit answers with the
+  same attachment. `sha256` stays empty: nobody verified it
+- **Errors of a commit**: 409 not uploaded yet, or changed meanwhile; 410 expired; 422
+  another size; 503 the storage can't answer. None of them removes the upload or gives back
+  its quota
+- **Interrupted copies**: every attempt has an attachment ID of its own, and queues the
+  deletion of its object, due in an hour, before it copies. The transaction that stores the
+  attachment drops that deletion, and fails once it has started
+- **Download**: 307 with `Cache-Control: no-store` and `Referrer-Policy: no-referrer` to a
+  URL that signs the type and the disposition, `inline` only for checked images
+- **Cleanup**: a sweeper (`SweeperInterval`) removes uploads 15 minutes after their URL
+  ended, and works off `object_deletions`, which a trigger on `document_attachments` fills,
+  also when a document or its owner is deleted. Failures are tried again after 5 minutes
+- **Quota**: `embed.Config.AttachmentQuota` reserves at init, commits, releases abandoned
+  uploads, and gets the bytes back after an object is deleted. Calls can be repeated after a
+  crash
+- **MCP**: `upload_document_attachment` and `get_document_attachment` refuse and name the
+  CLI command, since the bytes would pass through Hive
+- **Operation**: browsers need a CORS rule of the bucket for the Fort's origin: `PUT` with
+  `Content-Type` and `If-None-Match`, and `GET`. Files from before stay in the database and
+  work. Keep the configuration while there are files in the storage: without it their
+  downloads answer 503, and deletions wait in the queue
 
 ### Document revisions
 

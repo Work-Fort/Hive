@@ -20,6 +20,8 @@ export function fakeHive(routes: Record<string, unknown>) {
     const method = init.method ?? 'GET';
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : (init.body ?? undefined);
     const ifMatch = (init.headers as Record<string, string> | undefined)?.['If-Match'];
+    // Without a route for them, this Hive keeps files in its database.
+    if (method === 'POST' && url.endsWith('/attachments/uploads') && !(`POST ${url}` in routes)) return new Response('{}', { status: 405 });
     const call: Call = ifMatch === undefined ? { method, url, body } : { method, url, body, ifMatch };
     calls.push(call);
     let answer = routes[`${method} ${url}`] ?? (method === 'GET' ? routes[url] : undefined);

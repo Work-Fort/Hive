@@ -48,9 +48,12 @@ type DocumentAttachment struct {
 	Filename    string
 	ContentType string
 	SizeBytes   int64
-	SHA256      string // lowercase hex
+	SHA256      string // lowercase hex; empty when nobody verified it
 	CreatedBy   string
 	CreatedAt   time.Time
+	// StorageKey is the key of the file in the object storage; empty when the
+	// file is in the database.
+	StorageKey string
 }
 
 // DocumentAttachmentData is an attachment with its bytes.
@@ -152,31 +155,37 @@ var extensionTypes = map[string]string{
 	".yml":  "application/yaml",
 }
 
+// declaredContentType checks the type that a client gave. It is "" when the
+// type is missing or generic.
+func declaredContentType(given string) (string, error) {
+	given = strings.TrimSpace(given)
+	if given == "" {
+		return "", nil
+	}
+	base, _, err := mime.ParseMediaType(given)
+	if err != nil || !strings.Contains(base, "/") || len(given) > maxAttachmentContentTypeBytes ||
+		strings.ContainsFunc(given, func(r rune) bool { return r < 0x20 || r > 0x7e }) {
+		return "", fmt.Errorf("%w: the content type is not a MIME type", ErrInvalidAttachment)
+	}
+	if base == defaultContentType {
+		return "", nil
+	}
+	return given, nil
+}
+
 // attachmentContentType returns the given type, or when that is missing or
 // generic, the one detected from data, or when that is generic too, the one
 // of the filename's extension.
 func attachmentContentType(given, filename string, data []byte) (string, error) {
-	given = strings.TrimSpace(given)
-	if given != "" {
-		base, _, err := mime.ParseMediaType(given)
-		if err != nil || !strings.Contains(base, "/") || len(given) > maxAttachmentContentTypeBytes ||
-			strings.ContainsFunc(given, func(r rune) bool { return r < 0x20 || r > 0x7e }) {
-			return "", fmt.Errorf("%w: the content type is not a MIME type", ErrInvalidAttachment)
-		}
-		if base != defaultContentType {
-			return given, nil
-		}
+	if given, err := declaredContentType(given); err != nil || given != "" {
+		return given, err
 	}
 	detected := http.DetectContentType(data)
 	isText := strings.HasPrefix(detected, "text/plain") || strings.HasPrefix(detected, "text/xml")
 	if !isText && detected != defaultContentType {
 		return detected, nil
 	}
-	ext := strings.ToLower(filepath.Ext(filename))
-	byExt := extensionTypes[ext]
-	if byExt == "" {
-		byExt = mime.TypeByExtension(ext)
-	}
+	byExt := contentTypeOfExtension(filename)
 	// Binary data under a text extension stays binary.
 	if byExt == "" || (!isText && strings.HasPrefix(byExt, "text/")) {
 		return detected, nil
