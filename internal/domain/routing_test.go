@@ -11,7 +11,7 @@ func TestAccountRoutingDefaults(t *testing.T) {
 	for kind, want := range map[string]string{
 		AccountKindClaudeACP: "claude", AccountKindAgyACP: "agy", AccountKindAnthropicAPI: "anthropic-api",
 		AccountKindGoogleAPI: "google-api", AccountKindOpenAIChatGPT: "openai-chatgpt", AccountKindGitHubCopilot: "github-copilot",
-		"mistral-acp": "mistral",
+		AccountKindGrokACP: "grok", AccountKindXAIAPI: "xai-api", "mistral-acp": "mistral",
 	} {
 		if got := DefaultAllotProvider(kind); got != want {
 			t.Errorf("DefaultAllotProvider(%q) = %q, want %q", kind, got, want)

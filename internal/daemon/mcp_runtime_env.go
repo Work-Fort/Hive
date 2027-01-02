@@ -137,7 +137,7 @@ func registerKeeperSettingsTools(s *server.MCPServer, deps MCPDeps) {
 			mcp.WithDescription("Change the default keepers of model accounts; takes effect without a restart of Hive. "+
 				"A field that is left out stays, an empty one is cleared. Requires policy:manage or policy:admin."),
 			mcp.WithString("default_keeper", mcp.Description("Keeper of new openai-chatgpt accounts that name none")),
-			mcp.WithString("default_login_keeper", mcp.Description("Keeper that apps suggest for claude-acp, agy-acp and github-copilot accounts; never filled in")),
+			mcp.WithString("default_login_keeper", mcp.Description("Keeper that apps suggest for claude-acp, agy-acp, github-copilot and grok-acp accounts; never filled in")),
 		),
 		makeSetKeeperSettings(deps),
 	)

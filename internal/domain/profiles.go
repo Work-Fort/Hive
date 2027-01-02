@@ -39,6 +39,11 @@ const (
 	// credential_ref is optional: a PAT secret (/run/secrets/<ref>), a shared
 	// device-flow login (/run/workfort-auth/<ref>), or none.
 	AccountKindGitHubCopilot = "github-copilot"
+	// AccountKindGrokACP is a Grok subscription, driven by xAI's Grok Build CLI
+	// over ACP. It never uses an API key: that is AccountKindXAIAPI.
+	AccountKindGrokACP = "grok-acp"
+	// AccountKindXAIAPI is a pay-as-you-go API key from the xAI Console.
+	AccountKindXAIAPI = "xai-api"
 )
 
 // AccountKindDefaults is the provisioning mapping for a well-known kind.
@@ -53,6 +58,9 @@ type AccountKindDefaults struct {
 	// Fixed reports whether base_url, runtime, harness and provider must be
 	// empty on the account.
 	Fixed bool
+	// PinnedEndpoint reports whether base_url must be empty and provider may
+	// not be overridden, so that the key only goes to the provider's own host.
+	PinnedEndpoint bool
 	// UnsupportedSettings are refused in a profile's own settings and dropped
 	// when inherited.
 	UnsupportedSettings []string
@@ -74,8 +82,10 @@ var KnownAccountKinds = map[string]AccountKindDefaults{
 	AccountKindClaudeACP:        {Runtime: "adjutant-acp", Harness: "claude-agent-acp", Provider: "anthropic", CredentialRequired: true},
 	AccountKindAgyACP:           {Runtime: "adjutant-acp", Harness: "agy", Provider: "google"},
 	AccountKindGitHubCopilot:    {Runtime: "adjutant-acp", Harness: "copilot", Provider: "github-copilot"},
+	AccountKindGrokACP:          {Runtime: "adjutant-acp", Harness: "grok", Provider: "xai"},
 	AccountKindAnthropicAPI:     {Runtime: "adjutant-native", Harness: "anthropic-loop", Provider: "anthropic", CredentialRequired: true},
 	AccountKindGoogleAPI:        {Runtime: "adjutant-native", Harness: "openai-loop", Provider: "google", CredentialRequired: true},
+	AccountKindXAIAPI:           {Runtime: "adjutant-native", Harness: "responses-loop", Provider: "xai", CredentialRequired: true, PinnedEndpoint: true},
 	AccountKindOpenAICompatible: {Runtime: "adjutant-native", Harness: "openai-loop", Provider: "openai-compatible", BaseURLRequired: true},
 	AccountKindOpenAIChatGPT: {Runtime: "adjutant-native", Harness: "responses-loop", Provider: "openai-chatgpt", CredentialRequired: true, Fixed: true,
 		UnsupportedSettings: []string{"temperature", "top_p", "max_output_tokens", "echo_reasoning_content", "extra_body"}},
@@ -334,9 +344,11 @@ const AccountKindCopilotToken = "copilot-token"
 var credentialSourceByKind = map[string]string{
 	AccountKindClaudeACP:        CredentialSourceAuthShare,
 	AccountKindAgyACP:           CredentialSourceAuthShare,
+	AccountKindGrokACP:          CredentialSourceAuthShare,
 	AccountKindOpenAIChatGPT:    CredentialSourceAuthShare,
 	AccountKindAnthropicAPI:     CredentialSourceSecret,
 	AccountKindGoogleAPI:        CredentialSourceSecret,
+	AccountKindXAIAPI:           CredentialSourceSecret,
 	AccountKindOpenAICompatible: CredentialSourceSecret,
 	AccountKindCopilotToken:     CredentialSourceSecret,
 }
@@ -750,8 +762,11 @@ func ValidateProviderAccount(a *ProviderAccount) error {
 	} else if d.BaseURLRequired {
 		return invalid("base_url is required for kind %q", a.Kind)
 	}
-	if d.Fixed && a.BaseURL != "" {
+	if (d.Fixed || d.PinnedEndpoint) && a.BaseURL != "" {
 		return invalid("base_url must be empty for kind %q", a.Kind)
+	}
+	if d.PinnedEndpoint && a.Provider != "" && a.Provider != d.Provider {
+		return invalid("provider must be empty or %q for kind %q", d.Provider, a.Kind)
 	}
 	for field, v := range map[string]string{"runtime": a.Runtime, "harness": a.Harness, "provider": a.Provider} {
 		if v != "" {
@@ -768,9 +783,9 @@ func ValidateProviderAccount(a *ProviderAccount) error {
 	}
 	if a.Keeper != "" {
 		if !KindHasSignIn(a.Kind) {
-			return invalid("keeper is only supported for kinds %q, %q, %q, %q, %q, %q and %q", AccountKindOpenAIChatGPT,
-				AccountKindAnthropicAPI, AccountKindGoogleAPI, AccountKindOpenAICompatible, AccountKindClaudeACP,
-				AccountKindAgyACP, AccountKindGitHubCopilot)
+			return invalid("keeper is only supported for kinds %q, %q, %q, %q, %q, %q, %q, %q and %q", AccountKindOpenAIChatGPT,
+				AccountKindAnthropicAPI, AccountKindGoogleAPI, AccountKindXAIAPI, AccountKindOpenAICompatible,
+				AccountKindClaudeACP, AccountKindAgyACP, AccountKindGitHubCopilot, AccountKindGrokACP)
 		}
 		if err := ValidatePrincipalName("keeper", a.Keeper); err != nil {
 			return err

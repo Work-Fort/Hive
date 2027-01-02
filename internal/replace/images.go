@@ -59,6 +59,7 @@ var adjutantRuntimes = map[string]string{
 	"agy":              "adjutant-acp",
 	"antigravity":      "adjutant-acp",
 	"copilot":          "adjutant-acp",
+	"grok":             "adjutant-acp",
 	"openai":           "adjutant-openai",
 	"native":           "adjutant-native",
 }

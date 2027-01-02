@@ -306,7 +306,7 @@ function AccountEditor(props: {
 
   const known = () => knownKind(form.kind);
   const fixed = () => !!known()?.fixed;
-  const hidesBaseURL = () => isACP(form) || fixed();
+  const hidesBaseURL = () => isACP(form) || fixed() || !!known()?.noBaseURL;
   const signsIn = () => form.kind === SIGN_IN_PROVIDER;
   /** Hive names the credential of an account that becomes a sign-in account. */
   const namesCredential = () => signsIn() && account?.kind !== SIGN_IN_PROVIDER;
@@ -314,7 +314,7 @@ function AccountEditor(props: {
   // Names of other logins in the share; the server checks them again.
   const credentials = createLoad(() => (account ? Promise.resolve([]) : store.client().listCredentials()));
   const settings = createLoad(() => (account ? Promise.resolve(undefined) : store.client().getSignInSettings()));
-  // Claude and Antigravity: sign in from here with the installation's login keeper, or use a sign-in that exists.
+  // Claude, Antigravity and Grok: sign in from here with the installation's login keeper, or use a sign-in that exists.
   const program = () => (account ? undefined : signInProgram(form.kind));
   const loginKeeper = () => settings.value()?.default_login_keeper?.trim() ?? '';
   const [how, setHow] = createSignal<'here' | 'existing'>('here');
@@ -330,7 +330,7 @@ function AccountEditor(props: {
     (signsIn()
       ? suggestName('chatgpt', store.state.accounts, credentials.value())
       : here()
-        ? suggestName(form.kind === 'claude-acp' ? 'claude' : 'antigravity', store.state.accounts, credentials.value())
+        ? suggestName(program()!.accountName, store.state.accounts, credentials.value())
         : '');
   const creatingSignIn = () => !account && signsIn();
   /** Why a new account could not be signed in to from here. */

@@ -26,8 +26,8 @@ type SignInRequest struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	ClientID  string    `json:"client_id,omitempty"`
 	Subject   string    `json:"subject,omitempty"`
-	// StartID, URL, UserCode and NeedsInput are for claude-acp, agy-acp and
-	// github-copilot: the keeper answers a pending start with the link. URL and
+	// StartID, URL, UserCode and NeedsInput are for claude-acp, agy-acp,
+	// github-copilot and grok-acp: the keeper answers a pending start with the link. URL and
 	// UserCode belong to one sign-in; never log them.
 	StartID    string `json:"start_id,omitempty"`
 	URL        string `json:"url,omitempty"`
@@ -55,8 +55,8 @@ type SignInReport struct {
 	Connected bool   `json:"connected"`
 	Reason    string `json:"reason,omitempty"`
 	RequestID string `json:"request_id,omitempty"`
-	// StartID names the start the report is about (claude-acp, agy-acp and
-	// github-copilot only); a conflict means the user has started again.
+	// StartID names the start the report is about (claude-acp, agy-acp,
+	// github-copilot and grok-acp only); a conflict means the user has started again.
 	StartID string `json:"start_id,omitempty"`
 }
 
@@ -85,7 +85,7 @@ type KeptSignIn struct {
 type SignInSettings struct {
 	// DefaultKeeper keeps new accounts that name no keeper ("" = none).
 	DefaultKeeper string `json:"default_keeper"`
-	// DefaultLoginKeeper is offered for claude-acp, agy-acp and github-copilot accounts ("" = none).
+	// DefaultLoginKeeper is offered for claude-acp, agy-acp, github-copilot and grok-acp accounts ("" = none).
 	DefaultLoginKeeper string `json:"default_login_keeper"`
 	// LocalWorkerTeamID is the team that local workers join ("" outside local mode).
 	LocalWorkerTeamID string `json:"local_worker_team_id"`
@@ -151,8 +151,8 @@ func (c *Client) PostAccountSignInSealed(ctx context.Context, account string, se
 	return &out, c.do(ctx, http.MethodPost, signInPath(account)+"/sealed", sealed, &out)
 }
 
-// StartAccountSignIn starts the sign-in of a claude-acp, agy-acp or
-// github-copilot account with a keeper (agent:manage).
+// StartAccountSignIn starts the sign-in of a claude-acp, agy-acp,
+// github-copilot or grok-acp account with a keeper (agent:manage).
 func (c *Client) StartAccountSignIn(ctx context.Context, account string) (*AccountSignIn, error) {
 	var out AccountSignIn
 	return &out, c.do(ctx, http.MethodPost, signInPath(account)+"/start", nil, &out)

@@ -16,6 +16,8 @@ func TestComputeProfile_KindMapping(t *testing.T) {
 		{AccountKindClaudeACP, "adjutant-acp", "claude-agent-acp", "anthropic"},
 		{AccountKindAgyACP, "adjutant-acp", "agy", "google"},
 		{AccountKindGitHubCopilot, "adjutant-acp", "copilot", "github-copilot"},
+		{AccountKindGrokACP, "adjutant-acp", "grok", "xai"},
+		{AccountKindXAIAPI, "adjutant-native", "responses-loop", "xai"},
 		{AccountKindAnthropicAPI, "adjutant-native", "anthropic-loop", "anthropic"},
 		{AccountKindGoogleAPI, "adjutant-native", "openai-loop", "google"},
 		{AccountKindOpenAICompatible, "adjutant-native", "openai-loop", "openai-compatible"},
@@ -114,6 +116,10 @@ func TestValidateProviderAccount(t *testing.T) {
 		{Name: "copilot-login", Kind: AccountKindGitHubCopilot, CredentialRef: "copilot-shared"},
 		{Name: "claude-alt", Kind: AccountKindAnthropicAPI, CredentialRef: "k", Runtime: "r", Harness: "h", Provider: "p"},
 		{Name: "chatgpt", Kind: AccountKindOpenAIChatGPT, CredentialRef: "chatgpt"},
+		{Name: "grok", Kind: AccountKindGrokACP},
+		{Name: "grok-login", Kind: AccountKindGrokACP, CredentialRef: "grok-shared", Keeper: "keeper"},
+		{Name: "xai", Kind: AccountKindXAIAPI, CredentialRef: "xai-api-key"},
+		{Name: "xai-kept", Kind: AccountKindXAIAPI, CredentialRef: "xai", Keeper: "keeper", Provider: "xai", Harness: "openai-loop"},
 	}
 	for _, a := range ok {
 		if err := ValidateProviderAccount(a); err != nil {
@@ -128,10 +134,48 @@ func TestValidateProviderAccount(t *testing.T) {
 		{Name: "l", Kind: AccountKindOpenAICompatible, BaseURL: "ftp://x"},             // scheme
 		{Name: "l", Kind: AccountKindOpenAICompatible, BaseURL: "https://u:p@host/v1"}, // creds in URL
 		{Name: "x", Kind: "mistral-api"},                                               // custom kind needs mapping
+		{Name: "x", Kind: AccountKindXAIAPI},                                           // missing credential
+		{Name: "x", Kind: AccountKindXAIAPI, CredentialRef: "k", BaseURL: "https://gateway.example.com/v1"},
+		{Name: "x", Kind: AccountKindXAIAPI, CredentialRef: "k", BaseURL: "https://api.x.ai/v1"},
+		{Name: "x", Kind: AccountKindXAIAPI, CredentialRef: "k", Provider: "openai-compatible"}, // its endpoint is not pinned
 	}
 	for i, a := range bad {
 		if err := ValidateProviderAccount(a); !errors.Is(err, ErrInvalidProfile) {
 			t.Errorf("bad[%d]: err = %v", i, err)
+		}
+	}
+}
+
+// The subscription and the API key are separate accounts: neither finds its
+// credential where the other keeps it, with or without a keeper.
+func TestGrokAndXAICredentialSources(t *testing.T) {
+	for _, tc := range []struct{ kind, keeper, want string }{
+		{AccountKindGrokACP, "", CredentialSourceAuthShare},
+		{AccountKindGrokACP, "keeper", CredentialSourceAuthShare},
+		{AccountKindXAIAPI, "", CredentialSourceSecret},
+		{AccountKindXAIAPI, "keeper", CredentialSourceAuthShare},
+	} {
+		a := &ProviderAccount{Name: "a", Kind: tc.kind, CredentialRef: "a", Keeper: tc.keeper}
+		if got := a.CredentialSource(); got != tc.want {
+			t.Errorf("%s keeper %q: source = %q, want %q", tc.kind, tc.keeper, got, tc.want)
+		}
+	}
+	if !KindSignInStartedByUser(AccountKindGrokACP) || KindSignInStartedByUser(AccountKindXAIAPI) {
+		t.Error("only grok-acp signs in with its own program")
+	}
+}
+
+func TestComputeProfile_XAIReasoningEffort(t *testing.T) {
+	acct := &ProviderAccount{Name: "xai", Kind: AccountKindXAIAPI, CredentialRef: "xai"}
+	presets := []*ModelPreset{{Name: "grok", ProviderPattern: "xai", ModelPattern: "grok-*", Settings: map[string]any{"reasoning_effort": "high"}}}
+	for _, effort := range []string{"", "low", "medium", "high", "max"} {
+		spec, want := &ProfileSpec{Account: "xai", Model: "grok-5-beta"}, "high"
+		if effort != "" {
+			spec.Settings, want = map[string]any{"reasoning_effort": effort}, effort
+		}
+		r, err := ComputeProfile(spec, nil, acct, presets, nil)
+		if err != nil || r.Settings["reasoning_effort"] != want || r.BaseURL != "" {
+			t.Errorf("%q: profile = %+v, err = %v", effort, r, err)
 		}
 	}
 }

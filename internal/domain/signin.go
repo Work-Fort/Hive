@@ -15,8 +15,8 @@ import (
 )
 
 // Sign-in of accounts of kind openai-chatgpt, and of the API key kinds that
-// name a keeper (anthropic-api, google-api, openai-compatible). The program
-// kinds claude-acp, agy-acp and github-copilot sign in with their own program,
+// name a keeper (anthropic-api, google-api, xai-api, openai-compatible). The program
+// kinds claude-acp, agy-acp, github-copilot and grok-acp sign in with their own program,
 // run by the keeper when the user clicks: the app starts it (Start), the
 // keeper answers with the link (OpenRequest with a start_id and url). The keeper (the
 // one principal named by ProviderAccount.Keeper) opens a request with an age
@@ -143,7 +143,7 @@ func ApplySignInDefaults(a *ProviderAccount, defaultKeeper string) {
 // ChatGPT subscription and the API key kinds (when they have a keeper).
 func KindHasSignIn(kind string) bool {
 	switch kind {
-	case AccountKindOpenAIChatGPT, AccountKindAnthropicAPI, AccountKindGoogleAPI, AccountKindOpenAICompatible:
+	case AccountKindOpenAIChatGPT, AccountKindAnthropicAPI, AccountKindGoogleAPI, AccountKindXAIAPI, AccountKindOpenAICompatible:
 		return true
 	}
 	return KindSignInStartedByUser(kind)
@@ -151,19 +151,19 @@ func KindHasSignIn(kind string) bool {
 
 // KindSignInStartedByUser reports whether the sign-in of the kind is started
 // by the user's click: the kind signs in with its own program, run by the
-// keeper (claude-acp, agy-acp, github-copilot).
+// keeper (claude-acp, agy-acp, github-copilot, grok-acp).
 func KindSignInStartedByUser(kind string) bool {
 	switch kind {
-	case AccountKindClaudeACP, AccountKindAgyACP, AccountKindGitHubCopilot:
+	case AccountKindClaudeACP, AccountKindAgyACP, AccountKindGitHubCopilot, AccountKindGrokACP:
 		return true
 	}
 	return false
 }
 
 // KindHasLoginFolder reports whether accounts of the kind have a login folder
-// in the auth share before they get a keeper (claude-acp, agy-acp).
+// in the auth share before they get a keeper (claude-acp, agy-acp, grok-acp).
 func KindHasLoginFolder(kind string) bool {
-	return kind == AccountKindClaudeACP || kind == AccountKindAgyACP
+	return kind == AccountKindClaudeACP || kind == AccountKindAgyACP || kind == AccountKindGrokACP
 }
 
 // SignInStartedByUser reports whether the account has a sign-in that the

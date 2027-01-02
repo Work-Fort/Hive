@@ -30,8 +30,10 @@ import {
   filterRows,
   formToInput,
   formToSettings,
+  hasEffort,
   hasFilters,
   isACP,
+  keptKey,
   mapLimit,
   matchPattern,
   matchPreset,
@@ -46,6 +48,7 @@ import {
   rowProvider,
   settingsToForm,
   specToForm,
+  startsSignIn,
   suggestModel,
   teamInput,
   suggestName,
@@ -270,7 +273,7 @@ describe('settings', () => {
   });
 
   it('defaults the API kinds to adjutant-native and keeps a legacy adjutant-openai override', () => {
-    const api = ['anthropic-api', 'google-api', 'openai-compatible', 'openai-chatgpt'];
+    const api = ['anthropic-api', 'google-api', 'xai-api', 'openai-compatible', 'openai-chatgpt'];
     expect(ACCOUNT_KINDS.filter((k) => api.includes(k.kind)).map((k) => k.runtime)).toEqual(api.map(() => 'adjutant-native'));
     const legacy = account('legacy', 'openai-compatible', 'openai-compatible', 'adjutant-openai');
     expect(isACP(legacy)).toBe(false);
@@ -282,6 +285,17 @@ describe('settings', () => {
     expect(isACP(copilot)).toBe(true);
     expect(usesSharedLogin(copilot)).toBe(true);
     expect(unsupportedSettings(copilot)).toEqual(API_ONLY_SETTINGS);
+  });
+
+  it('keeps the Grok subscription and the xAI API key apart', () => {
+    const grok = { kind: 'grok-acp', keeper: 'k' };
+    const xai = { kind: 'xai-api', keeper: 'k' };
+    expect([isACP(grok), usesSharedLogin(grok), startsSignIn(grok), keptKey(grok), hasEffort(grok)]).toEqual([true, true, true, false, false]);
+    expect([isACP(xai), usesSharedLogin(xai), startsSignIn(xai), keptKey(xai), hasEffort(xai)]).toEqual([false, false, false, true, true]);
+    for (const effort of ['low', 'medium', 'high', 'max']) {
+      const settings = { reasoning_effort: effort };
+      expect(formToSettings(settingsToForm(settings), xai)).toEqual({ settings, errors: {} });
+    }
   });
 
   it('drops what a ChatGPT account does not support, valid or not', () => {
@@ -433,6 +447,10 @@ describe('provider accounts', () => {
     expect(Object.keys(validateAccount('a', input({ kind: 'mistral-api' }))).sort()).toEqual(['harness', 'provider', 'runtime']);
     expect(validateAccount('a', input({ kind: 'github-copilot' }))).toEqual({});
     expect(validateAccount('a', input({ kind: 'github-copilot', credential_ref: 'copilot-token' }))).toEqual({});
+    expect(validateAccount('a', input({ kind: 'grok-acp' }))).toEqual({});
+    expect(validateAccount('a', input({ kind: 'xai-api' })).credential_ref).toBeTruthy();
+    expect(validateAccount('a', input({ kind: 'xai-api', credential_ref: 'xai-api-key' }))).toEqual({});
+    expect(validateAccount('a', input({ kind: 'xai-api', credential_ref: `xai-${'a1B2'.repeat(20)}` })).credential_ref).toContain('raw key');
     // Hive names the credential when an account becomes a ChatGPT account, not later.
     expect(validateAccount('a', input({ kind: 'openai-chatgpt' }))).toEqual({});
     expect(validateAccount('a', input({ kind: 'openai-chatgpt' }), claude)).toEqual({});

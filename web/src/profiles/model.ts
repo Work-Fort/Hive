@@ -31,6 +31,8 @@ export interface AccountKind {
   baseURLRequired: boolean;
   /** The server refuses a base URL and runtime, harness or provider overrides. */
   fixed?: boolean;
+  /** The server refuses a base URL: the key only goes to the provider's own endpoint. */
+  noBaseURL?: boolean;
   /** Signs in with a shared login rather than a secret. */
   sharedLogin?: boolean;
   /** The user signs in from the UI; the server names the credential of a new account. */
@@ -45,8 +47,10 @@ export const ACCOUNT_KINDS: AccountKind[] = [
   { kind: 'claude-acp', label: 'Claude (ACP subscription)', runtime: 'adjutant-acp', harness: 'claude-agent-acp', provider: 'anthropic', credentialRequired: true, baseURLRequired: false },
   { kind: 'agy-acp', label: 'Antigravity (ACP subscription)', runtime: 'adjutant-acp', harness: 'agy', provider: 'google', credentialRequired: false, baseURLRequired: false },
   { kind: 'github-copilot', label: 'GitHub Copilot (ACP)', runtime: 'adjutant-acp', harness: 'copilot', provider: 'github-copilot', credentialRequired: false, baseURLRequired: false },
+  { kind: 'grok-acp', label: 'Grok (ACP subscription)', runtime: 'adjutant-acp', harness: 'grok', provider: 'xai', credentialRequired: false, baseURLRequired: false },
   { kind: 'anthropic-api', label: 'Anthropic API', runtime: 'adjutant-native', harness: 'anthropic-loop', provider: 'anthropic', credentialRequired: true, baseURLRequired: false },
   { kind: 'google-api', label: 'Google API', runtime: 'adjutant-native', harness: 'openai-loop', provider: 'google', credentialRequired: true, baseURLRequired: false },
+  { kind: 'xai-api', label: 'xAI API', runtime: 'adjutant-native', harness: 'responses-loop', provider: 'xai', credentialRequired: true, baseURLRequired: false, noBaseURL: true, effort: true },
   { kind: 'openai-compatible', label: 'OpenAI-compatible endpoint', runtime: 'adjutant-native', harness: 'openai-loop', provider: 'openai-compatible', credentialRequired: false, baseURLRequired: true },
   {
     kind: 'openai-chatgpt', label: 'ChatGPT (subscription)', runtime: 'adjutant-native', harness: 'responses-loop', provider: 'openai-chatgpt', credentialRequired: true, baseURLRequired: false,
@@ -62,11 +66,14 @@ export const ACCOUNT_KINDS: AccountKind[] = [
 export const SIGN_IN_PROGRAMS: {
   kind: string;
   provider: string;
+  /** Suggested name of a new account. */
+  accountName: string;
   /** Suggested while the account's model list is empty, where the sign-in service reports no models. */
   fallbackModel?: string;
 }[] = [
-  { kind: 'claude-acp', provider: 'Claude' },
-  { kind: 'agy-acp', provider: 'Antigravity', fallbackModel: 'gemini-helium-medium' },
+  { kind: 'claude-acp', provider: 'Claude', accountName: 'claude' },
+  { kind: 'agy-acp', provider: 'Antigravity', accountName: 'antigravity', fallbackModel: 'gemini-helium-medium' },
+  { kind: 'grok-acp', provider: 'Grok', accountName: 'grok' },
 ];
 
 export const signInProgram = (kind: string) => SIGN_IN_PROGRAMS.find((p) => p.kind === kind);
@@ -76,7 +83,7 @@ export const startsSignIn = (account: { kind: string; keeper?: string }): boolea
   !!signInProgram(account.kind) && !!account.keeper;
 
 /** API key kinds whose key can be entered on this page: a keeper stores it. */
-export const KEY_KINDS = ['anthropic-api', 'google-api', 'openai-compatible'];
+export const KEY_KINDS = ['anthropic-api', 'google-api', 'xai-api', 'openai-compatible'];
 
 /** Whether accounts of the kind can take a key entered on this page. */
 export const takesKey = (kind: string): boolean => KEY_KINDS.includes(kind);
@@ -1282,8 +1289,11 @@ export function validateBaseURL(raw: string): string | undefined {
   return undefined;
 }
 
-/** Catches the common mistake of pasting a key where its secret's name goes. */
-const looksLikeKey = (v: string): boolean => /^(sk|pk|xai|gsk|sfk|flk)[-_]|^AIza/.test(v);
+/**
+ * Catches the common mistake of pasting a key where its secret's name goes. An xAI key has one long
+ * part after `xai-`, so names such as xai-api-key pass.
+ */
+const looksLikeKey = (v: string): boolean => /^(sk|pk|gsk|sfk|flk)[-_]|^xai-[A-Za-z0-9]{20}|^AIza/.test(v);
 
 /** A name for a new account that no account, credential or shared login uses yet: base, base-2, base-3... */
 export function suggestName(

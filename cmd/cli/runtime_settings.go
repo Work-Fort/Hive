@@ -208,6 +208,6 @@ func newKeepersSetCmd(opts *cliclient.Options, jsonOut *bool) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&keeper, "default-keeper", "", "Keeper of new openai-chatgpt accounts that name none; empty clears it")
-	cmd.Flags().StringVar(&loginKeeper, "default-login-keeper", "", "Keeper that apps suggest for claude-acp, agy-acp and github-copilot accounts; empty clears it")
+	cmd.Flags().StringVar(&loginKeeper, "default-login-keeper", "", "Keeper that apps suggest for claude-acp, agy-acp, github-copilot and grok-acp accounts; empty clears it")
 	return cmd
 }

@@ -35,7 +35,7 @@ const (
 
 type providerAccountResponse struct {
 	Name          string    `json:"name" doc:"Unique account handle"`
-	Kind          string    `json:"kind" doc:"Account kind (claude-acp, agy-acp, github-copilot, anthropic-api, google-api, openai-compatible, openai-chatgpt, or a custom kind)"`
+	Kind          string    `json:"kind" doc:"Account kind (claude-acp, agy-acp, github-copilot, grok-acp, anthropic-api, google-api, xai-api, openai-compatible, openai-chatgpt, or a custom kind)"`
 	BaseURL       string    `json:"base_url,omitempty" doc:"Provider base URL (admins only)"`
 	CredentialRef string    `json:"credential_ref,omitempty" doc:"Bare credential name resolved by the runtime (admins only)"`
 	Runtime       string    `json:"runtime" doc:"Effective runtime"`
@@ -46,7 +46,7 @@ type providerAccountResponse struct {
 	Routable      bool      `json:"routable" doc:"Whether the account is a candidate in dynamic routing (pinned profiles work either way)"`
 	AllotProvider string    `json:"allot_provider" doc:"Effective Allot provider slug (explicit, or derived from the kind)"`
 	AllotAccount  string    `json:"allot_account" doc:"Effective Allot fleet account slug (explicit, or the account name)"`
-	Keeper        string    `json:"keeper,omitempty" doc:"Principal that may act as the sign-in keeper (openai-chatgpt, anthropic-api, google-api, openai-compatible: keeps the sign-in; claude-acp: reports and reads the models; admins only)"`
+	Keeper        string    `json:"keeper,omitempty" doc:"Principal that may act as the sign-in keeper (openai-chatgpt, anthropic-api, google-api, xai-api, openai-compatible: keeps the sign-in; claude-acp: reports and reads the models; admins only)"`
 	CreatedAt     time.Time `json:"created_at" doc:"Creation timestamp"`
 	UpdatedAt     time.Time `json:"updated_at" doc:"Last update timestamp"`
 }
@@ -67,17 +67,17 @@ type CreateProviderAccountInput struct {
 	Body struct {
 		Name          string `json:"name" doc:"Unique account handle (^[a-z0-9][a-z0-9._-]*$)" minLength:"1" maxLength:"64"`
 		Kind          string `json:"kind" doc:"Account kind" minLength:"1" maxLength:"64"`
-		BaseURL       string `json:"base_url,omitempty" doc:"http(s) base URL; required for openai-compatible, refused for openai-chatgpt"`
-		CredentialRef string `json:"credential_ref,omitempty" doc:"Bare credential name (never a raw key); optional for agy-acp, github-copilot and openai-compatible; default for openai-chatgpt: the account name"`
+		BaseURL       string `json:"base_url,omitempty" doc:"http(s) base URL; required for openai-compatible, refused for openai-chatgpt and xai-api"`
+		CredentialRef string `json:"credential_ref,omitempty" doc:"Bare credential name (never a raw key); optional for agy-acp, github-copilot, grok-acp and openai-compatible; default for openai-chatgpt: the account name"`
 		Runtime       string `json:"runtime,omitempty" doc:"Runtime override (required for custom kinds, refused for openai-chatgpt)"`
 		Harness       string `json:"harness,omitempty" doc:"Harness override (required for custom kinds, refused for openai-chatgpt)"`
-		Provider      string `json:"provider,omitempty" doc:"Provider override (required for custom kinds, refused for openai-chatgpt)"`
+		Provider      string `json:"provider,omitempty" doc:"Provider override (required for custom kinds, refused for openai-chatgpt; xai-api only takes xai)"`
 		Description   string `json:"description,omitempty" doc:"Free-form description"`
 		Tier          string `json:"tier,omitempty" doc:"Routing tier: subscription (default) or overflow (alias: api)"`
 		Routable      *bool  `json:"routable,omitempty" doc:"Candidate in dynamic routing (default true)"`
-		AllotProvider string `json:"allot_provider,omitempty" doc:"Allot provider slug (default derived from the kind: claude-acp -> claude, agy-acp -> agy, otherwise the kind)"`
+		AllotProvider string `json:"allot_provider,omitempty" doc:"Allot provider slug (default derived from the kind: claude-acp -> claude, agy-acp -> agy, grok-acp -> grok, otherwise the kind)"`
 		AllotAccount  string `json:"allot_account,omitempty" doc:"Allot fleet account slug (default: the account name)"`
-		Keeper        string `json:"keeper,omitempty" doc:"Canonical name of the one principal that may act as the sign-in keeper (openai-chatgpt, anthropic-api, google-api, openai-compatible; only openai-chatgpt defaults to the configured default keeper)" maxLength:"256"`
+		Keeper        string `json:"keeper,omitempty" doc:"Canonical name of the one principal that may act as the sign-in keeper (openai-chatgpt, anthropic-api, google-api, xai-api, openai-compatible; only openai-chatgpt defaults to the configured default keeper)" maxLength:"256"`
 	}
 }
 
@@ -95,7 +95,7 @@ type UpdateProviderAccountInput struct {
 		Routable      *bool   `json:"routable,omitempty" doc:"Candidate in dynamic routing"`
 		AllotProvider *string `json:"allot_provider,omitempty" doc:"Allot provider slug (empty restores the kind default)"`
 		AllotAccount  *string `json:"allot_account,omitempty" doc:"Allot fleet account slug (empty restores the account name)"`
-		Keeper        *string `json:"keeper,omitempty" doc:"Keeper principal (openai-chatgpt, anthropic-api, google-api, openai-compatible, claude-acp; empty clears). Changing the keeper or the kind deletes the sign-in" maxLength:"256"`
+		Keeper        *string `json:"keeper,omitempty" doc:"Keeper principal (openai-chatgpt, anthropic-api, google-api, xai-api, openai-compatible, claude-acp; empty clears). Changing the keeper or the kind deletes the sign-in" maxLength:"256"`
 	}
 }
 
@@ -741,7 +741,7 @@ func checkSignInCredential(ctx context.Context, store domain.Store, a, old *doma
 	if err != nil {
 		return err
 	}
-	// An account of kind claude-acp or agy-acp already has its login folder,
+	// An account of kind claude-acp, agy-acp or grok-acp already has its login folder,
 	// which is in the inventory under its own credential_ref. github-copilot
 	// does not: without a keeper its credential_ref names a secret file.
 	ownFolder := old != nil && domain.KindHasLoginFolder(old.Kind) && domain.KindHasLoginFolder(a.Kind) &&
@@ -813,7 +813,7 @@ func registerCatalogRoutes(api huma.API, store domain.Store, authz *AuthzService
 		Path:        "/v1/catalog/accounts",
 		Summary:     "Create a provider account (admin)",
 		Description: "Stores a keyless account: credential_ref is a bare secret name resolved by the runtime; Hive never stores raw keys or contacts the provider. " +
-			"For openai-chatgpt an empty credential_ref becomes the account name and an empty keeper becomes the configured default keeper; anthropic-api, google-api and openai-compatible get no default keeper, but with a keeper an empty credential_ref becomes the account name; 409 when another account or the auth_share inventory already has that credential_ref.",
+			"For openai-chatgpt an empty credential_ref becomes the account name and an empty keeper becomes the configured default keeper; anthropic-api, google-api, xai-api and openai-compatible get no default keeper, but with a keeper an empty credential_ref becomes the account name; 409 when another account or the auth_share inventory already has that credential_ref.",
 		DefaultStatus: http.StatusCreated,
 		Tags:          tags,
 	}, func(ctx context.Context, input *CreateProviderAccountInput) (*ProviderAccountOutput, error) {

@@ -128,15 +128,15 @@ describe('entering an API key', () => {
   /** Every request body and URL Hive saw, and everything logged. */
   const everythingSent = () => JSON.stringify([hive.calls, logs, location.href]);
 
-  it('adds an account that takes its key here: default keeper, credential named after it, key encrypted', async () => {
+  it.each(['anthropic-api', 'xai-api'])('adds an account (%s) that takes its key here: default keeper, credential named after it, key encrypted', async (kind) => {
     await open();
-    await addAccount();
+    await addAccount(kind);
     expect(labels()).not.toContain('Credential');
     typeIn(drawer(), 'Name', 'work');
     click(button('Continue to the key', drawer()));
     await vi.waitFor(() => expect(hive.writes().some((c) => c.url === '/v1/catalog/accounts')).toBe(true));
     const created = hive.writes().find((c) => c.url === '/v1/catalog/accounts')!.body as Record<string, unknown>;
-    expect(created).toMatchObject({ name: 'work', kind: 'anthropic-api', keeper: 'keeper-1', credential_ref: '' });
+    expect(created).toMatchObject({ name: 'work', kind, base_url: '', keeper: 'keeper-1', credential_ref: '' });
 
     await vi.waitFor(() => expect(text()).toContain('Enter key: work'));
     // No request yet: nothing to encrypt to.
@@ -166,6 +166,20 @@ describe('entering an API key', () => {
     await advance(3000);
     await vi.waitFor(() => expect(shown('data-key-stored')).toBe(true));
     expect(has('Choose a model', drawer())).toBe(true);
+  });
+
+  it('offers no base URL for xAI and drops one typed for another kind', async () => {
+    await open();
+    await addAccount('openai-compatible');
+    choose(drawer(), 'How does this account get its key?', 'existing');
+    typeIn(drawer(), 'Base URL', 'https://gateway.example.com/v1');
+    choose(drawer(), 'Kind', 'xai-api');
+    expect(labels()).not.toContain('Base URL');
+    typeIn(drawer(), 'Name', 'plain');
+    choose(drawer(), 'Credential', 'anthropic-key');
+    click(button('Add account', drawer()));
+    await vi.waitFor(() => expect(hive.writes().some((c) => c.url === '/v1/catalog/accounts')).toBe(true));
+    expect(hive.writes().find((c) => c.url === '/v1/catalog/accounts')!.body).toMatchObject({ kind: 'xai-api', base_url: '', credential_ref: 'anthropic-key' });
   });
 
   it('shows the reason when the provider refuses the key, and clears the field', async () => {

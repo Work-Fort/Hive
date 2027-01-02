@@ -14,7 +14,7 @@ import (
 	"github.com/Work-Fort/Hive/internal/domain"
 )
 
-var startKinds = []string{domain.AccountKindClaudeACP, domain.AccountKindAgyACP, domain.AccountKindGitHubCopilot}
+var startKinds = []string{domain.AccountKindClaudeACP, domain.AccountKindAgyACP, domain.AccountKindGitHubCopilot, domain.AccountKindGrokACP}
 
 const (
 	startURL  = "https://login.example.test/device?x=secret-link-part"
@@ -333,6 +333,27 @@ func TestSignInStart_Authorization(t *testing.T) {
 	})
 }
 
+// Grok's device login shows a link and a code and takes no answer.
+func TestSignInStart_GrokDeviceLogin(t *testing.T) {
+	forEachTestStore(t, func(t *testing.T, store domain.Store) {
+		e := seedSignInEnv(t, newDBPolicyEnvOn(t, store, []string{"root-admin"}))
+		const base = "/v1/catalog/accounts/grok/sign-in"
+		e.startAccount("grok", domain.AccountKindGrokACP, nil)
+		e.start("grok", http.StatusOK)
+		sid := e.pendingStart("grok")
+		e.expect(http.StatusOK, http.MethodPut, base+"/request", "keeper-a-tok", e.startRequest("r1", "grok", sid, map[string]any{"needs_input": false}))
+		st := e.state("grok")
+		if st.Request == nil || st.Request.URL != startURL || st.Request.UserCode != startCode || (st.Request.NeedsInput != nil && *st.Request.NeedsInput) {
+			t.Fatalf("request = %+v", st.Request)
+		}
+		e.expect(http.StatusConflict, http.MethodPost, base+"/sealed", "root-tok", map[string]any{"request_id": "r1", "sealed": sealedA})
+		e.expect(http.StatusOK, http.MethodPut, base+"/state", "keeper-a-tok", map[string]any{"state": "connected", "connected": true, "start_id": sid})
+		if st = e.state("grok"); !st.Connected || st.Request != nil {
+			t.Errorf("after the report = %+v", st)
+		}
+	})
+}
+
 func TestSignInStart_OtherAccountsUnchanged(t *testing.T) {
 	forEachTestStore(t, func(t *testing.T, store domain.Store) {
 		e := seedSignInEnv(t, newDBPolicyEnvOn(t, store, []string{"root-admin"}))
@@ -342,7 +363,7 @@ func TestSignInStart_OtherAccountsUnchanged(t *testing.T) {
 			e.account(http.MethodPost, "", http.StatusCreated, map[string]any{"name": "nk-" + kind, "kind": kind, "credential_ref": "nk-" + kind})
 		}
 		// ChatGPT, API key kinds and accounts without a keeper: 422 on start.
-		for _, n := range []string{"gpt-a", "api", "nk-" + domain.AccountKindClaudeACP, "nk-" + domain.AccountKindAgyACP, "nk-" + domain.AccountKindGitHubCopilot} {
+		for _, n := range []string{"gpt-a", "api", "nk-" + domain.AccountKindClaudeACP, "nk-" + domain.AccountKindAgyACP, "nk-" + domain.AccountKindGitHubCopilot, "nk-" + domain.AccountKindGrokACP} {
 			e.start(n, http.StatusUnprocessableEntity)
 		}
 		// The four fields are refused for them, and the old request works.

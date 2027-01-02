@@ -216,7 +216,7 @@ func registerKeeperSettingsRoutes(api huma.API, store domain.KeeperSettingsStore
 		Path:        keeperSettingsPath,
 		Summary:     "Get the default keepers of model accounts",
 		Description: "default_keeper keeps new openai-chatgpt accounts that name no keeper. default_login_keeper is only suggested by apps for " +
-			"claude-acp, agy-acp and github-copilot accounts. An empty one is left out. Requires policy:manage or policy:admin.",
+			"claude-acp, agy-acp, github-copilot and grok-acp accounts. An empty one is left out. Requires policy:manage or policy:admin.",
 		Tags:   tags,
 		Errors: []int{http.StatusForbidden},
 	}, func(ctx context.Context, _ *struct{}) (*keeperSettingsOutput, error) {
