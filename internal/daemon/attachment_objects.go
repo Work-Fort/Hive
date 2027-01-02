@@ -284,6 +284,14 @@ func (o *AttachmentObjects) reap(ctx context.Context, u *domain.AttachmentUpload
 	return nil
 }
 
+// refund gives the bytes of a deleted object back to the quota.
+func (o *AttachmentObjects) refund(ctx context.Context, d *domain.ObjectDeletion) error {
+	if q, ok := o.quota.(domain.AttachmentQuotaDeleter); ok {
+		return q.DeleteObject(ctx, d.ID, d.SizeBytes)
+	}
+	return o.quota.Delete(ctx, d.SizeBytes)
+}
+
 func (o *AttachmentObjects) sweepDeletions(ctx context.Context, store domain.Store, now time.Time) error {
 	for ctx.Err() == nil {
 		deletions, err := store.ClaimObjectDeletions(ctx, now, now.Add(objectRetry), objectSweepBatch)
@@ -293,7 +301,7 @@ func (o *AttachmentObjects) sweepDeletions(ctx context.Context, store domain.Sto
 		for _, d := range deletions {
 			err := o.storage.Delete(ctx, d.StorageKey)
 			if err == nil && d.SizeBytes > 0 {
-				err = o.quota.Delete(ctx, d.SizeBytes)
+				err = o.refund(ctx, d)
 			}
 			if err != nil {
 				log.Warn("sweeper: attachment object not deleted, trying again later", "deletion_id", d.ID, "attempts", d.Attempts, "err", err)

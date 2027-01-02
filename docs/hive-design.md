@@ -384,7 +384,9 @@ object_deletions (id PRIMARY KEY, storage_key, size_bytes, created_at, attempts,
   also when a document or its owner is deleted. Failures are tried again after 5 minutes
 - **Quota**: `embed.Config.AttachmentQuota` reserves at init, commits, releases abandoned
   uploads, and gets the bytes back after an object is deleted. Calls can be repeated after a
-  crash
+  crash. A quota that also implements `embed.AttachmentQuotaDeleter` gets the ID of the
+  deletion (`odel_<att_id>`, the same in every retry) with the bytes, and can so give them
+  back exactly once
 - **MCP**: `upload_document_attachment` and `get_document_attachment` refuse and name the
   CLI command, since the bytes would pass through Hive
 - **Operation**: browsers need a CORS rule of the bucket for the Fort's origin: `PUT` with

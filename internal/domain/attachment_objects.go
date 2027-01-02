@@ -204,6 +204,15 @@ type AttachmentQuota interface {
 	Delete(ctx context.Context, bytes int64) error
 }
 
+// AttachmentQuotaDeleter is an optional extension of AttachmentQuota. When a
+// quota implements it, DeleteObject is called instead of Delete.
+type AttachmentQuotaDeleter interface {
+	// DeleteObject gives back the used bytes of a deleted attachment.
+	// deletionID is unique to the attachment ("odel_att_...") and the same in
+	// every retry. A repeated call for it must have no further effect.
+	DeleteObject(ctx context.Context, deletionID string, bytes int64) error
+}
+
 // AttachmentUploadStore persists direct uploads and the queue of objects to
 // delete. Times are whole seconds.
 type AttachmentUploadStore interface {

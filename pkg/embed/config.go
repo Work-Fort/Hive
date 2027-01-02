@@ -173,9 +173,16 @@ type AttachmentQuota interface {
 	// Release gives back the reservation of an upload that was abandoned.
 	Release(ctx context.Context, uploadID string) error
 	// Delete gives back the used bytes of an attachment, after its object was
-	// deleted.
+	// deleted. A call repeated after a crash can't be told from a new one:
+	// implement AttachmentQuotaDeleter too to avoid that.
 	Delete(ctx context.Context, bytes int64) error
 }
+
+// AttachmentQuotaDeleter is an optional extension of AttachmentQuota. When
+// Config.AttachmentQuota implements it, its DeleteObject is called instead of
+// Delete, with an ID that is unique to the deleted attachment and the same in
+// every retry, so that the bytes can be given back exactly once.
+type AttachmentQuotaDeleter = domain.AttachmentQuotaDeleter
 
 // MTLSConfig configures the handler for agents and services that authenticate
 // with client certificates. The files are read again when they change.

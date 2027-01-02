@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -71,6 +72,30 @@ func (q *fortQuota) state() (int64, int) {
 	return q.used, len(q.reserved)
 }
 
+// keyedFortQuota is a fortQuota that is told which deletion gives bytes back.
+type keyedFortQuota struct {
+	*fortQuota
+	t       *testing.T
+	deleted map[string]int64 // guarded by fortQuota.mu
+}
+
+var _ embed.AttachmentQuotaDeleter = (*keyedFortQuota)(nil)
+
+func (q *keyedFortQuota) Delete(context.Context, int64) error {
+	q.t.Error("Delete was called on an AttachmentQuotaDeleter")
+	return nil
+}
+
+func (q *keyedFortQuota) DeleteObject(_ context.Context, id string, n int64) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if _, ok := q.deleted[id]; !ok {
+		q.deleted[id] = n
+		q.used -= n
+	}
+	return nil
+}
+
 // countingWriter and countingReader count what passes through Hive.
 type countingWriter struct {
 	http.ResponseWriter
@@ -114,11 +139,16 @@ func wantNotOnDisk(t *testing.T, marker string, dirs ...string) {
 }
 
 func TestDirectObjectUploadContract(t *testing.T) {
-	t.Run("sqlite", func(t *testing.T) { testDirectUpload(t, migratedDSN(t)) })
-	t.Run("postgres", func(t *testing.T) { testDirectUpload(t, postgresDSNs(t)[0]) })
+	for name, keyed := range map[string]bool{"quota": false, "quota with deletion IDs": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Run("sqlite", func(t *testing.T) { testDirectUpload(t, migratedDSN(t), keyed) })
+			t.Run("postgres", func(t *testing.T) { testDirectUpload(t, postgresDSNs(t)[0], keyed) })
+		})
+	}
 }
 
-func testDirectUpload(t *testing.T, dsn string) {
+// testDirectUpload uses a quota that is an AttachmentQuotaDeleter if keyed.
+func testDirectUpload(t *testing.T, dsn string, keyed bool) {
 	store := s3test.New(t)
 	quota := &fortQuota{limit: 5 << 20, reserved: map[string]int64{}}
 	cfg := testConfig(t, dsn, "admin")
@@ -126,6 +156,10 @@ func testDirectUpload(t *testing.T, dsn string) {
 		Endpoint: store.URL, Bucket: s3test.Bucket, AccessKeyID: s3test.AccessKey, SecretAccessKey: s3test.SecretKey, FortPrefix: "forts/a", IfNoneMatch: true,
 	}
 	cfg.AttachmentQuota = quota
+	deleted := map[string]int64{}
+	if keyed {
+		cfg.AttachmentQuota = &keyedFortQuota{fortQuota: quota, t: t, deleted: deleted}
+	}
 	m := start(t, cfg)
 	key := issueKey(t, dsn, "admin")
 
@@ -199,6 +233,9 @@ func testDirectUpload(t *testing.T, dsn string) {
 	srv.Close()
 	closeModule(t, m)
 	wantNoGoroutines(t)
+	if want := map[string]int64{"odel_" + a.GetId(): int64(len(data))}; keyed && !maps.Equal(deleted, want) {
+		t.Errorf("deletions = %v, want %v", deleted, want)
+	}
 }
 
 func TestEmbedAttachmentConfig(t *testing.T) {
