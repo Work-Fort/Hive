@@ -135,6 +135,8 @@ describe('TestHiveEmergencyStopConfirmationModalAndResume', { timeout: 15_000 },
     expect(posts()[1]).toEqual([RESUME, { all: true, expected_revision: '5' }]);
     await settled(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'The pause or stop changed' })));
     expect(bar()[0].getAttribute('data-fleet-pause')).toBe('stop');
+    // The bar has an icon of its own; the theme's warning sign would be drawn over it.
+    expect(bar()[0].hasAttribute('hide-icon')).toBe(true);
   });
 
   it('keeps the confirmation open and says why when Hive refuses the stop', async () => {
