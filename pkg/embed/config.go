@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Work-Fort/Hive/internal/boot"
 	"github.com/Work-Fort/Hive/internal/daemon"
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra"
@@ -37,8 +38,8 @@ type Config struct {
 	// With PostgreSQL outside local mode it is ignored and never created.
 	DataDir string
 	// NoLocalDisk makes Start fail for every setting that could write to the
-	// local disk: DataDir, JWKSCacheFile, LocalMode and a SQLite file. Set it
-	// where Hive must not touch the host's disk.
+	// local disk: DataDir, JWKSCacheFile, LocalMode, a SQLite file and
+	// AttachmentsInFS. Set it where Hive must not touch the host's disk.
 	NoLocalDisk bool
 	// FortID identifies the fort in the module's log lines.
 	FortID string
@@ -116,10 +117,19 @@ type Config struct {
 	// FlowTokenFile is the path of a file with Hive's bearer token for FlowURL.
 	FlowTokenFile string
 
-	// AttachmentStorage keeps the files attached to documents in an
-	// S3-compatible object storage, such as Cloudflare R2. Clients transfer them
-	// directly: their bytes pass neither through the module nor to DataDir. Nil
-	// keeps them in the database.
+	// AttachmentBackend is where new files attached to documents are kept:
+	// AttachmentsInDB, AttachmentsInFS or AttachmentsInS3. Empty: AttachmentsInS3
+	// with AttachmentStorage, otherwise AttachmentsInDB. Files that are in the
+	// database already stay there and work with every backend; those in the other
+	// two need their backend.
+	AttachmentBackend string
+	// AttachmentDir is the directory of AttachmentsInFS, created if needed.
+	// Empty: attachments in DataDir; with PostgreSQL outside local mode, which
+	// ignores DataDir, it is required.
+	AttachmentDir string
+	// AttachmentStorage is the S3-compatible object storage of AttachmentsInS3,
+	// such as Cloudflare R2. Clients transfer the files directly: their bytes
+	// pass neither through the module nor to DataDir.
 	AttachmentStorage *AttachmentStorageConfig
 	// AttachmentQuota limits the bytes in AttachmentStorage, which it requires.
 	// Nil: no limit but those of each document.
@@ -128,6 +138,13 @@ type Config struct {
 	// MTLS enables MTLSHandler.
 	MTLS *MTLSConfig
 }
+
+// The values of Config.AttachmentBackend.
+const (
+	AttachmentsInDB = boot.AttachmentsInDB // in the database
+	AttachmentsInFS = boot.AttachmentsInFS // in files below AttachmentDir
+	AttachmentsInS3 = boot.AttachmentsInS3 // in AttachmentStorage
+)
 
 // AttachmentStorageConfig is an S3-compatible object storage. Browsers also need
 // a CORS rule of the bucket, which allows PUT with the headers Content-Type and
@@ -207,6 +224,33 @@ func (cfg *Config) checkNoLocalDisk() error {
 		return errors.New("NoLocalDisk cannot be combined with JWKSCacheFile")
 	case cfg.DatabaseDSN != ":memory:" && !infra.IsPostgres(cfg.DatabaseDSN):
 		return errors.New("NoLocalDisk requires a postgres:// DatabaseDSN")
+	case cfg.AttachmentBackend == AttachmentsInFS:
+		return errors.New("NoLocalDisk cannot be combined with the AttachmentBackend fs")
+	case cfg.AttachmentDir != "":
+		return errors.New("NoLocalDisk cannot be combined with AttachmentDir")
+	}
+	return nil
+}
+
+// normalizeAttachments checks where attachments are kept. DataDir must be
+// final.
+func (cfg *Config) normalizeAttachments() error {
+	backend, err := boot.AttachmentBackend(cfg.AttachmentBackend, cfg.AttachmentStorage != nil)
+	if err != nil {
+		return fmt.Errorf("AttachmentBackend: %w", err)
+	}
+	cfg.AttachmentBackend = backend
+	if backend != AttachmentsInFS {
+		if cfg.AttachmentDir != "" {
+			return errors.New("AttachmentDir requires the AttachmentBackend fs")
+		}
+		return nil
+	}
+	if cfg.AttachmentDir == "" {
+		if cfg.DataDir == "" {
+			return errors.New("the AttachmentBackend fs requires AttachmentDir, or a DataDir that is in use")
+		}
+		cfg.AttachmentDir = filepath.Join(cfg.DataDir, "attachments")
 	}
 	return nil
 }
@@ -238,7 +282,10 @@ func (cfg *Config) normalize() error {
 	case !cfg.LocalMode && cfg.SeedFile != "":
 		return errors.New("SeedFile requires LocalMode")
 	}
-	var err error
+	err := cfg.normalizeAttachments()
+	if err != nil {
+		return err
+	}
 	if cfg.PublicURL, err = daemon.ValidatePublicURL(cfg.PublicURL); err != nil {
 		return fmt.Errorf("PublicURL: %w", err)
 	}

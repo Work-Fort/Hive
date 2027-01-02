@@ -299,8 +299,8 @@ document_attachments (id TEXT PRIMARY KEY, document_id REFERENCES documents ON D
                       storage_key, data BLOB|BYTEA)   -- index (document_id, created_at, id); either of the two
 ```
 
-Files of any type attached to a document of any kind, stored in the database or, when one
-is configured, in an object storage (see "Attachments in an object storage"). `data` is
+Files of any type attached to a document of any kind, stored in the database, in files on
+the local disk or in an object storage (see "Where attachments are kept"). `data` is
 the last column: SQLite then reads the others without walking the pages of the file.
 
 - **API**: `GET /v1/documents/{id}/attachments` lists them oldest first (Proto
@@ -336,16 +336,43 @@ the last column: SQLite then reads the others without walking the pages of the f
   Roles. It previews the four inline types only, and refuses files over 10 MiB itself; a
   server with a lower `MaxAttachmentBytes` answers 413, which the UI shows
 
+### Where attachments are kept
+
+| `embed.Config.AttachmentBackend` / `--attachment-storage` | New files are in |
+|---|---|
+| `db` (default) | the database |
+| `fs` | files below `AttachmentDir` / `--attachment-dir` |
+| `s3` (default when an object storage is configured) | an object storage, see the next section |
+
+Files from before in the database stay there and work with every backend. Files outside the
+database are found by `storage_key`, which the keys of `fs` (`files/<att_id>`) and `s3`
+(`<prefix>/hive/blobs/<att_id>`) never share, so no backend touches files of the other.
+After a switch away from `fs` or `s3`, downloads of the files there answer 503 and their
+deletions wait in the queue until that backend is configured again.
+
+With `fs` (`internal/infra/attachmentfs`), everything works as with `db`: clients send the
+file to `POST .../attachments`, direct uploads answer 405, and downloads stream the file
+through Hive with the same rights, headers and `ETag`. MCP tools work too.
+
+- **Directory**: by default `attachments` in `DataDir`, or in the daemon's state directory.
+  With PostgreSQL outside local mode there is no such directory, so `fs` needs an explicit
+  one. `NoLocalDisk` refuses `fs`. Back the directory up together with the database
+- **Writes**: to a temporary file, synced and renamed. Keys are checked and all access goes
+  through an `os.Root`, so neither a key nor a symbolic link leads out of the directory
+- **Cleanup**: as with `s3`, the deletion of a file is queued before it is written and
+  dropped with the transaction that stores the attachment; a trigger queues it again when
+  the attachment goes. The sweeper (`SweeperInterval`) works the queue off, and removes the
+  temporary file of an interrupted write too
+
 ### Attachments in an object storage (migration 076)
 
-With an S3-compatible object storage, such as Cloudflare R2, clients transfer the files
+With `s3`, an S3-compatible object storage such as Cloudflare R2, clients transfer the files
 themselves with presigned URLs (Proto `document_api.proto`, "Direct uploads"). Their bytes
-pass neither through Hive nor to its disk. Without one nothing changes: files are in the
-database.
+pass neither through Hive nor to its disk.
 
 | `embed.Config.AttachmentStorage` | Flag / environment | Meaning |
 |---|---|---|
-| `Endpoint` | `--attachment-s3-endpoint` / `HIVE_ATTACHMENT_S3_ENDPOINT` | Base URL without the bucket, which clients must reach too. Empty: files are in the database |
+| `Endpoint` | `--attachment-s3-endpoint` / `HIVE_ATTACHMENT_S3_ENDPOINT` | Base URL without the bucket, which clients must reach too |
 | `Region`, `Bucket` | `--attachment-s3-region` (default `auto`), `--attachment-s3-bucket` | |
 | `FortPrefix` | `--attachment-s3-prefix` | Start of every key. Required, and different for each Hive that shares the bucket |
 | `AccessKeyID`, `SecretAccessKey`, `SessionToken` | `--attachment-s3-access-key-id`, `--attachment-s3-secret-key-file` | The daemon reads the secret from a file |
@@ -2669,6 +2696,7 @@ Systemd user service:
 With PostgreSQL (`--db postgres://...`) and without `--local-mode`, the daemon
 is stateless: it creates no directories, logs to stderr instead of `debug.log`,
 and keeps the OIDC signing keys only in memory unless `--jwks-cache-file` is set.
+`--attachment-storage fs` then needs `--attachment-dir`.
 
 ## Embedding
 
@@ -2683,7 +2711,7 @@ err = m.Close(shutdownCtx) // before or while the http.Server shuts down
 ```
 
 With PostgreSQL and without `LocalMode`, the module ignores `DataDir` and writes
-nothing to the local disk unless `JWKSCacheFile` is set. `NoLocalDisk: true`
+nothing to the local disk unless `JWKSCacheFile` or `AttachmentDir` is set. `NoLocalDisk: true`
 makes `Start` refuse every setting that could write there.
 `TestCloudModeZeroHostDisk` checks this with read-only directories.
 

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -163,7 +164,7 @@ func getAttachmentTool(ctx context.Context, deps MCPDeps, doc *domain.Document, 
 	if doc.Kind == domain.DocumentKindRole {
 		noun = "docs"
 	}
-	if info.StorageKey != "" {
+	if info.StorageKey != "" && deps.AttachmentObjects.direct() {
 		return mcp.NewToolResultError(fmt.Sprintf("%s is in an object storage, which this tool can't read: download it with 'hive %s attachments get %s %s'",
 			info.Filename, noun, doc.ID, info.ID)), nil
 	}
@@ -171,19 +172,24 @@ func getAttachmentTool(ctx context.Context, deps MCPDeps, doc *domain.Document, 
 		return mcp.NewToolResultError(fmt.Sprintf("%s has %d bytes, more than the %d this tool returns: download it with 'hive %s attachments get %s %s'",
 			info.Filename, info.SizeBytes, maxToolAttachmentBytes, noun, doc.ID, info.ID)), nil
 	}
-	a, err := deps.Store.GetDocumentAttachment(ctx, doc.ID, id)
+	f, err := openAttachment(ctx, deps.Store, deps.AttachmentObjects, info)
 	if err != nil {
 		return errResult("get attachment failed", err), nil
 	}
-	resp := attachmentContentResponse{attachmentInfoResponse: toAttachmentInfo(&a.DocumentAttachment), Encoding: encodingText, Content: string(a.Data)}
-	if !utf8.Valid(a.Data) || bytes.IndexByte(a.Data, 0) >= 0 {
-		resp.Encoding, resp.Content = encodingBase64, base64.StdEncoding.EncodeToString(a.Data)
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return errResult("get attachment failed", err), nil
+	}
+	resp := attachmentContentResponse{attachmentInfoResponse: toAttachmentInfo(info), Encoding: encodingText, Content: string(data)}
+	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		resp.Encoding, resp.Content = encodingBase64, base64.StdEncoding.EncodeToString(data)
 	}
 	return jsonResult(resp)
 }
 
 func uploadAttachmentTool(ctx context.Context, deps MCPDeps, doc *domain.Document, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	if deps.DirectUploadOnly {
+	if deps.AttachmentObjects.direct() {
 		return errResult("upload attachment failed", errDirectUploadOnly), nil
 	}
 	filename, err := request.RequireString("filename")
@@ -208,7 +214,7 @@ func uploadAttachmentTool(ctx context.Context, deps MCPDeps, doc *domain.Documen
 		DocumentAttachment: domain.DocumentAttachment{Filename: filename, ContentType: request.GetString("content_type", "")},
 		Data:               data,
 	}
-	if err := createAttachment(ctx, deps.Store, doc, a, maxAttachmentBytes(deps.MaxAttachmentBytes)); err != nil {
+	if err := createAttachment(ctx, deps.Store, deps.AttachmentObjects, doc, a, maxAttachmentBytes(deps.MaxAttachmentBytes)); err != nil {
 		return errResult("upload attachment failed", err), nil
 	}
 	return jsonResult(toAttachmentInfo(&a.DocumentAttachment))

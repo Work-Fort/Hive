@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 
@@ -38,10 +39,13 @@ var errUploadRate = errors.New("too many uploads were started: try again in a mi
 // errDirectUploadOnly refuses a file that would pass through Hive.
 var errDirectUploadOnly = errors.New("this server keeps attachments in an object storage: start a direct upload at /v1/documents/{id}/attachments/uploads, or use 'hive memory attachments add' or 'hive docs attachments add'")
 
-// AttachmentObjects keeps attachments in an object storage. Clients transfer
-// the files themselves. Nil: attachments are in the database.
+// AttachmentObjects keeps attachments outside the database: in an object
+// storage, with which clients transfer the files themselves, or in files that
+// Hive reads and writes. Nil: attachments are in the database.
 type AttachmentObjects struct {
-	storage domain.ObjectStorage
+	blobs   domain.BlobStorage   // storage or files
+	storage domain.ObjectStorage // nil with files
+	files   domain.FileStorage   // nil with storage
 	quota   domain.AttachmentQuota
 
 	mu      sync.Mutex
@@ -49,12 +53,74 @@ type AttachmentObjects struct {
 	started map[string]int // uploads of a caller since window
 }
 
-// NewAttachmentObjects returns an AttachmentObjects. quota may be nil.
+// NewAttachmentObjects returns an AttachmentObjects for an object storage.
+// quota may be nil.
 func NewAttachmentObjects(storage domain.ObjectStorage, quota domain.AttachmentQuota) *AttachmentObjects {
 	if quota == nil {
 		quota = noQuota{}
 	}
-	return &AttachmentObjects{storage: storage, quota: quota}
+	return &AttachmentObjects{blobs: storage, storage: storage, quota: quota}
+}
+
+// NewAttachmentFiles returns an AttachmentObjects for files of Hive itself.
+func NewAttachmentFiles(files domain.FileStorage) *AttachmentObjects {
+	return &AttachmentObjects{blobs: files, files: files, quota: noQuota{}}
+}
+
+// direct reports whether clients transfer the files themselves. It accepts nil.
+func (o *AttachmentObjects) direct() bool { return o != nil && o.storage != nil }
+
+// create stores a, which has its ID, and its file.
+func (o *AttachmentObjects) create(ctx context.Context, store domain.Store, a *domain.DocumentAttachmentData) error {
+	if o == nil {
+		return store.CreateDocumentAttachment(ctx, a)
+	}
+	if o.direct() {
+		return errDirectUploadOnly
+	}
+	if err := a.Prepare(); err != nil {
+		return err
+	}
+	a.StorageKey = o.files.BlobKey(a.ID)
+	// Queued before the file exists and dropped with the attachment: whatever
+	// happens in between, the sweeper removes the file.
+	deletion := &domain.ObjectDeletion{ID: domain.PromotionDeletionID(a.ID), StorageKey: a.StorageKey}
+	if err := store.QueueObjectDeletion(ctx, deletion, time.Now().Add(promotionGrace)); err != nil {
+		return err
+	}
+	if err := o.files.Write(ctx, a.StorageKey, a.Data); err != nil {
+		return err
+	}
+	err := store.CreateDocumentAttachment(ctx, a)
+	if errors.Is(err, domain.ErrAttachmentLimit) || errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrMemoryDisabled) {
+		// Certainly not stored, so refused files don't fill the disk until the
+		// sweeper comes. After other errors it may be.
+		o.discard(context.WithoutCancel(ctx), store, deletion)
+	}
+	return err
+}
+
+func (o *AttachmentObjects) discard(ctx context.Context, store domain.Store, d *domain.ObjectDeletion) {
+	err := o.blobs.Delete(ctx, d.StorageKey)
+	if err == nil {
+		err = store.FinishObjectDeletion(ctx, d.ID)
+	}
+	if err != nil {
+		log.Warn("attachment: could not remove a refused file, the sweeper tries again", "deletion_id", d.ID, "err", err)
+	}
+}
+
+// open returns the file of a, which has a StorageKey. The caller closes it.
+func (o *AttachmentObjects) open(ctx context.Context, a *domain.DocumentAttachment) (io.ReadCloser, error) {
+	f, size, err := o.files.Open(ctx, a.StorageKey)
+	if err != nil {
+		return nil, err
+	}
+	if size != a.SizeBytes {
+		f.Close()
+		return nil, fmt.Errorf("%w: the file of attachment %s has %d bytes instead of %d", domain.ErrObjectStorage, a.ID, size, a.SizeBytes)
+	}
+	return f, nil
 }
 
 type noQuota struct{}
@@ -272,7 +338,7 @@ func (o *AttachmentObjects) sweepUploads(ctx context.Context, store domain.Store
 // reap removes the uploaded object of u, which a client can have sent again
 // after the commit, and squares the quota.
 func (o *AttachmentObjects) reap(ctx context.Context, u *domain.AttachmentUpload) error {
-	if err := o.storage.Delete(ctx, u.StagingKey); err != nil {
+	if err := o.blobs.Delete(ctx, u.StagingKey); err != nil {
 		return err
 	}
 	switch u.State {
@@ -299,7 +365,7 @@ func (o *AttachmentObjects) sweepDeletions(ctx context.Context, store domain.Sto
 			return err
 		}
 		for _, d := range deletions {
-			err := o.storage.Delete(ctx, d.StorageKey)
+			err := o.blobs.Delete(ctx, d.StorageKey)
 			if err == nil && d.SizeBytes > 0 {
 				err = o.refund(ctx, d)
 			}

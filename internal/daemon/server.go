@@ -79,8 +79,8 @@ type ServerConfig struct {
 	// MaxAttachmentBytes is the size limit of a file attached to a document;
 	// zero means domain.DefaultMaxAttachmentBytes.
 	MaxAttachmentBytes int64
-	// AttachmentObjects keeps attachments in an object storage. Nil: in the
-	// database.
+	// AttachmentObjects keeps attachments in an object storage or in files.
+	// Nil: in the database.
 	AttachmentObjects *AttachmentObjects
 	// OIDCIssuer is the issuer of the people Hive knows. Delegated calls for
 	// another issuer's subject are refused; without one all of them are.
@@ -232,7 +232,7 @@ func buildAPI(cfg ServerConfig) (*http.ServeMux, huma.API) {
 		RuntimeEnv:    runtimeEnv,
 
 		MaxAttachmentBytes: cfg.MaxAttachmentBytes,
-		DirectUploadOnly:   cfg.AttachmentObjects != nil,
+		AttachmentObjects:  cfg.AttachmentObjects,
 	})
 	mux.Handle("/mcp", mcpHandler)
 

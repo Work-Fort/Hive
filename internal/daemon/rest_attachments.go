@@ -2,6 +2,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -126,7 +127,6 @@ func (i *AttachmentDownloadInput) Resolve(ctx huma.Context) []error {
 }
 
 type AttachmentDownloadOutput struct {
-	Status             int
 	ContentType        string `header:"Content-Type"`
 	ContentLength      string `header:"Content-Length"`
 	ContentDisposition string `header:"Content-Disposition"`
@@ -135,7 +135,24 @@ type AttachmentDownloadOutput struct {
 	CacheControl       string `header:"Cache-Control"`
 	Location           string `header:"Location"`
 	ReferrerPolicy     string `header:"Referrer-Policy"`
-	Body               []byte
+	Body               func(huma.Context)
+}
+
+// bodyOf answers with status and, unless f is nil, the size bytes of f, which
+// it closes.
+func bodyOf(status int, f io.ReadCloser, size int64) func(huma.Context) {
+	return func(ctx huma.Context) {
+		ctx.SetStatus(status)
+		if f == nil {
+			return
+		}
+		defer f.Close()
+		// Too late for another status: with the Content-Length, the client sees
+		// that the file is cut off.
+		if _, err := io.CopyN(ctx.BodyWriter(), f, size); err != nil {
+			log.Warn("attachment download: not completed", "err", err)
+		}
+	}
 }
 
 func attachmentToProto(a *domain.DocumentAttachment) *hivev1.DocumentAttachment {
@@ -188,14 +205,35 @@ func attachmentInfo(ctx context.Context, store domain.Store, documentID, id stri
 	return nil, fmt.Errorf("%w: attachment %q of document %q", domain.ErrNotFound, id, documentID)
 }
 
+// errNoBlobStorage is the error for a file that is in no storage Hive has now.
+func errNoBlobStorage(a *domain.DocumentAttachment) error {
+	return fmt.Errorf("%w: attachment %s is in a storage that is not configured", domain.ErrObjectStorage, a.ID)
+}
+
+// openAttachment returns the file of a, unless that is in an object storage.
+// The caller closes it.
+func openAttachment(ctx context.Context, store domain.Store, objects *AttachmentObjects, a *domain.DocumentAttachment) (io.ReadCloser, error) {
+	if a.StorageKey != "" {
+		if objects == nil || objects.direct() {
+			return nil, errNoBlobStorage(a)
+		}
+		return objects.open(ctx, a)
+	}
+	stored, err := store.GetDocumentAttachment(ctx, a.DocumentID, a.ID)
+	if err != nil {
+		return nil, err
+	}
+	return io.NopCloser(bytes.NewReader(stored.Data)), nil
+}
+
 // createAttachment stores a on doc for the caller and audits it. The caller
 // must be authorized to change doc.
-func createAttachment(ctx context.Context, store domain.Store, doc *domain.Document, a *domain.DocumentAttachmentData, limit int64) error {
+func createAttachment(ctx context.Context, store domain.Store, objects *AttachmentObjects, doc *domain.Document, a *domain.DocumentAttachmentData, limit int64) error {
 	if err := domain.CheckAttachmentSize(int64(len(a.Data)), limit); err != nil {
 		return err
 	}
 	a.ID, a.DocumentID, a.CreatedBy = NewID("att"), doc.ID, callerName(ctx)
-	if err := store.CreateDocumentAttachment(ctx, a); err != nil {
+	if err := objects.create(ctx, store, a); err != nil {
 		return err
 	}
 	auditAttachmentCreate(ctx, store, doc, &a.DocumentAttachment)
@@ -364,13 +402,13 @@ func writableDocument(ctx context.Context, store domain.Store, authz *AuthzServi
 	return doc, checkAttachmentWrite(ctx, store, doc)
 }
 
-// registerAttachmentUploadRoutes exposes direct uploads. Without objects they
-// answer 405, as a Hive that doesn't have these routes does: clients then send
-// the file to Hive.
+// registerAttachmentUploadRoutes exposes direct uploads. Without an object
+// storage they answer 405, as a Hive that doesn't have these routes does:
+// clients then send the file to Hive.
 func registerAttachmentUploadRoutes(api huma.API, store domain.Store, authz *AuthzService, objects *AttachmentObjects, limit int64) {
 	tags := []string{"Documents"}
 	unsupported := huma.NewError(http.StatusMethodNotAllowed,
-		"this server keeps attachments in its database: send the file to POST /v1/documents/{id}/attachments")
+		"this server has no object storage for attachments: send the file to POST /v1/documents/{id}/attachments")
 
 	huma.Register(api, huma.Operation{
 		OperationID: "init-document-attachment-upload",
@@ -388,7 +426,7 @@ func registerAttachmentUploadRoutes(api huma.API, store domain.Store, authz *Aut
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if objects == nil {
+		if !objects.direct() {
 			return nil, unsupported
 		}
 		in := input.Body.Message()
@@ -418,7 +456,7 @@ func registerAttachmentUploadRoutes(api huma.API, store domain.Store, authz *Aut
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if objects == nil {
+		if !objects.direct() {
 			return nil, unsupported
 		}
 		a, created, err := objects.commit(ctx, store, doc, input.UploadID)
@@ -435,8 +473,8 @@ func registerAttachmentUploadRoutes(api huma.API, store domain.Store, authz *Aut
 }
 
 // registerAttachmentRoutes exposes the files attached to documents. Reading
-// and changing them needs the rights to read and change the document. With
-// objects, files never pass through Hive.
+// and changing them needs the rights to read and change the document. With an
+// object storage, files never pass through Hive.
 func registerAttachmentRoutes(api huma.API, store domain.Store, authz *AuthzService, objects *AttachmentObjects, limit int64) {
 	tags := []string{"Documents"}
 
@@ -475,15 +513,15 @@ func registerAttachmentRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if objects != nil {
+		if objects.direct() { // before the file is read
 			return nil, attachmentErr(errDirectUploadOnly)
 		}
 		a, err := readAttachmentForm(input.w, input.r, limit)
 		if err != nil {
 			return nil, attachmentErr(err)
 		}
-		if err := createAttachment(ctx, store, doc, a, limit); err != nil {
-			return nil, mapDomainErr(err)
+		if err := createAttachment(ctx, store, objects, doc, a, limit); err != nil {
+			return nil, attachmentErr(err)
 		}
 		out := &AttachmentOutput{}
 		out.Body.Msg = attachmentToProto(&a.DocumentAttachment)
@@ -528,33 +566,34 @@ func registerAttachmentRoutes(api huma.API, store domain.Store, authz *AuthzServ
 		if err != nil {
 			return nil, mapDomainErr(err)
 		}
-		if info.StorageKey != "" {
-			if objects == nil {
-				return nil, attachmentErr(fmt.Errorf("%w: attachment %s is in an object storage, but none is configured", domain.ErrObjectStorage, info.ID))
-			}
+		if info.StorageKey != "" && objects == nil {
+			return nil, attachmentErr(errNoBlobStorage(info))
+		}
+		if info.StorageKey != "" && objects.direct() {
 			location, err := objects.storage.PresignGet(ctx, info.StorageKey, info.ContentType, dispositionOf(info, input.Inline))
 			if err != nil {
 				return nil, attachmentErr(err)
 			}
 			return &AttachmentDownloadOutput{
-				Status: http.StatusTemporaryRedirect, Location: location, CacheControl: "no-store", ReferrerPolicy: "no-referrer",
+				Location: location, CacheControl: "no-store", ReferrerPolicy: "no-referrer",
+				Body: bodyOf(http.StatusTemporaryRedirect, nil, 0),
 			}, nil
 		}
 		out := &AttachmentDownloadOutput{
-			Status: http.StatusOK, ETag: `"` + info.SHA256 + `"`,
+			ETag:         `"` + info.SHA256 + `"`,
 			CacheControl: "private, max-age=3600", ContentTypeOptions: "nosniff",
 		}
 		if etagMatches(input.IfNoneMatch, info.SHA256) {
-			out.Status = http.StatusNotModified
+			out.Body = bodyOf(http.StatusNotModified, nil, 0)
 			return out, nil
 		}
-		a, err := store.GetDocumentAttachment(ctx, doc.ID, info.ID)
+		f, err := openAttachment(ctx, store, objects, info)
 		if err != nil {
-			return nil, mapDomainErr(err)
+			return nil, attachmentErr(err)
 		}
-		out.ContentType, out.ContentLength = a.ContentType, strconv.Itoa(len(a.Data))
+		out.ContentType, out.ContentLength = info.ContentType, strconv.FormatInt(info.SizeBytes, 10)
 		out.ContentDisposition = dispositionOf(info, input.Inline)
-		out.Body = a.Data
+		out.Body = bodyOf(http.StatusOK, f, info.SizeBytes)
 		_ = http.NewResponseController(input.w).SetWriteDeadline(time.Now().Add(attachmentTransferTime))
 		return out, nil
 	})

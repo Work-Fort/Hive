@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"path/filepath"
@@ -136,7 +137,7 @@ func contentTypeOfExtension(filename string) string {
 	return mime.TypeByExtension(ext)
 }
 
-// ObjectDeletion is an object that has to be deleted from the object storage.
+// ObjectDeletion is an object that has to be deleted from the BlobStorage.
 type ObjectDeletion struct {
 	ID         string
 	StorageKey string
@@ -166,13 +167,33 @@ type PresignedUpload struct {
 	ExpiresAt time.Time
 }
 
-// ObjectStorage keeps the files of attachments. Its errors are
+// BlobStorage keeps the files of attachments outside the database, under the
+// StorageKey of each. It is an ObjectStorage or a FileStorage. Its errors are
 // ErrObjectNotFound, ErrUploadChanged or ErrObjectStorage.
-type ObjectStorage interface {
-	// PendingKey and BlobKey are the keys of an upload before its commit and of
-	// an attachment.
-	PendingKey(uploadID string) string
+type BlobStorage interface {
+	// BlobKey is the key of an attachment. The keys of two kinds of storage
+	// always differ, and each refuses those of the other.
 	BlobKey(attachmentID string) string
+	// Delete deletes an object. It is no error when there is none.
+	Delete(ctx context.Context, key string) error
+}
+
+// FileStorage is a BlobStorage that Hive itself reads and writes.
+type FileStorage interface {
+	BlobStorage
+	// Write stores data under key, entirely or not at all. What an interrupted
+	// Write leaves behind is removed by Delete.
+	Write(ctx context.Context, key string, data []byte) error
+	// Open returns an object and its size. The caller closes it.
+	Open(ctx context.Context, key string) (io.ReadCloser, int64, error)
+}
+
+// ObjectStorage is a BlobStorage with which clients transfer the files
+// themselves.
+type ObjectStorage interface {
+	BlobStorage
+	// PendingKey is the key of an upload before its commit.
+	PendingKey(uploadID string) string
 	// PresignPut signs an upload of exactly size bytes.
 	PresignPut(ctx context.Context, key string, size int64) (*PresignedUpload, error)
 	// PresignGet signs a download that answers with the given headers.
@@ -184,8 +205,6 @@ type ObjectStorage interface {
 	// Copy copies src to dst within the storage, if the ETag of src still is
 	// etag.
 	Copy(ctx context.Context, src, etag, dst string) error
-	// Delete deletes an object. It is no error when there is none.
-	Delete(ctx context.Context, key string) error
 }
 
 // AttachmentQuota reserves and counts the bytes in the object storage. Every

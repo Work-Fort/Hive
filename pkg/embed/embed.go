@@ -28,6 +28,7 @@ import (
 	"github.com/Work-Fort/Hive/internal/daemon"
 	"github.com/Work-Fort/Hive/internal/domain"
 	"github.com/Work-Fort/Hive/internal/infra"
+	"github.com/Work-Fort/Hive/internal/infra/attachmentfs"
 	"github.com/Work-Fort/Hive/internal/infra/flow"
 	"github.com/Work-Fort/Hive/internal/infra/flowruntime"
 	"github.com/Work-Fort/Hive/internal/infra/s3"
@@ -51,6 +52,7 @@ type Module struct {
 	oidc       *hiveauth.OIDCProvider // nil without OIDC
 	holds      *flow.HoldClient       // nil without FlowURL
 	objects    *s3.Storage            // nil without AttachmentStorage
+	files      *attachmentfs.Storage  // nil without AttachmentsInFS
 	policy     *policy.DBProvider
 	metrics    *metrics.Metrics // nil when off
 	handlers   *daemon.Handlers
@@ -204,6 +206,12 @@ func start(ctx context.Context, cfg Config) (_ *Module, err error) {
 		}
 		attachments = daemon.NewAttachmentObjects(m.objects, cfg.AttachmentQuota)
 	}
+	if cfg.AttachmentBackend == AttachmentsInFS {
+		if m.files, err = attachmentfs.New(cfg.AttachmentDir); err != nil {
+			return nil, err
+		}
+		attachments = daemon.NewAttachmentFiles(m.files)
+	}
 
 	var assets fs.FS
 	if !cfg.DisableUI {
@@ -315,6 +323,7 @@ func (m *Module) Close(ctx context.Context) error {
 			m.oidc.Close()
 			m.holds.Close()
 			m.objects.Close()
+			m.files.Close()
 		}()
 		select {
 		case <-done:
@@ -338,6 +347,7 @@ func (m *Module) release() error {
 	m.oidc.Close()
 	m.holds.Close()
 	m.objects.Close()
+	m.files.Close()
 	if m.store == nil {
 		return nil
 	}
