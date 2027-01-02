@@ -291,10 +291,10 @@ func testFilesystem(t *testing.T, cfg embed.Config, dir string) {
 	cfg.AttachmentBackend = embed.AttachmentsInFS
 	m := start(t, cfg)
 	key := issueKey(t, cfg.DatabaseDSN, "admin")
-	serve := func(m *embed.Module) *client.Client {
+	serve := func(m *embed.Module) (*client.Client, *httptest.Server) {
 		srv := httptest.NewServer(m.Handler())
 		t.Cleanup(srv.Close)
-		return client.New(srv.URL, key)
+		return client.New(srv.URL, key), srv
 	}
 	files := func() []string {
 		names, err := filepath.Glob(filepath.Join(dir, "*", "*"))
@@ -304,7 +304,7 @@ func testFilesystem(t *testing.T, cfg embed.Config, dir string) {
 		return names
 	}
 	ctx := t.Context()
-	c := serve(m)
+	c, srv := serve(m)
 	role, err := c.CreateRole(ctx, "dev", "")
 	if err != nil {
 		t.Fatal(err)
@@ -323,9 +323,10 @@ func testFilesystem(t *testing.T, cfg embed.Config, dir string) {
 	}
 
 	// The files survive a restart.
+	srv.Close()
 	closeModule(t, m)
 	m = start(t, cfg)
-	c = serve(m)
+	c, _ = serve(m)
 	got, err := c.DownloadDocumentAttachment(ctx, doc.ID, a.GetId())
 	if err != nil {
 		t.Fatal(err)
