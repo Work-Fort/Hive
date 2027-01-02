@@ -15,11 +15,28 @@ const initials = (name: string) =>
     .map((w) => w[0].toUpperCase())
     .join('') || '?';
 
+/**
+ * The number of the avatar colour for a name, 1 to 8. The same rule as
+ * color="auto" of Voidable 0.95, so that a name keeps its colour there.
+ */
+export function avatarColor(name: string): string {
+  let hash = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(name.trim().normalize('NFC').toLowerCase())) hash = Math.imul(hash ^ byte, 0x01000193);
+  return String(((hash >>> 0) % 8) + 1);
+}
+
 /** Who did it and when. */
 function Who(props: { name: string; did: string; at: string; note?: string }) {
   return (
     <void-identity data-conflict-who="">
-      <void-avatar initials={initials(props.name)} aria-hidden="true" />
+      <void-avatar
+        initials={initials(props.name)}
+        alt={props.name}
+        aria-hidden="true"
+        // Voidable 0.95 picks the colour itself with this, which the types of 0.82 do not know.
+        {...({ color: 'auto' } as object)}
+        data-void-color={avatarColor(props.name)}
+      />
       <void-row-text>
         <span>
           {props.name} {props.did}
@@ -88,7 +105,7 @@ function OtherChanges(props: { merge: Merge; mine: Version }) {
       <div data-conflict-others="">
         <p>{text()}</p>
         <void-button size="sm" variant="outline" aria-expanded={shown() ? 'true' : 'false'} ref={on('void-button', { 'void-click': () => setShown((v) => !v) })}>
-          {shown() ? 'Hide them' : 'Show them'}
+          {`${shown() ? 'Hide' : 'Show'} ${props.merge.others === 1 ? 'it' : 'them'}`}
         </void-button>
       </div>
       <Show when={shown()}>
@@ -99,9 +116,9 @@ function OtherChanges(props: { merge: Merge; mine: Version }) {
 }
 
 const TITLES: Record<SaveProblem['kind'], string> = {
-  changed: 'This document changed while you were writing',
-  deleted: 'This document was deleted while you were writing',
-  unavailable: 'This document is no longer available',
+  changed: 'changed while you were writing',
+  deleted: 'was deleted while you were writing',
+  unavailable: 'is no longer available',
 };
 
 const TEXTS: Record<SaveProblem['kind'], string> = {
@@ -115,6 +132,8 @@ const TEXTS: Record<SaveProblem['kind'], string> = {
  * was changed or deleted since it was opened. Closing it saves nothing.
  */
 export function ConflictDialog(props: {
+  /** What the window calls the thing that was not saved. */
+  noun?: 'document' | 'prompt';
   problem: SaveProblem<{ Title: string; Content: string }>;
   mine: Version;
   /** Both changes put together; undefined when the text the person started from is unknown. */
@@ -133,6 +152,7 @@ export function ConflictDialog(props: {
   onSaveAsNew?: () => void;
   onBack: () => void;
 }) {
+  const noun = () => props.noun ?? 'document';
   const changed = createMemo(() => (props.problem.kind === 'changed' ? props.problem : undefined));
   const deleted = createMemo(() => (props.problem.kind === 'deleted' ? props.problem : undefined));
   // A new merge starts over with ours: what was picked may be another text now.
@@ -151,8 +171,8 @@ export function ConflictDialog(props: {
       data-conflict={props.problem.kind}
       ref={on('void-dialog', { 'void-close': (ev) => (props.busy ? ev.preventDefault() : props.onBack()) })}
     >
-      <void-dialog-title>{TITLES[props.problem.kind]}</void-dialog-title>
-      <void-dialog-description>{props.noHistory && changed() ? TEXTS.deleted : TEXTS[props.problem.kind]}</void-dialog-description>
+      <void-dialog-title>{`This ${noun()} ${TITLES[props.problem.kind]}`}</void-dialog-title>
+      <void-dialog-description>{props.noHistory && changed() ? 'Your text is still here. The other version is not kept.' : TEXTS[props.problem.kind]}</void-dialog-description>
       <Show when={props.problem.kind !== 'unavailable' || props.failure}>
         <void-dialog-body>
           <void-stack gap="stack">
@@ -193,9 +213,6 @@ export function ConflictDialog(props: {
                 </>
               )}
             </Show>
-            <Show when={props.noHistory && changed()}>
-              <p>The other version is not kept.</p>
-            </Show>
           </void-stack>
         </void-dialog-body>
       </Show>
@@ -204,7 +221,7 @@ export function ConflictDialog(props: {
         <Show when={changed()}>{action('Save only mine', () => props.onSaveMine(), !props.merge)}</Show>
         <Show when={changed() && props.merge}>{(merge) => action('Save combined', () => props.onSaveCombined(merge().combine(picks())), true)}</Show>
         <Show when={deleted() && props.mayRestore}>{action('Restore with my changes', () => props.onRestore())}</Show>
-        <Show when={!changed() && props.onSaveAsNew}>{action('Save as new document', () => props.onSaveAsNew?.(), true)}</Show>
+        <Show when={!changed() && props.onSaveAsNew}>{action(`Save as new ${noun()}`, () => props.onSaveAsNew?.(), true)}</Show>
       </void-dialog-actions>
     </void-dialog>
   );

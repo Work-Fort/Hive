@@ -181,19 +181,33 @@ export interface Word {
   changed: boolean;
 }
 
+/** So few unchanged words between two changed ones are marked with them: one piece reads easier than three. */
+const MAX_BRIDGED = 2;
+
 /** The words of `text`, with those marked that `other` does not have. */
 export function changedWords(text: string, other: string): Word[] {
   const split = (s: string) => s.split(/(\s+)/).filter(Boolean);
   const words = diffLines(split(other), split(text))
     .filter((w) => w.kind !== 'del')
     .map((w) => ({ text: w.text, changed: w.kind === 'add' }));
+  let last = -1; // the changed word before
+  let between = 0; // unchanged words since then
+  words.forEach((w, i) => {
+    if (!w.text.trim()) return;
+    if (!w.changed) between++;
+    else {
+      if (last >= 0 && between <= MAX_BRIDGED) for (let j = last + 1; j < i; j++) words[j].changed = true;
+      last = i;
+      between = 0;
+    }
+  });
   const out: Word[] = [];
   words.forEach((w, i) => {
     // A space between two changed words belongs to them.
     const space = !w.text.trim();
     const mark = space ? !!words[i - 1]?.changed && !!words[i + 1]?.changed : w.changed;
-    const last = out[out.length - 1];
-    if (last && last.changed === mark) last.text += w.text;
+    const piece = out[out.length - 1];
+    if (piece && piece.changed === mark) piece.text += w.text;
     else out.push({ text: w.text, changed: mark });
   });
   return out;

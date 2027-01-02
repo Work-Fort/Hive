@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { render } from '@solidjs/web';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ConflictDialog } from './ConflictDialog';
+import { ConflictDialog, avatarColor } from './ConflictDialog';
 import { timeAgo } from './conflict';
 
 describe('conflict window without the starting text', () => {
@@ -32,7 +32,16 @@ describe('conflict window without the starting text', () => {
     expect(el.textContent).toContain('my text');
     expect(el.textContent).toContain('their text');
     expect(el.querySelector('mark, void-radio-group')).toBeNull();
+    const avatar = el.querySelector('void-avatar')!;
+    expect(['alt', 'color', 'data-void-color'].map((a) => avatar.getAttribute(a))).toEqual(['hive-dev', 'auto', avatarColor('hive-dev')]);
     expect([...el.querySelectorAll('void-dialog-actions void-button')].map((b) => b.textContent)).toEqual(['Back to writing', 'Save only mine']);
+  });
+});
+
+describe('avatarColor', () => {
+  it('gives a name one of the eight colours, whatever its case', () => {
+    expect(avatarColor(' Hive-Dev ')).toBe(avatarColor('hive-dev'));
+    for (const name of ['kaz', 'hive-dev', 'Zoë', '']) expect(avatarColor(name)).toMatch(/^[1-8]$/);
   });
 });
 

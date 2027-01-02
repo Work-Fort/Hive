@@ -411,6 +411,7 @@ function BasePromptEditor(props: {
       <Show when={problem()}>
         {(p) => (
           <ConflictDialog
+            noun="prompt"
             problem={p()}
             mine={mine()}
             merge={merge()}

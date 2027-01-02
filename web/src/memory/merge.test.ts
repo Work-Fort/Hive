@@ -76,4 +76,17 @@ describe('changedWords', () => {
       { text: ' server', changed: false },
     ]);
   });
+
+  const marked = (text: string, other: string) => changedWords(text, other).map((w) => (w.changed ? `[${w.text}]` : w.text)).join('');
+  it.each([
+    ['one', 'Deploy with the release script.', 'Deploy from the pipeline once.', 'Deploy [with the release script.]'],
+    ['two', 'run A then wait B now', 'run C then wait D now', 'run [A then wait B] now'],
+    ['three', 'run A then wait for B now', 'run C then wait for D now', 'run [A] then wait for [B] now'],
+  ])('marks %s unchanged word(s) between two changed parts as it reads best', (_, text, other, want) => {
+    expect(marked(text, other)).toBe(want);
+  });
+
+  it('leaves unchanged words at the start and the end unmarked', () => {
+    expect(marked('so A it', 'so B it')).toBe('so [A] it');
+  });
 });

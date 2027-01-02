@@ -382,7 +382,8 @@ describe.each([
     await saveAfter(() => edit(START.replace('bye', 'see you')), 'changed');
     expect(dialog('changed').querySelector('void-radio-group')).toBeNull();
     expect(buttons('changed')).toEqual(['Back to writing', 'Save only mine', 'Save combined']);
-    click(button('Show them', dialog('changed')));
+    click(button('Show it', dialog('changed')));
+    button('Hide it', dialog('changed'));
     expect(dialog('changed').textContent).toContain('+ see you');
     press('changed', 'Save combined');
     await closed();
