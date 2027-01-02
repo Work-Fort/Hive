@@ -402,9 +402,9 @@ func writableDocument(ctx context.Context, store domain.Store, authz *AuthzServi
 	return doc, checkAttachmentWrite(ctx, store, doc)
 }
 
-// registerAttachmentUploadRoutes exposes direct uploads. Without an object storage they
-// answer 405, as a Hive that doesn't have these routes does: clients then send
-// the file to Hive.
+// registerAttachmentUploadRoutes exposes direct uploads. Without an object
+// storage they answer 405, as a Hive that doesn't have these routes does:
+// clients then send the file to Hive.
 func registerAttachmentUploadRoutes(api huma.API, store domain.Store, authz *AuthzService, objects *AttachmentObjects, limit int64) {
 	tags := []string{"Documents"}
 	unsupported := huma.NewError(http.StatusMethodNotAllowed,

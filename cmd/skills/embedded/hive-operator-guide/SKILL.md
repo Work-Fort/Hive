@@ -191,7 +191,8 @@ documents; files without `load` import (and upsert) as `always`.
 Files can be attached to every kind of document (organization, team, project and agent
 memory, and role documents). The daemon's `--attachment-storage` says where new files are
 kept: `db` (the database, the default), `fs` (files below `--attachment-dir`) or `s3` (an
-S3-compatible object storage, `--attachment-s3-endpoint`). They need no permission of their own: reading them takes the right to read the document, adding and deleting them
+S3-compatible object storage, `--attachment-s3-endpoint`). They need no permission of
+their own: reading them takes the right to read the document, adding and deleting them
 the right to change it. Built-in role documents, and memory while memory is disabled,
 take no changes.
 
@@ -208,7 +209,8 @@ hive docs attachments rm <doc-id> <att-id>
 - Deleting a document, or its owner, deletes its attachments for good. Restoring the
   document does not bring them back: attachments have no history.
 - `hive export` and `hive import` do not carry attachments. To move a fort with them,
-  copy the database itself with the database's own tools, and keep the object storage, or copy the directory of `fs`.
+  copy the database itself with the database's own tools, and keep the object storage, or
+  copy the directory of `fs`.
 - Uploads and deletions are in the audit log (`document.attachment.create`,
   `document.attachment.delete`), with name, size and digest but no content.
 
