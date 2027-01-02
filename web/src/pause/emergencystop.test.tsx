@@ -290,7 +290,7 @@ describe('TestHiveEmergencyStopConfirmationModalAndResume', { timeout: 15_000 },
 });
 
 describe('the text of the pauses', () => {
-  const at = '2026-12-31T05:12:00';
+  const at = new Date('2026-12-31T05:12:00').toISOString();
   const state = (mode: PauseMode, revision = '1') => ({ paused: true, mode, revision, paused_at: at, updated_by: 'Kaz' });
   const names = { team: (id: string) => id, agent: (id: string) => id };
   const pauses = (p: Partial<FleetPause>): FleetPause => ({ revision: '9', fort: { paused: false }, teams: [], agents: [], ...p });

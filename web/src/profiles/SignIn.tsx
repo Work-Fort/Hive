@@ -3,7 +3,7 @@ import { on } from '../events';
 import type { AccountSignIn, ProviderAccount, SignInState } from '../api';
 import { useBusy } from '../busy';
 import { createReload } from '../reactive';
-import { ErrorAlert } from './shared';
+import { ErrorAlert, formatTime } from './shared';
 import { ProfilesStore, errorText } from './store';
 
 /** The kind of account that the WorkFort app signs in to. */
@@ -167,7 +167,7 @@ export function SignInDrawer(props: {
                     <div>The current sign-in still works.</div>
                   </Show>
                   <Show when={s().updated_at}>
-                    <div>Updated {new Date(s().updated_at!).toLocaleString()}</div>
+                    <div>Updated {formatTime(s().updated_at)}</div>
                   </Show>
                 </div>
               </div>

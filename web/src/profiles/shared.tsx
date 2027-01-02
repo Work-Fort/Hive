@@ -3,6 +3,7 @@ import type { JSX } from '@solidjs/web';
 import { on } from '../events';
 import { APIError, type Settings } from '../api';
 import { useBusy } from '../busy';
+import { formatMoment } from '../time';
 import {
   AccountRef,
   DEFAULT_COMPACT_THRESHOLD,
@@ -122,11 +123,9 @@ export function TextArea(props: {
   );
 }
 
-/** A timestamp in the reader's locale; the raw text when it does not parse. */
-export function formatTime(value?: string): string {
-  if (!value) return '';
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
+/** A timestamp in the reader's locale and the host's time zone; the raw text when it does not parse. */
+export function formatTime(value?: string | null): string {
+  return value ? formatMoment(value) || value : '';
 }
 
 export const APPLY_HELP =

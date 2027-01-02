@@ -1,4 +1,5 @@
 import type { FleetPause, PauseState, PauseTargets } from '../api';
+import { formatMoment, isSameDay } from '../time';
 
 export const isStop = (state: PauseState | undefined) => !!state?.paused && state.mode === 'AGENT_PAUSE_MODE_IMMEDIATE';
 
@@ -32,11 +33,10 @@ const count = (n: number, noun: string) => `${n.toLocaleString('en-US')} ${n ===
 
 /** "at 5:12 AM", with the date unless it is today. */
 function when(at: string | undefined, now: Date): string {
-  const d = new Date(at ?? '');
-  if (Number.isNaN(d.getTime())) return '';
-  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-  if (d.toDateString() === now.toDateString()) return ` at ${time}`;
-  return ` on ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} at ${time}`;
+  const time = formatMoment(at ?? '', { hour: 'numeric', minute: '2-digit' }, 'en-US');
+  if (!at || !time) return '';
+  if (isSameDay(at, now)) return ` at ${time}`;
+  return ` on ${formatMoment(at, { month: 'short', day: 'numeric' }, 'en-US')} at ${time}`;
 }
 
 export interface PauseSummary {

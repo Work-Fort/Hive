@@ -14,7 +14,7 @@ import { AutoSwitchSection } from './AutoSwitch';
 import { autoSwitchToForm } from './autoswitchform';
 import { InlineEditor, ProfileEditor } from './ProfileEditor';
 import { AgentRow, REPLACEMENT_VIEW, agentState, driftView, isReplacing, isSwitching, profileDrift, profileState, roleOf } from './model';
-import { ErrorAlert } from './shared';
+import { ErrorAlert, formatTime } from './shared';
 import { ProfilesStore, errorText } from './store';
 import { WakeSettingsRow } from './WakeSettings';
 
@@ -437,7 +437,7 @@ export function AgentInspector(props: {
                           <Show when={latestReplacement()} fallback="Restarts its VM with the current profile and image.">
                             {(r) => (
                               <>
-                                {REPLACEMENT_VIEW[r().state].label} · {new Date(r().updated_at).toLocaleString()}
+                                {REPLACEMENT_VIEW[r().state].label} · {formatTime(r().updated_at)}
                                 {r().error ? ` · ${r().error}` : ''}
                               </>
                             )}

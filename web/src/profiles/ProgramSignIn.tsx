@@ -3,7 +3,7 @@ import { on } from '../events';
 import { APIError, type AccountSignIn, type ProviderAccount } from '../api';
 import { useBusy } from '../busy';
 import { createReload } from '../reactive';
-import { ErrorAlert } from './shared';
+import { ErrorAlert, formatTime } from './shared';
 import { signInProgram } from './model';
 import { SIGN_IN_POLL_MS, signInStateView } from './SignIn';
 import { ProfilesStore, errorText } from './store';
@@ -309,7 +309,7 @@ export function ProgramSignInDrawer(props: {
                       <div data-signin-still-works>Your current sign-in still works.</div>
                     </Show>
                     <Show when={s().updated_at}>
-                      <div>Updated {new Date(s().updated_at!).toLocaleString()}</div>
+                      <div>Updated {formatTime(s().updated_at)}</div>
                     </Show>
                   </div>
                 </Show>

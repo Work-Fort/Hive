@@ -3,7 +3,7 @@ import { on } from '../events';
 import { APIError, type AccountSignIn, type ProviderAccount, type SignInState } from '../api';
 import { useBusy } from '../busy';
 import { createReload } from '../reactive';
-import { ErrorAlert } from './shared';
+import { ErrorAlert, formatTime } from './shared';
 import { canSeal, reasonText } from './ProgramSignIn';
 import { SIGN_IN_OPEN_MS, SIGN_IN_POLL_MS } from './SignIn';
 import { ProfilesStore, errorText } from './store';
@@ -204,7 +204,7 @@ export function ApiKeyDrawer(props: {
                     <div data-key-still-works>The current key is still in use.</div>
                   </Show>
                   <Show when={s().updated_at}>
-                    <div>Updated {new Date(s().updated_at!).toLocaleString()}</div>
+                    <div>Updated {formatTime(s().updated_at)}</div>
                   </Show>
                 </div>
               </div>

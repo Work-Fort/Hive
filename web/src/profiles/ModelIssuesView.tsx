@@ -2,6 +2,7 @@ import { For, Show } from 'solid-js';
 import { on } from '../events';
 import type { ModelIssue } from '../api';
 import { reasonText } from './issues';
+import { formatTime } from './shared';
 
 /**
  * The filtered list of models that are no longer offered, with the agents and
@@ -48,7 +49,7 @@ export function ModelIssuesView(props: {
                 </Show>
               </void-card-title>
               <void-card-description>
-                <span data-void-type="code">{is.model}</span> on {is.account}: {reasonText(is.reason)}, since {new Date(is.since).toLocaleString()}
+                <span data-void-type="code">{is.model}</span> on {is.account}: {reasonText(is.reason)}, since {formatTime(is.since)}
               </void-card-description>
             </void-card-header>
             <void-card-body>
